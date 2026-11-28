@@ -1,0 +1,377 @@
+//! mime: the bus's command. In a VM, it talks to the bus over vsock, as that
+//! VM. On the host, it talks to the service over its control socket, as the
+//! human (or the system), and runs the service itself (`mime serve`).
+
+use std::fs;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::Duration;
+
+use clap::{Parser, Subcommand};
+use mime::proto::{self, Config, Request};
+use serde::Deserialize;
+use serde_json::Value;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+use tokio_vsock::{VMADDR_CID_HOST, VsockAddr, VsockStream};
+
+#[derive(Parser)]
+#[command(
+    name = "mime",
+    bin_name = "mime",
+    version,
+    about = "The agent message bus: send and read messages over the channels your configuration declares"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// What you may send, to whom, with each type's JSON Schema; and what you
+    /// may receive
+    Types {
+        /// On the host: human (the default) or system
+        #[arg(long = "as")]
+        as_: Option<String>,
+    },
+    /// Send a message of TYPE; its body is the JSON on standard input.
+    /// Prints its id, or why it was refused
+    Send {
+        #[arg(value_name = "TYPE")]
+        type_: String,
+        /// human, system, or a VM's id
+        #[arg(long)]
+        to: String,
+        /// What the message concerns: a URL, a commit, a path. Repeatable
+        #[arg(long = "ref", value_name = "REF")]
+        refs: Vec<String>,
+        /// On the host: human (the default) or system
+        #[arg(long = "as")]
+        as_: Option<String>,
+    },
+    /// Print the messages waiting, one JSON line each; they're then read
+    Inbox {
+        /// On the host: whose: human (the default), system or a VM's id
+        #[arg(long = "for")]
+        for_: Option<String>,
+    },
+    /// Like inbox, but wait until there's a message
+    Wait {
+        #[arg(long = "for")]
+        for_: Option<String>,
+        /// Give up after this many seconds, with exit code 1
+        #[arg(long)]
+        timeout: Option<u64>,
+    },
+    /// On the host, as root: listen for VM ID, as ROLE, with the message types
+    /// and channels on standard input: {"types": {NAME: SCHEMA}, "channels":
+    /// [{"from", "to", "types"}]}
+    Attach {
+        vm: String,
+        #[arg(long = "as", value_name = "ROLE")]
+        role: String,
+    },
+    /// On the host, as root: stop listening for VM ID. Its messages stay
+    Detach { vm: String },
+    /// On the host: the attached VMs
+    Ls,
+    /// On the host, as root: the record, one JSON line per message, accepted
+    /// or refused
+    Log {
+        /// Only messages from this endpoint: human, system, a role or a VM's id
+        #[arg(long)]
+        from: Option<String>,
+        /// Only messages to this endpoint
+        #[arg(long)]
+        to: Option<String>,
+        /// Only the last N
+        #[arg(short = 'n', long)]
+        last: Option<usize>,
+        /// Keep printing messages as they're recorded
+        #[arg(long, short = 'f')]
+        follow: bool,
+        #[arg(long, default_value_os_t = Path::new(mime::STATE_DIR).join("record"))]
+        dir: PathBuf,
+    },
+    /// Run the service
+    Serve {
+        #[arg(long, default_value = mime::STATE_DIR)]
+        state: PathBuf,
+        #[arg(long, default_value = mime::RUN_DIR)]
+        run: PathBuf,
+    },
+}
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    let cli = Cli::parse();
+    match run(cli).await {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("mime: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run(cli: Cli) -> io::Result<ExitCode> {
+    match cli.command {
+        Command::Types { as_ } => {
+            let mut r = call(&Request::Types { as_ }).await?;
+            r.as_object_mut().map(|o| o.remove("ok"));
+            println!("{}", serde_json::to_string_pretty(&r)?);
+        }
+        Command::Send {
+            type_,
+            to,
+            refs,
+            as_,
+        } => {
+            let mut text = String::new();
+            io::stdin()
+                .take(mime::BODY_LIMIT as u64 + 1)
+                .read_to_string(&mut text)?;
+            let body: Value = serde_json::from_str(&text).map_err(|e| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("the body on standard input isn't JSON: {e}"),
+                )
+            })?;
+            let r = call(&Request::Send {
+                type_,
+                to,
+                refs,
+                body,
+                as_,
+            })
+            .await?;
+            println!("{}", r["id"].as_str().unwrap_or_default());
+        }
+        Command::Inbox { for_ } => {
+            print_messages(&call(&Request::Inbox { for_ }).await?)?;
+        }
+        Command::Wait { for_, timeout } => {
+            let r = call(&Request::Wait {
+                for_,
+                timeout_s: timeout,
+            })
+            .await?;
+            if print_messages(&r)? == 0 {
+                eprintln!("mime: no message within {}s", timeout.unwrap_or_default());
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+        Command::Attach { vm, role } => attach(&vm, role)?,
+        Command::Detach { vm } => mime::client::detach(&control(), &vm)?,
+        Command::Ls => {
+            let r = call(&Request::Ls).await?;
+            println!("{:<10}  ROLE", "VM");
+            for v in r["vms"].as_array().into_iter().flatten() {
+                println!(
+                    "{:<10}  {}",
+                    v["vm"].as_str().unwrap_or(""),
+                    v["role"].as_str().unwrap_or("")
+                );
+            }
+        }
+        Command::Log {
+            from,
+            to,
+            last,
+            follow,
+            dir,
+        } => log(&dir, from, to, last, follow).await?,
+        Command::Serve { state, run } => {
+            let paths = mime::serve::Paths { state, run };
+            tokio::select! {
+                r = mime::serve::serve(paths) => r?,
+                _ = tokio::signal::ctrl_c() => {}
+            }
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn print_messages(r: &Value) -> io::Result<usize> {
+    let messages = r["messages"].as_array().cloned().unwrap_or_default();
+    let mut out = io::stdout().lock();
+    for m in &messages {
+        writeln!(out, "{}", serde_json::to_string(m)?)?;
+    }
+    Ok(messages.len())
+}
+
+/// Where requests go: `MIME_SOCKET` if set; on the host, to the control
+/// socket; in a VM, over vsock.
+fn socket() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("MIME_SOCKET") {
+        return Some(p.into());
+    }
+    // The directory, not the socket: only root can see into it, and anyone
+    // else on the host should be told so, not sent to vsock.
+    Path::new(mime::RUN_DIR)
+        .exists()
+        .then(|| Path::new(mime::RUN_DIR).join(mime::CONTROL))
+}
+
+/// Sends `req` and returns the response, or its error as an `Err`.
+async fn call(req: &Request) -> io::Result<Value> {
+    let response = match socket() {
+        Some(path) => {
+            let req = req.clone();
+            tokio::task::spawn_blocking(move || mime::client::request(&path, &req, None))
+                .await
+                .map_err(io::Error::other)??
+        }
+        None => {
+            let unreachable = |e: io::Error| {
+                io::Error::new(
+                    e.kind(),
+                    format!(
+                        "can't reach the bus ({e}): this VM isn't attached, or mime isn't running on the host"
+                    ),
+                )
+            };
+            let mut line = serde_json::to_vec(req)?;
+            line.push(b'\n');
+            let mut stream = VsockStream::connect(VsockAddr::new(VMADDR_CID_HOST, mime::PORT))
+                .await
+                .map_err(unreachable)?;
+            AsyncWriteExt::write_all(&mut stream, &line)
+                .await
+                .map_err(unreachable)?;
+            let mut response = String::new();
+            tokio::io::BufReader::new(stream)
+                .read_line(&mut response)
+                .await
+                .map_err(unreachable)?;
+            mime::client::parse_response(&response)?
+        }
+    };
+    if response["ok"] == Value::Bool(true) {
+        Ok(response)
+    } else {
+        let reason = response["error"].as_str().unwrap_or("no reason given");
+        let kind = if matches!(req, Request::Send { .. }) {
+            "refused"
+        } else {
+            "failed"
+        };
+        Err(io::Error::other(format!("{kind}: {reason}")))
+    }
+}
+
+fn control() -> PathBuf {
+    std::env::var_os("MIME_SOCKET")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(mime::RUN_DIR).join(mime::CONTROL))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Channels {
+    types: std::collections::BTreeMap<String, Value>,
+    channels: Vec<proto::Channel>,
+}
+
+/// Attaches VM `vm` as `role`, with the channels on standard input.
+fn attach(vm: &str, role: String) -> io::Result<()> {
+    let mut text = String::new();
+    io::stdin()
+        .take(proto::CONTROL_LINE_LIMIT as u64)
+        .read_to_string(&mut text)?;
+    let Channels { types, channels } = serde_json::from_str(&text).map_err(|e| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("the channels on standard input: {e}"),
+        )
+    })?;
+    let config = Config {
+        role,
+        types,
+        channels,
+    };
+    let vm = jete::vm::Vm::load(&jete::vm::Host::default(), vm)?;
+    mime::client::attach(&control(), &vm, config)
+}
+
+/// Whether `endpoint`, as the record names it (`role:id`, `human`), is the
+/// one `want` names: the same, its role, or its VM's id.
+fn names(endpoint: &str, want: &str) -> bool {
+    endpoint == want
+        || endpoint
+            .split_once(':')
+            .is_some_and(|(role, id)| role == want || id == want)
+}
+
+async fn log(
+    dir: &Path,
+    from: Option<String>,
+    to: Option<String>,
+    last: Option<usize>,
+    follow: bool,
+) -> io::Result<()> {
+    let matches = |line: &str| -> bool {
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            return false;
+        };
+        let field = |k: &str| v[k].as_str().unwrap_or("").to_string();
+        from.as_ref().is_none_or(|f| names(&field("from"), f))
+            && to.as_ref().is_none_or(|t| names(&field("to"), t))
+    };
+    let mut days: Vec<PathBuf> = fs::read_dir(dir)?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
+        .collect();
+    days.sort();
+    let mut lines = Vec::new();
+    for day in &days {
+        for line in fs::read_to_string(day)?.lines() {
+            if matches(line) {
+                lines.push(line.to_string());
+            }
+        }
+    }
+    let skip = last.map_or(0, |n| lines.len().saturating_sub(n));
+    let mut out = io::stdout().lock();
+    for line in &lines[skip..] {
+        writeln!(out, "{line}")?;
+    }
+    out.flush()?;
+    drop(out);
+    if !follow {
+        return Ok(());
+    }
+    // Follows the newest day's file, and the next one once it appears.
+    let mut current = days.last().cloned();
+    let mut pos = current
+        .as_ref()
+        .map_or(0, |p| fs::metadata(p).map_or(0, |m| m.len()));
+    loop {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        if let Some(p) = &current {
+            let bytes = fs::read(p)?;
+            if (bytes.len() as u64) > pos {
+                let new = String::from_utf8_lossy(&bytes[pos as usize..]).to_string();
+                // Only whole lines; the rest waits for the next look.
+                let whole = new.rfind('\n').map_or(0, |i| i + 1);
+                let mut out = io::stdout().lock();
+                for line in new[..whole].lines().filter(|l| matches(l)) {
+                    writeln!(out, "{line}")?;
+                }
+                out.flush()?;
+                pos += whole as u64;
+            }
+        }
+        let newest = fs::read_dir(dir)?
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
+            .max();
+        if newest.is_some() && newest > current {
+            current = newest;
+            pos = 0;
+        }
+    }
+}

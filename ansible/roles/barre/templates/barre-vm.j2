@@ -6,7 +6,8 @@
 #
 #   barre-vm run RULE...   boot a VM allowed to reach RULEs; prints its id
 #                          once barre has its policy loaded
-#   barre-vm rm ID         remove the VM and its policy
+#   barre-vm rm ID         remove the VM and its policy, and detach it from
+#                          mime, the message bus, if it's installed
 #
 # Rules are barre's: NAME, *.NAME or ADDRESS[/PREFIX], then optionally
 # :PORT[,PORT...]; port 443 by default. See `barre allow --help`.
@@ -58,6 +59,10 @@ case ${1:-} in
     addr=$(host_addr "$2")
     if [[ -n $addr ]]; then
       barre revoke "$addr"
+    fi
+    # Its messages stay in mime's record and inbox.
+    if command -v mime >/dev/null; then
+      mime detach "$2" || true
     fi
     jete rm "$2"
     ;;

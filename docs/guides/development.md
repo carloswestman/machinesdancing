@@ -72,6 +72,9 @@ The network tests (`crates/jete/tests/net.rs`) also need IPv4 forwarding on the 
 `network` Ansible role) and internet access from it: a networked VM reaches `1.1.1.1`. barre's
 tests (`crates/barre/tests/vm.rs`) need the same, and `curl` in the guest image; they run barre
 inside the test, on its own port and policy directory, so an installed barre is not disturbed.
+mime's (`crates/mime/tests/vm.rs`) run the bus inside the test too, on its own directories; the
+guest side is Python, so they don't need mime in the image. Its other tests
+(`crates/mime/tests/bus.rs`) need neither root nor a VM.
 
 ### Running `jete`
 
@@ -137,6 +140,31 @@ jete exec $id -- curl -sI https://example.com
 jete rm $id
 ```
 
+### Running mime
+
+mime, the message bus ([mime.md](../design/mime.md)), runs on hemlock as the `mime` service,
+installed with `scripts/install-mime`. It keeps its record and inboxes in `/var/lib/mime`, and its
+control socket in `/run/mime`, which only root can use. `sudo mime` on hemlock talks to it as the
+human; in a VM, `mime` talks to it over vsock, as the VM, once the VM is attached:
+
+```bash
+id=$(sudo jete run)
+sudo mime attach $id --as worker <<'EOF'
+{"types": {"question": {"type": "object", "required": ["text"]}},
+ "channels": [{"from": "worker", "to": "human", "types": ["question"]}]}
+EOF
+sudo jete exec $id -- runuser -u agent -- sh -c 'echo "{\"text\": \"hi\"}" | mime send question --to human'
+sudo mime inbox                      # the human's messages, one JSON line each
+sudo mime log -f                     # the record: every message, accepted or refused
+sudo mime ls                         # attached VMs
+sudo mime detach $id                 # barre-vm rm does this too
+journalctl -u mime -o cat
+```
+
+The guest image has `mime` and its skill once it's rebuilt (`scripts/build-rootfs`). The service
+keeps each VM's socket in systemd's file descriptor store, so restarting it (installing a new
+build does) keeps VMs attached.
+
 ### Running Claude Code in a VM
 
 See [claude-code.md](claude-code.md).
@@ -168,8 +196,8 @@ cargo fmt                   # format
 cargo test                  # compile on the Mac, run on hemlock
 ```
 
-Building the guest root filesystem, with a fresh release build of `jete-agent` inside (on hemlock,
-about 40 seconds; prints the new image's path):
+Building the guest root filesystem, with fresh release builds of `jete-agent` and `mime` inside
+(on hemlock, about 40 seconds; prints the new image's path):
 
 ```bash
 scripts/build-rootfs
@@ -186,6 +214,13 @@ through `ansible/barre.yml`):
 
 ```bash
 scripts/install-barre
+```
+
+Installing mime, the message bus, on hemlock as a service (release build, through
+`ansible/mime.yml`):
+
+```bash
+scripts/install-mime
 ```
 
 Changing hemlock itself:

@@ -111,6 +111,30 @@ Claude Code which repo it works on and that its work goes in a pull request. The
 hour; `claude-vm` replaces it every 50 minutes while Claude Code runs. Commits are authored by the
 App's bot, as `ROLE (µVM ID)`.
 
+## Talking to it: mime
+
+With a `[mime]` section in the instance ([instances.md](../design/instances.md#format)), the VM is
+on mime, the message bus ([mime.md](../design/mime.md)), and the agent can ask you a question in
+the middle of its work. That needs mime on hemlock (`scripts/install-mime`) and a guest image with
+it (`scripts/build-rootfs`).
+
+`claude-vm` attaches the VM in its role, then runs Claude Code turn by turn. When the agent asks
+(`mime send question --to human`, as its skill teaches), it ends its turn, and `claude-vm` says so
+and waits:
+
+```bash
+ssh hemlock sudo mime inbox                                      # the question, as JSON
+ssh hemlock "sudo mime send answer --to ID <<<'{\"text\": \"Merge them.\"}'"
+```
+
+The answer is the agent's next prompt, in the same session, and it carries on. Whatever else
+reaches its inbox while it works is delivered the same way, when its turn ends.
+`CLAUDE_VM_TURNS` caps the turns (20 by default).
+
+`ssh hemlock sudo mime log --from ID` shows every message the agent sent, accepted or refused, with
+the reason. The bus refuses a type no channel carries, a recipient there's no channel to, and a body
+that doesn't match its schema; the agent sees the reason and can fix the message.
+
 ## Seeing what it did
 
 ```bash
@@ -128,14 +152,15 @@ VMs stay running until removed:
 
 ```bash
 ssh hemlock sudo jete ls
-ssh hemlock sudo barre-vm rm ID      # removes its policy, then the VM
+ssh hemlock sudo barre-vm rm ID      # removes its policy, detaches it from mime, then removes the VM
 ```
 
 ## Limits, for now
 
 - **Memory.** VMs get jete's default, 512 MiB, which is enough for short prompts. `barre-vm` has no
   way to ask for more yet.
-- **One prompt at a time, by hand.** No tickets, no bus, no control plane: those come later in
-  the [build order](../build-order.md).
+- **Started by hand.** No tickets and no control plane: those come later in the
+  [build order](../build-order.md). `claude-vm` is the runner until then, and waits in the
+  foreground while the agent waits for an answer.
 - **Subscription terms.** Your own agents, on your own machines, for your own work. Before VMs run
   work for anyone else, this moves to an API key added by barre.

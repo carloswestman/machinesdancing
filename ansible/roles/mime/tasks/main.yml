@@ -1,0 +1,46 @@
+# Installs mime, the agent message bus, from a build on the Mac, and runs it
+# as a service. Not part of site.yml, so configuring a host never depends on a
+# local build; see mime.yml.
+- name: Check that mime is built
+  ansible.builtin.stat:
+    path: "{{ mime_binary }}"
+  delegate_to: localhost
+  become: false
+  register: mime_build
+
+- name: Require a mime build
+  ansible.builtin.fail:
+    msg: "No mime build at {{ mime_binary }}. Run scripts/install-mime, which builds it first."
+  when: not mime_build.stat.exists
+
+- name: Create the mime user
+  ansible.builtin.user:
+    name: mime
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false
+
+- name: Install mime
+  ansible.builtin.copy:
+    src: "{{ mime_binary }}"
+    dest: /usr/local/bin/mime
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Restart mime
+
+- name: Install the mime service
+  ansible.builtin.template:
+    src: mime.service.j2
+    dest: /etc/systemd/system/mime.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart mime
+
+- name: Run mime
+  ansible.builtin.systemd_service:
+    name: mime
+    enabled: true
+    state: started
+    daemon_reload: true

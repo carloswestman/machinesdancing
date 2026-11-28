@@ -11,8 +11,8 @@ harness. It's the *instance config* store of [architecture.md](../architecture.m
 
 - The instance's repos, and which role works on each.
 - Roles: what an agent in each role may reach (barre rules) and which credentials it uses.
-- Later: channels and message schemas (mime), workflow rules (regisseur), the skills each role is
-  given.
+- Channels and message schemas, for mime.
+- Later: workflow rules (regisseur), the skills each role is given.
 
 **Does not hold**
 
@@ -51,7 +51,32 @@ roles = ["worker"]
 - `roles.<name>.github_app` names the GitHub App the role acts as.
 - `repos` lists the repos the instance works on, and which roles may work on each.
 
-The format is a starting point and will change as we build; nothing reads it yet.
+For mime ([mime.md](mime.md#endpoints-and-channels)), the message types, each a JSON Schema file
+in the instance, and the channels between roles, `human` and `system`:
+
+```toml
+[mime]
+wait_after = ["question"]            # optional; claude-vm waits for an answer after these
+
+[mime.types]
+question = "mime/question.json"
+answer = "mime/answer.json"
+
+[[mime.channels]]
+from = "worker"
+to = "human"
+types = ["question"]
+
+[[mime.channels]]
+from = "human"
+to = "worker"
+types = ["answer"]
+```
+
+`claude-vm` reads it: it attaches a VM to mime with the channels to and from its role, and the
+schemas of the types they carry. Without a `[mime]` section, VMs aren't on the bus.
+
+The format is a starting point and will change as we build.
 
 ## Credentials
 
