@@ -13,7 +13,10 @@ agents, roles, messages or GitHub. Higher-level tools build on its interface.
 - Give each VM a copy-on-write disk on top of a shared base image.
 - Attach extra read-only disks the caller provides (for example, shared files such as skills).
 - Expose each VM's vsock to the caller as a host-side Unix socket. It carries bytes and does not
-  interpret them.
+  interpret them. The VM's record (`jete ls --json`) gives its path as `vsock`. The guest
+  connecting to the host on port P arrives at that path with `_P` appended, if the caller listens
+  there with a socket the VM's user (`uid`) can write; that's how the bus hears from agents
+  ([mime.md](mime.md#identity-from-the-socket)).
 - Apply the network setting the caller asks for: none (the default), a tap device that reaches
   only the addresses and host ports the caller allows, or one whose traffic all goes to a proxy
   port on the host (the egress gateway's).

@@ -77,7 +77,7 @@ fn allow(dir: &Path, vm: &Cleanup, rules: &[&str]) {
 }
 
 async fn exec(vm: &Vm, script: &str) -> (i32, String) {
-    let stream = agent::connect(&vm.vsock(), AGENT_PORT).await.unwrap();
+    let stream = agent::connect(&vm.vsock, AGENT_PORT).await.unwrap();
     let exec = Exec {
         argv: ["timeout", "20", "bash", "-c", script]
             .iter()
