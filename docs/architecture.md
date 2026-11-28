@@ -7,8 +7,9 @@ pieces fit together to make it hold. Each tool gets its own design doc when we b
 
 jete and barre exist, and Claude Code runs in a VM behind them, working on a repo as a GitHub App
 and delivering pull requests that the human merges, with barre setting its credentials so the VM
-holds none (steps 1 to 5 of the [build order](build-order.md), which says what comes next). mime and regisseur are a starting
-design, to evolve as we build them.
+holds none (steps 1 to 5 of the [build order](build-order.md), which says what comes next). mime,
+the message bus, is built (step 6), and the agent can ask the human a question through it.
+regisseur is a starting design, to evolve as we build it.
 
 ## What we are building
 
@@ -88,7 +89,7 @@ Each tool does one job, is usable on its own and knows nothing about the layers 
 |---|---|---|---|
 | **jete** | Runs VMs: images, isolation, disks (including extra read-only ones), a vsock channel per VM, and a network link that reaches only the addresses it's given. | Agents, messages, roles, workflows, GitHub. | M1 and M2 done, with the egress proxy: [jete.md](design/jete.md). |
 | **Egress gateway** (barre) | Every connection a VM makes to the outside world: checks the destination's name and port against the VM's allowlist, adds credentials to approved requests, logs every request. | VMs' internals, agents, messages. It sees connections and a policy per source. | G1 (by name) done: [barre.md](design/barre.md). |
-| **Agent message bus** (mime) | Every message between agents, and between agents and the system: delivers it only over a declared channel, checks it against its schema and rules, rejects it with a reason, records it. | VMs, networking, workflows. It sees authenticated senders and typed messages. | Designed: [mime.md](design/mime.md). |
+| **Agent message bus** (mime) | Every message between agents, and between agents and the system: delivers it only over a declared channel, checks it against its schema and rules, rejects it with a reason, records it. | VMs, networking, workflows. It sees authenticated senders and typed messages. | Built: [mime.md](design/mime.md). |
 | **Runner** | Runs an agent program in a VM, through the program's harness adapter: starts its session with its first message, continues it with the next, stops it. See [Harnesses](#harnesses-plug-and-play). | Tickets, roles, workflows. It's told which VM, which harness and when. | `claude-vm` does it by hand, for Claude Code. |
 | **Control plane** (regisseur) | Composes the others: roles, the work lifecycle, the workflow engine (events, rules, actions), connectors to external systems, spawning and destroying agents. See [How a ticket becomes an agent](#how-a-ticket-becomes-an-agent). | How VMs, connections or messages are implemented: it uses each tool through its interface. | Not designed. |
 | **Web app** | The human's view: the agents running, their messages as they happen, their connections and refusals, their pull requests. Answering an agent, as the human. See [The human's view](#the-humans-view). | Everything below it except their interfaces. Nothing depends on it. | Not designed. |

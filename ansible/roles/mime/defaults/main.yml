@@ -1,0 +1,3 @@
+# The mime binary to install, built on the Mac (scripts/install-mime builds
+# it first). A release build for the host's target.
+mime_binary: "{{ playbook_dir }}/../target/x86_64-unknown-linux-musl/release/mime"

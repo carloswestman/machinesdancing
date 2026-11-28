@@ -1,0 +1,65 @@
+---
+name: mime
+description: Talk to the human, the system or other agents through the message bus with the `mime` command - ask the human a question when you're blocked on a decision that's theirs, report progress, say your work is ready for review, read messages sent to you. Use it whenever your task says to message someone, or you need an answer only a person can give.
+---
+
+# mime: the message bus
+
+`mime` is how you talk to anyone outside this machine: the human, the system that gave you your
+task, or other agents. Every message has a **type**, a **recipient** and a **JSON body** that must
+match the type's schema. The bus refuses anything your configuration doesn't declare, and says
+why. It knows who you are; you can't send as anyone else.
+
+## First: see what you may send
+
+```bash
+mime types
+```
+
+It prints, as JSON, the types you may `send` (each with its recipient and its JSON Schema) and the
+types you may `receive`, and from whom. Read it before your first message: types and schemas
+differ from one setup to another, and nothing here replaces them.
+
+## Sending
+
+The body is JSON on standard input. `--ref` names what the message concerns (a pull request URL,
+a commit, a file path); repeat it for several.
+
+```bash
+mime send question --to human --ref https://github.com/OWNER/REPO/pull/12 <<'BODY'
+{"text": "The README has two install sections. Merge them, or keep both?"}
+BODY
+```
+
+It prints the message's id. If the message is refused, it says why on stderr and exits with code
+1: a type the channel doesn't carry, a recipient you can't reach, or a body not matching the schema
+(with where in the body). Fix the message and send it again; don't work around the bus.
+
+Recipients are `human`, `system`, or another agent's VM id when your task gives you one.
+
+## Asking a question
+
+When you're blocked on a decision that's the human's to make:
+
+1. Do the parts of the task that don't depend on the answer first.
+2. Send the question (the type `mime types` lists for asking), with enough context to answer it
+   without looking anything up, and refs to what it's about.
+3. **End your turn**: say you've asked and are waiting for the answer. Don't poll, sleep or guess.
+
+The answer comes back as your next prompt. Then carry on.
+
+## Reading messages
+
+Messages sent to you arrive as your next prompt when your turn ends. You can also look yourself:
+
+```bash
+mime inbox                  # the messages waiting, one JSON line each; they're then read
+mime wait --timeout 600     # waits for a message and prints it; exit code 1 if none came
+```
+
+A message is handed over once: whatever `mime inbox` printed won't arrive again.
+
+## When it can't connect
+
+`can't reach the bus` means this VM isn't attached to it, or the bus isn't running. Say so; it
+isn't something you can fix from inside the VM.

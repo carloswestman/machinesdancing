@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # build-rootfs: builds the guest root filesystem on the VM host, from the Mac.
 #
-# Builds jete-agent (release), copies it and images/rootfs to the host, and
-# runs the build script there under sudo. Prints the path of the new image on the host. See images/rootfs/build
+# Builds jete-agent and mime (release), copies them and images/rootfs to the
+# host, and runs the build script there under sudo. Prints the path of the new image on the host. See images/rootfs/build
 # for what it produces and its settings (ROOTFS_*, CLAUDE_CODE_VERSION, GH_VERSION, BARRE_CA), which are forwarded.
 #
 # Environment:
@@ -21,13 +21,13 @@ for var in ROOTFS_OUT ROOTFS_SIZE ROOTFS_MIRROR CLAUDE_CODE_VERSION GH_VERSION B
   fi
 done
 
-cargo build --release --package jete-agent --manifest-path "$repo/Cargo.toml"
-agent=$repo/target/x86_64-unknown-linux-musl/release/jete-agent
+cargo build --release --package jete-agent --package mime --manifest-path "$repo/Cargo.toml"
+release=$repo/target/x86_64-unknown-linux-musl/release
 
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 cp -R "$repo/images/rootfs" "$stage/rootfs"
-cp "$agent" "$stage/rootfs/jete-agent"
+cp "$release/jete-agent" "$release/mime" "$stage/rootfs/"
 
 COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -C "$stage" -cf - rootfs |
   ssh "$host" "rm -rf $remote_dir && mkdir -p $remote_dir && tar -C $remote_dir -xf -"

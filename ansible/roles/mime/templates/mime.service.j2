@@ -1,0 +1,55 @@
+# {{ ansible_managed }}
+[Unit]
+Description=mime, the message bus for jete's VMs
+After=local-fs.target
+
+[Service]
+Type=notify
+User=mime
+Group=mime
+ExecStart=/usr/local/bin/mime serve
+Restart=on-failure
+
+# The record and the inboxes: /var/lib/mime, kept. The control socket and
+# attached VMs' configurations: /run/mime, gone at reboot like the VMs, kept
+# across restarts.
+StateDirectory=mime
+StateDirectoryMode=0750
+RuntimeDirectory=mime
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+
+# Each attached VM's listening socket, which only root can make (mime
+# attach), is kept here, so a restarted mime still has it.
+FileDescriptorStoreMax=4096
+FileDescriptorStorePreserve=yes
+
+# It needs to accept on the sockets it's given and its own, and keep its
+# files; nothing else. No network at all.
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -26,7 +26,8 @@ use to talk to each other on stage, where a gesture outside it means nothing.
   regisseur; `claude-vm` does it by hand today (see [Delivery](#delivery)).
 - Know about roles, tickets or workflows. It's told, per VM, which endpoint the VM is and which
   channels and schemas apply, the way barre is told a VM's rules.
-- Read jete's state, or depend on any agent program.
+- Depend on any agent program, or on jete's layout. Only `mime attach`, run as root, asks jete
+  where the VM's socket goes.
 - Act on messages. Rules that react to them (open the pull request on `ready-for-review`) are
   regisseur's.
 
@@ -183,12 +184,20 @@ send it, then end the turn (see [Delivery](#delivery)).
 On the host, the same binary talks to `mime serve` over a Unix socket that only root can use:
 
 ```bash
-sudo mime attach ID --as worker < channels.toml    # at boot: listen for the VM
+sudo mime attach ID --as worker < channels.json    # at boot: listen for the VM
 sudo mime detach ID                                # at removal; messages stay recorded
+sudo mime ls                                       # the attached VMs
 sudo mime send answer --to ID <<<'{"text": "Merge them."}'    # the human
-sudo mime inbox --for human
-sudo mime log --follow                             # everything, as it happens
+sudo mime inbox                                    # the human's; --for ID reads a VM's
+sudo mime wait --for ID                            # the runner, waiting on an agent's inbox
+sudo mime log --follow --from ID                   # the record, as it happens
 ```
+
+`attach` takes the VM's message types, with their schemas, and the channels to and from its role,
+as JSON: `{"types": {NAME: SCHEMA}, "channels": [{"from", "to", "types"}]}`. Whoever sets the VM up
+builds it from the instance ([instances.md](instances.md#format)); mime reads no instance. A
+message is checked against every attached VM's configuration it involves: an agent-to-agent
+message must be allowed by both.
 
 ## Delivery
 
@@ -210,6 +219,12 @@ VM on hemlock:
 
 Within a turn, an agent can also look itself: `mime inbox` at natural points, or `mime wait` in the
 background, which some programs report back to the agent when it returns.
+
+`claude-vm` is that runner for now. It runs Claude Code with `--output-format json`, keeps the
+session id it returns, and when a turn ends reads the agent's inbox: messages there become the
+next turn's prompt, with `--resume`. With none, if the agent's last message since then was a
+question (a type in the instance's `wait_after`), it runs `mime wait` on the agent's inbox until
+the answer comes. Otherwise the work is done.
 
 The first prompt is a message too: regisseur sends a new agent a `task` from `system`, pointing at
 its ticket, and the runner starts the session with it, as it continues the session with every
@@ -236,13 +251,19 @@ the instance.
 |---|---|---|
 | Record | `/var/lib/mime/record/<date>.jsonl` | Every message, accepted or rejected (with the reason), in order. Append-only. The bus's log is the record of conversation (principle 9). |
 | Inboxes | `/var/lib/mime/inbox/<endpoint>/` | Accepted messages not yet read, one file each, removed when read. Read means `mime inbox` returned it, or the runner delivered it. |
-| Attachments | `/run/mime/` | Each attached VM's endpoint and channels. Gone at reboot, like the VMs; a restarted `mime serve` needs the VMs attached again. |
+| Attachments | `/run/mime/vms/<id>.json`, and systemd's file descriptor store | Each attached VM's role and channels, and its listening socket, kept in the service's file descriptor store so a restarted `mime serve` has it again. Gone at reboot, like the VMs. |
 
 ## Running it
 
-Like barre: a static binary installed by Ansible, `mime serve` as a systemd service under its own
-user, sandboxed, with only `/var/lib/mime` and `/run/mime` writable. It never opens jete's jails:
-it gets each VM's listening socket from `mime attach` (see [Identity from the socket](#identity-from-the-socket)).
+Like barre: a static binary installed by Ansible (`scripts/install-mime`), `mime serve` as a
+systemd service under its own user, sandboxed, with only `/var/lib/mime` and `/run/mime`
+writable, and no network at all: Unix sockets only. It never opens jete's jails: it gets each
+VM's listening socket from `mime attach` (see [Identity from the socket](#identity-from-the-socket)),
+and hands it to systemd to keep, so restarting the service, as installing a new build does,
+doesn't detach anything. `barre-vm rm` detaches the VM it removes.
+
+The guest image has the `mime` binary, the same one, and its skill, in `agent`'s
+`~/.claude/skills/mime` (source: `images/rootfs/overlay/etc/skel`).
 
 ## Milestones
 
@@ -251,8 +272,10 @@ it gets each VM's listening socket from `mime attach` (see [Identity from the so
 | B1 | Ask the human | On a real ticket, Claude Code in a VM asks the human a question with `mime send`, and ends its turn. The human answers on hemlock with `mime send`. `claude-vm` continues the session with the answer, and the agent finishes the ticket and sends `ready-for-review`. A message of an undeclared type, to an undeclared recipient, or breaking its schema is refused with a reason the agent acts on. Every message is in the record. |
 | B2 | Agent to agent | Two VMs in different roles exchange messages over a declared channel, and a channel that isn't declared is refused. |
 
-B1 needs, besides mime: jete telling where a VM's vsock is (today only its library knows); the `mime` binary and its skill in the
-guest image; `claude-vm` attaching the VM, delivering between turns and waiting on a question.
+For B1, all of it is built: jete tells where a VM's vsock is; the `mime` binary and its skill are
+in the guest image; `claude-vm` attaches the VM, delivers between turns, and waits on a question
+([claude-code.md](../guides/claude-code.md#talking-to-it-mime)). What's left is doing it on a real
+ticket.
 
 ## Open questions
 
