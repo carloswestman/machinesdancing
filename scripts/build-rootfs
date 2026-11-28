@@ -29,6 +29,8 @@ trap 'rm -rf "$stage"' EXIT
 cp -R "$repo/images/rootfs" "$stage/rootfs"
 cp "$release/jete-agent" "$release/mime" "$stage/rootfs/"
 
-COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -C "$stage" -cf - rootfs |
-  ssh "$host" "rm -rf $remote_dir && mkdir -p $remote_dir && tar -C $remote_dir -xf -"
+# Compressed, as hemlock-run's uploads are: smaller, and some byte streams
+# stall over the tailnet where the same files compressed go through.
+COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -C "$stage" -czf - rootfs |
+  ssh "$host" "rm -rf $remote_dir && mkdir -p $remote_dir && tar -C $remote_dir -xzf -"
 ssh "$host" "sudo env ${env_prefix}$remote_dir/rootfs/build; rc=\$?; rm -rf $remote_dir; exit \$rc"
