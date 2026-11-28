@@ -192,7 +192,7 @@ async fn run(command: Command) -> io::Result<i32> {
         }
         Command::Exec { id, command } => {
             let vm = running(&host, &id)?;
-            let stream = agent::connect(&vm.vsock(), AGENT_PORT).await?;
+            let stream = agent::connect(&vm.vsock, AGENT_PORT).await?;
             let exec = Exec {
                 argv: command,
                 env: Vec::new(),
@@ -276,7 +276,7 @@ async fn shell(vm: &Vm) -> io::Result<i32> {
         }
     });
 
-    let stream = agent::connect(&vm.vsock(), AGENT_PORT).await?;
+    let stream = agent::connect(&vm.vsock, AGENT_PORT).await?;
     let raw = RawMode::enter()?;
     let status = agent::exec(
         stream,

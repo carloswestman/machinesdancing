@@ -101,6 +101,11 @@ pub struct Vm {
     pub pid: Option<u32>,
     /// The jail's root directory.
     pub chroot: PathBuf,
+    /// The host side of the VM's vsock, where the host connects to the guest.
+    /// The guest connecting to the host on port P arrives at this path with
+    /// `_P` appended ([`Vm::vsock_listener`]), if something listens there.
+    #[serde(default)]
+    pub vsock: PathBuf,
     pub cgroup: PathBuf,
     /// The images it was booted from, resolved.
     pub kernel: PathBuf,
@@ -158,6 +163,10 @@ impl Vm {
         })?;
         let mut vm: Vm = serde_json::from_slice(&data).map_err(io::Error::other)?;
         vm.state_dir = state_dir;
+        // Records made before the field existed.
+        if vm.vsock.as_os_str().is_empty() {
+            vm.vsock = vm.chroot.join("v.sock");
+        }
         vm.jail_dir = vm
             .chroot
             .parent()
@@ -166,9 +175,14 @@ impl Vm {
         Ok(vm)
     }
 
-    /// The host side of the VM's vsock.
-    pub fn vsock(&self) -> PathBuf {
-        self.chroot.join("v.sock")
+    /// Where the guest's connections to host port `port` arrive: a Unix
+    /// socket the caller makes and listens on. Firecracker connects to it as
+    /// the VM's user (`uid`), so that user must be able to write it. jete
+    /// neither makes it nor reads it; `jete rm` removes it with the jail.
+    pub fn vsock_listener(&self, port: u32) -> PathBuf {
+        let mut path = self.vsock.clone().into_os_string();
+        path.push(format!("_{port}"));
+        path.into()
     }
 
     /// The VM's console and Firecracker log.
@@ -294,6 +308,7 @@ impl Vm {
             uid,
             pid: None,
             chroot: jail_dir.join("root"),
+            vsock: jail_dir.join("root").join("v.sock"),
             cgroup: Path::new(CGROUP_ROOT).join(PARENT_CGROUP).join(&id),
             kernel,
             rootfs,
@@ -435,7 +450,7 @@ impl Vm {
         let deadline = started + READY_TIMEOUT;
         loop {
             let attempt = tokio::time::timeout(Duration::from_secs(1), async {
-                let stream = agent::connect(&self.vsock(), AGENT_PORT).await?;
+                let stream = agent::connect(&self.vsock, AGENT_PORT).await?;
                 agent::ping(stream).await
             });
             if let Ok(Ok(_)) = attempt.await {

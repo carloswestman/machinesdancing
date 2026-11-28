@@ -51,7 +51,7 @@ fn spec(allow: &[&str], host_ports: &[u16], dns: Option<&str>) -> Option<NetSpec
 }
 
 async fn exec(vm: &Vm, argv: &[&str]) -> (i32, String) {
-    let stream = agent::connect(&vm.vsock(), AGENT_PORT).await.unwrap();
+    let stream = agent::connect(&vm.vsock, AGENT_PORT).await.unwrap();
     let exec = Exec {
         argv: argv.iter().map(|s| s.to_string()).collect(),
         env: Vec::new(),

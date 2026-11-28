@@ -28,7 +28,7 @@ async fn start() -> Cleanup {
 }
 
 async fn exec(vm: &Vm, argv: &[&str], tty: Option<WindowSize>) -> (i32, String) {
-    let stream = agent::connect(&vm.vsock(), AGENT_PORT).await.unwrap();
+    let stream = agent::connect(&vm.vsock, AGENT_PORT).await.unwrap();
     let exec = Exec {
         argv: argv.iter().map(|s| s.to_string()).collect(),
         env: Vec::new(),
@@ -160,4 +160,38 @@ async fn a_vm_that_fails_to_boot_is_cleaned_up() {
         .filter(|vm| vm.kernel == Path::new("/etc/hostname"))
         .collect();
     assert!(left.is_empty(), "left behind: {left:?}");
+}
+
+/// The guest connects to the host on a vsock port; it arrives at the VM's
+/// listener path for that port, made by the caller and owned by the VM's
+/// user. Its record says where the vsock is.
+#[tokio::test]
+#[ignore = "needs root and an image with jete-agent; see the file comment"]
+async fn the_guest_reaches_a_listener_at_its_vsock_path() {
+    use std::os::unix::fs::{PermissionsExt, chown};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let guard = start().await;
+    let vm = &guard.0;
+    assert_eq!(Vm::load(&Host::default(), &vm.id).unwrap().vsock, vm.vsock);
+
+    let path = vm.vsock_listener(1025);
+    assert_eq!(path, vm.chroot.join("v.sock_1025"));
+    let listener = tokio::net::UnixListener::bind(&path).unwrap();
+    chown(&path, Some(vm.uid), Some(vm.uid)).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    let served = tokio::spawn(async move {
+        let (mut conn, _) = listener.accept().await.unwrap();
+        let mut got = vec![0; 4];
+        conn.read_exact(&mut got).await.unwrap();
+        conn.write_all(b"pong").await.unwrap();
+        got
+    });
+
+    // Python's AF_VSOCK; the guest image has python3.
+    let client = "import socket; s = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM); \
+                  s.connect((2, 1025)); s.sendall(b'ping'); print(s.recv(4).decode())";
+    let (code, out) = exec(vm, &["runuser", "-u", "agent", "--", "python3", "-c", client], None).await;
+    assert_eq!((code, out.trim()), (0, "pong"));
+    assert_eq!(served.await.unwrap(), b"ping");
 }
