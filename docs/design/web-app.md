@@ -275,7 +275,7 @@ Against that:
 
 ### Who can reach it
 
-- It listens on **one configured address** (`listen = "100.x.y.z:8443"`, in the host's configuration file that Ansible writes, not in the instance), the
+- It listens on **one configured address** (`listen = "100.x.y.z:8080"`, in the host's configuration file that Ansible writes, not in the instance), the
   tailnet's on hemlock. Not on `0.0.0.0`, not on localhost, not on the LAN. At start it refuses
   an address that is loopback, unspecified, in jete's µVM range (`10.200.0.0/16`) or not
   assigned to the host. It works the same on any private network; Tailscale is how hemlock
@@ -372,17 +372,27 @@ its own user.
 | | Goal | Done when |
 |---|---|---|
 | W0 | The tools can be watched | regisseur's event record and viewer socket, mime's viewer socket (with `follow` and `send` of `answer` as `human` only) and barre's viewer socket exist, each tested with a plain client as `webapp`: an allowed operation works, anything else is refused, and an answer arrives in the agent's inbox, recorded with `via: "viewer"` and from `human` whatever the request says. regisseur's record holds a real ticket's turns, tokens and state changes. |
-| W1 | Read-only, live | `webapp` on hemlock, reached from the human's laptop over the tailnet, shows the tickets, a ticket's conversation and the live stream while a real ticket runs. A request with a wrong `Host` or `Origin` is refused. Run from a µVM, a connection to its address fails, with barre's refusal in the log. The libraries are checked: versions and licenses listed in the repo. |
+| W1 (done) | Read-only, live | `webapp` on hemlock, reached from the human's laptop over the tailnet, shows the tickets, a ticket's conversation and the live stream while a real ticket runs. A request with a wrong `Host` or `Origin` is refused. Run from a µVM, a connection to its address fails, with barre's refusal in the log. The libraries are checked: versions and licenses listed in the repo. |
 | W2 | Answer and stop | On a real ticket the agent asks a question; the human sees it first on the dashboard, answers it in the ticket view, and the agent continues. The human stops another ticket from the app. A `POST` without the CSRF token, or from another origin, is refused. Both are in the records: the answer from `human` with `via: "viewer"`, the stop as a commit by regisseur's App saying "stopped by the human". |
 | W3 | The dashboard | The dashboard shows the KPIs and time charts of [The views](#the-views), computed from the records, including the split of cycle time into the agent's and the human's, and they agree with `regisseur ls` and mime's log on a day of real tickets. |
 | W4 | The graph and the timeline | The live graph is the home page and shows a real ticket's messages travelling as they happen, a refusal included, stopping where it was refused; a question waiting, a blocked ticket and a refusal are each unmistakable at a glance, in that order of weight; each ticket has its timeline. It holds its frame budget on a laptop with a day's traffic replayed, reads with `prefers-reduced-motion` on, and the style guide is in the repo. |
 
-W1's server is built, not yet run on hemlock: `crates/webapp` has the read routes of [The
-API](#the-api), the checks of [What a browser can do](#what-a-browser-can-do) that apply to reads
-(Host, Origin, no CORS, the headers), the front end embedded from `web/dist` when it's there
-(without it, `/` says it isn't built), and the Ansible role and `scripts/install-webapp`. Its tests
-(`cargo test -p webapp`) cover the Host and Origin checks, the headers, routes against fake
-sockets, a missing socket, and resuming the streams. The front end is built too (`web/`): the tickets, a ticket's conversation and the live stream, read only. What W1 still needs: the checks on hemlock from the laptop and from a µVM. Choices made on the way, for review: `/api/stream` without a `Last-Event-ID` starts both tools from the last hour (a ULID for an hour ago as `after`), so a reload shows the recent past, and the front end keeps the newest 300 events; with one, from the cursor; a ticket's
+W1 is done: the human checked each part of its done-when on hemlock. `webapp` at the host's tailnet
+address on port 8080, from the laptop, showed the tickets (the finished ones too), a ticket's
+conversation and the live stream, and a reload showed the last hour. A request with a wrong `Host`
+or `Origin` was refused with 403. From a µVM, the connection was refused by barre ("no rule for
+this address and port"). The role refused `webapp_client_ranges` that reach 10.200.0.0/16. The
+libraries and their licenses are in `web/LICENSES.md`, checked by the build.
+
+What was built: `crates/webapp` has the read routes of [The API](#the-api), the checks of [What a
+browser can do](#what-a-browser-can-do) that apply to reads (Host, Origin, no CORS, the headers), the
+front end embedded from `web/dist` when it's there (without it, `/` says it isn't built), and the
+Ansible role and `scripts/install-webapp`. Its tests (`cargo test -p webapp`) cover the Host and
+Origin checks, the headers, routes against fake sockets, a missing socket, and resuming the streams.
+The front end (`web/`) is the tickets, a ticket's conversation and the live stream, read only.
+
+What W1 settled, where the design says otherwise or nothing: the port is 8080 (`webapp_port`; the
+design's `listen` example says so too). Choices made on the way: `/api/stream` without a `Last-Event-ID` starts both tools from the last hour (a ULID for an hour ago as `after`), so a reload shows the recent past, and the front end keeps the newest 300 events; with one, from the cursor; a ticket's
 messages are found by its agents' `ROLE:VM` endpoints (as mime names them) by the agents a task from system for the ticket names in the record (so a finished ticket, whose VMs regisseur no longer lists, still shows its conversation), and by `refs` naming the ticket (open question 6); and `IPAddressAllow` names the tailnet's
 range beside the listening address, because systemd filters on the other end of a packet and the
 human's browser is on it.
