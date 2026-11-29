@@ -274,6 +274,10 @@ cargo test -p webapp       # Host and Origin checks, headers, routes and SSE aga
 The front end is in `web/` (React and TypeScript on Vite, Tailwind, Radix primitives). Node is for
 the build machine only: hemlock gets the static binary, with `web/dist` embedded in it.
 
+Node **22.18 or later** (`engines` in `web/package.json`, enforced by `.npmrc`): the tests are
+TypeScript files that Node runs itself, and `node --test` takes glob patterns from 21. An older
+Node fails `npm ci` saying so.
+
 ```bash
 cd web
 npm ci --ignore-scripts    # from package-lock.json; no install scripts run
