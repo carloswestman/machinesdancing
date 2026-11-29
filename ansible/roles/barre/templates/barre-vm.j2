@@ -45,7 +45,7 @@ wait_listening() {
 case ${1:-} in
   run)
     shift
-    id=$(jete run --egress-proxy "$port")
+    id=$(jete run --vcpus {{ barre_vm_vcpus }} --mem {{ barre_vm_mem_mib }} --egress-proxy "$port")
     addr=$(host_addr "$id")
     if ! barre allow "$addr" --vm "$id" "$@" || ! wait_listening "$addr"; then
       barre revoke "$addr" >/dev/null 2>&1 || true

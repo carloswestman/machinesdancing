@@ -16,12 +16,22 @@
 #   JETE_HOST       SSH host to run on (default: hemlock)
 #   JETE_RUN_SUDO   set to 1 to run the binary under sudo on the host
 #   RUST_BACKTRACE, RUST_LOG, RUST_TEST_THREADS are forwarded if set.
+#
+# On Linux without JETE_HOST, as in an agent's VM, the binary runs in place:
+# it's already on a Linux machine, and the VM can't reach the host.
 
 set -euo pipefail
 
 if [[ $# -lt 1 ]]; then
   echo "usage: hemlock-run <binary> [args...]" >&2
   exit 2
+fi
+
+if [[ $(uname -s) == Linux && -z ${JETE_HOST:-} ]]; then
+  if [[ ${JETE_RUN_SUDO:-0} == 1 ]]; then
+    exec sudo "$@"
+  fi
+  exec "$@"
 fi
 
 host=${JETE_HOST:-hemlock}

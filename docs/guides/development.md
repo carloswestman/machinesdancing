@@ -289,11 +289,20 @@ cargo test                  # compile on the Mac, run on hemlock
 ```
 
 Building the guest root filesystem, with fresh release builds of `jete-agent` and `mime` inside
-(on hemlock, about 40 seconds; prints the new image's path):
+(on hemlock, a few minutes; prints the new image's path):
 
 ```bash
 scripts/build-rootfs
 ```
+
+The image has what agents need to build and test the workspace: Rust at `rust-toolchain.toml`'s
+version with the musl target, gcc for build scripts, and Node.js LTS with npm for the web app's
+front end, each checked against its release's checksum and listed in the image's `.manifest`.
+Not zig: barre, the one crate that builds C, isn't built in a VM. In a VM, `cargo test` runs the
+tests in place (`scripts/hemlock-run` does that on Linux without `JETE_HOST`), so tests that need
+KVM or root fail there. The crates come from `index.crates.io` and `static.crates.io` and npm's
+from `registry.npmjs.org`, which the role's `allow` must list. VMs started by `barre-vm` get 4
+vCPUs and 4 GiB (`barre_vm_vcpus`, `barre_vm_mem_mib` in the barre role).
 
 Installing `jete` on hemlock (release build, through `ansible/jete.yml`):
 
