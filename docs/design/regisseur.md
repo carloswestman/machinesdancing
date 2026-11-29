@@ -439,6 +439,18 @@ One host, one instance to start. Nothing in its state assumes there is only one.
 | R1 | Ticket to merge, unattended | The human commits a queued ticket to the work repo and does nothing else but answer a question, if asked. regisseur spawns a worker, which gets its `task` over mime, opens a pull request, and sends `ready-for-review`. The ticket moves to `review`. The human merges, and the ticket moves to `done`, with the VM, its credentials and its mime attachment gone. A `ready-for-review` without a pull request gets `not-ready`. An agent over its turn budget ends `blocked`. Every state change is a commit in the work repo, and every message is in mime's record. `regisseur ls` and `follow` show it all as it happens. |
 | R2 | Review and main | A review requesting changes reaches the agent as a `review`, and it pushes a fix and sends `ready-for-review` again. A merge into `main` updates the branches of tickets in review, and a conflict reaches the agent as a `conflict`. |
 
+R1 is done: on hemlock, on 29 November 2026. The ticket `readme-regisseur` was committed queued by
+the human; regisseur spawned a worker in a µVM and sent it its task; the agent asked the human a
+question over mime and got the answer; it opened pull request #53 and sent `ready-for-review`,
+which regisseur checked against GitHub before moving the ticket to `review`. The human merged #53,
+and within a minute the ticket was `done` and the µVM, its barre policy and credentials, and its
+mime attachment were gone. It took two turns and about 13,000 tokens. On the ticket `test-checks`,
+a `ready-for-review` naming a pull request that doesn't exist got `not-ready` with the reason, and
+with the worker's budget set to 2 turns for the test, the ticket ended `blocked`, "its budget of 2
+turns is spent"; the human then cancelled it, which removed the µVM. Every state change of both
+tickets is a commit in the work repo, by regisseur's App or the human, and every message is in
+mime's record.
+
 ## Later, and how it fits
 
 None of this is at step 7. Each one is checked here against the design, so step 7 builds nothing
