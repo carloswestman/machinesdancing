@@ -8,8 +8,7 @@ Its place in the whole is in [architecture.md](../architecture.md#how-a-ticket-b
 In a ballet company, the régisseur runs the performances, keeps the repertoire and calls the cues,
 so each show runs as set.
 
-This is a starting design, for review before any code. Decisions marked *(to confirm)* are
-recommendations that need the human's call.
+This is a starting design, for review before any code.
 
 ## Scope
 
@@ -42,16 +41,16 @@ recommendations that need the human's call.
 |---|---|
 | Packaging | Its own crate and binary, `regisseur`, run as a systemd service on hemlock. Not part of jete: jete has no daemon, and jete must never depend on it. |
 | Privilege | Its own user. A sudoers file (from Ansible) lets it run exactly the commands it needs as root, and nothing else. See [Running it](#running-it). |
-| Workflow engine | Our own, small, as a reconcile loop. Not Temporal or another engine *(to confirm)*. See [Why not a workflow engine](#why-not-a-workflow-engine). |
+| Workflow engine | Our own, small, as a reconcile loop. Not Temporal or another engine. See [Why not a workflow engine](#why-not-a-workflow-engine). |
 | Lifecycle | A workflow: stages, each a role doing something, with a condition for when it's finished. Step 7 has one workflow, built in, the [lifecycle](#the-lifecycle) below. Workflows the instance declares come with the second role ([Later](#later-and-how-it-fits)). |
 | Rules | The instance's rules are only the reactions beyond the lifecycle. Each one binds an event to a built-in action. |
-| Events | Polled. GitHub every minute, with conditional requests. The work repo by `git fetch`. The bus by `mime wait --for system`. No webhooks, since hemlock isn't reachable from outside. |
-| Tickets | One Markdown file per ticket in the work repo, with TOML front matter. regisseur commits each state change itself. |
+| Events | GitHub and the work repo are polled every minute, GitHub with conditional requests. The bus is pushed: `mime wait --for system` returns as a message arrives. No webhooks, since hemlock isn't reachable from outside. Correctness rests on the loop, not on events. See [Why a reconcile loop](#why-a-reconcile-loop). |
+| Tickets | One Markdown file per ticket in the work repo, with YAML front matter. regisseur commits each state change itself. |
 | Agents per ticket | Any number, one per role. Step 7 spawns one, the worker, but nothing assumes there's only one: a reviewer joins the same ticket later. |
 | What a role delivers | Each role says how its work is finished: `delivers = "pull-request"` for a worker. It's the only kind at step 7, and the lifecycle's pull request rows apply to it alone. Others come with their roles ([Later](#later-and-how-it-fits)). |
 | Its interface | A control socket, `/run/regisseur/control.sock`, with mime's protocol: one JSON request line, one JSON response line. `regisseur ls` and the web app (step 8) are its clients. See [Watching it](#watching-it). |
 | The runner | Part of regisseur, not a tool of its own: a module that knows a VM, a harness adapter and an inbox, and nothing about tickets or rules. The Claude Code adapter is `harnesses/claude-code.toml`. See [The runner](#the-runner). |
-| Its identity on GitHub | A GitHub App of its own (`<instance>-regisseur`). It may write the work repo and read the instance repo, and only read the product repos. |
+| Its identity on GitHub | A GitHub App of its own (`<instance>-regisseur`). See [Its GitHub App](#its-github-app). |
 | The instance on the host | regisseur keeps a clone of the instance repo and reads `main` after each fetch. A change takes effect once the human merges it. |
 
 ### Why a reconcile loop
@@ -66,6 +65,12 @@ gets one. A ticket in *review* whose pull request has merged moves to *done*, an
 removed. Each step is safe to repeat, so a restart, a crash or a missed event costs at most a
 repeated check, never lost or doubled work. The loop runs after every event, and once a minute
 anyway.
+
+So events are only a way to run the loop sooner. Polling misses nothing: a merge seen a minute
+late is still seen, and a pass after a restart catches up on everything. Webhooks alone would
+need this anyway, since GitHub doesn't guarantee their delivery and hemlock isn't always up. If a
+minute ever matters, webhooks can be added as a signal to run the loop now, with polling kept as
+the safety net, the way Kubernetes controllers watch and resync.
 
 The few facts that aren't in git or on GitHub are kept in `/var/lib/regisseur/agents/<vm>.json`:
 the agent's ticket, role and repo, its session, the last message id it was given, and what it has
@@ -107,12 +112,12 @@ The work repo is the instance's: a private repo, one file per ticket, so paralle
 conflict.
 
 ```markdown
-+++
-title = "README: mention mime"
-repo = "OWNER/REPO"          # optional: the role's only repo
-role = "worker"              # optional: the instance's only role that delivers a pull request
-state = "queued"
-+++
+---
+title: "README: mention mime"
+repo: OWNER/REPO             # optional: the role's only repo
+role: worker                 # optional: the instance's only role that delivers a pull request
+state: queued
+---
 
 The README doesn't mention mime, the message bus, which now exists (docs/design/mime.md). Add it.
 Ask whether it belongs with the tools that exist or with what's coming.
@@ -121,7 +126,7 @@ Ask whether it belongs with the tools that exist or with what's coming.
 The file is `tickets/<id>.md`. The id is the file's name, in lowercase letters, digits and dashes.
 regisseur adds to the front matter as the work goes on:
 
-- `agents`: the agents working on it, by role, each with its µVM (`[agents.worker] vm = "cfb213e9"`).
+- `agents`: the agents working on it, by role, each with its µVM (`agents: {worker: {vm: cfb213e9}}`).
 - `branch`: always `ticket/<id>`.
 - `pull_request`: the pull request's URL.
 - `reason`: why the ticket is blocked.
@@ -133,9 +138,12 @@ is part of); `priority`; and `origin` (where it came from: a schedule, a planner
 It commits each change to `main` with its own App, one commit per change, rebasing and retrying if
 the human pushed in between.
 
-Why TOML: the instance is TOML too, so regisseur needs only one parser (the `toml` crate, a new
-dependency). GitHub renders YAML front matter as a table and shows TOML front matter as plain
-text, so tickets read a little worse on GitHub *(to confirm)*.
+Why YAML, when the instance is TOML: tickets are read on GitHub, which shows YAML front matter as
+a table above the text, and TOML front matter as plain text run into one paragraph. It costs a
+second parser in regisseur, which is a new dependency, as is the `toml` crate for the instance.
+`serde_yaml` is no longer maintained, so it's a maintained YAML crate, chosen when it's built. The
+fields are plain strings and lists, so YAML's surprises don't come into play: regisseur checks
+each field's type and refuses a ticket that doesn't match, saying why in its commit.
 
 ### States
 
@@ -364,7 +372,7 @@ In `instance.toml`, beside what's there:
 ```toml
 [regisseur]
 work = "https://github.com/OWNER/example-work"    # the work repo
-github_app = "example-regisseur"                 # its App: work repo write, instance repo read, product repos read
+github_app = "example-regisseur"                 # its App; tokens narrowed per repo
 max_agents = 2
 
 [roles.worker]
@@ -372,6 +380,26 @@ harness = "claude-code"
 delivers = "pull-request"
 # github_app, allow, budget, as before
 ```
+
+## Its GitHub App
+
+regisseur writes ticket state to the work repo, reads the private instance repo, and polls pull
+requests and reviews on the product repos, which needs authentication: GitHub allows 60
+unauthenticated requests an hour. Its own App, not one of the others:
+
+- **Not the worker's.** Every state change would read as the worker's bot, so the history couldn't
+  tell the system from the agent. And the work repo would be within reach of the identity agents
+  use, separated from it only by how their tokens are narrowed.
+- **Not the human's token.** It would act as the human, with a token lasting up to a year.
+- **Not deploy keys.** They push and pull, but can't use the API, which polling needs.
+
+An App's permissions are the same on every repo it's installed on, so they're narrowed per token:
+`github-token` mints a token for one repo with only the permissions asked for. regisseur's App has
+contents write and pull requests read. regisseur asks for contents write on the work repo, and
+read only on the instance repo and the product repos. `github-token` always asks for write today.
+R1 adds a read-only option, in the `credentials` Ansible role. The product repos' `main` is
+protected by the ruleset either way. The App is made with `scripts/create-github-app`, like the
+role's.
 
 ## Running it
 
@@ -457,12 +485,17 @@ that would have to be undone.
 
 ## Open questions
 
-1. **Waiting VMs.** An agent in *review* keeps its VM until the merge, which could be days. That's
-   fine for two agents. Beyond that, the agent could end, and a new VM could continue from the
-   branch and the saved session when a `review` or `conflict` comes. That needs the session copied
-   out of the VM, or jete's snapshots (step 9).
-2. **After a reboot,** every VM is gone, and each in-flight ticket becomes `blocked: VM gone`. It
-   could be re-queued on its branch automatically, once that's trusted.
+1. **Waiting VMs.** An agent keeps its VM running while it waits for an answer or a review,
+   which could be days. That's fine for a few agents: hemlock has 14 GiB, and a VM takes 512 MiB.
+   The path beyond that, when it's needed: park the VM while it waits. Everything that must
+   survive between turns is on its disk: the clone, uncommitted work, and the agent's session,
+   which `--resume` continues in a new process. So regisseur stops a VM idle for a while and keeps
+   its disk. It boots it again from that disk, in about 1.7 s, when a message for it arrives.
+   `max_agents` then counts running VMs, not open tickets. That needs jete to stop and start a VM
+   with its disk, which jete's design already leaves for when something needs it, and mime to be
+   attached again on start.
+2. **After a reboot,** every VM is gone, and each in-flight ticket becomes `blocked: VM gone`. With
+   parking, they'd be parked instead, and woken like any other.
 3. **Telling the human.** A question waits until the human looks (`regisseur ls`, `mime inbox`).
    A notification, on the phone for example, may be needed before the web app.
 4. **Webhooks.** Polling once a minute is enough for now. A relay, or GitHub Actions calling in
