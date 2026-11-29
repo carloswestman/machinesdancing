@@ -19,11 +19,13 @@ recommendations that need the human's call.
 - Spawn an agent for a queued ticket. That means booting its µVM with its role's egress rules,
   giving barre its credentials, attaching it to mime, preparing its workspace, and sending it its
   `task`.
-- Run the agent's sessions through the runner, and keep them within a budget.
+- Run the agents' sessions through the runner, and keep them within a budget.
 - Move the ticket through its states, on events from the bus, GitHub and the runner, and commit
   each change to the work repo.
 - Run the instance's rules: event in, deterministic action out.
 - Remove the agent, with its access, when its work is done, cancelled or blocked and cleared.
+- Say what it's doing, on a control socket: the tickets, their agents, and its events as they
+  happen.
 
 **Does not**
 
@@ -45,6 +47,9 @@ recommendations that need the human's call.
 | Rules | The instance's rules are only the reactions beyond the lifecycle. Each one binds an event to a built-in action. |
 | Events | Polled. GitHub every minute, with conditional requests. The work repo by `git fetch`. The bus by `mime wait --for system`. No webhooks, since hemlock isn't reachable from outside. |
 | Tickets | One Markdown file per ticket in the work repo, with TOML front matter. regisseur commits each state change itself. |
+| Agents per ticket | Any number, one per role. Step 7 spawns one, the worker, but nothing assumes there's only one: a reviewer joins the same ticket later. |
+| What a role delivers | Each role says how its work is finished: `delivers = "pull-request"` for a worker. It's the only kind at step 7, and the lifecycle's pull request rows apply to it alone. Others come with their roles ([Later](#later-and-how-it-fits)). |
+| Its interface | A control socket, `/run/regisseur/control.sock`, with mime's protocol: one JSON request line, one JSON response line. `regisseur ls` and the web app (step 8) are its clients. See [Watching it](#watching-it). |
 | The runner | Part of regisseur, not a tool of its own: a module that knows a VM, a harness adapter and an inbox, and nothing about tickets or rules. The Claude Code adapter is `harnesses/claude-code.toml`. See [The runner](#the-runner). |
 | Its identity on GitHub | A GitHub App of its own (`<instance>-regisseur`). It may write the work repo and read the instance repo, and only read the product repos. |
 | The instance on the host | regisseur keeps a clone of the instance repo and reads `main` after each fetch. A change takes effect once the human merges it. |
@@ -92,7 +97,7 @@ conflict.
 +++
 title = "README: mention mime"
 repo = "OWNER/REPO"          # optional: the role's only repo
-role = "worker"              # optional: the instance's only role
+role = "worker"              # optional: the instance's only role that delivers a pull request
 state = "queued"
 +++
 
@@ -103,18 +108,21 @@ Ask whether it belongs with the tools that exist or with what's coming.
 The file is `tickets/<id>.md`. The id is the file's name, in lowercase letters, digits and dashes.
 regisseur adds to the front matter as the work goes on:
 
-- `vm`: the µVM working on it.
+- `agents`: the agents working on it, by role, each with its µVM (`[agents.worker] vm = "cfb213e9"`).
 - `branch`: always `ticket/<id>`.
 - `pull_request`: the pull request's URL.
 - `reason`: why the ticket is blocked.
+
+Some names are reserved for what comes later, so no ticket written now uses them for something
+else: `after` (tickets this one waits for), `priority`, and `origin` (where it came from: a
+schedule, a planner, a tracker).
 
 It commits each change to `main` with its own App, one commit per change, rebasing and retrying if
 the human pushed in between.
 
 Why TOML: the instance is TOML too, so regisseur needs only one parser (the `toml` crate, a new
-dependency). GitHub renders YAML
-front matter as a table and shows TOML front matter as plain text, so tickets read a little worse
-on GitHub *(to confirm)*.
+dependency). GitHub renders YAML front matter as a table and shows TOML front matter as plain
+text, so tickets read a little worse on GitHub *(to confirm)*.
 
 ### States
 
@@ -154,7 +162,9 @@ the human makes to `state`: it reverts them and says why in the commit.
 
 ## The lifecycle
 
-Fixed in regisseur, the same for every instance (principle 13).
+Fixed in regisseur, the same for every instance (principle 13). The ticket's role is the one that
+spawns first. At step 7 it's a worker, which delivers a pull request, so the rows below about
+`ready-for-review` and the pull request apply to it.
 
 | Event | What regisseur does |
 |---|---|
@@ -165,6 +175,8 @@ Fixed in regisseur, the same for every instance (principle 13).
 | A pull request from `ticket/<id>` is closed unmerged | **Cancel.** Commit `cancelled`. Remove the agent. |
 | The human sets `cancelled` | Remove the agent. |
 | The budget runs out, a turn fails twice, or the VM is gone | **Block.** Stop the runner. Commit `blocked`, with the reason. |
+
+When a ticket is done or cancelled, every agent on it is removed, whatever its role.
 
 **Remove the agent** means: stop its runner, `barre-vm rm` (which revokes its policy and
 credentials and detaches it from mime), and forget its state file. Its messages stay in mime's
@@ -239,8 +251,25 @@ to = "system"
 types = ["ready-for-review", "progress"]
 ```
 
-Questions and answers stay between the agent and the human, as in B1. Until the web app (step 8),
-`regisseur ls` shows the tickets, their agents, and any question waiting for the human.
+Questions and answers stay between the agent and the human, as in B1.
+
+## Watching it
+
+regisseur listens on `/run/regisseur/control.sock`, owned by `regisseur`, mode 0600, so only it
+and root can use it. The protocol is mime's: one JSON request line per connection, one JSON
+response line, `{"ok": true, ...}` or `{"ok": false, "error": ...}`.
+
+| Op | Gives |
+|---|---|
+| `ls` | The tickets not finished, each with its state, agents, turns and spend, and any question waiting for the human |
+| `show` | One ticket: its front matter, its agents, its pull request, its last events |
+| `stop` | Stops a ticket's agents and sets it `cancelled`, as the human. The same as committing `cancelled` |
+| `follow` | Events as they happen, one JSON line each, until the client goes: state changes, turns starting and ending, budget, checks failed |
+
+`sudo regisseur ls` and the others are clients of it, as `mime ls` is of mime's socket. Until the
+web app (step 8), they're how the human sees what's going on. The web app's backend will be a
+client too, so the API it needs exists from R1, and is used from the start. How that backend gets
+access, and how it sends as `human`, is the web app's design.
 
 ## The runner
 
@@ -326,6 +355,7 @@ max_agents = 2
 
 [roles.worker]
 harness = "claude-code"
+delivers = "pull-request"
 # github_app, allow, budget, as before
 ```
 
@@ -333,7 +363,7 @@ harness = "claude-code"
 
 Like mime and barre: a static binary installed by Ansible (`scripts/install-regisseur`), and
 `regisseur serve` as a systemd service. Its state is in `/var/lib/regisseur`: the clones of the
-instance and work repos, and the agents' state files.
+instance and work repos, and the agents' state files. Its control socket is in `/run/regisseur`.
 
 It runs as the user `regisseur`. The commands it needs as root are allowed by a sudoers file, from
 the Ansible role, by exact command and arguments where sudoers can say so:
@@ -356,8 +386,36 @@ One host, one instance to start. Nothing in its state assumes there is only one.
 
 | | Goal | Done when |
 |---|---|---|
-| R1 | Ticket to merge, unattended | The human commits a queued ticket to the work repo and does nothing else but answer a question, if asked. regisseur spawns a worker, which gets its `task` over mime, opens a pull request, and sends `ready-for-review`. The ticket moves to `review`. The human merges, and the ticket moves to `done`, with the VM, its credentials and its mime attachment gone. A `ready-for-review` without a pull request gets `not-ready`. An agent over its turn budget ends `blocked`. Every state change is a commit in the work repo, and every message is in mime's record. |
+| R1 | Ticket to merge, unattended | The human commits a queued ticket to the work repo and does nothing else but answer a question, if asked. regisseur spawns a worker, which gets its `task` over mime, opens a pull request, and sends `ready-for-review`. The ticket moves to `review`. The human merges, and the ticket moves to `done`, with the VM, its credentials and its mime attachment gone. A `ready-for-review` without a pull request gets `not-ready`. An agent over its turn budget ends `blocked`. Every state change is a commit in the work repo, and every message is in mime's record. `regisseur ls` and `follow` show it all as it happens. |
 | R2 | Review and main | A review requesting changes reaches the agent as a `review`, and it pushes a fix and sends `ready-for-review` again. A merge into `main` updates the branches of tickets in review, and a conflict reaches the agent as a `conflict`. |
+
+## Later, and how it fits
+
+None of this is at step 7. Each one is checked here against the design, so step 7 builds nothing
+that would have to be undone.
+
+- **Reviewers.** A role with its own App, which may read pull requests and comment, but not push.
+  A rule spawns one on the same ticket when the worker sends `ready-for-review`. It sends `review`
+  to the worker, over an agent-to-agent channel (mime's B2). It delivers messages, not a pull
+  request. The human's merge is still what counts, since only the human can update `main`.
+- **Planners.** A role that proposes tickets: `propose-ticket` to `system`, and a rule writes each
+  one as a `draft`, so the human decides what's queued. It has no access to the work repo. It's
+  spawned on a planning ticket ("plan X"), so it lives and ends like any other agent.
+- **Production.** No agent holds production access, not even through barre: a credential barre
+  sets lets the agent do anything it allows. Reading production (logs, metrics) can be a role with
+  read-only credentials on named endpoints, like the code host today. A change is a request: the
+  agent sends `request-action` ("deploy commit X"), regisseur asks the human to approve that action
+  alone, once (principle 8), and the host carries it out with credentials the agent never sees.
+  That needs approvals, which aren't designed. They probably come after the web app, which is where
+  the human would approve.
+- **Schedules.** Recurring work is a ticket made from a template on a schedule:
+  `[[regisseur.schedules]] every = "monday 09:00" ticket = "templates/dependency-updates.md"`. The
+  id is the template's name and the date, so a second pass makes nothing new, and a run is skipped
+  while the last one is still open. `origin` says which schedule made it.
+- **Dependencies and priority.** `after = ["other-ticket"]` keeps a ticket queued until those are
+  `done`. `priority` orders the queue, then oldest first.
+- **Trackers.** A Jira or GitHub Issues connector writes ticket files, with `origin` naming the
+  issue, so the work repo stays the truth.
 
 ## Open questions
 
@@ -371,5 +429,3 @@ One host, one instance to start. Nothing in its state assumes there is only one.
    A notification, on the phone for example, may be needed before the web app.
 4. **Webhooks.** Polling once a minute is enough for now. A relay, or GitHub Actions calling in
    over Tailscale, if a minute ever matters.
-5. **A planner.** Proposing tickets through `system`, and a rule deciding what becomes of them.
-   Not at step 7.
