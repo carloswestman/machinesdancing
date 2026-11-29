@@ -24,6 +24,10 @@ pub struct Harness {
     pub failed: String,
     #[serde(default)]
     pub tokens: Vec<String>,
+    /// Where the program's own account of what it used is, kept whole in
+    /// the event record.
+    #[serde(default)]
+    pub usage: Option<String>,
     #[serde(default)]
     pub credentials: Vec<String>,
     #[serde(default)]
@@ -37,6 +41,7 @@ pub struct Outcome {
     pub result: String,
     pub failed: bool,
     pub tokens: u64,
+    pub usage: Option<Value>,
 }
 
 impl Harness {
@@ -88,6 +93,7 @@ impl Harness {
                 .iter()
                 .filter_map(|p| v.pointer(p).and_then(Value::as_u64))
                 .sum(),
+            usage: self.usage.as_ref().and_then(|p| v.pointer(p)).cloned(),
         })
     }
 }
@@ -117,7 +123,9 @@ mod tests {
                 session: Some("s-1".into()),
                 result: "Done.".into(),
                 failed: false,
-                tokens: 115
+                tokens: 115,
+                usage: Some(serde_json::json!({"input_tokens":10,"output_tokens":5,
+                    "cache_creation_input_tokens":100,"cache_read_input_tokens":9999})),
             }
         );
         assert!(h.outcome(b"not json").is_none());

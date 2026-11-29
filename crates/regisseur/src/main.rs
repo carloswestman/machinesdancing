@@ -46,6 +46,10 @@ enum Command {
         state: PathBuf,
         #[arg(long, default_value = regisseur::RUN_DIR)]
         run: PathBuf,
+        /// Also listen on the viewer socket, for this group: ls, show,
+        /// follow, events and stop, nothing else
+        #[arg(long, value_name = "GROUP")]
+        viewer_group: Option<String>,
     },
 }
 
@@ -116,12 +120,35 @@ async fn run(cli: Cli) -> Result<(), String> {
                 }
             }
         }
-        Command::Serve { config, state, run } => {
+        Command::Serve {
+            config,
+            state,
+            run,
+            viewer_group,
+        } => {
             let config = regisseur::serve::Config::load(&config)?;
-            regisseur::serve::run(config, regisseur::serve::Paths { state, run }).await?;
+            let viewer_group = viewer_group.map(|g| group_id(&g)).transpose()?;
+            let paths = regisseur::serve::Paths {
+                state,
+                run,
+                viewer_group,
+            };
+            regisseur::serve::run(config, paths).await?;
         }
     }
     Ok(())
+}
+
+/// A group's id, from /etc/group.
+fn group_id(name: &str) -> Result<u32, String> {
+    std::fs::read_to_string("/etc/group")
+        .map_err(|e| format!("/etc/group: {e}"))?
+        .lines()
+        .find_map(|l| {
+            let mut f = l.split(':');
+            (f.next() == Some(name)).then(|| f.nth(1)?.parse().ok())?
+        })
+        .ok_or_else(|| format!("no group {name}"))
 }
 
 fn print_ls(tickets: &Value) {
