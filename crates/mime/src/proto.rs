@@ -49,8 +49,22 @@ pub enum Request {
     Attach { vm: String, config: Config },
     /// Control only.
     Detach { vm: String },
-    /// Control only: the attached VMs.
+    /// Control or viewer: the attached VMs.
     Ls,
+    /// Control or viewer: the record, after a message id, oldest first, at
+    /// most `limit` lines.
+    Log {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<usize>,
+    },
+    /// Control or viewer: the record after `after`, then each line as it's
+    /// recorded, one per line after `{"ok": true}`, until the client goes.
+    Follow {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<String>,
+    },
 }
 
 /// What a VM may say, given when it's attached: its role, the message types

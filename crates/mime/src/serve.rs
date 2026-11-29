@@ -13,8 +13,9 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
+use tokio::net::unix::OwnedReadHalf;
 use tokio::net::{UnixListener, UnixStream};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, broadcast};
 use tokio::task::AbortHandle;
 
 use crate::config::{self, Compiled, HUMAN, SYSTEM};
@@ -25,6 +26,9 @@ use crate::store::Store;
 /// The most references a message may carry, and the longest one.
 const REFS_LIMIT: usize = 16;
 const REF_LIMIT: usize = 2048;
+/// The most lines `log` returns at once, and its default.
+const LOG_LIMIT: usize = 10_000;
+const LOG_DEFAULT: usize = 1000;
 
 pub struct Paths {
     /// The record and the inboxes ([`crate::STATE_DIR`]).
@@ -32,6 +36,9 @@ pub struct Paths {
     /// The control socket and attached VMs' configurations
     /// ([`crate::RUN_DIR`]).
     pub run: PathBuf,
+    /// The group of the viewer socket, by id; without one, there's no
+    /// viewer socket.
+    pub viewer_group: Option<u32>,
 }
 
 impl Default for Paths {
@@ -39,8 +46,23 @@ impl Default for Paths {
         Paths {
             state: crate::STATE_DIR.into(),
             run: crate::RUN_DIR.into(),
+            viewer_group: None,
         }
     }
+}
+
+/// Binds `path` afresh, for its owner and `group`, read and write.
+fn bind(path: &std::path::Path, mode: u32, group: Option<u32>) -> io::Result<UnixListener> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let listener = UnixListener::bind(path)?;
+    if let Some(g) = group {
+        std::os::unix::fs::chown(path, None, Some(g))?;
+    }
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
+    Ok(listener)
 }
 
 /// Runs the service until it fails.
@@ -56,12 +78,30 @@ pub async fn serve(paths: Paths) -> io::Result<()> {
         }
     }
     let control = paths.run.join(crate::CONTROL);
-    match fs::remove_file(&control) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-        _ => {}
+    let listener = bind(&control, 0o600, None)?;
+    if let Some(group) = paths.viewer_group {
+        let viewer = paths.run.join(crate::VIEWER);
+        let viewers = bind(&viewer, 0o660, Some(group))?;
+        eprintln!(
+            "mime: viewer socket {}, for group {group}",
+            viewer.display()
+        );
+        let bus = bus.clone();
+        tokio::spawn(async move {
+            loop {
+                match viewers.accept().await {
+                    Ok((stream, _)) => {
+                        let bus = bus.clone();
+                        tokio::spawn(async move { bus.connection(stream, Caller::Viewer).await });
+                    }
+                    Err(e) => {
+                        eprintln!("mime: viewer socket: accept: {e}");
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
+                }
+            }
+        });
     }
-    let listener = UnixListener::bind(&control)?;
-    fs::set_permissions(&control, fs::Permissions::from_mode(0o600))?;
     fd::notify("READY=1", None)?;
     eprintln!(
         "mime {} listening on {}",
@@ -82,6 +122,16 @@ enum Caller {
     Control,
     /// A VM, by its id: whatever the message says.
     Vm(String),
+    /// The viewer socket: reads the record, and sends as the human, the one
+    /// type [`crate::VIEWER_SENDS`], whatever the message says.
+    Viewer,
+}
+
+/// What a send is, beyond the message: refused whatever it is, with the
+/// reason, and the socket it came through, if not its sender's own.
+struct How {
+    refuse: Option<String>,
+    via: Option<&'static str>,
 }
 
 /// A message's sender or recipient.
@@ -110,6 +160,8 @@ pub struct Bus {
     waiters: Mutex<HashMap<String, Arc<Notify>>>,
     /// Inboxes are read and written one at a time.
     inboxes: Mutex<()>,
+    /// Each line of the record as it's written, for `follow`.
+    records: broadcast::Sender<Value>,
 }
 
 impl Bus {
@@ -122,6 +174,7 @@ impl Bus {
             vms: Mutex::new(HashMap::new()),
             waiters: Mutex::new(HashMap::new()),
             inboxes: Mutex::new(()),
+            records: broadcast::channel(1024).0,
         }))
     }
 
@@ -129,13 +182,16 @@ impl Bus {
     async fn connection(self: Arc<Self>, mut stream: UnixStream, caller: Caller) {
         let limit = match caller {
             Caller::Control => proto::CONTROL_LINE_LIMIT,
-            Caller::Vm(_) => proto::VM_LINE_LIMIT,
+            Caller::Vm(_) | Caller::Viewer => proto::VM_LINE_LIMIT,
         };
         let response = match fd::read_line_with_fds(&stream, limit).await {
             Ok(None) => return,
             Err(e) => proto::error(format!("bad request: {e}")),
             Ok(Some((line, fds))) => match serde_json::from_slice::<Request>(&line) {
                 Err(e) => proto::error(format!("bad request: {e}")),
+                Ok(Request::Follow { after }) if !matches!(caller, Caller::Vm(_)) => {
+                    return self.follow(stream, after).await;
+                }
                 Ok(req) => self.request(&caller, req, fds, &stream).await,
             },
         };
@@ -158,6 +214,7 @@ impl Bus {
             if let Ok(m) = serde_json::from_value::<Message>(m.clone()) {
                 let key = match caller {
                     Caller::Vm(id) => id.clone(),
+                    Caller::Viewer => continue,
                     Caller::Control => match self.resolve(&m.to) {
                         Ok(p) => p.key,
                         Err(_) => continue,
@@ -197,6 +254,29 @@ impl Bus {
                 return proto::error(ONLY_ITSELF);
             }
         }
+        // The viewer reads, and sends the human's answers; nothing else.
+        if let Caller::Viewer = caller {
+            match &req {
+                Request::Send { type_, as_, .. } => {
+                    if as_.as_deref().is_some_and(|a| a != HUMAN) {
+                        refuse = Some("the viewer socket sends as the human only".into());
+                    } else if type_ != crate::VIEWER_SENDS {
+                        refuse = Some(format!(
+                            "the viewer socket sends {} only",
+                            crate::VIEWER_SENDS
+                        ));
+                    }
+                }
+                Request::Log { .. } | Request::Ls => {}
+                _ => {
+                    eprintln!("mime: viewer socket: refused a request it may not make");
+                    return proto::error(
+                        "the viewer socket may only read the record, list VMs and send answers",
+                    );
+                }
+            }
+        }
+        let via = matches!(caller, Caller::Viewer).then_some("viewer");
         match req {
             Request::Types { as_ } => match self.caller(caller, as_.as_deref()) {
                 Ok(me) => self.types(&me),
@@ -209,7 +289,7 @@ impl Bus {
                 body,
                 as_,
             } => match self.caller(caller, as_.as_deref()) {
-                Ok(me) => match self.send(&me, type_, &to, refs, body, refuse) {
+                Ok(me) => match self.send(&me, type_, &to, refs, body, How { refuse, via }) {
                     Ok(id) => proto::ok(json!({ "id": id })),
                     Err(e) => proto::error(e),
                 },
@@ -234,6 +314,14 @@ impl Bus {
                 }
             }
             Request::Detach { vm } => proto::ok(json!({ "attached": self.detach(&vm) })),
+            Request::Log { after, limit } => {
+                let limit = limit.unwrap_or(LOG_DEFAULT).min(LOG_LIMIT);
+                match self.store.read_after(after.as_deref(), limit) {
+                    Ok(lines) => proto::ok(json!({ "lines": lines })),
+                    Err(e) => proto::error(format!("the bus couldn't read the record: {e}")),
+                }
+            }
+            Request::Follow { .. } => proto::error("only the host can follow the record"),
             Request::Ls => {
                 let vms = self.vms.lock().unwrap();
                 let mut list: Vec<Value> = vms
@@ -339,6 +427,7 @@ impl Bus {
             (Caller::Vm(id), _) => self
                 .vm_party(id)
                 .ok_or_else(|| format!("{id} isn't attached")),
+            (Caller::Viewer, _) => Ok(Party::named(HUMAN)),
             (Caller::Control, None | Some(HUMAN)) => Ok(Party::named(HUMAN)),
             (Caller::Control, Some(SYSTEM)) => Ok(Party::named(SYSTEM)),
             (Caller::Control, Some(other)) => Err(format!("send as human or system, not {other}")),
@@ -349,6 +438,7 @@ impl Bus {
     fn reader(&self, caller: &Caller, for_: Option<&str>) -> Result<String, String> {
         match (caller, for_) {
             (Caller::Vm(id), _) => Ok(id.clone()),
+            (Caller::Viewer, _) => Err("the viewer socket reads the record, not inboxes".into()),
             (Caller::Control, None) => Ok(HUMAN.into()),
             (Caller::Control, Some(who)) => {
                 let who = who.rsplit(':').next().unwrap_or(who);
@@ -415,7 +505,7 @@ impl Bus {
     }
 
     /// Checks a message, records it, and delivers it if it passes. Returns
-    /// its id, or why it was refused. `refuse` refuses it whatever it is.
+    /// its id, or why it was refused.
     fn send(
         &self,
         from: &Party,
@@ -423,8 +513,9 @@ impl Bus {
         to: &str,
         refs: Vec<String>,
         body: Value,
-        refuse: Option<String>,
+        how: How,
     ) -> Result<String, String> {
+        let How { refuse, via } = how;
         let recipient = self.resolve(to);
         let m = Message {
             id: self.store.new_id(),
@@ -449,11 +540,15 @@ impl Bus {
                 line["reason"] = json!(reason);
             }
         }
+        if let Some(v) = via {
+            line["via"] = json!(v);
+        }
         if let Err(e) = self.store.record(&line) {
             // A message that isn't recorded isn't sent (principle 9).
             eprintln!("mime: couldn't record {}: {e}", m.id);
             return Err("the bus couldn't record the message; try again".into());
         }
+        let _ = self.records.send(line);
         let recipient = verdict?;
         {
             let _guard = self.inboxes.lock().unwrap();
@@ -565,6 +660,82 @@ impl Bus {
                 _ = timeout => return proto::ok(json!({ "messages": [] })),
                 _ = closed(stream) => return proto::error("gone"),
             }
+        }
+    }
+}
+
+impl Bus {
+    /// Streams the record after `after`, then each line as it's written,
+    /// until the client goes. A client that falls behind is caught up from
+    /// the files, so it misses nothing.
+    async fn follow(&self, stream: UnixStream, after: Option<String>) {
+        let (read, mut write) = stream.into_split();
+        let mut live = self.records.subscribe();
+        let mut last = after;
+        if send_line(&mut write, &proto::ok(json!({}))).await.is_err() {
+            return;
+        }
+        loop {
+            // What's in the files after the last line sent.
+            loop {
+                let lines = match self.store.read_after(last.as_deref(), LOG_LIMIT) {
+                    Ok(l) => l,
+                    Err(e) => {
+                        let e = proto::error(format!("the bus couldn't read the record: {e}"));
+                        let _ = send_line(&mut write, &e).await;
+                        return;
+                    }
+                };
+                let full = lines.len() == LOG_LIMIT;
+                for l in lines {
+                    last = l["id"].as_str().map(String::from);
+                    if send_line(&mut write, &l).await.is_err() {
+                        return;
+                    }
+                }
+                if !full {
+                    break;
+                }
+            }
+            // Then what's recorded, as it is.
+            loop {
+                tokio::select! {
+                    r = live.recv() => match r {
+                        Ok(l) => {
+                            let id = l["id"].as_str().map(String::from);
+                            if id.is_some() && id > last {
+                                last = id;
+                                if send_line(&mut write, &l).await.is_err() {
+                                    return;
+                                }
+                            }
+                        }
+                        Err(broadcast::error::RecvError::Lagged(_)) => break,
+                        Err(broadcast::error::RecvError::Closed) => return,
+                    },
+                    _ = closed_half(&read) => return,
+                }
+            }
+        }
+    }
+}
+
+async fn send_line(w: &mut (impl AsyncWriteExt + Unpin), v: &Value) -> io::Result<()> {
+    let mut bytes = serde_json::to_vec(v)?;
+    bytes.push(b'\n');
+    w.write_all(&bytes).await
+}
+
+/// Like [`closed`], for a stream split in two.
+async fn closed_half(read: &OwnedReadHalf) {
+    let mut buf = [0u8; 64];
+    loop {
+        if read.readable().await.is_err() {
+            return;
+        }
+        match read.try_read(&mut buf) {
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => continue,
+            _ => return,
         }
     }
 }

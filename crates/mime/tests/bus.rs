@@ -82,7 +82,11 @@ async fn bus(name: &str) -> Bus {
     std::fs::create_dir_all(&state).unwrap();
     std::fs::create_dir_all(&run).unwrap();
     let control = run.join(mime::CONTROL);
-    tokio::spawn(mime::serve::serve(mime::serve::Paths { state, run }));
+    tokio::spawn(mime::serve::serve(mime::serve::Paths {
+        state,
+        run,
+        viewer_group: None,
+    }));
     for _ in 0..100 {
         if control.exists() {
             break;
@@ -327,4 +331,124 @@ async fn detached_vms_are_gone_and_attaching_again_works() {
         r["error"].as_str().unwrap().contains("listening socket"),
         "{r}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_viewer_reads_and_sends_answers_only() {
+    let dir = std::env::temp_dir().join(format!("mime-bus-viewer-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (state, run) = (dir.join("state"), dir.join("run"));
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::create_dir_all(&run).unwrap();
+    let control = run.join(mime::CONTROL);
+    let viewer = run.join(mime::VIEWER);
+    let group = rustix::process::getgid().as_raw();
+    tokio::spawn(mime::serve::serve(mime::serve::Paths {
+        state,
+        run,
+        viewer_group: Some(group),
+    }));
+    for _ in 0..100 {
+        if control.exists() && viewer.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let meta = std::fs::metadata(&viewer).unwrap();
+    assert_eq!(
+        (meta.gid(), meta.permissions().mode() & 0o777),
+        (group, 0o660)
+    );
+    let vm = dir.join("v.sock_1025");
+    attach(&control, &vm);
+    let bus = Bus {
+        dir: dir.clone(),
+        control: control.clone(),
+        vm: vm.clone(),
+    };
+
+    // A question from the VM, then the record from the viewer.
+    let q = call(
+        &vm,
+        json!({"op": "send", "type": "question", "to": "human", "body": {"text": "Merge?"}}),
+    )
+    .await;
+    let qid = q["id"].as_str().unwrap().to_string();
+    let log = call(&viewer, json!({"op": "log"})).await;
+    assert_eq!(log["lines"][0]["id"], qid.as_str(), "{log}");
+    assert_eq!(call(&viewer, json!({"op": "ls"})).await["vms"][0]["vm"], VM);
+
+    // Following: the backlog, then what's recorded as it is.
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
+    let v = viewer.clone();
+    std::thread::spawn(move || {
+        let stream = UnixStream::connect(&v).unwrap();
+        mime::fd::send_with_fd(&stream, b"{\"op\":\"follow\"}\n", None).unwrap();
+        for line in std::io::BufRead::lines(std::io::BufReader::new(stream)) {
+            let Ok(line) = line else { return };
+            if tx.send(serde_json::from_str(&line).unwrap()).is_err() {
+                return;
+            }
+        }
+    });
+    let mut next = async || {
+        tokio::time::timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    assert_eq!(next().await, json!({"ok": true}));
+    assert_eq!(next().await["id"], qid.as_str());
+
+    // An answer, as the human whatever it says, marked as the viewer's.
+    let a = call(
+        &viewer,
+        json!({"op": "send", "type": "answer", "to": VM, "refs": [qid], "body": {"text": "Yes."}}),
+    )
+    .await;
+    assert_eq!(a["ok"], true, "{a}");
+    let seen = next().await;
+    assert_eq!(
+        (seen["from"].as_str(), seen["via"].as_str()),
+        (Some("human"), Some("viewer")),
+        "{seen}"
+    );
+    let got = call(&vm, json!({"op": "inbox"})).await;
+    assert_eq!(got["messages"][0]["body"]["text"], "Yes.");
+    assert_eq!(got["messages"][0]["from"], "human");
+
+    // Anything else is refused, and a refused send is recorded.
+    let r = call(
+        &viewer,
+        json!({"op": "send", "type": "question", "to": VM, "body": {"text": "x"}}),
+    )
+    .await;
+    assert!(
+        r["error"].as_str().unwrap().contains("sends answer only"),
+        "{r}"
+    );
+    assert_eq!(next().await["outcome"], "refused");
+    let r = call(
+        &viewer,
+        json!({"op": "send", "type": "answer", "to": VM, "as": "system", "body": {"text": "x"}}),
+    )
+    .await;
+    assert!(
+        r["error"].as_str().unwrap().contains("as the human only"),
+        "{r}"
+    );
+    for op in [
+        json!({"op": "inbox"}),
+        json!({"op": "detach", "vm": VM}),
+        json!({"op": "types"}),
+    ] {
+        let r = call(&viewer, op.clone()).await;
+        assert_eq!(r["ok"], false, "{op}: {r}");
+    }
+    assert_eq!(
+        call(&control, json!({"op": "ls"})).await["vms"][0]["vm"],
+        VM
+    );
+    drop(bus);
 }

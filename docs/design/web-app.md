@@ -115,7 +115,7 @@ commits (principle 9). It adds what git doesn't have: turns, tokens and times.
 |---|---|
 | Viewer socket | `/run/mime/viewer.sock`, group `webapp`. Operations: `log` (the record, from an id or time, filtered by endpoint, ticket ref or type), `follow` (the record as it grows, one JSON line each, accepted or rejected), `ls` (the attached endpoints), and `send`, **only** of type `answer`, **only** from `human`. |
 | `follow` | New in the service. Today `mime log --follow` is the CLI tailing the record files, not an operation on the control socket, so the service needs a way to stream the record as it grows, with a starting id so a client can resume without gaps. |
-| `send` as `human` | The sender is taken from *which socket the connection came on*, as an agent's is from its vsock (principle 7): the viewer socket's sender is `human`, whatever the request says. The usual checks still apply: the channel `human` to the agent must allow `answer`, and the body must match its schema. The record gains a field, `via: "webapp"`, so the human can tell an answer sent from the app from one sent from a shell (principle 16). |
+| `send` as `human` | The sender is taken from *which socket the connection came on*, as an agent's is from its vsock (principle 7): the viewer socket's sender is `human`, whatever the request says. The usual checks still apply: the channel `human` to the agent must allow `answer`, and the body must match its schema. The record gains a field, `via: "viewer"`, so the human can tell an answer sent through the viewer socket from one sent from a shell (principle 16). mime says which socket, not which program: it knows nothing of the web app (principle 2). |
 
 *Cost.* A second listener (as for `attach`, which already hands mime sockets), a per-socket
 operation list and fixed sender, one field in the envelope, and a `follow` operation, which is
@@ -333,7 +333,7 @@ what the human's browser has; it isn't root, a merge or a way out of a µVM. A m
 human on GitHub (principle 8).
 
 Every action through it is recorded where the tool records everything: an answer is a message in
-mime's record, from `human`, with `via: "webapp"` (principle 16); a stop is a state change in
+mime's record, from `human`, with `via: "viewer"` (principle 16); a stop is a state change in
 regisseur's event record and a commit to the work repo by regisseur's App, its message saying
 "stopped by the human" (principle 9). The web app
 keeps no separate log of what it did, except a line per request in the journal. An answer sent
@@ -366,9 +366,9 @@ its own user.
 
 | | Goal | Done when |
 |---|---|---|
-| W0 | The tools can be watched | regisseur's event record and viewer socket, mime's viewer socket (with `follow` and `send` of `answer` as `human` only) and barre's viewer socket exist, each tested with a plain client as `webapp`: an allowed operation works, anything else is refused, and an answer arrives in the agent's inbox, recorded with `via: "webapp"` and from `human` whatever the request says. regisseur's record holds a real ticket's turns, tokens and state changes. |
+| W0 | The tools can be watched | regisseur's event record and viewer socket, mime's viewer socket (with `follow` and `send` of `answer` as `human` only) and barre's viewer socket exist, each tested with a plain client as `webapp`: an allowed operation works, anything else is refused, and an answer arrives in the agent's inbox, recorded with `via: "viewer"` and from `human` whatever the request says. regisseur's record holds a real ticket's turns, tokens and state changes. |
 | W1 | Read-only, live | `webapp` on hemlock, reached from the human's laptop over the tailnet, shows the tickets, a ticket's conversation and the live stream while a real ticket runs. A request with a wrong `Host` or `Origin` is refused. Run from a µVM, a connection to its address fails, with barre's refusal in the log. The libraries are checked: versions and licenses listed in the repo. |
-| W2 | Answer and stop | On a real ticket the agent asks a question; the human sees it first on the dashboard, answers it in the ticket view, and the agent continues. The human stops another ticket from the app. A `POST` without the CSRF token, or from another origin, is refused. Both are in the records: the answer from `human` with `via: "webapp"`, the stop as a commit by regisseur's App saying "stopped by the human". |
+| W2 | Answer and stop | On a real ticket the agent asks a question; the human sees it first on the dashboard, answers it in the ticket view, and the agent continues. The human stops another ticket from the app. A `POST` without the CSRF token, or from another origin, is refused. Both are in the records: the answer from `human` with `via: "viewer"`, the stop as a commit by regisseur's App saying "stopped by the human". |
 | W3 | The dashboard | The dashboard shows the KPIs and time charts of [The views](#the-views), computed from the records, including the split of cycle time into the agent's and the human's, and they agree with `regisseur ls` and mime's log on a day of real tickets. |
 | W4 | The graph and the timeline | The live graph is the home page and shows a real ticket's messages travelling as they happen, a refusal included, stopping where it was refused; a question waiting, a blocked ticket and a refusal are each unmistakable at a glance, in that order of weight; each ticket has its timeline. It holds its frame budget on a laptop with a day's traffic replayed, reads with `prefers-reduced-motion` on, and the style guide is in the repo. |
 

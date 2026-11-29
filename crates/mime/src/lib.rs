@@ -6,7 +6,9 @@
 //!
 //! Agents reach it from their VM over vsock, through a per-VM socket that
 //! says which VM a connection comes from; the human and the system, on the
-//! host, through a Unix socket only root can use.
+//! host, through a Unix socket only root can use. A viewer, such as a web
+//! app, through a socket of its own that can read the record and send the
+//! human's answers, and nothing else.
 
 pub mod client;
 pub mod config;
@@ -27,6 +29,13 @@ pub const RUN_DIR: &str = "/run/mime";
 
 /// The control socket, in [`RUN_DIR`].
 pub const CONTROL: &str = "control.sock";
+
+/// The viewer socket, in [`RUN_DIR`]: for the group given to `mime serve
+/// --viewer-group`.
+pub const VIEWER: &str = "viewer.sock";
+
+/// The only type the viewer socket may send, and only as the human.
+pub const VIEWER_SENDS: &str = "answer";
 
 /// The most a message's body may hold, as JSON.
 pub const BODY_LIMIT: usize = 64 * 1024;
