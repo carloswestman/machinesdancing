@@ -1,0 +1,9 @@
+# The regisseur binary to install, built on the Mac (scripts/install-regisseur
+# builds it first). A release build for the host's target.
+regisseur_binary: "{{ playbook_dir }}/../target/x86_64-unknown-linux-musl/release/regisseur"
+
+# The instance regisseur runs, and its GitHub App (a credential name on the
+# host). No defaults: they're an instance's, never this repo's.
+# scripts/install-regisseur reads them from MD_INSTANCE's checkout.
+# regisseur_instance: https://github.com/OWNER/REPO
+# regisseur_github_app: example-regisseur

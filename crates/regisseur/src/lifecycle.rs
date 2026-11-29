@@ -1,0 +1,356 @@
+//! The lifecycle, as decisions: given a ticket and what's true of it now,
+//! what to do (docs/design/regisseur.md#the-lifecycle). No effects here, so
+//! every step can be checked on its own, and repeating one is harmless.
+
+use crate::github::Pull;
+use crate::state::{Agent, Ready, Status};
+use crate::ticket::{State, Ticket};
+
+#[derive(Debug, PartialEq)]
+pub enum Do {
+    /// Boot an agent for the ticket.
+    Spawn,
+    /// Remove its agent, with its VM and access.
+    Remove(String),
+    /// Change the ticket's state, with its pull request or the reason.
+    Set {
+        state: State,
+        pull_request: Option<String>,
+        reason: Option<String>,
+    },
+    /// Stop the agent, keeping its VM: the ticket is blocked.
+    Block(String),
+    /// Check what the agent's ready-for-review said against GitHub.
+    CheckReady,
+}
+
+fn set(state: State) -> Do {
+    Do::Set {
+        state,
+        pull_request: None,
+        reason: None,
+    }
+}
+
+/// Whether the human may change a ticket's state from `prev` (None: a new
+/// ticket) to `now`: queue it, hold it back, or cancel it. Every other state
+/// is regisseur's to set.
+pub fn human_may(prev: Option<State>, now: State) -> bool {
+    use State::*;
+    match (prev, now) {
+        (None, Draft | Queued) => true,
+        (Some(p), n) if p == n => true,
+        (Some(Draft), Queued) | (Some(Queued), Draft) | (Some(Blocked), Queued) => true,
+        (Some(p), Cancelled) => !p.finished(),
+        _ => false,
+    }
+}
+
+pub struct Seen<'a> {
+    pub ticket: &'a Ticket,
+    pub agent: Option<&'a Agent>,
+    /// Whether its VM is still there.
+    pub vm_alive: bool,
+    /// The newest pull request from its branch.
+    pub pull: Option<&'a Pull>,
+    /// Whether another agent may start.
+    pub slot: bool,
+}
+
+pub fn decide(s: &Seen) -> Vec<Do> {
+    use State::*;
+    let t = s.ticket;
+    match (t.state, s.agent) {
+        (Draft, _) => vec![],
+        (Queued, None) if s.slot => vec![Do::Spawn],
+        (Queued, None) => vec![],
+        // Queued again after it was blocked: a fresh agent, on its branch.
+        (Queued, Some(a)) if a.status != Status::Active => vec![Do::Remove(a.vm.clone())],
+        // Spawned, but the commit saying so didn't land.
+        (Queued, Some(_)) => vec![set(InFlight)],
+        (InFlight | Review, None) => vec![Do::Set {
+            state: Blocked,
+            pull_request: None,
+            reason: Some("its agent is gone".into()),
+        }],
+        (InFlight | Review, Some(a)) => {
+            if let Status::Blocked { reason } = &a.status {
+                return vec![Do::Set {
+                    state: Blocked,
+                    pull_request: None,
+                    reason: Some(reason.clone()),
+                }];
+            }
+            if let Some(p) = s.pull
+                && p.merged
+            {
+                return vec![
+                    Do::Set {
+                        state: Done,
+                        pull_request: Some(p.url.clone()),
+                        reason: None,
+                    },
+                    Do::Remove(a.vm.clone()),
+                ];
+            }
+            if !s.vm_alive {
+                return vec![Do::Block("its VM is gone".into())];
+            }
+            if t.state == Review
+                && let Some(p) = s.pull
+                && !p.open
+            {
+                return vec![
+                    Do::Set {
+                        state: Cancelled,
+                        pull_request: Some(p.url.clone()),
+                        reason: Some("its pull request was closed without merging".into()),
+                    },
+                    Do::Remove(a.vm.clone()),
+                ];
+            }
+            if t.state == InFlight && a.ready.is_some() {
+                return vec![Do::CheckReady];
+            }
+            vec![]
+        }
+        (Blocked, Some(a)) if a.status == Status::Active => {
+            vec![Do::Block(
+                t.reason.clone().unwrap_or_else(|| "blocked".into()),
+            )]
+        }
+        (Blocked, _) => vec![],
+        (Done | Cancelled, Some(a)) => vec![Do::Remove(a.vm.clone())],
+        (Done | Cancelled, None) => vec![],
+    }
+}
+
+/// Checks a ready-for-review against the pull requests from the ticket's
+/// branch: the pull request it names is one of them, open, opened by the
+/// role's App, with the commit it names at its head. Its URL, or why not,
+/// for the agent.
+pub fn check_ready(
+    ready: &Ready,
+    pulls: &[Pull],
+    branch: &str,
+    app: &str,
+) -> Result<String, String> {
+    let Some(p) = pulls.iter().find(|p| p.url == ready.pull_request) else {
+        return Err(format!(
+            "{} isn't a pull request from {branch}: open it from that branch",
+            ready.pull_request
+        ));
+    };
+    if !p.open {
+        return Err(format!("{} is closed", p.url));
+    }
+    let bot = format!("{app}[bot]");
+    if p.author != bot {
+        return Err(format!(
+            "{} was opened by {}, not by {bot}",
+            p.url, p.author
+        ));
+    }
+    if p.head != ready.head {
+        return Err(format!(
+            "{}'s head on GitHub is {}, not {}, the commit you named: push it, or name the one that's there",
+            p.url, p.head, ready.head
+        ));
+    }
+    Ok(p.url.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    fn ticket(state: State) -> Ticket {
+        Ticket {
+            id: "t".into(),
+            title: "T".into(),
+            repo: None,
+            role: None,
+            state,
+            agents: BTreeMap::new(),
+            pull_request: None,
+            reason: None,
+            text: String::new(),
+        }
+    }
+
+    fn agent(status: Status) -> Agent {
+        Agent {
+            vm: "aaaa0000".into(),
+            ticket: "t".into(),
+            role: "worker".into(),
+            repo: "o/r".into(),
+            branch: "ticket/t".into(),
+            workspace: "/home/agent/r".into(),
+            harness: "claude-code".into(),
+            status,
+            session: None,
+            seen: None,
+            pending: vec![],
+            turns: 0,
+            tokens: 0,
+            in_turn: false,
+            failures: 0,
+            nudges: 0,
+            asked: None,
+            ready: None,
+            checked: None,
+            started: String::new(),
+        }
+    }
+
+    fn pull(open: bool, merged: bool) -> Pull {
+        Pull {
+            url: "https://github.com/o/r/pull/1".into(),
+            number: 1,
+            open,
+            merged,
+            head: "h".repeat(40),
+            author: "example-worker[bot]".into(),
+        }
+    }
+
+    fn seen<'a>(t: &'a Ticket, a: Option<&'a Agent>, pull: Option<&'a Pull>) -> Seen<'a> {
+        Seen {
+            ticket: t,
+            agent: a,
+            vm_alive: true,
+            pull,
+            slot: true,
+        }
+    }
+
+    #[test]
+    fn the_lifecycle() {
+        use State::*;
+        let active = agent(Status::Active);
+        let blocked = agent(Status::Blocked {
+            reason: "budget".into(),
+        });
+
+        let t = ticket(Queued);
+        assert_eq!(decide(&seen(&t, None, None)), [Do::Spawn]);
+        let mut full = seen(&t, None, None);
+        full.slot = false;
+        assert_eq!(decide(&full), []);
+        assert_eq!(
+            decide(&seen(&t, Some(&blocked), None)),
+            [Do::Remove(blocked.vm.clone())]
+        );
+        assert!(matches!(
+            decide(&seen(&t, Some(&active), None))[..],
+            [Do::Set {
+                state: InFlight,
+                ..
+            }]
+        ));
+
+        let t = ticket(InFlight);
+        assert_eq!(decide(&seen(&t, Some(&active), None)), []);
+        let mut ready = active.clone();
+        ready.ready = Some(Ready {
+            id: "01A".into(),
+            pull_request: "u".into(),
+            head: "h".into(),
+        });
+        assert_eq!(decide(&seen(&t, Some(&ready), None)), [Do::CheckReady]);
+        let mut gone = seen(&t, Some(&active), None);
+        gone.vm_alive = false;
+        assert_eq!(decide(&gone), [Do::Block("its VM is gone".into())]);
+        assert!(matches!(
+            &decide(&seen(&t, Some(&blocked), None))[..],
+            [Do::Set { state: Blocked, reason: Some(r), .. }] if r == "budget"
+        ));
+
+        let t = ticket(Review);
+        let merged = pull(false, true);
+        let d = decide(&seen(&t, Some(&active), Some(&merged)));
+        assert!(
+            matches!(&d[..], [Do::Set { state: Done, .. }, Do::Remove(_)]),
+            "{d:?}"
+        );
+        let closed = pull(false, false);
+        let d = decide(&seen(&t, Some(&active), Some(&closed)));
+        assert!(
+            matches!(
+                &d[..],
+                [
+                    Do::Set {
+                        state: Cancelled,
+                        ..
+                    },
+                    Do::Remove(_)
+                ]
+            ),
+            "{d:?}"
+        );
+        assert_eq!(
+            decide(&seen(&t, Some(&active), Some(&pull(true, false)))),
+            []
+        );
+
+        let t = ticket(Cancelled);
+        assert_eq!(
+            decide(&seen(&t, Some(&blocked), None)),
+            [Do::Remove(blocked.vm.clone())]
+        );
+        assert_eq!(decide(&seen(&ticket(Done), None, None)), []);
+    }
+
+    #[test]
+    fn what_the_human_may_change() {
+        use State::*;
+        assert!(human_may(None, Queued));
+        assert!(human_may(None, Draft));
+        assert!(!human_may(None, Review));
+        assert!(human_may(Some(Draft), Queued));
+        assert!(human_may(Some(Blocked), Queued));
+        assert!(human_may(Some(InFlight), Cancelled));
+        assert!(human_may(Some(Review), Review));
+        assert!(!human_may(Some(InFlight), Review));
+        assert!(!human_may(Some(InFlight), Queued));
+        assert!(!human_may(Some(Done), Cancelled));
+        assert!(!human_may(Some(Cancelled), Queued));
+    }
+
+    #[test]
+    fn ready_for_review_is_checked() {
+        let p = pull(true, false);
+        let ready = Ready {
+            id: "01A".into(),
+            pull_request: p.url.clone(),
+            head: p.head.clone(),
+        };
+        let app = "example-worker";
+        assert_eq!(
+            check_ready(&ready, std::slice::from_ref(&p), "ticket/t", app).unwrap(),
+            p.url
+        );
+        let e = check_ready(&ready, &[], "ticket/t", app).unwrap_err();
+        assert!(e.contains("isn't a pull request from ticket/t"), "{e}");
+        let mut other = p.clone();
+        other.author = "someone".into();
+        assert!(
+            check_ready(&ready, &[other], "ticket/t", app)
+                .unwrap_err()
+                .contains("opened by someone")
+        );
+        let mut moved = p.clone();
+        moved.head = "b".repeat(40);
+        assert!(
+            check_ready(&ready, &[moved], "ticket/t", app)
+                .unwrap_err()
+                .contains("push it")
+        );
+        assert!(
+            check_ready(&ready, &[pull(false, false)], "ticket/t", app)
+                .unwrap_err()
+                .contains("closed")
+        );
+    }
+}

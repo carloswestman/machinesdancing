@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "not-ready",
+  "description": "From the system: the work isn't ready for review yet, and why.",
+  "type": "object",
+  "required": ["reason"],
+  "additionalProperties": false,
+  "properties": {
+    "reason": {"type": "string", "minLength": 1}
+  }
+}

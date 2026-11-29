@@ -1,0 +1,33 @@
+# {{ ansible_managed }}
+[Unit]
+Description=regisseur, the control plane for machinesdancing's agents
+After=network-online.target mime.service barre.service
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=regisseur
+Group=regisseur
+ExecStart=/usr/local/bin/regisseur serve
+Restart=on-failure
+RestartSec=10
+Environment=HOME=/var/lib/regisseur
+
+# Its clones and agents' state: /var/lib/regisseur, kept. The control
+# socket: /run/regisseur.
+StateDirectory=regisseur
+StateDirectoryMode=0700
+RuntimeDirectory=regisseur
+RuntimeDirectoryMode=0750
+
+# Little sandboxing, on purpose: what it does, it does through sudo (the
+# sudoers file limits that), and those commands run in its namespace, so
+# they need the host as it is. NoNewPrivileges would stop sudo itself.
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=no
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -165,6 +165,27 @@ The guest image has `mime` and its skill once it's rebuilt (`scripts/build-rootf
 keeps each VM's socket in systemd's file descriptor store, so restarting it (installing a new
 build does) keeps VMs attached.
 
+### Running regisseur
+
+regisseur, the control plane ([regisseur.md](../design/regisseur.md)), runs on hemlock as the
+`regisseur` service, under its own user, installed with `scripts/install-regisseur`, which needs
+`MD_INSTANCE`: it reads the instance's repo and regisseur's App from it, for this run only. It keeps
+its clones and its agents' state in `/var/lib/regisseur`, and its control socket in
+`/run/regisseur`. What it may run as root is in `/etc/sudoers.d/regisseur`. Setting it up, and
+running tickets with it: [regisseur.md](regisseur.md).
+
+```bash
+sudo regisseur ls                    # tickets, their agents, questions waiting
+sudo regisseur follow                # events as they happen
+journalctl -u regisseur -o cat
+```
+
+Its Rust dependencies beyond the workspace's: `toml` (the instance), `serde-saphyr` (tickets' YAML
+front matter), and `hyper`, `rustls` and `webpki-roots` as barre uses them (GitHub's API).
+`regisseur check INSTANCE [--work WORK]` checks an instance's checkout and a work repo's tickets
+offline; build it for the Mac to run it there:
+`cargo run --target aarch64-apple-darwin -p regisseur -- check ~/path/to/instance`.
+
 ### Running Claude Code in a VM
 
 See [claude-code.md](claude-code.md).
@@ -221,6 +242,13 @@ Installing mime, the message bus, on hemlock as a service (release build, throug
 
 ```bash
 scripts/install-mime
+```
+
+Installing regisseur, the control plane, on hemlock as a service, running an instance (release
+build, through `ansible/regisseur.yml`):
+
+```bash
+MD_INSTANCE=~/path/to/instance scripts/install-regisseur
 ```
 
 Changing hemlock itself:

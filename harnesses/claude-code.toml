@@ -1,0 +1,27 @@
+# The harness adapter for Claude Code: what regisseur's runner needs to know
+# to start and continue its sessions (docs/architecture.md#harnesses-plug-and-play).
+# {prompt} and {session} are replaced; each is one argument, never a shell word.
+
+# The guest user it runs as.
+user = "agent"
+start = ["claude", "-p", "--dangerously-skip-permissions", "--output-format", "json", "{prompt}"]
+continue = ["claude", "-p", "--dangerously-skip-permissions", "--output-format", "json", "--resume", "{session}", "{prompt}"]
+
+# Where things are in its output, a JSON object, as JSON pointers.
+session = "/session_id"
+result = "/result"
+failed = "/is_error"
+# Summed for the budget. Cache reads are left out: every turn rereads the
+# session, so they'd count the same tokens again and again.
+tokens = ["/usage/input_tokens", "/usage/output_tokens", "/usage/cache_creation_input_tokens"]
+
+# The credentials barre sets on its requests, by name; the role's rules must
+# give each one (api.anthropic.com@claude).
+credentials = ["claude"]
+
+[env]
+# A placeholder: barre sets the real token on requests (docs/design/barre.md).
+CLAUDE_CODE_OAUTH_TOKEN = "sk-ant-oat01-placeholder-barre-sets-the-real-one"
+NODE_EXTRA_CA_CERTS = "/usr/local/share/ca-certificates/barre.crt"
+CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1"
+DISABLE_AUTOUPDATER = "1"
