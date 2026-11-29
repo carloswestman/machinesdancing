@@ -186,6 +186,69 @@ front matter), and `hyper`, `rustls` and `webpki-roots` as barre uses them (GitH
 offline; build it for the Mac to run it there:
 `cargo run --target aarch64-apple-darwin -p regisseur -- check ~/path/to/instance`.
 
+### The viewer sockets
+
+mime, barre and regisseur each listen on a second, narrower socket for the web app
+([web-app.md](../design/web-app.md#what-each-tool-adds)). Each is mode 0660 and group `webapp`
+(the services are started with `--viewer-group webapp`), speaks the tool's usual protocol, one JSON
+request line and then reply lines, and allows a short list of operations. Anything else is refused
+with `{"ok": false, "error": ...}` and noted in the tool's journal.
+
+| Tool | Socket | Allows |
+|---|---|---|
+| mime | `/run/mime/viewer.sock` | `log`, `follow`, `ls`, and `send` of type `answer` only, as `human` whatever the request says (recorded with `"via": "viewer"`) |
+| barre | `/run/barre/viewer/viewer.sock` | `recent` and `follow` of its log; nothing else |
+| regisseur | `/run/regisseur/viewer.sock` | `ls`, `show`, `follow`, `events` and `stop`; nothing else |
+
+To check on hemlock that a member of the group can do what it should and nothing else, run a
+client as `nobody` with group `webapp`, so it has the group's access and no other. There's no
+generic client yet; this small one sends one request and prints the reply lines (`follow` never
+ends, so it stops after `N` lines, 1 by default):
+
+```bash
+vq() {  # vq SOCKET REQUEST_JSON [LINES]
+  sudo -u nobody -g webapp python3 -I -c '
+import socket, sys
+s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect(sys.argv[1])
+s.sendall(sys.argv[2].encode() + b"\n")
+f = s.makefile()
+for _ in range(int(sys.argv[3]) if len(sys.argv) > 3 else 1):
+    line = f.readline()
+    if not line: break
+    print(line, end="")
+' "$@"
+}
+```
+
+Then, for each socket, an allowed operation works and a refused one is refused:
+
+```bash
+vq /run/mime/viewer.sock '{"op":"ls"}'                 # {"ok":true,"vms":[...]}
+vq /run/mime/viewer.sock '{"op":"inbox"}'              # {"ok":false,"error":...}: refused
+vq /run/barre/viewer/viewer.sock '{"op":"recent","n":3}' 3   # up to 3 log lines
+vq /run/barre/viewer/viewer.sock '{"op":"allow"}'      # {"ok":false,"error":"the viewer socket may only: recent, follow"}
+vq /run/regisseur/viewer.sock '{"op":"ls"}'            # the tickets, slots and queue
+vq /run/regisseur/viewer.sock '{"op":"pause"}'         # {"ok":false,"error":"... may only ..."}
+```
+
+To check mime's one write, answer a question an attached VM has asked (find it with
+`sudo mime inbox`, or `sudo mime log`), as the group, and see the record say who sent it:
+
+```bash
+vq /run/mime/viewer.sock '{"op":"send","type":"answer","to":"VM_ID","refs":["QUESTION_ID"],"as":"system","body":{"text":"Yes."}}'
+sudo mime log | tail -1              # "from": "human", "via": "viewer", whatever "as" said
+```
+
+Last, a user outside the group must not get in. This should fail with `Permission denied`:
+
+```bash
+sudo -u nobody python3 -I -c 'import socket; socket.socket(socket.AF_UNIX).connect("/run/mime/viewer.sock")'
+```
+
+Do the same for the other two sockets. The group itself shows with `ls -l /run/mime/viewer.sock
+/run/barre/viewer/viewer.sock /run/regisseur/viewer.sock`: `srw-rw----`, owned by the tool's user,
+group `webapp`.
+
 ### Running Claude Code in a VM
 
 See [claude-code.md](claude-code.md).
