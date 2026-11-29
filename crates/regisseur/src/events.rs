@@ -35,6 +35,7 @@ impl Record {
     /// Gives `e` an id and the version, and appends it to its day's file.
     /// `e` must have `at`, an RFC 3339 time.
     pub fn append(&self, e: &mut Value) -> io::Result<()> {
+        debug_assert!(e.get("id").is_none(), "an event's id is the record's: {e}");
         e["id"] = json!(self.new_id());
         e["v"] = json!(VERSION);
         let day = e["at"]

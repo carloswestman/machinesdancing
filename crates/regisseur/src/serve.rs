@@ -260,7 +260,15 @@ impl Regisseur {
         for m in messages {
             let ty = m["type"].as_str().unwrap_or_default().to_string();
             let vm = agent_ref(&m);
-            self.event(json!({"event": "message", "type": ty, "from": m["from"], "id": m["id"]}));
+            // `id` is the event's own; the message's goes in `message`.
+            let ticket = vm
+                .as_ref()
+                .and_then(|v| self.agents.get(v))
+                .map(|a| a.ticket.clone());
+            self.event(json!({
+                "event": "message", "type": ty, "from": m["from"], "message": m["id"],
+                "vm": vm, "ticket": ticket,
+            }));
             let Some(a) = vm.as_ref().and_then(|v| self.agents.get_mut(v)) else {
                 continue;
             };
