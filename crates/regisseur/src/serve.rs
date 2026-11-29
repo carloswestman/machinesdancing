@@ -83,6 +83,11 @@ struct Regisseur {
     agents: BTreeMap<String, Agent>,
     runners: HashMap<String, watch::Sender<bool>>,
     pulls: HashMap<String, Option<Pull>>,
+    /// Agents whose ready-for-review named a head GitHub didn't show yet: the
+    /// message, how many looks so far, and when the last was.
+    lag: HashMap<String, (String, u32, Instant)>,
+    /// Wakes the loop for another pass.
+    wake: mpsc::UnboundedSender<Event>,
     /// The reviews of tickets' pull requests, for send-review.
     reviews: HashMap<String, Vec<Review>>,
     /// The head of each product repo's main, for update-branches.
@@ -190,6 +195,8 @@ pub async fn serve(config: Config, paths: Paths) -> Result<(), String> {
         agents,
         runners: HashMap::new(),
         pulls: HashMap::new(),
+        lag: HashMap::new(),
+        wake: tx.clone(),
         reviews: HashMap::new(),
         heads: HashMap::new(),
         vms: BTreeSet::new(),
@@ -864,13 +871,40 @@ impl Regisseur {
                 let a = agent.ok_or("no agent")?.clone();
                 let ready = a.ready.clone().ok_or("nothing to check")?;
                 let app = self.role_app(&a.role)?;
+                // Looking again after GitHub's lag: not before it's time.
+                let looked = self.lag.get(&a.vm).cloned();
+                if looked.as_ref().is_some_and(|(id, _, at)| {
+                    *id == ready.id && at.elapsed() < lifecycle::LOOK_EVERY
+                }) {
+                    return Ok(());
+                }
                 let pulls = self.gh.pulls_from(&a.repo, &a.branch, true).await?;
+                let checked = lifecycle::check_ready(&ready, &pulls, &a.branch, &app);
+                let n = looked.filter(|(id, ..)| *id == ready.id).map_or(0, |l| l.1) + 1;
+                let checked = match checked {
+                    Err(e) => match lifecycle::verdict(e, n) {
+                        lifecycle::Verdict::Wait => {
+                            // The rest of the pass goes on; a timer wakes the loop.
+                            self.lag
+                                .insert(a.vm.clone(), (ready.id.clone(), n, Instant::now()));
+                            let tick = self.wake.clone();
+                            tokio::spawn(async move {
+                                tokio::time::sleep(lifecycle::LOOK_EVERY).await;
+                                let _ = tick.send(Event::Tick);
+                            });
+                            return Ok(());
+                        }
+                        lifecycle::Verdict::Refuse(why) => Err(why),
+                    },
+                    Ok(url) => Ok(url),
+                };
+                self.lag.remove(&a.vm);
                 if let Some(a) = self.agents.get_mut(&a.vm) {
                     a.ready = None;
                     a.checked = Some(ready.id.clone());
                 }
                 self.save(&a.vm);
-                match lifecycle::check_ready(&ready, &pulls, &a.branch, &app) {
+                match checked {
                     Ok(url) => {
                         self.pulls
                             .insert(t.id.clone(), pulls.into_iter().find(|p| p.url == url));

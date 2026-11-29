@@ -191,7 +191,12 @@ async fn the_guest_reaches_a_listener_at_its_vsock_path() {
     // Python's AF_VSOCK; the guest image has python3.
     let client = "import socket; s = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM); \
                   s.connect((2, 1025)); s.sendall(b'ping'); print(s.recv(4).decode())";
-    let (code, out) = exec(vm, &["runuser", "-u", "agent", "--", "python3", "-c", client], None).await;
+    let (code, out) = exec(
+        vm,
+        &["runuser", "-u", "agent", "--", "python3", "-c", client],
+        None,
+    )
+    .await;
     assert_eq!((code, out.trim()), (0, "pong"));
     assert_eq!(served.await.unwrap(), b"ping");
 }
