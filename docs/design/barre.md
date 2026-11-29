@@ -241,6 +241,22 @@ the way out. `/run/agent/github-token` is gone.
   Claude Code all fall back.
 - **A new certificate authority means a new image.** Rotating `ca.key` needs the guest image rebuilt.
 
+## The viewer socket
+
+For a viewer of the log, the web app first ([web-app.md](web-app.md)), `barre serve --viewer
+PATH --viewer-group GROUP` also listens on `PATH` (`/run/barre/viewer/viewer.sock` on hemlock),
+mode 0660, for that group. Read only:
+
+| Op | What |
+|---|---|
+| `recent` | The last `n` log lines (200 by default), of one VM with `vm` |
+| `follow` | The lines after `after` still kept, then each as it's logged, of one VM with `vm` |
+
+barre keeps the last 5,000 lines in memory, each with an `id` (unique across restarts, sorting in
+time) and an `at`. The journal stays its durable log: a restart of barre empties what the viewer
+can see, not the record. Nothing else goes through the socket: no policy, no credential, only the
+lines barre already logs.
+
 ## Milestones
 
 | | Goal | Done when |

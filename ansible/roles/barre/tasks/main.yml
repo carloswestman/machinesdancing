@@ -13,6 +13,11 @@
     msg: "No barre build at {{ barre_binary }}. Run scripts/install-barre, which builds it first."
   when: not barre_build.stat.exists
 
+- name: Create the viewers' group
+  ansible.builtin.group:
+    name: "{{ barre_viewer_group }}"
+    system: true
+
 - name: Create the barre user
   ansible.builtin.user:
     name: barre
@@ -47,6 +52,7 @@
       d /run/barre 0755 root root -
       d /run/barre/policies 0750 root barre -
       d /run/barre/credentials 0750 root barre -
+      d /run/barre/viewer 0711 barre barre -
     owner: root
     group: root
     mode: "0644"

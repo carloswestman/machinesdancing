@@ -42,6 +42,13 @@ enum Command {
         /// The port VMs' traffic is redirected to (jete run --egress-proxy)
         #[arg(long, default_value_t = 15001)]
         port: u16,
+        /// Also listen here for viewers of the log: recent and follow, read
+        /// only
+        #[arg(long, value_name = "PATH")]
+        viewer: Option<PathBuf>,
+        /// The viewer socket's group
+        #[arg(long, value_name = "GROUP", requires = "viewer")]
+        viewer_group: Option<String>,
     },
     /// Let the VM behind ADDRESS reach these destinations, replacing what
     /// it had. A rule is NAME, *.NAME or ADDRESS[/PREFIX], then optionally
@@ -93,22 +100,48 @@ async fn main() -> ExitCode {
     }
 }
 
+/// A group's id, from /etc/group.
+fn group_id(name: &str) -> io::Result<u32> {
+    std::fs::read_to_string("/etc/group")?
+        .lines()
+        .find_map(|l| {
+            let mut f = l.split(':');
+            (f.next() == Some(name)).then(|| f.nth(1)?.parse().ok())?
+        })
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no group {name}")))
+}
+
 async fn run(cli: Cli) -> io::Result<()> {
     let dir = cli.policies;
     let creds = cli.credentials;
     match cli.command {
-        Command::Serve { port } => {
+        Command::Serve {
+            port,
+            viewer,
+            viewer_group,
+        } => {
             let ca = match Ca::load(&cli.ca) {
                 Ok(ca) => Some(Arc::new(ca)),
                 Err(e) if e.kind() == io::ErrorKind::NotFound => None,
                 Err(e) => return Err(io::Error::other(format!("{}: {e}", cli.ca.display()))),
             };
-            let config = Config {
+            let mut config = Config {
                 policies: dir,
                 credentials: creds,
                 ca,
                 ..Config::new(port)
             };
+            if let Some(path) = viewer {
+                let group = viewer_group.map(|g| group_id(&g)).transpose()?;
+                let v = barre::viewer::Viewer::new();
+                config.log = v.log(config.log);
+                tokio::spawn(async move {
+                    if let Err(e) = barre::viewer::serve(v, &path, group).await {
+                        eprintln!("barre: viewer socket {}: {e}", path.display());
+                        std::process::exit(1);
+                    }
+                });
+            }
             tokio::select! {
                 r = serve::serve(config) => r,
                 _ = tokio::signal::ctrl_c() => Ok(()),

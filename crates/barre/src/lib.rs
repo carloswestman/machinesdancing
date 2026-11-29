@@ -19,3 +19,4 @@ pub mod peek;
 pub mod policy;
 pub mod rules;
 pub mod serve;
+pub mod viewer;

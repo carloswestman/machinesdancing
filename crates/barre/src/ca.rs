@@ -15,8 +15,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use rcgen::{
-    BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose,
-    IsCa, Issuer, KeyPair, KeyUsagePurpose,
+    BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa,
+    Issuer, KeyPair, KeyUsagePurpose,
 };
 use rustls::ServerConfig;
 use rustls::pki_types::pem::PemObject;
@@ -144,7 +144,10 @@ mod tests {
         let key = fs::read(dir.join("ca.key")).unwrap();
         assert!(!init(&dir).unwrap());
         assert_eq!(fs::read(dir.join("ca.key")).unwrap(), key);
-        assert_eq!(fs::metadata(dir.join("ca.key")).unwrap().mode() & 0o777, 0o640);
+        assert_eq!(
+            fs::metadata(dir.join("ca.key")).unwrap().mode() & 0o777,
+            0o640
+        );
 
         let ca = Ca::load(&dir).unwrap();
         let a = ca.server_config("api.example.com").unwrap();
