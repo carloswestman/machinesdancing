@@ -9,7 +9,7 @@ export interface Loaded<T> {
   loading: boolean;
 }
 
-const FEED_MAX = 200;
+const FEED_MAX = 300;
 
 export interface Live {
   /** Whether this browser has the stream. */

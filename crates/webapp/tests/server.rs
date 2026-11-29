@@ -444,16 +444,23 @@ async fn a_tickets_messages_are_its_agents_and_its_refs() {
     let s = start("messages", &[]).await;
     fake(&s.sock("regisseur"), |req| {
         assert_eq!(req["ticket"], "t1");
-        Reply::Lines(vec![
-            json!({"ok": true, "ticket": {"ticket": "t1", "agents": [{"vm": "vmA"}]}}),
-        ])
+        Reply::Lines(vec![json!({"ok": true, "ticket": {"ticket": "t1",
+            "agents": [{"role": "worker", "vm": "c6171bbd"}]}})])
     });
+    // Lines as mime writes them (docs/design/mime.md, Messages): an agent is `ROLE:VM`.
+    let line = |id: &str, from: &str, to: &str, ty: &str, refs: Value| {
+        json!({"id": id, "at": "2026-11-28T10:04:12Z", "from": from, "to": to, "type": ty,
+               "refs": refs, "body": {"text": "x"}})
+    };
     let record = vec![
-        json!({"id": "01", "from": "system", "to": "vmA", "type": "task", "refs": [], "body": {}}),
-        json!({"id": "02", "from": "vmB", "to": "human", "type": "question", "refs": [], "body": {}}),
-        json!({"id": "03", "from": "vmA", "to": "human", "type": "question", "refs": [], "body": {}}),
-        json!({"id": "04", "from": "human", "to": "vmC", "type": "answer", "refs": ["t1"], "body": {}}),
-        json!({"id": "05", "from": "human", "to": "vmC", "type": "answer", "refs": ["t2"], "body": {}}),
+        line("01", "system", "worker:c6171bbd", "task", json!([])),
+        line("02", "worker:aaaa0000", "human", "question", json!([])),
+        line("03", "worker:c6171bbd", "human", "question", json!([])),
+        line("04", "human", "worker:c6171bbd", "answer", json!([])),
+        line("05", "human", "worker:aaaa0000", "answer", json!(["t2"])),
+        line("06", "human", "worker:bbbb1111", "answer", json!(["t1"])),
+        // Another role's VM that happens to share the id isn't this ticket's agent.
+        line("07", "reviewer:c6171bbd", "human", "finding", json!([])),
     ];
     fake(&s.sock("mime"), move |req| {
         assert_eq!(req["op"], "log");
@@ -468,8 +475,49 @@ async fn a_tickets_messages_are_its_agents_and_its_refs() {
         .iter()
         .map(|m| m["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, ["01", "03", "04"]);
+    assert_eq!(ids, ["01", "03", "04", "06"]);
     assert_eq!(r.json()["complete"], true);
+}
+
+#[tokio::test]
+async fn a_finished_tickets_agents_are_found_by_its_task() {
+    let s = start("finished", &[]).await;
+    fake(&s.sock("regisseur"), |_| {
+        Reply::Lines(vec![
+            json!({"ok": true, "ticket": {"ticket": "t1", "state": "done", "agents": []}}),
+        ])
+    });
+    let line = |id: &str, from: &str, to: &str, ty: &str, refs: Value| json!({"id": id, "from": from, "to": to, "type": ty, "refs": refs, "body": {}});
+    let record = vec![
+        line(
+            "01",
+            "system",
+            "worker:c6171bbd",
+            "task",
+            json!(["https://github.com/o/work/blob/HEAD/tickets/t1.md"]),
+        ),
+        line(
+            "02",
+            "system",
+            "worker:other",
+            "task",
+            json!(["https://github.com/o/work/blob/HEAD/tickets/t2.md"]),
+        ),
+        line("03", "worker:c6171bbd", "human", "question", json!([])),
+        line("04", "human", "worker:c6171bbd", "answer", json!([])),
+        line("05", "worker:other", "human", "question", json!([])),
+    ];
+    fake(&s.sock("mime"), move |_| {
+        Reply::Lines(vec![json!({"ok": true, "lines": record})])
+    });
+    let r = s.get("/api/tickets/t1/messages", &[]).await;
+    let ids: Vec<String> = r.json()["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(ids, ["01", "03", "04"]);
 }
 
 #[tokio::test]
@@ -537,46 +585,43 @@ fn mime_record() -> Vec<Value> {
 }
 
 #[tokio::test]
-async fn without_a_cursor_the_stream_starts_from_now() {
+async fn without_a_cursor_the_stream_starts_from_the_last_hour() {
     let s = start("stream", &[]).await;
     let reg = Arc::new(Mutex::new(Vec::new()));
     let mim = Arc::new(Mutex::new(Vec::new()));
     let (r2, m2) = (reg.clone(), mim.clone());
     fake(&s.sock("regisseur"), move |req| {
         r2.lock().unwrap().push(req.clone());
-        // Without `after`, regisseur goes from now: nothing to send yet.
-        follow(
-            &req,
-            &if req["after"].is_null() {
-                vec![]
-            } else {
-                regisseur_events()
-            },
-        )
+        follow(&req, &[])
     });
     fake(&s.sock("mime"), move |req| {
         m2.lock().unwrap().push(req.clone());
         follow(&req, &mime_record())
     });
     let mut ev = s.stream("/api/stream", &[]).await;
-    // From now: the fake mime's records are all older, regisseur has nothing.
     let mut statuses = 0;
     while statuses < 2 {
         let e = ev.next().await;
         assert_eq!(e.name.as_deref(), Some("status"));
-        assert_eq!(e.data["available"], true);
         statuses += 1;
     }
-    assert!(reg.lock().unwrap()[0].get("after").is_none());
-    let after = mim.lock().unwrap()[0]["after"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    assert_eq!(
-        after.len(),
-        26,
-        "mime is asked from now, not from the start: {after}"
-    );
+    // Both are asked from a ULID for an hour ago: the time part decodes to it.
+    let hour_ago = |req: &Value| {
+        const A: &str = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+        let after = req["after"].as_str().expect("an after").to_string();
+        assert_eq!(after.len(), 26);
+        let ms = after[..10]
+            .chars()
+            .fold(0u64, |n, c| n * 32 + A.find(c).unwrap() as u64);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        let ago = (now - ms) / 1000;
+        assert!((3590..=3700).contains(&ago), "{ago}s ago");
+    };
+    hour_ago(&reg.lock().unwrap()[0]);
+    hour_ago(&mim.lock().unwrap()[0]);
 }
 
 #[tokio::test]

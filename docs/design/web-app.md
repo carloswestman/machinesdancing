@@ -382,10 +382,8 @@ API](#the-api), the checks of [What a browser can do](#what-a-browser-can-do) th
 (Host, Origin, no CORS, the headers), the front end embedded from `web/dist` when it's there
 (without it, `/` says it isn't built), and the Ansible role and `scripts/install-webapp`. Its tests
 (`cargo test -p webapp`) cover the Host and Origin checks, the headers, routes against fake
-sockets, a missing socket, and resuming the streams. The front end is built too (`web/`): the tickets, a ticket's conversation and the live stream, read only. What W1 still needs: the checks on hemlock from the laptop and from a µVM. Choices made on the way, for review: `/api/stream` starts mime from the current time
-without a `Last-Event-ID` (mime's `follow` without `after` replays the whole record); a ticket's
-messages are found by its running agents' VM ids and by `refs` naming the ticket, so a ticket
-whose VM is gone shows only the latter (open question 6); and `IPAddressAllow` names the tailnet's
+sockets, a missing socket, and resuming the streams. The front end is built too (`web/`): the tickets, a ticket's conversation and the live stream, read only. What W1 still needs: the checks on hemlock from the laptop and from a µVM. Choices made on the way, for review: `/api/stream` without a `Last-Event-ID` starts both tools from the last hour (a ULID for an hour ago as `after`), so a reload shows the recent past, and the front end keeps the newest 300 events; with one, from the cursor; a ticket's
+messages are found by its agents' `ROLE:VM` endpoints (as mime names them) by the agents a task from system for the ticket names in the record (so a finished ticket, whose VMs regisseur no longer lists, still shows its conversation), and by `refs` naming the ticket (open question 6); and `IPAddressAllow` names the tailnet's
 range beside the listening address, because systemd filters on the other end of a packet and the
 human's browser is on it.
 

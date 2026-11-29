@@ -1,7 +1,7 @@
 import * as Tabs from "@radix-ui/react-tabs";
 import { useMemo } from "react";
 import { useMessages, useTicket, type Live } from "../hooks.ts";
-import { mergeMessages, related, type Message } from "../model.ts";
+import { endpoints, mergeMessages, related, type Message } from "../model.ts";
 import { Badge, Link, Notice, cn } from "./ui.tsx";
 import { AgentLine } from "./Tickets.tsx";
 import { Chat } from "./Chat.tsx";
@@ -18,8 +18,10 @@ export function TicketView({ id, live }: { id: string; live: Live }) {
   const msgs = useMessages(id, live.ticks.mime);
   const ticket = t.data?.ticket;
   const all = useMemo<Message[]>(() => {
-    const streamed = ticket ? live.mime.filter((m) => related(m, ticket)) : [];
-    return mergeMessages(msgs.data ?? [], streamed);
+    const fetched = msgs.data ?? [];
+    const ends = ticket ? endpoints(ticket, fetched, live.mime) : new Set<string>();
+    const streamed = ticket ? live.mime.filter((m) => related(m, ticket, ends)) : [];
+    return mergeMessages(fetched, streamed);
   }, [msgs.data, live.mime, ticket]);
   const events = live.feed.filter((f) => f.ticket === id);
 

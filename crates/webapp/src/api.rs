@@ -16,6 +16,8 @@ use crate::{App, Resp, assets, error_response, json_response};
 /// through for a ticket's messages.
 const PAGE: usize = 10_000;
 const PAGES: usize = 50;
+/// How far back a stream without a `Last-Event-ID` starts.
+const HISTORY: std::time::Duration = std::time::Duration::from_secs(3600);
 /// What barre keeps.
 const EGRESS_MAX: u64 = 5000;
 
@@ -134,7 +136,7 @@ async fn ticket(app: &App, id: &str) -> Resp {
 }
 
 /// The ticket's conversation: the record's lines to or from its agents'
-/// VMs, and those that name the ticket in their refs. A VM that's gone is
+/// endpoints (`ROLE:VM`), and those that name the ticket in their refs. A VM that's gone is
 /// no longer known to regisseur, so what is found by it is what its refs
 /// say (design, open question 6).
 async fn messages(app: &App, id: &str) -> Resp {
@@ -146,20 +148,15 @@ async fn messages(app: &App, id: &str) -> Resp {
         Ok(v) => v,
         Err(e) => return tool_error(&app.regisseur, e),
     };
-    let vms: BTreeSet<&str> = shown["ticket"]["agents"]
+    // mime names an agent's endpoint `ROLE:VM`.
+    let mut endpoints: BTreeSet<String> = shown["ticket"]["agents"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|a| a["vm"].as_str())
+        .filter_map(|a| Some(format!("{}:{}", a["role"].as_str()?, a["vm"].as_str()?)))
         .collect();
-    let related = |m: &Value| {
-        m["refs"]
-            .as_array()
-            .is_some_and(|r| r.iter().any(|r| r == id))
-            || [&m["from"], &m["to"]]
-                .iter()
-                .any(|e| e.as_str().is_some_and(|e| vms.contains(e)))
-    };
+    // A finished ticket lists no agents: its task in the record names them.
+    let task_url = format!("/tickets/{id}.md");
     let mut found = Vec::new();
     let mut after: Option<String> = None;
     let mut complete = false;
@@ -173,7 +170,27 @@ async fn messages(app: &App, id: &str) -> Resp {
             Err(e) => return tool_error(&app.mime, e),
         };
         let lines = reply["lines"].as_array().map_or(&[][..], |l| l.as_slice());
-        found.extend(lines.iter().filter(|m| related(m)).cloned());
+        for m in lines {
+            if m["from"] == "system"
+                && m["type"] == "task"
+                && m["refs"].as_array().is_some_and(|r| {
+                    r.iter()
+                        .any(|r| r.as_str().is_some_and(|r| r.ends_with(&task_url)))
+                })
+                && let Some(to) = m["to"].as_str()
+            {
+                endpoints.insert(to.to_string());
+            }
+            let related = m["refs"]
+                .as_array()
+                .is_some_and(|r| r.iter().any(|r| r == id))
+                || [&m["from"], &m["to"]]
+                    .iter()
+                    .any(|e| e.as_str().is_some_and(|e| endpoints.contains(e)));
+            if related {
+                found.push(m.clone());
+            }
+        }
         match lines.last().and_then(|l| l["id"].as_str()) {
             Some(last) if lines.len() >= PAGE => after = Some(last.to_string()),
             _ => {
@@ -207,7 +224,13 @@ fn stream(app: &Arc<App>, headers: &HeaderMap) -> Resp {
             _ => {}
         }
     }
-    // mime's follow goes from the record's start without an `after`.
+    // Without a cursor, both start from the last hour, so a reload shows
+    // the recent past. (Without `after`, regisseur's follow starts from now
+    // and mime's from the record's start.)
+    if last_event_id(headers).is_none() {
+        cursor.insert("regisseur", sse::ulid_ago(HISTORY));
+        cursor.insert("mime", sse::ulid_ago(HISTORY));
+    }
     cursor.entry("mime").or_insert_with(sse::ulid_now);
     let sources = vec![
         Source {

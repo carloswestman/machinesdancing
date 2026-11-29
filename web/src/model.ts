@@ -145,9 +145,24 @@ export function mergeMessages(have: Message[], more: Message[]): Message[] {
   return [...byId.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
-export function related(m: Message, ticket: Ticket): boolean {
-  const vms = new Set((ticket.agents ?? []).map((a) => a.vm));
-  return !!m.refs?.includes(ticket.ticket) || vms.has(m.from) || (!!m.to && vms.has(m.to));
+/** The agent a task from system names in its `to`, when its refs include a URL ending in /tickets/<id>.md. */
+export function taskAgents(log: Message[], ticketId: string): Set<string> {
+  const out = new Set<string>();
+  for (const m of log) {
+    if (m.from === "system" && m.type === "task" && m.to && m.refs?.some((r) => typeof r === "string" && r.endsWith(`/tickets/${ticketId}.md`))) out.add(m.to);
+  }
+  return out;
+}
+
+/** The ticket's endpoints: the agents regisseur lists (mime names one ROLE:VM), and those a task in `log` names (a finished ticket has none listed). */
+export function endpoints(ticket: Ticket, ...logs: Message[][]): Set<string> {
+  const ends = new Set((ticket.agents ?? []).map((a) => `${a.role}:${a.vm}`));
+  for (const log of logs) for (const e of taskAgents(log, ticket.ticket)) ends.add(e);
+  return ends;
+}
+
+export function related(m: Message, ticket: Ticket, ends: Set<string> = endpoints(ticket)): boolean {
+  return !!m.refs?.includes(ticket.ticket) || ends.has(m.from) || (!!m.to && ends.has(m.to));
 }
 
 export interface FeedItem {
@@ -155,7 +170,7 @@ export interface FeedItem {
   source: Source;
   at?: string;
   text: string;
-  kind: "refused" | "human" | "blocked" | "plain";
+  kind: "refused" | "human" | "blocked" | "fault" | "told" | "plain";
   ticket?: string;
 }
 
@@ -174,14 +189,13 @@ export function feedItem(source: Source, id: string | null, e: Record<string, un
   else if (name === "turn.ended") bits.push(`turn ${s(e.turn)}`, e.failed ? "failed" : "ok", `${s(e.tokens)} tokens`, `${s(e.seconds)}s`);
   else if (name === "turn.started") bits.push(`turn ${s(e.turn)}`);
   else for (const k of ["reason", "error", "review", "state", "role"]) if (e[k] != null) bits.push(s(e[k]));
-  const refusedLike = name === "not-ready" || name === "error" || name === "conflict";
   const blocked = name === "agent.blocked" || (name === "ticket.state" && e.to === "blocked");
   return {
     key,
     source,
     at: s(e.at) || undefined,
     text: [name, s(e.ticket), ...bits].filter(Boolean).join(" · "),
-    kind: refusedLike ? "refused" : blocked ? "blocked" : "plain",
+    kind: blocked ? "blocked" : name === "error" ? "fault" : name === "not-ready" || name === "conflict" ? "told" : "plain",
     ticket: s(e.ticket) || undefined,
   };
 }

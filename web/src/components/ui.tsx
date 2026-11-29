@@ -7,12 +7,14 @@ export function cn(...parts: (string | false | null | undefined)[]): string {
 }
 
 /** What each accent means, with a glyph and a word: colour is never the only signal. */
-export const MEANING: Record<Attention | "refused" | "allowed", { glyph: string; label: string; text: string; glow: string }> = {
+export const MEANING: Record<Attention | "refused" | "allowed" | "fault" | "told", { glyph: string; label: string; text: string; glow: string }> = {
   question: { glyph: "?", label: "question waiting", text: "text-human", glow: "var(--c-human)" },
   blocked: { glyph: "■", label: "blocked", text: "text-blocked", glow: "var(--c-blocked)" },
   refused: { glyph: "✕", label: "refused", text: "text-refused", glow: "var(--c-refused)" },
   active: { glyph: "●", label: "active", text: "text-active", glow: "var(--c-active)" },
   allowed: { glyph: "✓", label: "ok", text: "text-allowed", glow: "var(--c-allowed)" },
+  fault: { glyph: "!", label: "error", text: "text-muted", glow: "transparent" },
+  told: { glyph: "›", label: "told", text: "text-muted", glow: "transparent" },
   quiet: { glyph: "○", label: "quiet", text: "text-muted", glow: "transparent" },
 };
 
