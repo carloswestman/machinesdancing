@@ -285,8 +285,18 @@ async fn barre_sets_credentials_the_vm_never_holds() {
     assert!(!body.contains("from-vm"), "{body}");
 
     // A replaced value is used at once.
-    barre::credentials::write(&creds, guard.addr(), "echo", b"Authorization: Bearer second").unwrap();
-    let (_, body) = exec(vm, "curl -sS --max-time 10 --cacert /tmp/ca.crt https://postman-echo.com/headers").await;
+    barre::credentials::write(
+        &creds,
+        guard.addr(),
+        "echo",
+        b"Authorization: Bearer second",
+    )
+    .unwrap();
+    let (_, body) = exec(
+        vm,
+        "curl -sS --max-time 10 --cacert /tmp/ca.crt https://postman-echo.com/headers",
+    )
+    .await;
     assert!(body.contains("Bearer second"), "{body}");
 
     // Without barre's authority, the certificate isn't trusted; a name
@@ -296,7 +306,11 @@ async fn barre_sets_credentials_the_vm_never_holds() {
 
     // A request for another host over the same TLS name is refused.
     assert_eq!(
-        curl(vm, "--cacert /tmp/ca.crt -H 'Host: example.com' https://postman-echo.com/").await,
+        curl(
+            vm,
+            "--cacert /tmp/ca.crt -H 'Host: example.com' https://postman-echo.com/"
+        )
+        .await,
         Ok("421".into())
     );
     assert!(refused(&log, "postman-echo.com", "isn't postman-echo.com"));
@@ -316,7 +330,10 @@ async fn barre_sets_credentials_the_vm_never_holds() {
             .any(|l| l["event"] == "request" && l["status"] == 200 && l["path"] == "/headers")
     );
     let all: String = lines.iter().map(Value::to_string).collect();
-    assert!(!all.contains("from-barre") && !all.contains("second"), "a credential in the log");
+    assert!(
+        !all.contains("from-barre") && !all.contains("second"),
+        "a credential in the log"
+    );
 
     std::fs::remove_dir_all(dir).unwrap();
 }

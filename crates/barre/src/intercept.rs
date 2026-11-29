@@ -62,11 +62,14 @@ pub async fn carry(c: Carry<'_>, client: TcpStream, head: Vec<u8>, upstream: Tcp
         pos: 0,
         inner: client,
     };
-    let client = match tokio::time::timeout(c.handshake, TlsAcceptor::from(c.tls.clone()).accept(client)).await {
-        Ok(Ok(s)) => s,
-        Ok(Err(e)) => return format!("VM's TLS handshake: {e}"),
-        Err(_) => return "VM's TLS handshake timed out".into(),
-    };
+    let client =
+        match tokio::time::timeout(c.handshake, TlsAcceptor::from(c.tls.clone()).accept(client))
+            .await
+        {
+            Ok(Ok(s)) => s,
+            Ok(Err(e)) => return format!("VM's TLS handshake: {e}"),
+            Err(_) => return "VM's TLS handshake timed out".into(),
+        };
     let server_name = match ServerName::try_from(c.name.to_string()) {
         Ok(n) => n,
         Err(e) => return format!("bad name: {e}"),
@@ -139,7 +142,11 @@ async fn forward(
 
     let mut sender = sender.lock().await;
     if let Err(e) = sender.ready().await {
-        return refuse(&mut line, StatusCode::BAD_GATEWAY, format!("upstream closed: {e}"));
+        return refuse(
+            &mut line,
+            StatusCode::BAD_GATEWAY,
+            format!("upstream closed: {e}"),
+        );
     }
     match sender.send_request(req).await {
         Ok(resp) => {
@@ -287,7 +294,8 @@ mod tests {
         client.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
 
         let (a, b) = tokio::io::duplex(64 * 1024);
-        let accept = tokio::spawn(async move { TlsAcceptor::from(server).accept(a).await.map(drop) });
+        let accept =
+            tokio::spawn(async move { TlsAcceptor::from(server).accept(a).await.map(drop) });
         let tls = TlsConnector::from(Arc::new(client.clone()))
             .connect(ServerName::try_from("api.example.com").unwrap(), b)
             .await

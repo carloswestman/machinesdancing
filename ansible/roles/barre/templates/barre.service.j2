@@ -7,7 +7,11 @@ Wants=network-online.target
 [Service]
 User=barre
 Group=barre
-ExecStart=/usr/local/bin/barre serve --port {{ barre_port }}
+# Its log, read only, for the web app's group: recent lines and new ones.
+# barre is in the group so it can give the socket to it.
+SupplementaryGroups={{ barre_viewer_group }}
+ExecStart=/usr/local/bin/barre serve --port {{ barre_port }} --viewer /run/barre/viewer/viewer.sock --viewer-group {{ barre_viewer_group }}
+ReadWritePaths=/run/barre/viewer
 Restart=on-failure
 
 # It needs to listen on VMs' addresses, connect out, resolve names and read

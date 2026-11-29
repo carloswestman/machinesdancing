@@ -131,7 +131,7 @@ the question's id as a `ref`, which the app fills; whether mime or the schema en
 
 | Addition | What |
 |---|---|
-| Viewer socket | `/run/barre/viewer.sock`, group `webapp`, read only: `follow` (decisions as they happen, from the last N or from an id) and `recent` (the last N, filtered by VM id). No writes, and nothing about policy or credentials. |
+| Viewer socket | `/run/barre/viewer/viewer.sock`, group `webapp`, read only: `follow` (decisions as they happen, from the last N or from an id) and `recent` (the last N, filtered by VM id). No writes, and nothing about policy or credentials. |
 | What flows | The log lines barre already writes to the journal: one JSON line per DNS query and per connection, with VM id, name, port, decision and reason, bytes and duration ([barre.md](barre.md)). Credentials never appear in them: barre logs a header's *name*, never its value. |
 
 *Cost.* A ring buffer of recent lines in memory (a few thousand), a broadcast to the listeners,
