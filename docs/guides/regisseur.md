@@ -142,3 +142,12 @@ for a slot, oldest first.
 - `regisseur ls` shows a ticket it can't read as `invalid`, with why: fix the file.
 - `journalctl -u regisseur -o cat` has every event and error.
 - barre's log says what an agent reached, or was refused ([claude-code.md](claude-code.md#seeing-what-it-did)).
+- `its budget of N turns is spent` / `its budget of N tokens is spent (M used)`: it hit its [budget](#budgets). See what it did; raise the budget if it was getting somewhere, then `state: queued`.
+- `a turn ran longer than N minutes, and was stopped`: one turn went past `turn_minutes`. See what it was stuck on, or raise the limit, then `state: queued`.
+- `two turns in a row failed; the last: ...`: the harness errored twice, and the rest is its error. Fix that (often a credential), then `state: queued`.
+- `it ended its turn twice without asking a question or sending ready-for-review`: it stopped, even after a `not-ready`. Read its work, make the ticket clearer, then `state: queued`.
+- `its VM is gone` / `its agent is gone`: the µVM or its state vanished, say in a reboot. `state: queued` starts afresh on the branch, which keeps what was pushed.
+- `its VM didn't start: ...`: jete couldn't boot it, and the rest says why. Fix the host, then `state: queued`.
+- `its agent couldn't be set up: ...`: attaching, credentials, the clone or sending the task failed; the rest says which. Fix that, then `state: queued`.
+- `role R's allow rules give no credential C (NAME@C)`: the role lacks a rule its harness or GitHub needs. Add it to the instance, then `state: queued`.
+- `the instance has no role R`, `the instance has several roles: say which, with role`, `role R doesn't work on REPO`, `role R works on no repo`, `role R works on several repos: say which, with repo`: the ticket's `role` or `repo` doesn't pick one. Fix them in the ticket, then `state: queued`.
