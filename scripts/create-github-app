@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """create-github-app: creates a GitHub App for one agent role, from the Mac.
 
-  scripts/create-github-app NAME [--org ORG] [--out DIR]
+  scripts/create-github-app NAME [--org ORG] [--out DIR] [--permissions LIST]
 
 GitHub has no API (and gh no command) to create an App outright. This uses
 GitHub's manifest flow: it opens a browser page with the App described, you
@@ -11,7 +11,9 @@ the repos its role works on.
 
 The App gets what repo-access needs (docs/design/repo-access.md): contents and
 pull requests, read and write, and nothing else; no webhook; installable only
-on the account that owns it.
+on the account that owns it. --permissions replaces those two, for an App that
+isn't an agent role's: regisseur's is contents=write,pull_requests=read
+(docs/design/regisseur.md#its-github-app). Metadata, read, is always given.
 
 Saved, readable only by you, under DIR (default
 ~/.config/machinesdancing/github-apps/<slug>/):
@@ -36,22 +38,32 @@ PROJECT_URL = "https://github.com/carloswestman/machinesdancing"
 TIMEOUT = 600  # seconds to wait for the Create click
 
 
-def manifest(name, redirect_url):
+ROLE_PERMISSIONS = {"contents": "write", "pull_requests": "write"}
+
+
+def manifest(name, redirect_url, permissions):
     return {
         "name": name,
         "url": PROJECT_URL,
         "redirect_url": redirect_url,
         "public": False,
-        "default_permissions": {
-            "contents": "write",
-            "pull_requests": "write",
-            "metadata": "read",
-        },
+        "default_permissions": {**permissions, "metadata": "read"},
         "default_events": [],
     }
 
 
-def wait_for_code(name, org):
+def parse_permissions(text):
+    """contents=write,pull_requests=read, as GitHub names them."""
+    perms = {}
+    for item in text.split(","):
+        name, sep, level = item.strip().partition("=")
+        if not sep or not name or level not in ("read", "write"):
+            sys.exit(f"create-github-app: --permissions: {item!r} isn't NAME=read or NAME=write")
+        perms[name] = level
+    return perms
+
+
+def wait_for_code(name, org, permissions):
     """Serves the form that starts the flow, and returns the code GitHub redirects back with."""
     state = secrets.token_urlsafe(24)
     result = {}
@@ -75,7 +87,7 @@ def wait_for_code(name, org):
         def do_GET(self):
             url = urllib.parse.urlparse(self.path)
             if url.path == "/":
-                m = json.dumps(manifest(name, redirect_url))
+                m = json.dumps(manifest(name, redirect_url, permissions))
                 self.reply(
                     f'<form id="f" method="post" action="{html.escape(action)}">'
                     f'<input type="hidden" name="manifest" value="{html.escape(m)}">'
@@ -138,12 +150,14 @@ def main():
     p.add_argument("name", help="the App's name; unique across GitHub, e.g. myteam-worker")
     p.add_argument("--org", help="create it in this organization instead of your account")
     p.add_argument("--out", help="where to save it (default ~/.config/machinesdancing/github-apps/<slug>)")
+    p.add_argument("--permissions", help="instead of contents=write,pull_requests=write, e.g. contents=write,pull_requests=read")
     args = p.parse_args()
 
     if args.out and os.path.exists(args.out):
         sys.exit(f"create-github-app: {args.out} exists; not overwriting it")
 
-    code = wait_for_code(args.name, args.org)
+    permissions = parse_permissions(args.permissions) if args.permissions else ROLE_PERMISSIONS
+    code = wait_for_code(args.name, args.org, permissions)
     try:
         app = convert(code)
     except urllib.error.HTTPError as e:
