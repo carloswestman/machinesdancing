@@ -8,13 +8,15 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc, watch};
 
-use crate::control::Ask;
+use crate::control::{Ask, Shared};
+use crate::events::Record;
 use crate::github::{self, GitHub, Pull, Review};
 use crate::harness::Harness;
 use crate::host::Host;
@@ -58,6 +60,8 @@ impl Config {
 pub struct Paths {
     pub state: PathBuf,
     pub run: PathBuf,
+    /// The viewer socket's group, by id; without one, there's none.
+    pub viewer_group: Option<u32>,
 }
 
 enum Event {
@@ -91,6 +95,8 @@ struct Regisseur {
     dirty: bool,
     reports: mpsc::UnboundedSender<Report>,
     events: broadcast::Sender<Value>,
+    /// Every event, kept: the history behind follow.
+    record: Arc<Record>,
     state_dir: PathBuf,
 }
 
@@ -102,15 +108,29 @@ pub async fn serve(config: Config, paths: Paths) -> Result<(), String> {
     let (reports, mut reports_rx) = mpsc::unbounded_channel::<Report>();
     let (asks, mut asks_rx) = mpsc::unbounded_channel::<Ask>();
     let (events, _) = broadcast::channel(1024);
+    let record = Arc::new(
+        Record::open(&paths.state.join("events"))
+            .map_err(|e| format!("{}/events: {e}", paths.state.display()))?,
+    );
 
-    let control = paths.run.join(crate::CONTROL);
-    let ev = events.clone();
-    tokio::spawn(async move {
-        if let Err(e) = crate::control::serve(&control, asks, ev).await {
-            eprintln!("regisseur: control socket: {e}");
-            std::process::exit(1);
-        }
-    });
+    let shared = Shared {
+        asks,
+        events: events.clone(),
+        record: record.clone(),
+    };
+    let mut sockets = vec![(paths.run.join(crate::CONTROL), None)];
+    if let Some(g) = paths.viewer_group {
+        sockets.push((paths.run.join(crate::VIEWER), Some(g)));
+    }
+    for (path, group) in sockets {
+        let shared = shared.clone();
+        tokio::spawn(async move {
+            if let Err(e) = crate::control::serve(&path, group, shared).await {
+                eprintln!("regisseur: {}: {e}", path.display());
+                std::process::exit(1);
+            }
+        });
+    }
     // Messages to system: pushed as they arrive.
     let bus = {
         let (tx, host) = (tx.clone(), host.clone());
@@ -179,6 +199,7 @@ pub async fn serve(config: Config, paths: Paths) -> Result<(), String> {
         dirty: false,
         reports,
         events,
+        record,
         state_dir: paths.state.clone(),
     };
     eprintln!("regisseur: started, with {} agents", r.agents.len());
@@ -214,8 +235,12 @@ fn agent_ref(m: &Value) -> Option<String> {
 }
 
 impl Regisseur {
+    /// Records an event, and streams it to whoever follows.
     fn event(&self, mut e: Value) {
         e["at"] = json!(crate::now());
+        if let Err(err) = self.record.append(&mut e) {
+            eprintln!("regisseur: couldn't record an event: {err}");
+        }
         eprintln!("regisseur: {e}");
         let _ = self.events.send(e);
     }
@@ -281,6 +306,7 @@ impl Regisseur {
                 outcome,
                 asked,
                 ready,
+                seconds,
             } => {
                 let state = self
                     .agents
@@ -313,12 +339,15 @@ impl Regisseur {
                 if nudge {
                     a.nudges += 1;
                 }
-                let (nudges, ticket) = (a.nudges, a.ticket.clone());
+                let (nudges, ticket, role, turn) =
+                    (a.nudges, a.ticket.clone(), a.role.clone(), a.turns);
                 self.save(&vm);
                 self.event(json!({
-                    "event": "turn.ended", "vm": vm, "ticket": ticket,
+                    "event": "turn.ended", "vm": vm, "ticket": ticket, "role": role, "turn": turn,
+                    "seconds": seconds,
                     "failed": outcome.as_ref().map(|o| o.failed),
                     "tokens": outcome.as_ref().map(|o| o.tokens),
+                    "usage": outcome.as_ref().and_then(|o| o.usage.clone()),
                     "asked": asked, "ready": ready.is_some(),
                 }));
                 if nudge && nudges >= 2 {
@@ -368,7 +397,23 @@ impl Regisseur {
 
     async fn ask(&mut self, req: &Value) -> Value {
         match req["op"].as_str() {
-            Some("ls") => json!({"ok": true, "tickets": self.listing(None)}),
+            Some("ls") => {
+                let max = self.instance.as_ref().map(|i| i.settings().max_agents);
+                // The queue, in the order it goes: oldest first.
+                let mut queue: Vec<(u64, &String)> = self
+                    .tickets
+                    .iter()
+                    .filter(|(_, t)| t.as_ref().is_ok_and(|t| t.state == State::Queued))
+                    .map(|(id, _)| (self.known.get(id).map_or(0, |k| k.first_seen), id))
+                    .collect();
+                queue.sort();
+                let queue: Vec<&String> = queue.into_iter().map(|(_, id)| id).collect();
+                json!({
+                    "ok": true, "tickets": self.listing(None),
+                    "slots": {"max": max, "used": self.agents.len()},
+                    "queue": queue,
+                })
+            }
             Some("show") => {
                 let id = req["ticket"].as_str().unwrap_or_default();
                 match self.listing(Some(id)).pop() {
@@ -424,9 +469,18 @@ impl Regisseur {
                         .values()
                         .filter(|a| a.ticket == *id)
                         .map(|a| {
+                            let budget = self
+                                .instance
+                                .as_ref()
+                                .and_then(|i| i.roles.get(&a.role))
+                                .map(|r| json!({
+                                    "turns": r.budget.turns, "tokens": r.budget.tokens,
+                                    "turn_minutes": r.budget.turn_minutes,
+                                }));
                             json!({
                                 "role": a.role, "vm": a.vm, "status": a.status, "turns": a.turns,
-                                "tokens": a.tokens, "in_turn": a.in_turn,
+                                "tokens": a.tokens, "in_turn": a.in_turn, "budget": budget,
+                                "started": a.started,
                                 "waiting_for_answer": if a.in_turn { None } else { a.asked.clone() },
                             })
                         })

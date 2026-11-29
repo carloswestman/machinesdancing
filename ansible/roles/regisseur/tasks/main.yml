@@ -23,6 +23,11 @@
     name: git
     state: present
 
+- name: Create the viewers' group
+  ansible.builtin.group:
+    name: "{{ regisseur_viewer_group }}"
+    system: true
+
 - name: Create the regisseur user
   ansible.builtin.user:
     name: regisseur

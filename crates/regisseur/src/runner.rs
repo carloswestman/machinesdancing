@@ -40,6 +40,8 @@ pub enum Report {
         /// Its ready-for-review this turn, if it sent one. mime hands
         /// system's copy over once; this one is from the record.
         ready: Option<Value>,
+        /// How long the turn took.
+        seconds: u64,
     },
     /// It can't go on; the ticket is blocked, with why.
     Blocked { vm: String, reason: String },
@@ -162,7 +164,9 @@ impl Runner {
 
             self.agent.in_turn = true;
             self.progress();
+            let began = std::time::Instant::now();
             let ran = self.turn(&prompt).await;
+            let seconds = began.elapsed().as_secs();
             self.agent.in_turn = false;
             self.agent.turns += 1;
             let outcome = match ran {
@@ -223,6 +227,7 @@ impl Runner {
                 outcome,
                 asked,
                 ready,
+                seconds,
             });
             match failed {
                 Some(why) => {

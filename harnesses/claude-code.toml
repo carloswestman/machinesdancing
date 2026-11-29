@@ -14,6 +14,8 @@ failed = "/is_error"
 # Summed for the budget. Cache reads are left out: every turn rereads the
 # session, so they'd count the same tokens again and again.
 tokens = ["/usage/input_tokens", "/usage/output_tokens", "/usage/cache_creation_input_tokens"]
+# Kept whole in regisseur's event record, for the dashboard.
+usage = "/usage"
 
 # The credentials barre sets on its requests, by name; the role's rules must
 # give each one (api.anthropic.com@claude).

@@ -8,6 +8,7 @@
 //! pull requests, messages) in step with a reconcile loop.
 
 pub mod control;
+pub mod events;
 pub mod github;
 pub mod harness;
 pub mod host;
@@ -27,6 +28,8 @@ pub const STATE_DIR: &str = "/var/lib/regisseur";
 /// Where its control socket is.
 pub const RUN_DIR: &str = "/run/regisseur";
 pub const CONTROL: &str = "control.sock";
+/// The viewer socket, beside it, for `regisseur serve --viewer-group`.
+pub const VIEWER: &str = "viewer.sock";
 /// Its own configuration, from Ansible: which instance, which App.
 pub const CONFIG: &str = "/etc/regisseur/config.toml";
 

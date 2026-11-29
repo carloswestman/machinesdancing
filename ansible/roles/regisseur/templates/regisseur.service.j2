@@ -8,7 +8,10 @@ Wants=network-online.target
 Type=exec
 User=regisseur
 Group=regisseur
-ExecStart=/usr/local/bin/regisseur serve
+# The viewer socket is for the web app's group: ls, show, follow, events and
+# stop. regisseur is in the group so it can give the socket to it.
+SupplementaryGroups={{ regisseur_viewer_group }}
+ExecStart=/usr/local/bin/regisseur serve --viewer-group {{ regisseur_viewer_group }}
 Restart=on-failure
 RestartSec=10
 Environment=HOME=/var/lib/regisseur
@@ -18,7 +21,8 @@ Environment=HOME=/var/lib/regisseur
 StateDirectory=regisseur
 StateDirectoryMode=0700
 RuntimeDirectory=regisseur
-RuntimeDirectoryMode=0750
+# 0711: the viewer group can reach viewer.sock; control.sock stays 0600.
+RuntimeDirectoryMode=0711
 
 # Little sandboxing, on purpose: what it does, it does through sudo (the
 # sudoers file limits that), and those commands run in its namespace, so

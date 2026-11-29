@@ -295,7 +295,20 @@ response line, `{"ok": true, ...}` or `{"ok": false, "error": ...}`.
 | `ls` | The tickets not finished, each with its state, agents, turns and spend, and any question waiting for the human |
 | `show` | One ticket: its front matter, its agents, its pull request, its last events |
 | `stop` | Stops a ticket's agents and sets it `cancelled`, as the human. The same as committing `cancelled` |
-| `follow` | Events as they happen, one JSON line each, until the client goes: state changes, turns starting and ending, budget, checks failed |
+| `follow` | Events as they happen, one JSON line each, until the client goes: state changes, turns starting and ending, budget, checks failed. With `after`, from there in the record |
+| `events` | The event record after an id (`after`), oldest first, at most `limit` (1,000 by default, 10,000 at most) |
+
+Every event is kept, in `/var/lib/regisseur/events/<date>.jsonl`, append-only, one JSON line
+each, with an `id` (a ULID, so ids sort in time) and a version `v`: states changing, agents
+spawned and removed, turns started and ended (with how long, the tokens, and the harness's own
+usage), checks, reviews, conflicts, errors. It's what git doesn't hold, and what the web app's
+dashboard is made from. `follow` with `after` streams the record from there, then each event
+as it happens; without `after`, from now. A client that falls behind is caught up from the record.
+
+`regisseur serve --viewer-group GROUP` also listens on `/run/regisseur/viewer.sock`, mode 0660,
+for that group: `ls`, `show`, `follow`, `events` and `stop`, and nothing else
+([web-app.md](web-app.md)). `ls` says, beside the tickets, the slots (`max_agents`, in use) and
+the queue in its order, and each agent's budget next to its spend.
 
 `sudo regisseur ls` and the others are clients of it, as `mime ls` is of mime's socket. Until the
 web app (step 8), they're how the human sees what's going on. The web app's backend will be a
