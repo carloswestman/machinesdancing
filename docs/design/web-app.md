@@ -203,13 +203,14 @@ the tools' records on start, so a restart of the app loses nothing.
    inline with a box to answer an open question, reviews, conflicts and the checks (`not-ready`
    with its reason), each with its refs; the ticket's state changes and turns as a timeline beside
    it, the pull request linked out. A stop button, with a confirmation.
-3. **Live graph.** React Flow: the human, `system` and the agents as nodes, messages as edges
+3. **Live graph**, the home page ([Look and feel](#look-and-feel)). React Flow: the human, `system` and the agents as nodes, messages as edges
    that pulse as they arrive and carry their counts; a refused message shown as such. Clicking an
    edge shows its messages; clicking a node, its ticket.
 4. **Egress.** Per VM, barre's decisions as they happen: allowed and refused, with names, ports
    and reasons, and bytes.
-5. **Later:** a three.js view of the same graph, as a showcase. Not part of the milestones; it
-   changes nothing in the API.
+5. **Later:** a three.js view of the same graph, as a showcase (see [Look and feel](#look-and-feel)
+   for when WebGL may take over the graph's drawing). Not part of the milestones; it changes
+   nothing in the API.
 
 Where the numbers come from:
 
@@ -220,6 +221,51 @@ Where the numbers come from:
 | Time waiting for the human | mime's record: a `question` to its `answer`, joined on the agent and ref |
 | Failed `ready-for-review`, `not-ready` | the event record (the check) and mime's record |
 | Refusals | mime's record (messages rejected, with reasons) and barre's log (connections refused) |
+
+## Look and feel
+
+The direction, from the review: not another monitoring dashboard but **a window into a living
+autonomous system**: a dark, cinematic control room, readable first. It is a design constraint
+like the others, so it is decided here and checked in the milestones.
+
+- **The graph is the centrepiece.** The live graph ([view 3](#the-views)) is the home page, not a
+  tab. Agents, tickets, the human and `system` are nodes; messages are particles that travel along
+  the edges, and an edge's weight and glow follow its recent traffic. Nodes show their state (the
+  ticket's states and the agent's turn) by shape and light, not by a label alone. Selecting
+  anything opens its ticket, its messages or its egress beside the graph, without leaving it. It
+  starts on React Flow with custom nodes and edges drawn for it; a canvas or WebGL layer
+  (three.js) can take over the drawing if the number of messages needs it, without changing the
+  data it is given.
+- **Hierarchy by what needs the human.** Four things are always distinguishable at a glance, in
+  this order: a **question waiting** for the human (the strongest light, and it stays until
+  answered, with how long it has waited); a **blocked** ticket; a **security decision** (a refused
+  connection, a refused message, a failed check), which flashes where it happened and leaves a
+  mark in the feed; then **active** agents; and the quiet rest. Anything that wants the human
+  must not need hunting for.
+- **Atmosphere.** A dark base with depth: layered panels, soft light from active elements, a
+  restrained glow, texture in the background (a faint grid or noise), a small palette of accent
+  colours with one meaning each (needs the human, blocked, refused, active, allowed). Built with
+  CSS and SVG or canvas, from files in the binary: no remote images, fonts or shaders, so the CSP
+  stays as it is.
+- **Motion carries meaning.** A message travels from sender to recipient; a state change
+  transitions the node; a new agent appears where it is spawned, and a removed one fades; a
+  refusal stops at the edge it was refused on. Motion that means nothing isn't added. Motion is
+  driven by the same events as the feed, so the two can't disagree.
+- **Readable first.** Text keeps contrast of at least 4.5:1 against its background, whatever the
+  glow. Colour is never the only signal: state also has shape, icon or text. The graph's content
+  is also a list, which a keyboard and a screen reader can use. `prefers-reduced-motion` turns the
+  travelling and pulsing into plain state changes. The dense views (ticket, egress, dashboard) are
+  tables and charts first, with the atmosphere around them, not through them.
+- **Light on the machine.** It runs in the human's browser, always open. A frame budget (the
+  graph at 60 frames per second with the busiest day's traffic on a laptop), a limit on particles
+  and a pause when the tab is hidden; effects fall back to flat when the budget is missed.
+- **Agent content is still text.** Nothing an agent writes reaches the graph as markup or as a
+  style: names, labels and messages are drawn as text, as in [What it shows](#what-it-shows).
+
+The visual language (palette, type, node and edge shapes, motion rules) is written as a short
+style guide with the first screens, and kept in the repo with the front end, so later views
+extend it and don't invent their own. Fonts and any textures are open-licensed files in the
+binary, with their licenses listed with the libraries'.
 
 ## Security
 
@@ -324,7 +370,7 @@ its own user.
 | W1 | Read-only, live | `webapp` on hemlock, reached from the human's laptop over the tailnet, shows the tickets, a ticket's conversation and the live stream while a real ticket runs. A request with a wrong `Host` or `Origin` is refused. Run from a µVM, a connection to its address fails, with barre's refusal in the log. The libraries are checked: versions and licenses listed in the repo. |
 | W2 | Answer and stop | On a real ticket the agent asks a question; the human sees it first on the dashboard, answers it in the ticket view, and the agent continues. The human stops another ticket from the app. A `POST` without the CSRF token, or from another origin, is refused. Both are in the records: the answer from `human` with `via: "webapp"`, the stop as a commit by regisseur's App saying "stopped by the human". |
 | W3 | The dashboard | The dashboard shows the KPIs and time charts of [The views](#the-views), computed from the records, including the split of cycle time into the agent's and the human's, and they agree with `regisseur ls` and mime's log on a day of real tickets. |
-| W4 | The graph and the timeline | The live graph shows a real ticket's messages as they happen, a refusal included, and each ticket has its timeline. |
+| W4 | The graph and the timeline | The live graph is the home page and shows a real ticket's messages travelling as they happen, a refusal included, stopping where it was refused; a question waiting, a blocked ticket and a refusal are each unmistakable at a glance, in that order of weight; each ticket has its timeline. It holds its frame budget on a laptop with a day's traffic replayed, reads with `prefers-reduced-motion` on, and the style guide is in the repo. |
 
 ## Later
 
@@ -356,3 +402,8 @@ its own user.
    human's; the point is to have checked it.
 8. **What the stop button costs.** A stop of an agent in the middle of a turn loses that turn.
    Whether the confirmation says so, and whether stopping a `review` ticket should be harder.
+9. **The graph's drawing.** React Flow with custom nodes and edges, or a canvas or WebGL layer from
+   the start. Decide at W4 with a replayed day's traffic: the first that holds the frame budget
+   wins, and the data it is given is the same.
+10. **Visual assets.** Which fonts and textures, and that each is open-licensed and embeddable;
+    checked with the libraries at W1.
