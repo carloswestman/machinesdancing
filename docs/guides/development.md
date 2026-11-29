@@ -438,6 +438,11 @@ KVM or root fail there. The crates come from `index.crates.io` and `static.crate
 from `registry.npmjs.org`, which the role's `allow` must list. VMs started by `barre-vm` get 4
 vCPUs and 4 GiB (`barre_vm_vcpus`, `barre_vm_mem_mib` in the barre role).
 
+The `agent` user's Claude Code settings come from the image too
+(`images/rootfs/overlay/etc/skel/.claude/settings.json`): no attribution on commits or pull
+requests, since the worker's App is already their author. The empty strings, rather than
+`"attribution": false`, work with every Claude Code version.
+
 Installing `jete` on hemlock (release build, through `ansible/jete.yml`):
 
 ```bash
