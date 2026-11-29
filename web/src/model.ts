@@ -131,8 +131,9 @@ export function openQuestions(messages: Message[]): Set<string> {
     if (isRefused(m)) continue;
     if (m.type === "question" && m.to === "human") open.add(m.id);
     else if (m.type === "answer" && m.from === "human") {
-      // An answer closes the earlier questions of its recipient.
-      for (const q of messages) if (q.type === "question" && q.from === m.to && q.id < m.id) open.delete(q.id);
+      // An answer closes the questions its refs name; one with no refs, the earlier questions of its recipient.
+      const refs = m.refs ?? [];
+      for (const q of messages) if (q.type === "question" && q.from === m.to && (refs.length ? refs.includes(q.id) : q.id < m.id)) open.delete(q.id);
     }
   }
   return open;

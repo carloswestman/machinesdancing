@@ -25,6 +25,14 @@ enum Reply {
 type Handler = Arc<dyn Fn(Value) -> Reply + Send + Sync>;
 
 fn dir(name: &str) -> PathBuf {
+    // Two tests with one name would share a directory, and so each other's fake sockets.
+    static USED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let mut used = USED.lock().unwrap();
+    assert!(
+        !used.iter().any(|n| n == name),
+        "two tests use the name {name:?}"
+    );
+    used.push(name.to_string());
     let d = std::env::temp_dir().join(format!("webapp-test-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
@@ -911,7 +919,7 @@ async fn a_token_from_before_a_restart_is_refused() {
 
 #[tokio::test]
 async fn a_write_needs_the_apps_own_origin_even_with_a_token() {
-    let s = start("origin", &[]).await;
+    let s = start("write-origin", &[]).await;
     let sent = answerable(&s, vec![q("Q1", "worker:vmA", "human", "question")]);
     let t = s.token().await;
     for origin in [
@@ -1079,4 +1087,31 @@ async fn a_stop_regisseur_refuses_is_passed_back() {
         .await;
     assert_eq!(r.status, 409);
     assert_eq!(r.json()["error"], "t1 is done: nothing to stop");
+}
+
+#[tokio::test]
+async fn an_answer_to_the_second_question_leaves_the_first_open() {
+    let s = start("second-answered", &[]).await;
+    let mut a = q("A2", "human", "worker:vmA", "answer");
+    a["refs"] = json!(["Q2"]);
+    let sent = answerable(
+        &s,
+        vec![
+            q("Q1", "worker:vmA", "human", "question"),
+            q("Q2", "worker:vmA", "human", "question"),
+            a,
+        ],
+    );
+    let t = s.token().await;
+    let own = s.own();
+    let body = |q: &str| format!(r#"{{"ticket":"t1","question":"{q}","text":"yes"}}"#);
+    let r = s
+        .post("/api/answer", &body("Q2"), Some(&t), Some(&own))
+        .await;
+    assert_eq!(r.status, 409);
+    let r = s
+        .post("/api/answer", &body("Q1"), Some(&t), Some(&own))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(sent.lock().unwrap().len(), 1);
 }

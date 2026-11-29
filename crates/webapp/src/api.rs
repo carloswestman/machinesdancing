@@ -343,7 +343,7 @@ fn accepted(m: &Value) -> bool {
 
 /// `POST /api/answer`: the question must be in mime's record, a `question`
 /// from one of the ticket's agents to the human, accepted, with no answer
-/// of the human's to that agent since. Then mime's `answer`, with the
+/// of the human's to it (by `refs`, or, with none, since). Then mime's `answer`, with the
 /// question in its refs; mime checks the channel and the schema again.
 async fn answer(app: &App, b: AnswerBody) -> Resp {
     if !valid_ticket(&b.ticket) {
@@ -382,12 +382,19 @@ async fn answer(app: &App, b: AnswerBody) -> Resp {
             "that question isn't from an agent that this ticket has now",
         );
     }
+    // An answer answers the question its refs name; one with no refs (from a
+    // shell) answers the agent's earlier questions.
     let answered = conv.messages.iter().any(|m| {
+        let refs = m["refs"].as_array().map_or(&[][..], |r| r.as_slice());
         m["type"] == "answer"
             && m["from"] == "human"
             && m["to"] == agent
             && accepted(m)
-            && m["id"].as_str().unwrap_or_default() > b.question.as_str()
+            && if refs.is_empty() {
+                m["id"].as_str().unwrap_or_default() > b.question.as_str()
+            } else {
+                refs.iter().any(|r| r == b.question.as_str())
+            }
     });
     if answered {
         return error_response(StatusCode::CONFLICT, "that question has an answer already");

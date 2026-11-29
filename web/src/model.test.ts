@@ -33,6 +33,8 @@ test("an answer closes the question it follows", () => {
   assert.deepEqual([...openQuestions(log.slice(0, 2))], ["1", "2"]);
   assert.deepEqual([...openQuestions([...log.slice(0, 1), m("3", "human", "vmB", "answer")])], ["1"]);
   assert.equal(openQuestions([m("1", "vmA", "human", "question", { outcome: "rejected" })]).size, 0);
+  // An answer that names its question closes that one only.
+  assert.deepEqual([...openQuestions([...log.slice(0, 2), m("3", "human", "vmA", "answer", { refs: ["2"] })])], ["1"]);
 });
 
 test("merging messages dedupes by id and keeps order", () => {

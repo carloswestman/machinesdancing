@@ -393,8 +393,8 @@ secret, so a restart forgets them all and no hash or signature library is needed
 front end fetches one on its first write, keeps it in memory, and asks for another once if the
 server says it isn't valid. A question is *open* as in the page: an accepted `question` from one
 of the ticket's agents now listed by regisseur to `human`, with no accepted `answer` from
-`human` to that agent after it in the record (an answer closes the agent's earlier questions, as
-the runner delivers them together). The stop's confirmation says the ticket becomes cancelled, the VM
+`human` to that agent that names it in its `refs` (an answer with no refs, from a shell, closes
+the agent's earlier questions). The stop's confirmation says the ticket becomes cancelled, the VM
 goes, and a turn in progress is lost (open question 8: a `review` ticket isn't made harder to
 stop). The request body is read only for a `POST`, up to the limit.
 
