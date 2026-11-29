@@ -48,6 +48,15 @@ impl Config {
     }
 }
 
+/// Whether `ip` is in jete's µVM range, 10.200.0.0/16.
+pub fn in_vm_network(ip: IpAddr) -> bool {
+    let ip = match ip {
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(IpAddr::V6(v6), IpAddr::V4),
+        v4 => v4,
+    };
+    matches!(ip, IpAddr::V4(v4) if v4.octets()[..2] == [10, 200])
+}
+
 /// Never loopback, unspecified or jete's µVM range (10.200.0.0/16). That
 /// the address belongs to the host is checked by binding it.
 fn check_listen(ip: IpAddr) -> Result<(), String> {
@@ -61,9 +70,7 @@ fn check_listen(ip: IpAddr) -> Result<(), String> {
     if ip.is_unspecified() {
         return Err(format!("listen: {ip} is every address; give the one"));
     }
-    if let IpAddr::V4(v4) = ip
-        && v4.octets()[..2] == [10, 200]
-    {
+    if in_vm_network(ip) {
         return Err(format!(
             "listen: {ip} is in the µVM network (10.200.0.0/16)"
         ));
@@ -103,6 +110,19 @@ mod tests {
                 .is_ok()
         );
         assert!(config("10.201.0.1:8443", &[]).check().is_ok());
+    }
+
+    #[test]
+    fn knows_the_vm_network() {
+        for (ip, vm) in [
+            ("10.200.0.1", true),
+            ("10.200.255.9", true),
+            ("::ffff:10.200.1.1", true),
+            ("10.201.0.1", false),
+            ("100.64.1.2", false),
+        ] {
+            assert_eq!(in_vm_network(ip.parse().unwrap()), vm, "{ip}");
+        }
     }
 
     #[test]

@@ -29,6 +29,23 @@
     msg: "No address to listen on: `tailscale ip -4` gave none. Set webapp_listen_address."
   when: webapp_listen | length == 0
 
+# systemd lets a packet through if IPAddressAllow names its other end, and
+# IPAddressDeny can't override that, so the µVM network (10.200.0.0/16) is
+# kept out by refusing a range that touches it, here.
+- name: Refuse client ranges that reach the µVM network
+  ansible.builtin.assert:
+    that:
+      - octets | length == 4
+      # 10.200.0.0 is 180879360, and 10.200.255.255 is 180944895.
+      - (last | int) < 180879360 or (first | int) > 180944895
+    fail_msg: "webapp_client_ranges has {{ item }}, which reaches the µVM network 10.200.0.0/16 (or isn't IPv4)"
+  vars:
+    octets: "{{ (item.split('/')[0].split('.') | map('int') | list) }}"
+    bits: "{{ item.split('/')[1] | int if '/' in item else 32 }}"
+    first: "{{ ((octets[0] * 256 + octets[1]) * 256 + octets[2]) * 256 + octets[3] }}"
+    last: "{{ (first | int) + 2 ** (32 - (bits | int)) - 1 }}"
+  loop: "{{ webapp_client_ranges }}"
+
 - name: Create the viewers' group
   ansible.builtin.group:
     name: "{{ webapp_group }}"

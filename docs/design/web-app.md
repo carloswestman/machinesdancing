@@ -347,10 +347,15 @@ on hemlock by Ansible (`scripts/install-webapp`), and `webapp serve` as a system
 its own user.
 
 - The user `webapp` is in the group that owns each viewer socket, and nothing else. The service
-  has no network but its listening address and the Unix sockets: `IPAddressDeny=any`,
-  `IPAddressAllow=` that address, `RestrictAddressFamilies=AF_INET AF_UNIX`, a read-only
+  has no network but its listening address, the clients' range and the Unix sockets:
+  `IPAddressDeny=any`, `IPAddressAllow=` that address and the clients' range (`webapp_client_ranges`,
+  the tailnet's `100.64.0.0/10` by default), `RestrictAddressFamilies=AF_INET AF_UNIX`, a read-only
   filesystem and no writable paths but a run directory, no new privileges and a system call
-  filter, as barre and mime have.
+  filter, as barre and mime have. The clients' range is there because systemd filters a unit's
+  packets by their other end: with only the listening address allowed, the browser's own packets
+  (source and destination both) would be dropped. The µVM network (`10.200.0.0/16`) is never let
+  in, whatever range is set: an allow wins over a deny in systemd, so the role refuses a range
+  that reaches it, the unit denies it, and `webapp` itself drops a connection from it.
 - Its configuration is the listening address, the allowed host names and the three socket paths,
   in a file Ansible writes. It reads no instance.
 - It starts after the tools, but doesn't need them: with a socket missing, its views for that

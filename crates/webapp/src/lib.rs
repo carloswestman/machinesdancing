@@ -141,6 +141,11 @@ pub async fn serve(listener: TcpListener, app: Arc<App>) {
             return;
         };
         let stream = match listener.accept().await {
+            // No µVM is served, whatever the firewall and the unit let through.
+            Ok((_, peer)) if config::in_vm_network(peer.ip()) => {
+                eprintln!("webapp: refused a connection from the µVM network, {peer}");
+                continue;
+            }
             Ok((stream, _)) => stream,
             Err(e) => {
                 eprintln!("webapp: accept: {e}");
