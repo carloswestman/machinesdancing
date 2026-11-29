@@ -294,7 +294,7 @@ response line, `{"ok": true, ...}` or `{"ok": false, "error": ...}`.
 |---|---|
 | `ls` | The tickets not finished, each with its state, agents, turns and spend, and any question waiting for the human. With `"finished": N`, also the N most recently finished (done or cancelled), newest first, after the others: state, title, pull request, `finished` (when), `turns` and `tokens` |
 | `show` | One ticket: its front matter, its agents, its pull request, its last events |
-| `stop` | Stops a ticket's agents and sets it `cancelled`, as the human. The same as committing `cancelled` |
+| `stop` | Stops a ticket's agents and sets it `cancelled`, as the human. The same as committing `cancelled`. It commits "stopped by the human, with regisseur stop"; on the viewer socket, which is the web app's, "stopped by the human, from the web app", and its `ticket.state` event carries `"via": "viewer"` |
 | `follow` | Events as they happen, one JSON line each, until the client goes: state changes, turns starting and ending, budget, checks failed. With `after`, from there in the record |
 | `events` | The event record after an id (`after`), oldest first, at most `limit` (1,000 by default, 10,000 at most) |
 

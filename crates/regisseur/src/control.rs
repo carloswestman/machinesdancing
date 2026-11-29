@@ -66,7 +66,7 @@ async fn connection(stream: tokio::net::UnixStream, viewer: bool, shared: Shared
     if read.read_line(&mut line).await.is_err() {
         return;
     }
-    let req: Value = match serde_json::from_str(&line) {
+    let mut req: Value = match serde_json::from_str(&line) {
         Ok(v) => v,
         Err(e) => {
             let _ = reply(
@@ -77,12 +77,20 @@ async fn connection(stream: tokio::net::UnixStream, viewer: bool, shared: Shared
             return;
         }
     };
-    let op = req["op"].as_str().unwrap_or_default();
+    let op = req["op"].as_str().unwrap_or_default().to_string();
+    let op = op.as_str();
     if viewer && !VIEWER_OPS.contains(&op) {
         eprintln!("regisseur: viewer socket: refused {op:?}");
         let e = format!("the viewer socket may only: {}", VIEWER_OPS.join(", "));
         let _ = reply(&mut write, &json!({"ok": false, "error": e})).await;
         return;
+    }
+    // Which socket it came on is said by us: a client's own `via` is dropped.
+    if let Some(o) = req.as_object_mut() {
+        o.remove("via");
+        if viewer {
+            o.insert("via".into(), json!("viewer"));
+        }
     }
     let after = req["after"].as_str().map(String::from);
     match op {
@@ -249,7 +257,7 @@ mod tests {
         // The loop, standing in: answers what it's asked with the op.
         tokio::spawn(async move {
             while let Some((req, tx)) = asks_rx.recv().await {
-                let _ = tx.send(json!({"ok": true, "op": req["op"]}));
+                let _ = tx.send(json!({"ok": true, "op": req["op"], "via": req["via"]}));
             }
         });
         let (control, viewer) = (dir.join("control.sock"), dir.join("viewer.sock"));
@@ -282,6 +290,15 @@ mod tests {
             ask(&viewer, json!({"op": "stop", "ticket": "t"})).await["op"],
             "stop"
         );
+        // A stop says which socket it came on; a client can't say it for itself.
+        let r = ask(&viewer, json!({"op": "stop", "ticket": "t"})).await;
+        assert_eq!(r["via"], "viewer", "{r}");
+        let r = ask(
+            &control,
+            json!({"op": "stop", "ticket": "t", "via": "viewer"}),
+        )
+        .await;
+        assert!(r["via"].is_null(), "{r}");
         let r = ask(&viewer, json!({"op": "pause"})).await;
         assert!(r["error"].as_str().unwrap().contains("may only"), "{r}");
         assert_eq!(ask(&control, json!({"op": "pause"})).await["op"], "pause");

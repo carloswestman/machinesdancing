@@ -225,6 +225,23 @@ pub async fn serve(config: Config, paths: Paths) -> Result<(), String> {
     Ok(())
 }
 
+/// What a stop commits and records: where it came from, if not the control socket.
+fn stop_why(via: Option<&str>) -> &'static str {
+    match via {
+        Some("viewer") => "stopped by the human, from the web app",
+        _ => "stopped by the human, with regisseur stop",
+    }
+}
+
+/// The `ticket.state` event; `via` is there only when the change came through a socket that says so.
+fn state_event(id: &str, from: Option<State>, to: State, why: &str, via: Option<&str>) -> Value {
+    let mut e = json!({"event": "ticket.state", "ticket": id, "from": from, "to": to, "why": why});
+    if let Some(via) = via {
+        e["via"] = json!(via);
+    }
+    e
+}
+
 /// What a ready-for-review message says.
 fn ready_of(m: &Value) -> Option<Ready> {
     Some(Ready {
@@ -441,17 +458,20 @@ impl Regisseur {
                 }
             }
             Some("stop") => {
+                // Set by the viewer socket's connection, never by the client.
+                let via = req["via"].as_str();
                 let id = req["ticket"].as_str().unwrap_or_default().to_string();
                 match self.tickets.get(&id) {
                     Some(Ok(t)) if !t.state.finished() => {
                         let t = t.clone();
                         match self
-                            .set(
+                            .set_via(
                                 &t,
                                 State::Cancelled,
                                 None,
                                 Some("stopped by the human".into()),
-                                "stopped by the human, with regisseur stop",
+                                stop_why(via),
+                                via,
                             )
                             .await
                         {
@@ -957,6 +977,20 @@ impl Regisseur {
         reason: Option<String>,
         why: &str,
     ) -> Result<(), String> {
+        self.set_via(t, state, pull_request, reason, why, None)
+            .await
+    }
+
+    /// `set`, with the socket the change came in on, for the event.
+    async fn set_via(
+        &mut self,
+        t: &Ticket,
+        state: State,
+        pull_request: Option<String>,
+        reason: Option<String>,
+        why: &str,
+        via: Option<&str>,
+    ) -> Result<(), String> {
         let work = self.work.as_ref().ok_or("no work repo yet")?;
         let path = format!("tickets/{}.md", t.id);
         let file = work.dir.join(&path);
@@ -1008,9 +1042,7 @@ impl Regisseur {
             .insert(t.id.clone(), Known { state, first_seen })
             .map(|k| k.state);
         let _ = self.store.save_known(&self.known);
-        self.event(
-            json!({"event": "ticket.state", "ticket": t.id, "from": from, "to": state, "why": why}),
-        );
+        self.event(state_event(&t.id, from, state, why, via));
         Ok(())
     }
 
@@ -1298,6 +1330,32 @@ fn finished_listing(
 mod tests {
     use super::*;
     use crate::events::Spent;
+
+    #[test]
+    fn a_stop_says_where_it_came_from() {
+        assert_eq!(stop_why(None), "stopped by the human, with regisseur stop");
+        assert_eq!(
+            stop_why(Some("viewer")),
+            "stopped by the human, from the web app"
+        );
+        let e = state_event(
+            "t",
+            Some(State::Queued),
+            State::Cancelled,
+            stop_why(Some("viewer")),
+            Some("viewer"),
+        );
+        assert_eq!(e["via"], "viewer");
+        assert_eq!(e["why"], "stopped by the human, from the web app");
+        let e = state_event(
+            "t",
+            Some(State::Queued),
+            State::Cancelled,
+            stop_why(None),
+            None,
+        );
+        assert!(e.get("via").is_none(), "{e}");
+    }
 
     #[test]
     fn lists_the_latest_finished_newest_first() {
