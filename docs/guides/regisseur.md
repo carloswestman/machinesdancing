@@ -142,6 +142,8 @@ for a slot, oldest first.
 - `regisseur ls` shows a ticket it can't read as `invalid`, with why: fix the file.
 - `journalctl -u regisseur -o cat` has every event and error.
 - barre's log says what an agent reached, or was refused ([claude-code.md](claude-code.md#seeing-what-it-did)).
+- An answer the agent seems not to have had: `sudo mime log --to ID` shows whether mime accepted
+  it, and `regisseur ls` whether the agent is still waiting.
 - `its budget of N turns is spent` / `its budget of N tokens is spent (M used)`: it hit its [budget](#budgets). See what it did; raise the budget if it was getting somewhere, then `state: queued`.
 - `a turn ran longer than N minutes, and was stopped`: one turn went past `turn_minutes`. See what it was stuck on, or raise the limit, then `state: queued`.
 - `two turns in a row failed; the last: ...`: the harness errored twice, and the rest is its error. Fix that (often a credential), then `state: queued`.
