@@ -339,7 +339,7 @@ human on GitHub (principle 8).
 Every action through it is recorded where the tool records everything: an answer is a message in
 mime's record, from `human`, with `via: "viewer"` (principle 16); a stop is a state change in
 regisseur's event record and a commit to the work repo by regisseur's App, its message saying
-"stopped by the human" (principle 9). The web app
+"stopped by the human, from the web app", with `"via": "viewer"` in its `ticket.state` event (principle 9). The web app
 keeps no separate log of what it did, except a line per request in the journal. An answer sent
 by an attacker who reached the app can't be told from the human's own, which is why reach is the
 boundary, and why identity is the first thing [later](#later).
@@ -377,16 +377,28 @@ its own user.
 |---|---|---|
 | W0 | The tools can be watched | regisseur's event record and viewer socket, mime's viewer socket (with `follow` and `send` of `answer` as `human` only) and barre's viewer socket exist, each tested with a plain client as `webapp`: an allowed operation works, anything else is refused, and an answer arrives in the agent's inbox, recorded with `via: "viewer"` and from `human` whatever the request says. regisseur's record holds a real ticket's turns, tokens and state changes. |
 | W1 (done) | Read-only, live | `webapp` on hemlock, reached from the human's laptop over the tailnet, shows the tickets, a ticket's conversation and the live stream while a real ticket runs. A request with a wrong `Host` or `Origin` is refused. Run from a µVM, a connection to its address fails, with barre's refusal in the log. The libraries are checked: versions and licenses listed in the repo. |
-| W2 | Answer and stop | On a real ticket the agent asks a question; the human sees it first on the dashboard, answers it in the ticket view, and the agent continues. The human stops another ticket from the app. A `POST` without the CSRF token, or from another origin, is refused. Both are in the records: the answer from `human` with `via: "viewer"`, the stop as a commit by regisseur's App saying "stopped by the human". |
+| W2 (done) | Answer and stop | On a real ticket the agent asks a question; the human sees it first on the dashboard, answers it in the ticket view, and the agent continues. The human stops another ticket from the app. A `POST` without the CSRF token, or from another origin, is refused. Both are in the records: the answer from `human` with `via: "viewer"`, the stop as a commit by regisseur's App saying "stopped by the human". |
 | W3 | The dashboard | The dashboard shows the KPIs and time charts of [The views](#the-views), computed from the records, including the split of cycle time into the agent's and the human's, and they agree with `regisseur ls` and mime's log on a day of real tickets. |
 | W4 | The graph and the timeline | The live graph is the home page and shows a real ticket's messages travelling as they happen, a refusal included, stopping where it was refused; a question waiting, a blocked ticket and a refusal are each unmistakable at a glance, in that order of weight; each ticket has its timeline. It holds its frame budget on a laptop with a day's traffic replayed, reads with `prefers-reduced-motion` on, and the style guide is in the repo. |
 
-W2 is built, not yet run on hemlock: the server has `GET /api/session`, `POST /api/answer` and
+W2 is done: the human checked each part of its done-when on hemlock. The agent of ticket
+guide-web-app asked where its guide goes; the question was first on the dashboard; the human
+answered it in the ticket view and the agent went on to its pull request (#79). The answer is in
+mime's record from `human` with `via: "viewer"`, and the question in its refs. The human stopped
+ticket w3-numbers from the app: committed `cancelled` by regisseur's App with "stopped by the
+human, from the web app", its VM removed. A `POST` without the token, with a wrong one, or from
+another `Origin` was refused, and so was an answer to a message that isn't a question.
+
+What was built: the server has `GET /api/session`, `POST /api/answer` and
 `POST /api/stop` ([The API](#the-api)), and the front end has the answer box under an open
 question (the answer shows at once as the human's, and the record's line replaces it), the stop
 button with a confirmation in the page, and the dashboard's first part, the questions waiting
-for the human with how long each has waited, each opening its ticket. What W2 still needs is its
-done-when on hemlock, with a real ticket that asks and another that is stopped. Choices made,
+for the human with how long each has waited, each opening its ticket. A stop says where it came
+from, as the answer does: regisseur's control.rs adds `via: "viewer"` to a request that came on
+the viewer socket (and removes any `via` a client sent), so a stop from the app commits "stopped
+by the human, from the web app" and its `ticket.state` event carries `"via": "viewer"`; one on the
+control socket (`regisseur stop`) commits "stopped by the human, with regisseur stop", with no
+`via`. Choices made,
 for review: a token is 256 random bits held in the process's memory, with its birth time, and
 valid for 12 hours; a table of the tokens made (at most 1000, the oldest dropped) is the
 secret, so a restart forgets them all and no hash or signature library is needed. The
