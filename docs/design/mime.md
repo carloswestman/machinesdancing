@@ -272,10 +272,13 @@ The guest image has the `mime` binary, the same one, and its skill, in `agent`'s
 | B1 | Ask the human | On a real ticket, Claude Code in a VM asks the human a question with `mime send`, and ends its turn. The human answers on hemlock with `mime send`. `claude-vm` continues the session with the answer, and the agent finishes the ticket and sends `ready-for-review`. A message of an undeclared type, to an undeclared recipient, or breaking its schema is refused with a reason the agent acts on. Every message is in the record. |
 | B2 | Agent to agent | Two VMs in different roles exchange messages over a declared channel, and a channel that isn't declared is refused. |
 
-For B1, all of it is built: jete tells where a VM's vsock is; the `mime` binary and its skill are
-in the guest image; `claude-vm` attaches the VM, delivers between turns, and waits on a question
-([claude-code.md](../guides/claude-code.md#talking-to-it-mime)). What's left is doing it on a real
-ticket.
+B1 is done. On a ticket to mention mime in the README, the agent asked whether to list it with
+the tools that exist or with what's coming, and ended its turn. The human answered with
+`mime send answer`. `claude-vm` gave the answer to the agent as its next prompt, and the agent
+opened #43 and sent `ready-for-review` linking it. The record holds all three messages. Nothing
+was refused on that ticket. Refusals and their reasons were checked in the bus tests and from a VM
+on hemlock: an undeclared type or recipient, a body breaking its schema, and a VM sending as
+someone else. How it's run: [claude-code.md](../guides/claude-code.md#talking-to-it-mime).
 
 ## Open questions
 
