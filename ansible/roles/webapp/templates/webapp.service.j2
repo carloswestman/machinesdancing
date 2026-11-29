@@ -1,0 +1,57 @@
+# {{ ansible_managed }}
+[Unit]
+Description=webapp, the web app's server: the human's view of the agents
+# After the tools and the tailnet, but it doesn't need them: with a socket
+# missing, its views for that tool say so and the others work.
+After=network-online.target tailscaled.service regisseur.service mime.service barre.service
+Wants=network-online.target
+
+[Service]
+User=webapp
+Group=webapp
+ExecStart=/usr/local/bin/webapp serve --config /etc/webapp/config.toml
+Restart=on-failure
+
+# A run directory, and nothing else writable. It holds no credential.
+RuntimeDirectory=webapp
+RuntimeDirectoryMode=0700
+
+# No network but its address, and the clients that use it, and the Unix
+# sockets of the tools. µVMs, the LAN and the internet are out of reach.
+IPAddressDeny=any
+# The µVM network is never let in, but not by a deny here: an allow wins over
+# a deny. The role refuses a client range that reaches it, and webapp drops a
+# connection from it itself.
+IPAddressAllow={{ webapp_listen }}
+{% for range in webapp_client_ranges %}
+IPAddressAllow={{ range }}
+{% endfor %}
+RestrictAddressFamilies=AF_INET AF_UNIX
+
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,32 @@
+# The webapp binary to install, built on the Mac (scripts/install-webapp
+# builds it first, with the front end if web/dist is there). A release build
+# for the host's target.
+webapp_binary: "{{ playbook_dir }}/../target/x86_64-unknown-linux-musl/release/webapp"
+
+# The group the viewer sockets of mime, barre and regisseur are for
+# (their roles name it the same).
+webapp_group: webapp
+
+# The one address it listens on, and its port. Empty: the host's tailnet
+# IPv4 address, from `tailscale ip -4` (the service is IPv4 only). Never loopback, 0.0.0.0 or the µVM
+# range; webapp refuses to start on those.
+webapp_listen_address: ""
+webapp_port: 8080
+
+# Host names the app answers to besides the address, e.g. the host's
+# MagicDNS name ("hemlock.tail1234.ts.net"). A request with any other Host is
+# refused.
+webapp_allowed_hosts: []
+
+# The viewer sockets, as the tools' roles make them.
+webapp_regisseur_socket: /run/regisseur/viewer.sock
+webapp_mime_socket: /run/mime/viewer.sock
+webapp_barre_socket: /run/barre/viewer/viewer.sock
+
+# The addresses the service's sockets may talk to besides its own: those of
+# the browsers that use it. systemd filters packets by their other end, so
+# allowing only the listening address would drop the human's own requests.
+# The tailnet's range keeps out the µVMs, the LAN and the internet. IPv4
+# only: the service allows AF_INET and AF_UNIX.
+webapp_client_ranges:
+  - 100.64.0.0/10

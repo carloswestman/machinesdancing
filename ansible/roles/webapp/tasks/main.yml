@@ -1,0 +1,102 @@
+# Installs webapp, the web app's server, from a build on the Mac, and runs it
+# as a service. Not part of site.yml, so configuring a host never depends on a
+# local build; see webapp.yml.
+- name: Check that webapp is built
+  ansible.builtin.stat:
+    path: "{{ webapp_binary }}"
+  delegate_to: localhost
+  become: false
+  register: webapp_build
+
+- name: Require a webapp build
+  ansible.builtin.fail:
+    msg: "No webapp build at {{ webapp_binary }}. Run scripts/install-webapp, which builds it first."
+  when: not webapp_build.stat.exists
+
+- name: Find the tailnet address
+  ansible.builtin.command: tailscale ip -4
+  register: webapp_tailscale_ip
+  changed_when: false
+  check_mode: false
+  when: webapp_listen_address | length == 0
+
+- name: Decide the listening address
+  ansible.builtin.set_fact:
+    webapp_listen: "{{ webapp_listen_address if webapp_listen_address | length > 0 else webapp_tailscale_ip.stdout_lines[0] | default('') }}"
+
+- name: Require an address
+  ansible.builtin.fail:
+    msg: "No address to listen on: `tailscale ip -4` gave none. Set webapp_listen_address."
+  when: webapp_listen | length == 0
+
+# systemd lets a packet through if IPAddressAllow names its other end, and
+# IPAddressDeny can't override that, so the µVM network (10.200.0.0/16) is
+# kept out by refusing a range that touches it, here.
+- name: Refuse client ranges that reach the µVM network
+  ansible.builtin.assert:
+    that:
+      - octets | length == 4
+      # 10.200.0.0 is 180879360, and 10.200.255.255 is 180944895.
+      - (last | int) < 180879360 or (first | int) > 180944895
+    fail_msg: "webapp_client_ranges has {{ item }}, which reaches the µVM network 10.200.0.0/16 (or isn't IPv4)"
+  vars:
+    octets: "{{ (item.split('/')[0].split('.') | map('int') | list) }}"
+    bits: "{{ item.split('/')[1] | int if '/' in item else 32 }}"
+    first: "{{ ((octets[0] * 256 + octets[1]) * 256 + octets[2]) * 256 + octets[3] }}"
+    last: "{{ (first | int) + 2 ** (32 - (bits | int)) - 1 }}"
+  loop: "{{ webapp_client_ranges }}"
+
+- name: Create the viewers' group
+  ansible.builtin.group:
+    name: "{{ webapp_group }}"
+    system: true
+
+- name: Create the webapp user
+  ansible.builtin.user:
+    name: webapp
+    group: "{{ webapp_group }}"
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false
+
+- name: Install webapp
+  ansible.builtin.copy:
+    src: "{{ webapp_binary }}"
+    dest: /usr/local/bin/webapp
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Restart webapp
+
+- name: Create webapp's configuration directory
+  ansible.builtin.file:
+    path: /etc/webapp
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Write webapp's configuration
+  ansible.builtin.template:
+    src: config.toml.j2
+    dest: /etc/webapp/config.toml
+    owner: root
+    group: "{{ webapp_group }}"
+    mode: "0640"
+  notify: Restart webapp
+
+- name: Install the webapp service
+  ansible.builtin.template:
+    src: webapp.service.j2
+    dest: /etc/systemd/system/webapp.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart webapp
+
+- name: Run webapp
+  ansible.builtin.systemd_service:
+    name: webapp
+    enabled: true
+    state: started
+    daemon_reload: true

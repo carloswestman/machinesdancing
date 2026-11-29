@@ -347,10 +347,15 @@ on hemlock by Ansible (`scripts/install-webapp`), and `webapp serve` as a system
 its own user.
 
 - The user `webapp` is in the group that owns each viewer socket, and nothing else. The service
-  has no network but its listening address and the Unix sockets: `IPAddressDeny=any`,
-  `IPAddressAllow=` that address, `RestrictAddressFamilies=AF_INET AF_UNIX`, a read-only
+  has no network but its listening address, the clients' range and the Unix sockets:
+  `IPAddressDeny=any`, `IPAddressAllow=` that address and the clients' range (`webapp_client_ranges`,
+  the tailnet's `100.64.0.0/10` by default), `RestrictAddressFamilies=AF_INET AF_UNIX`, a read-only
   filesystem and no writable paths but a run directory, no new privileges and a system call
-  filter, as barre and mime have.
+  filter, as barre and mime have. The clients' range is there because systemd filters a unit's
+  packets by their other end: with only the listening address allowed, the browser's own packets
+  (source and destination both) would be dropped. The µVM network (`10.200.0.0/16`) is never let
+  in, whatever range is set: an allow wins over a deny in systemd, so the role refuses a range
+  that reaches it, and `webapp` itself drops a connection from it.
 - Its configuration is the listening address, the allowed host names and the three socket paths,
   in a file Ansible writes. It reads no instance.
 - It starts after the tools, but doesn't need them: with a socket missing, its views for that
@@ -371,6 +376,20 @@ its own user.
 | W2 | Answer and stop | On a real ticket the agent asks a question; the human sees it first on the dashboard, answers it in the ticket view, and the agent continues. The human stops another ticket from the app. A `POST` without the CSRF token, or from another origin, is refused. Both are in the records: the answer from `human` with `via: "viewer"`, the stop as a commit by regisseur's App saying "stopped by the human". |
 | W3 | The dashboard | The dashboard shows the KPIs and time charts of [The views](#the-views), computed from the records, including the split of cycle time into the agent's and the human's, and they agree with `regisseur ls` and mime's log on a day of real tickets. |
 | W4 | The graph and the timeline | The live graph is the home page and shows a real ticket's messages travelling as they happen, a refusal included, stopping where it was refused; a question waiting, a blocked ticket and a refusal are each unmistakable at a glance, in that order of weight; each ticket has its timeline. It holds its frame budget on a laptop with a day's traffic replayed, reads with `prefers-reduced-motion` on, and the style guide is in the repo. |
+
+W1's server is built, not yet run on hemlock: `crates/webapp` has the read routes of [The
+API](#the-api), the checks of [What a browser can do](#what-a-browser-can-do) that apply to reads
+(Host, Origin, no CORS, the headers), the front end embedded from `web/dist` when it's there
+(without it, `/` says it isn't built), and the Ansible role and `scripts/install-webapp`. Its tests
+(`cargo test -p webapp`) cover the Host and Origin checks, the headers, routes against fake
+sockets, a missing socket, and resuming the streams. What W1 still needs: the front end (the next
+ticket), the checks on hemlock from the laptop and from a µVM, and the libraries' versions and
+licenses. Choices made on the way, for review: `/api/stream` starts mime from the current time
+without a `Last-Event-ID` (mime's `follow` without `after` replays the whole record); a ticket's
+messages are found by its running agents' VM ids and by `refs` naming the ticket, so a ticket
+whose VM is gone shows only the latter (open question 6); and `IPAddressAllow` names the tailnet's
+range beside the listening address, because systemd filters on the other end of a packet and the
+human's browser is on it.
 
 ## Later
 

@@ -1,0 +1,177 @@
+//! The web app's server: the human's view of the agents, read only, over
+//! the viewer sockets of regisseur, mime and barre (docs/design/web-app.md).
+//! One hyper service, a match on method and path, and one check that every
+//! request passes first.
+
+pub mod api;
+pub mod assets;
+pub mod config;
+pub mod guard;
+pub mod sse;
+pub mod upstream;
+
+use std::convert::Infallible;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::task::{Context, Poll};
+use std::time::Duration;
+
+use hyper::body::{Body as HttpBody, Bytes, Frame, Incoming, SizeHint};
+use hyper::header::{self, HeaderValue};
+use hyper::service::service_fn;
+use hyper::{Request, Response, StatusCode};
+use hyper_util::rt::{TokioIo, TokioTimer};
+use serde_json::{Value, json};
+use tokio::net::TcpListener;
+use tokio::sync::{Semaphore, mpsc};
+
+use config::Config;
+use guard::Guard;
+use upstream::Upstream;
+
+/// What a response holds: bytes known in full, or a stream of them.
+pub enum Body {
+    Full(Option<Bytes>),
+    Stream(mpsc::Receiver<Bytes>),
+}
+
+impl HttpBody for Body {
+    type Data = Bytes;
+    type Error = Infallible;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
+        match self.get_mut() {
+            Body::Full(bytes) => Poll::Ready(bytes.take().map(|b| Ok(Frame::data(b)))),
+            Body::Stream(rx) => rx.poll_recv(cx).map(|b| b.map(|b| Ok(Frame::data(b)))),
+        }
+    }
+
+    fn is_end_stream(&self) -> bool {
+        matches!(self, Body::Full(None))
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        match self {
+            Body::Full(b) => SizeHint::with_exact(b.as_ref().map_or(0, |b| b.len() as u64)),
+            Body::Stream(_) => SizeHint::default(),
+        }
+    }
+}
+
+pub type Resp = Response<Body>;
+
+pub struct App {
+    pub guard: Guard,
+    pub regisseur: Upstream,
+    pub mime: Upstream,
+    pub barre: Upstream,
+    /// The embedded front end, as `(url path, bytes)`.
+    pub assets: &'static [(&'static str, &'static [u8])],
+    /// How long a stream waits before it asks a tool's socket again.
+    pub retry: Duration,
+}
+
+impl App {
+    pub fn new(config: &Config) -> App {
+        App {
+            guard: Guard::new(config.listen, &config.allowed_hosts),
+            regisseur: Upstream::new("regisseur", &config.regisseur_socket),
+            mime: Upstream::new("mime", &config.mime_socket),
+            barre: Upstream::new("barre", &config.barre_socket),
+            assets: assets::EMBEDDED,
+            retry: Duration::from_secs(2),
+        }
+    }
+}
+
+pub fn json_response(status: StatusCode, body: &Value) -> Resp {
+    let mut r = Response::new(Body::Full(Some(Bytes::from(
+        serde_json::to_vec(body).unwrap_or_default(),
+    ))));
+    *r.status_mut() = status;
+    r.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
+    r
+}
+
+pub fn error_response(status: StatusCode, message: &str) -> Resp {
+    json_response(status, &json!({ "error": message }))
+}
+
+/// One request: the check first, then the route; every response, a refusal
+/// too, carries the security headers.
+pub async fn handle(
+    app: &Arc<App>,
+    method: &hyper::Method,
+    uri: &hyper::Uri,
+    headers: &hyper::HeaderMap,
+) -> Resp {
+    let mut response = match app.guard.check(method, headers) {
+        Err(refusal) => error_response(StatusCode::FORBIDDEN, refusal.reason()),
+        Ok(()) => api::route(app, method, uri, headers).await,
+    };
+    guard::add_security_headers(response.headers_mut());
+    // No CORS header is ever sent; the other end of what the check refuses.
+    debug_assert!(
+        !response
+            .headers()
+            .contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+    );
+    // The journal's line per request.
+    eprintln!(
+        "webapp: {method} {} {}",
+        uri.path(),
+        response.status().as_u16()
+    );
+    response
+}
+
+/// The most connections served at once.
+const CONNECTIONS: usize = 256;
+
+pub async fn serve(listener: TcpListener, app: Arc<App>) {
+    let permits = Arc::new(Semaphore::new(CONNECTIONS));
+    loop {
+        let Ok(permit) = permits.clone().acquire_owned().await else {
+            return;
+        };
+        let stream = match listener.accept().await {
+            // No µVM is served, whatever the firewall and the unit let through.
+            Ok((_, peer)) if config::in_vm_network(peer.ip()) => {
+                eprintln!("webapp: refused a connection from the µVM network, {peer}");
+                continue;
+            }
+            Ok((stream, _)) => stream,
+            Err(e) => {
+                eprintln!("webapp: accept: {e}");
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                continue;
+            }
+        };
+        let app = app.clone();
+        tokio::spawn(async move {
+            let service = service_fn(move |req: Request<Incoming>| {
+                let app = app.clone();
+                async move {
+                    let (parts, _body) = req.into_parts();
+                    Ok::<_, Infallible>(
+                        handle(&app, &parts.method, &parts.uri, &parts.headers).await,
+                    )
+                }
+            });
+            let conn = hyper::server::conn::http1::Builder::new()
+                .timer(TokioTimer::new())
+                .header_read_timeout(Duration::from_secs(10))
+                .serve_connection(TokioIo::new(stream), service);
+            if let Err(e) = conn.await {
+                eprintln!("webapp: connection: {e}");
+            }
+            drop(permit);
+        });
+    }
+}
