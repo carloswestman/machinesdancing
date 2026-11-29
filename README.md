@@ -6,7 +6,8 @@ tools.
 > **Status: experimental.** A work in progress, built in the open; not for production. What
 > works today and what comes next is tracked in [docs/build-order.md](docs/build-order.md). Built
 > and tested so far: jete (Firecracker µVMs), barre (egress by name), mime (the agent message bus),
-> and Claude Code running in a µVM behind barre.
+> and Claude Code running in a µVM behind barre. In progress: regisseur, the control plane, which is
+> built but has not yet run unattended on a real ticket.
 
 ## What you need
 
@@ -25,10 +26,12 @@ tools.
 | [docs/design/jete.md](docs/design/jete.md) | Design of jete, the first tool: a fast Firecracker VM manager. |
 | [docs/design/barre.md](docs/design/barre.md) | Design of barre, the egress gateway: what VMs may reach, by name. |
 | [docs/design/mime.md](docs/design/mime.md) | Design of mime, the message bus: every message between agents, the system and the human, over declared channels with schemas. |
+| [docs/design/regisseur.md](docs/design/regisseur.md) | Design of regisseur, the control plane (in progress): it starts agents on tickets and moves work through rules. |
 | [docs/design/instances.md](docs/design/instances.md) | Design of instances: one team's setup, kept outside this repo. |
 | [docs/design/repo-access.md](docs/design/repo-access.md) | Design of repo access: agents use git as developers, as a GitHub App per role. |
 | [docs/guides/development.md](docs/guides/development.md) | Setting up the Mac, and how building and testing work. |
 | [docs/guides/claude-code.md](docs/guides/claude-code.md) | Running Claude Code in a VM behind barre, on your Claude subscription. |
+| [docs/guides/regisseur.md](docs/guides/regisseur.md) | Running regisseur (in progress). |
 | [ansible/](ansible/) | Configuration of the hosts that run everything (currently hemlock). |
 
 ## Try it
