@@ -185,6 +185,8 @@ pub enum Updated {
 /// exit 3 and the conflicting files on a conflict, with the merge undone.
 pub const UPDATE: &str = "cd \"$1\" && git fetch --quiet origin || exit 1
 if git merge-base --is-ancestor origin/HEAD HEAD; then echo current; exit 0; fi
+# Already in main: merged meanwhile, and the pass hasn't seen it yet.
+if git merge-base --is-ancestor HEAD origin/HEAD; then echo current; exit 0; fi
 base=$(git rev-parse --abbrev-ref origin/HEAD); base=${base#origin/}
 if git merge --quiet -m \"Merge $base into $(git branch --show-current)\" origin/HEAD >/dev/null; then
   git push --quiet origin HEAD && echo merged
