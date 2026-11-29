@@ -1,0 +1,27 @@
+import { ApiError, type Message, type Ticket, type TicketList } from "./model.ts";
+
+async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
+  let r: Response;
+  try {
+    r = await fetch(path, { headers: { Accept: "application/json" }, cache: "no-store", signal });
+  } catch (e) {
+    if (signal?.aborted) throw e;
+    throw new ApiError("the web app itself can't be reached", "webapp", false);
+  }
+  let body: unknown;
+  try {
+    body = await r.json();
+  } catch {
+    throw new ApiError(`HTTP ${r.status}`, undefined, r.ok);
+  }
+  if (!r.ok) {
+    const b = (body ?? {}) as { error?: string; tool?: string; available?: boolean };
+    throw new ApiError(b.error ?? `HTTP ${r.status}`, b.tool, b.available ?? true);
+  }
+  return body as T;
+}
+
+export const tickets = (s?: AbortSignal) => getJson<TicketList>("/api/tickets", s);
+export const ticket = (id: string, s?: AbortSignal) => getJson<{ ticket: Ticket }>(`/api/tickets/${encodeURIComponent(id)}`, s);
+export const messages = (id: string, s?: AbortSignal) =>
+  getJson<{ messages: Message[]; complete: boolean }>(`/api/tickets/${encodeURIComponent(id)}/messages`, s);

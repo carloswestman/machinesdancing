@@ -382,14 +382,24 @@ API](#the-api), the checks of [What a browser can do](#what-a-browser-can-do) th
 (Host, Origin, no CORS, the headers), the front end embedded from `web/dist` when it's there
 (without it, `/` says it isn't built), and the Ansible role and `scripts/install-webapp`. Its tests
 (`cargo test -p webapp`) cover the Host and Origin checks, the headers, routes against fake
-sockets, a missing socket, and resuming the streams. What W1 still needs: the front end (the next
-ticket), the checks on hemlock from the laptop and from a µVM, and the libraries' versions and
-licenses. Choices made on the way, for review: `/api/stream` starts mime from the current time
+sockets, a missing socket, and resuming the streams. The front end is built too (`web/`): the tickets, a ticket's conversation and the live stream, read only. What W1 still needs: the checks on hemlock from the laptop and from a µVM. Choices made on the way, for review: `/api/stream` starts mime from the current time
 without a `Last-Event-ID` (mime's `follow` without `after` replays the whole record); a ticket's
 messages are found by its running agents' VM ids and by `refs` naming the ticket, so a ticket
 whose VM is gone shows only the latter (open question 6); and `IPAddressAllow` names the tailnet's
 range beside the listening address, because systemd filters on the other end of a packet and the
 human's browser is on it.
+
+Choices of the front end, for review. The libraries are listed with their versions and licenses in
+`web/LICENSES.md`, and the build fails on one that isn't MIT or as permissive. Checking them
+changed two versions from the newest: **Tailwind 3**, not 4, and **Vite 7**, not 8, because Tailwind
+4 and Vite 8 both depend on `lightningcss`, which is MPL-2.0; and **no Babel** (esbuild compiles the
+JSX, so no `@vitejs/plugin-react`), which dropped `caniuse-lite` (CC-BY-4.0) and a large tree. TypeScript
+7 is Apache-2.0. Radix is two primitives so far (scroll area and tabs); the shadcn habit of `clsx`,
+`tailwind-merge` and `class-variance-authority` is not followed, a ten-line helper does it. Routing
+is the History API and a dozen lines, not a router. The stream is `fetch`, not `EventSource`, so a
+reconnect after any failure, an error status included, sends `Last-Event-ID`. Tests use Node's own
+runner: no test library was added. Not in W1: Markdown (agent text is shown as text), the egress
+view, the graph, Motion and Recharts.
 
 ## Later
 

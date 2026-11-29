@@ -1,0 +1,71 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    color-scheme: dark;
+  }
+  body {
+    @apply bg-void font-sans text-base text-fg antialiased;
+    /* Depth: a soft light from above and a faint grid, from CSS only. */
+    background-image:
+      radial-gradient(ellipse 80% 40% at 50% -10%, rgba(76, 201, 240, 0.1), transparent),
+      linear-gradient(rgba(154, 169, 189, 0.05) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(154, 169, 189, 0.05) 1px, transparent 1px);
+    background-size: auto, 32px 32px, 32px 32px;
+    background-attachment: fixed;
+    min-height: 100vh;
+  }
+  :focus-visible {
+    @apply outline outline-2 outline-offset-2 outline-active;
+  }
+  a {
+    @apply text-active underline underline-offset-2;
+  }
+}
+
+@layer components {
+  .panel {
+    @apply rounded-lg border border-line bg-panel/90;
+    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 8px 24px rgba(0, 0, 0, 0.35);
+  }
+  .chip {
+    @apply inline-flex items-center gap-1.5 rounded-full border border-line bg-raised px-2 py-0.5 text-xs;
+  }
+  /* A light that matches the accent of the element: set --glow on it. */
+  .glow {
+    box-shadow: 0 0 0 1px var(--glow), 0 0 18px -2px var(--glow);
+  }
+}
+
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.55; transform: scale(0.8); }
+}
+@keyframes arrive {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: none; }
+}
+.pulse { animation: pulse-dot 1.6s ease-in-out infinite; }
+.arrive { animation: arrive 0.25s ease-out; }
+
+/* Motion is plain state changes when the user asks for less. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Radix's scroll area injects this as a <style> element, which the CSP
+   (no inline style) blocks; it is here instead, from a file. */
+[data-radix-scroll-area-viewport] {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  -webkit-overflow-scrolling: touch;
+}
+[data-radix-scroll-area-viewport]::-webkit-scrollbar {
+  display: none;
+}

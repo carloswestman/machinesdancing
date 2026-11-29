@@ -261,8 +261,8 @@ group `webapp`.
 
 The web app's server, `webapp` ([web-app.md](../design/web-app.md)), is the human's view of the
 tools through their [viewer sockets](#the-viewer-sockets). It's a crate, `crates/webapp`, on hyper.
-This far it only reads: tickets, a ticket's messages, a merged event stream and each VM's egress.
-`answer` and `stop` come with W2.
+This far it only reads: tickets, a ticket's messages, a merged event stream and each VM's egress,
+and the front end shows the first three. `answer` and `stop` come with W2.
 
 Build and test it anywhere, with no Node:
 
@@ -271,10 +271,44 @@ cargo build -p webapp
 cargo test -p webapp       # Host and Origin checks, headers, routes and SSE against fake sockets
 ```
 
-The front end is embedded from `web/dist` when that directory exists at build time (the front end
-is the next ticket and builds it with Node, on the Mac). Without it, the binary serves the API and,
-at `/`, a plain page saying the front end isn't built. `cargo` runs the crate's `build.rs` again on
+The front end is in `web/` (React and TypeScript on Vite, Tailwind, Radix primitives). Node is for
+the build machine only: hemlock gets the static binary, with `web/dist` embedded in it.
+
+Node **22.18 or later** (`engines` in `web/package.json`, enforced by `.npmrc`): the tests are
+TypeScript files that Node runs itself, and `node --test` takes glob patterns from 21. An older
+Node fails `npm ci` saying so.
+
+```bash
+cd web
+npm ci --ignore-scripts    # from package-lock.json; no install scripts run
+npm run build              # types, the licenses check, then Vite: writes web/dist
+npm test                   # Node's own test runner: contrast of the colour tokens, the SSE parser
+                           # and its reconnects, the views rendered with hostile text, the licenses
+```
+
+The build fails if a library's license isn't MIT or as permissive (`web/scripts/licenses.ts`), or if
+`web/LICENSES.md` (every library's version and license, from the lock file) is out of date: after
+changing a dependency, run `npm run licenses -- --write` and commit it. Add a library only if
+the design names it ([web-app.md](../design/web-app.md#decisions)); ask first otherwise. The style
+guide's start (tokens, type, motion) is `web/STYLE.md`.
+
+`web/dist` is embedded when `cargo` builds `webapp`; without it the binary serves the API and, at
+`/`, a plain page saying the front end isn't built. `cargo` runs the crate's `build.rs` again on
 each build while `web/dist` is missing, which costs a recompile of `webapp` only.
+
+To work on the front end against a local server, run the server on an address of this machine
+that isn't loopback (it refuses `127.0.0.1`, `0.0.0.0` and `10.200.0.0/16`: the LAN address of
+your laptop will do), with the viewer sockets of a tool set that's running, or fakes:
+
+```bash
+cargo run -p webapp -- serve --config /tmp/webapp.toml      # listen = "192.168.1.20:8080", say
+cd web && WEBAPP_URL=http://192.168.1.20:8080 npm run dev   # http://localhost:5173, /api proxied
+```
+
+The dev server's proxy sets `Host` and `Origin` to the server's own, so its checks pass as they do
+for a browser on the real address. To look at the built page as the binary serves it, open the
+server's address instead, after `npm run build` and a `cargo build`. A tool whose socket is missing
+is shown as down in the page and the rest keeps working: stop one to see it.
 
 It runs as `webapp serve --config FILE`, with a TOML file:
 
@@ -399,7 +433,8 @@ Installing mime, the message bus, on hemlock as a service (release build, throug
 scripts/install-mime
 ```
 
-Installing the web app's server on hemlock (see [Running the web app](#running-the-web-app)):
+Installing the web app on hemlock (see [Running the web app](#running-the-web-app)): builds the
+front end with Node, then the binary with it embedded:
 
 ```bash
 scripts/install-webapp

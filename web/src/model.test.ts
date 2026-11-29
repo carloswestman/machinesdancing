@@ -1,0 +1,48 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { attention, bodyText, feedItem, mergeMessages, openQuestions, safeUrl, sortTickets, type Message, type Ticket } from "./model.ts";
+
+const agent = (o: object = {}) => ({ role: "worker", vm: "vmA", status: "active", turns: 1, tokens: 10, in_turn: false, ...o });
+
+test("a question waiting outranks blocked, which outranks active, which outranks the rest", () => {
+  const ts: Ticket[] = [
+    { ticket: "d", state: "queued" },
+    { ticket: "c", state: "in-flight", agents: [agent({ in_turn: true })] },
+    { ticket: "b", state: "blocked", agents: [agent({ status: { blocked: { reason: "x" } } })] },
+    { ticket: "a", state: "in-flight", agents: [agent({ waiting_for_answer: "01Q" })] },
+  ];
+  assert.deepEqual(sortTickets(ts).map((t) => t.ticket), ["a", "b", "c", "d"]);
+  assert.equal(attention(ts[2]), "blocked");
+});
+
+test("only https URLs are links", () => {
+  assert.equal(safeUrl("https://github.com/x/y/pull/1"), "https://github.com/x/y/pull/1");
+  for (const bad of ["javascript:alert(1)", "http://x", "data:text/html,x", "//x", "", 3, null]) assert.equal(safeUrl(bad), undefined);
+});
+
+test("body text is text, and other bodies are shown as JSON, not markup", () => {
+  assert.equal(bodyText({ id: "1", from: "a", type: "t", body: { text: "<b>hi</b>" } }), "<b>hi</b>");
+  assert.equal(bodyText({ id: "1", from: "a", type: "t", body: { n: 1 } }), '{\n  "n": 1\n}');
+});
+
+const m = (id: string, from: string, to: string, type: string, extra: object = {}): Message => ({ id, from, to, type, ...extra });
+
+test("an answer closes the question it follows", () => {
+  const log = [m("1", "vmA", "human", "question"), m("2", "vmA", "human", "question"), m("3", "human", "vmA", "answer")];
+  assert.equal(openQuestions(log).size, 0);
+  assert.deepEqual([...openQuestions(log.slice(0, 2))], ["1", "2"]);
+  assert.deepEqual([...openQuestions([...log.slice(0, 1), m("3", "human", "vmB", "answer")])], ["1"]);
+  assert.equal(openQuestions([m("1", "vmA", "human", "question", { outcome: "rejected" })]).size, 0);
+});
+
+test("merging messages dedupes by id and keeps order", () => {
+  const out = mergeMessages([m("2", "a", "b", "x"), m("1", "a", "b", "x")], [m("2", "a", "b", "x"), m("3", "a", "b", "x")]);
+  assert.deepEqual(out.map((x) => x.id), ["1", "2", "3"]);
+});
+
+test("feed lines: a refusal is marked", () => {
+  const f = feedItem("mime", "1", { from: "vmA", to: "human", type: "finding", outcome: "rejected", reason: "no source" });
+  assert.equal(f.kind, "refused");
+  assert.match(f.text, /no source/);
+  assert.equal(feedItem("regisseur", "2", { event: "ticket.state", ticket: "t", from: "queued", to: "blocked" }).kind, "blocked");
+});

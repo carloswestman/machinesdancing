@@ -1,0 +1,99 @@
+import * as Tabs from "@radix-ui/react-tabs";
+import { useMemo } from "react";
+import { useMessages, useTicket, type Live } from "../hooks.ts";
+import { mergeMessages, related, type Message } from "../model.ts";
+import { Badge, Link, Notice, cn } from "./ui.tsx";
+import { AgentLine } from "./Tickets.tsx";
+import { Chat } from "./Chat.tsx";
+import { Feed } from "./Feed.tsx";
+import { go } from "../route.ts";
+
+const tab = cn(
+  "border-b-2 border-transparent px-3 py-1.5 text-sm text-muted",
+  "data-[state=active]:border-active data-[state=active]:text-fg",
+);
+
+export function TicketView({ id, live }: { id: string; live: Live }) {
+  const t = useTicket(id, live.ticks.regisseur);
+  const msgs = useMessages(id, live.ticks.mime);
+  const ticket = t.data?.ticket;
+  const all = useMemo<Message[]>(() => {
+    const streamed = ticket ? live.mime.filter((m) => related(m, ticket)) : [];
+    return mergeMessages(msgs.data ?? [], streamed);
+  }, [msgs.data, live.mime, ticket]);
+  const events = live.feed.filter((f) => f.ticket === id);
+
+  return (
+    <div className="space-y-4">
+      <a
+        href="/"
+        onClick={(e) => {
+          e.preventDefault();
+          go("/");
+        }}
+        className="text-sm"
+      >
+        ← all tickets
+      </a>
+      {t.error && (
+        <Notice kind={t.error.available ? "refused" : "blocked"} title={t.error.tool ? `${t.error.tool}: ${t.error.message}` : t.error.message}>
+          {ticket ? "Showing what was last seen." : "Retrying."}
+        </Notice>
+      )}
+      {ticket && (
+        <header className="panel p-4">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-xl font-semibold">
+              <span className="font-mono">{ticket.ticket}</span>
+              {ticket.title && <span className="ml-3 font-normal">{ticket.title}</span>}
+            </h2>
+            <span className="chip">{ticket.state}</span>
+          </div>
+          {ticket.reason && <p className="mt-1 text-sm text-muted">{ticket.reason}</p>}
+          {ticket.pull_request && (
+            <p className="mt-1 text-sm">
+              pull request: <Link href={ticket.pull_request} />
+            </p>
+          )}
+        </header>
+      )}
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+        <section aria-labelledby="chat-h" className="space-y-2">
+          <h3 id="chat-h" className="text-lg font-semibold">
+            Conversation
+          </h3>
+          {msgs.error && (
+            <Notice kind={msgs.error.available ? "refused" : "blocked"} title={`${msgs.error.tool ?? "messages"} is ${msgs.error.available ? "failing" : "down"}`}>
+              {msgs.error.message}. The rest of the page keeps working.
+            </Notice>
+          )}
+          {msgs.loading && !msgs.data && <p className="text-muted">Loading…</p>}
+          {msgs.data && msgs.complete === false && (
+            <p className="text-xs text-muted">The record is long: only the oldest part of it was searched.</p>
+          )}
+          {msgs.data && <Chat messages={all} />}
+        </section>
+        <Tabs.Root defaultValue="agents" className="space-y-2">
+          <Tabs.List className="flex border-b border-line" aria-label="Ticket details">
+            <Tabs.Trigger value="agents" className={tab}>
+              Agents
+            </Tabs.Trigger>
+            <Tabs.Trigger value="events" className={tab}>
+              Events
+            </Tabs.Trigger>
+          </Tabs.List>
+          <Tabs.Content value="agents" className="panel space-y-2 p-3">
+            {(ticket?.agents ?? []).map((a) => (
+              <AgentLine key={a.vm} a={a} />
+            ))}
+            {ticket && (ticket.agents ?? []).length === 0 && <p className="text-sm text-muted">No agent is running for it.</p>}
+            {ticket?.agents?.some((a) => a.waiting_for_answer) && <Badge kind="question" />}
+          </Tabs.Content>
+          <Tabs.Content value="events">
+            <Feed items={events} empty="No events for this ticket since this page was opened." className="h-72" />
+          </Tabs.Content>
+        </Tabs.Root>
+      </div>
+    </div>
+  );
+}
