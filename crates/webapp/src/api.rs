@@ -149,20 +149,14 @@ async fn messages(app: &App, id: &str) -> Resp {
         Err(e) => return tool_error(&app.regisseur, e),
     };
     // mime names an agent's endpoint `ROLE:VM`.
-    let endpoints: BTreeSet<String> = shown["ticket"]["agents"]
+    let mut endpoints: BTreeSet<String> = shown["ticket"]["agents"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|a| Some(format!("{}:{}", a["role"].as_str()?, a["vm"].as_str()?)))
         .collect();
-    let related = |m: &Value| {
-        m["refs"]
-            .as_array()
-            .is_some_and(|r| r.iter().any(|r| r == id))
-            || [&m["from"], &m["to"]]
-                .iter()
-                .any(|e| e.as_str().is_some_and(|e| endpoints.contains(e)))
-    };
+    // A finished ticket lists no agents: its task in the record names them.
+    let task_url = format!("/tickets/{id}.md");
     let mut found = Vec::new();
     let mut after: Option<String> = None;
     let mut complete = false;
@@ -176,7 +170,27 @@ async fn messages(app: &App, id: &str) -> Resp {
             Err(e) => return tool_error(&app.mime, e),
         };
         let lines = reply["lines"].as_array().map_or(&[][..], |l| l.as_slice());
-        found.extend(lines.iter().filter(|m| related(m)).cloned());
+        for m in lines {
+            if m["from"] == "system"
+                && m["type"] == "task"
+                && m["refs"].as_array().is_some_and(|r| {
+                    r.iter()
+                        .any(|r| r.as_str().is_some_and(|r| r.ends_with(&task_url)))
+                })
+                && let Some(to) = m["to"].as_str()
+            {
+                endpoints.insert(to.to_string());
+            }
+            let related = m["refs"]
+                .as_array()
+                .is_some_and(|r| r.iter().any(|r| r == id))
+                || [&m["from"], &m["to"]]
+                    .iter()
+                    .any(|e| e.as_str().is_some_and(|e| endpoints.contains(e)));
+            if related {
+                found.push(m.clone());
+            }
+        }
         match lines.last().and_then(|l| l["id"].as_str()) {
             Some(last) if lines.len() >= PAGE => after = Some(last.to_string()),
             _ => {

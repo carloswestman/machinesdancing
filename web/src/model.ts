@@ -145,9 +145,23 @@ export function mergeMessages(have: Message[], more: Message[]): Message[] {
   return [...byId.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
-export function related(m: Message, ticket: Ticket): boolean {
-  // mime names an agent's endpoint ROLE:VM.
+/** The agent a task from system names in its `to`, when its refs include a URL ending in /tickets/<id>.md. */
+export function taskAgents(log: Message[], ticketId: string): Set<string> {
+  const out = new Set<string>();
+  for (const m of log) {
+    if (m.from === "system" && m.type === "task" && m.to && m.refs?.some((r) => typeof r === "string" && r.endsWith(`/tickets/${ticketId}.md`))) out.add(m.to);
+  }
+  return out;
+}
+
+/** The ticket's endpoints: the agents regisseur lists (mime names one ROLE:VM), and those a task in `log` names (a finished ticket has none listed). */
+export function endpoints(ticket: Ticket, ...logs: Message[][]): Set<string> {
   const ends = new Set((ticket.agents ?? []).map((a) => `${a.role}:${a.vm}`));
+  for (const log of logs) for (const e of taskAgents(log, ticket.ticket)) ends.add(e);
+  return ends;
+}
+
+export function related(m: Message, ticket: Ticket, ends: Set<string> = endpoints(ticket)): boolean {
   return !!m.refs?.includes(ticket.ticket) || ends.has(m.from) || (!!m.to && ends.has(m.to));
 }
 

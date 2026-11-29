@@ -480,6 +480,47 @@ async fn a_tickets_messages_are_its_agents_and_its_refs() {
 }
 
 #[tokio::test]
+async fn a_finished_tickets_agents_are_found_by_its_task() {
+    let s = start("finished", &[]).await;
+    fake(&s.sock("regisseur"), |_| {
+        Reply::Lines(vec![
+            json!({"ok": true, "ticket": {"ticket": "t1", "state": "done", "agents": []}}),
+        ])
+    });
+    let line = |id: &str, from: &str, to: &str, ty: &str, refs: Value| json!({"id": id, "from": from, "to": to, "type": ty, "refs": refs, "body": {}});
+    let record = vec![
+        line(
+            "01",
+            "system",
+            "worker:c6171bbd",
+            "task",
+            json!(["https://github.com/o/work/blob/HEAD/tickets/t1.md"]),
+        ),
+        line(
+            "02",
+            "system",
+            "worker:other",
+            "task",
+            json!(["https://github.com/o/work/blob/HEAD/tickets/t2.md"]),
+        ),
+        line("03", "worker:c6171bbd", "human", "question", json!([])),
+        line("04", "human", "worker:c6171bbd", "answer", json!([])),
+        line("05", "worker:other", "human", "question", json!([])),
+    ];
+    fake(&s.sock("mime"), move |_| {
+        Reply::Lines(vec![json!({"ok": true, "lines": record})])
+    });
+    let r = s.get("/api/tickets/t1/messages", &[]).await;
+    let ids: Vec<String> = r.json()["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(ids, ["01", "03", "04"]);
+}
+
+#[tokio::test]
 async fn a_missing_socket_is_said_and_the_rest_work() {
     let s = start("missing", &[]).await;
     // Only mime is up.

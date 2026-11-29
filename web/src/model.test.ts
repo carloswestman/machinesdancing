@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { attention, bodyText, feedItem, mergeMessages, openQuestions, related, safeUrl, sortTickets, splitTickets, type Message, type Ticket } from "./model.ts";
+import { attention, bodyText, feedItem, endpoints, mergeMessages, openQuestions, related, safeUrl, sortTickets, splitTickets, type Message, type Ticket } from "./model.ts";
 
 const agent = (o: object = {}) => ({ role: "worker", vm: "vmA", status: "active", turns: 1, tokens: 10, in_turn: false, ...o });
 
@@ -62,6 +62,20 @@ test("a ticket's messages are found by ROLE:VM endpoints", () => {
   assert.ok(related(m("3", "human", "worker:zzzz", "answer", { refs: ["t1"] }), t));
   assert.ok(!related(m("4", "worker:other", "human", "question"), t));
   assert.ok(!related(m("5", "reviewer:c6171bbd", "human", "finding"), t));
+});
+
+test("a finished ticket's agents are found by its task in the record", () => {
+  const t: Ticket = { ticket: "t1", state: "done", agents: [] };
+  const log = [
+    m("1", "system", "worker:c6171bbd", "task", { refs: ["https://github.com/o/work/blob/HEAD/tickets/t1.md"] }),
+    m("2", "system", "worker:other", "task", { refs: ["https://github.com/o/work/blob/HEAD/tickets/t2.md"] }),
+    m("3", "worker:c6171bbd", "human", "question"),
+    m("4", "human", "worker:c6171bbd", "answer"),
+    m("5", "worker:other", "human", "question"),
+  ];
+  const ends = endpoints(t, log);
+  assert.deepEqual([...ends], ["worker:c6171bbd"]);
+  assert.deepEqual(log.filter((x) => related(x, t, ends)).map((x) => x.id), ["1", "3", "4"]);
 });
 
 test("finished tickets are set apart, newest first, those with no time last", () => {
