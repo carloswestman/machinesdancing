@@ -226,6 +226,116 @@ Where the numbers come from:
 | Failed `ready-for-review`, `not-ready` | the event record (the check) and mime's record |
 | Refusals | mime's record (messages rejected, with reasons) and barre's log (connections refused) |
 
+## W3: what each dashboard number is made of
+
+Written before W3, from the code at the time (regisseur's `events.rs` and `serve.rs`, mime's
+`store.rs` and `serve.rs`), not from a real record: nothing here has been measured on hemlock.
+**The default range is the last 7 days** (the human's decision), changeable in the page. Names
+below are the events' `event` field (regisseur) and the record lines' `type`, `outcome` and
+`from` (mime). A ticket's events are found by their `ticket` field; mime's lines have no ticket
+field, only `from`/`to` endpoints (`ROLE:VM`) and `refs`, so they are joined to a ticket through
+the `vm` of its `agent.spawned` event ([open question 6](#open-questions)).
+
+### What exists
+
+regisseur's events carry `id`, `at`, `v`. Today's ones that matter here:
+
+| Event | Fields | Written |
+|---|---|---|
+| `ticket.state` | `ticket`, `from`, `to`, and `why` (+`via: "viewer"` for a stop from the app) | every change regisseur makes |
+| `ticket.state` (human's) | `ticket`, `from`, `to`, `by: "human"`, **no `why`** | the human queued, held or cancelled by editing the ticket file, and only when the ticket was already known |
+| `agent.spawned` / `agent.removed` | `vm`, `ticket`, `role`, `repo` / `vm`, `ticket` | |
+| `turn.started` | `vm`, `ticket`, `turn` | |
+| `turn.ended` | `vm`, `ticket`, `role`, `turn`, `seconds`, `failed`, `tokens` (one number, null if the harness gave none), `usage` (the harness's own object, whole), `asked` (the question's id, if the turn ended in one), `ready` | |
+| `message` | `type`, `from`, `message` (the mime id), `vm`, `ticket` | each message *to system*, with no body |
+| `not-ready` | `ticket`, `vm`, `reason` | when regisseur's check of a `ready-for-review` fails |
+| `agent.blocked` | `vm`, `ticket`, `reason` | |
+| `review`, `conflict`, `branch.updated` | `ticket`, `vm`, `review`+`state` / `files` / `main` | |
+| `error`, `ticket.invalid`, `work.behind` | | |
+
+mime's record has one line per message, accepted or refused: `id`, `at`, `from`, `to`, `type`,
+`refs`, `body`, `outcome` (`accepted`/`refused`), `reason` on a refusal, `via` on a message sent
+through the viewer socket. A refused line has the sender's and recipient's names as given.
+
+### Number by number
+
+| Number | Made of | Missing today |
+|---|---|---|
+| **Agents, slots, queue, blocked now** | Not the record: `regisseur ls` (live state). | `ls` has `slots` and `queue`; the budgets' limits next to the spend and the VM ids are still to do ([regisseur additions](#regisseur-viewer-socket-an-event-record-and-a-few-more-fields)). |
+| **Questions waiting, and for how long** | mime: `question` lines to `human`, `accepted`, from the ticket's agents, with no later `answer` from `human` that names it in `refs` (the rule of [W2](#milestones)). Age is now minus the line's `at`. | Nothing. Done in W2. |
+| **Tickets in review, blocked, and why** | Now: `ls`. Over the range: `ticket.state` to `review`/`blocked`; `agent.blocked.reason`. | The reason of a ticket's block is in the work repo and `agent.blocked`, but a `blocked` set by regisseur's own checks (the budget) has a `why` of `"budget"` only, so budgets and agent blocks need `reason` text to be sorted into the **blocked reasons** chart; its categories have to be derived by matching the text. Add a `kind` field (`budget-turns`, `budget-tokens`, `turn-timeout`, `no-progress`, `other`) to `agent.blocked` and to the `ticket.state` into `blocked`. |
+| **Throughput** (tickets done per day) | `ticket.state` with `to: "done"`, counted by the day of `at`, once per ticket (a reopened ticket that finishes twice counts at its last `done`, as `spent()` does). | Nothing for tickets regisseur moves. A ticket the human cancels or sets by hand has `by: "human"` and no `why`: counted correctly by `to`, but its reason is not shown. |
+| **Cycle time** | From the ticket's first `ticket.state` to `in-flight` to its `done`. Split below. | **The start.** A ticket seen for the first time produces no event: the `queued` moment is `first_seen`, which regisseur keeps in its state file, not the record, and the human's first change has `from: null` and is skipped (`prev.is_some()`). Without it the clock can start only at `in-flight`, so time in the queue isn't counted. Fix: an event `ticket.seen` with its state, written when `first_seen` is set. |
+| **Agent time** | Sum of `turn.ended.seconds` (always set, whole seconds) for the ticket. | A turn cut short by a regisseur restart has a `turn.started` and no `turn.ended`: it counts as zero, and the page says how many such turns it saw. |
+| **Time waiting for the human** | A `question` to `human` (mime, accepted) to the `answer` that names it in `refs` or, with no refs, the first `answer` from `human` after it to that agent: the answer's `at` minus the question's. Questions still open count to now. Review time: `ticket.state` to `review` to the next change out of it (`in-flight` on changes requested, `done`, `cancelled`), and, finer, to the `review` event's `at` for the first review. | The question itself isn't in the event record (it goes to `human`, not `system`), only the `asked` id in `turn.ended`, so this needs both records. The join of an agent's question to its ticket is by VM id.  The time between a pull request opening and the human looking is review time, counted as the human's. |
+| **Tokens per ticket and per day** | `turn.ended.tokens`, summed by ticket and by the day of `at`, against the budget's `tokens` (from `ls`, or from the role in the instance). | Input, output and cache separately: `usage` is the harness's object, kept whole and its shape is the harness's (the `claude` adapter has `input_tokens`, `output_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`; another harness differs). The web app would parse it per harness. A normalised `tokens_in`/`out`/`cache` on `turn.ended` (as the [design](#regisseur-viewer-socket-an-event-record-and-a-few-more-fields) says) is not written yet. A turn that failed has `tokens: null`: spend is under-counted. The ticket's **budget** is not in the event: it comes from `ls` for live tickets only, so a finished ticket has no limit to chart against. Add the limits to `agent.spawned`. |
+| **Turns per ticket and per day** | Count of `turn.ended` by `ticket`/day; `turn` is the running number. Against the budget's `turns`. | The same budget gap. |
+| **Failed `ready-for-review`** | Event `not-ready` (the check failed, with `reason`) and, in mime, the `not-ready` message from `system` to the agent. | Two things send `not-ready`: the check (which writes the `not-ready` event) and the nudge when an agent ends a turn with no question and no `ready-for-review` (which writes no event of its own; it shows as `turn.ended` with `asked: null`, `ready: false`, followed by a mime `not-ready` line). The chart shows both as separate series, telling them apart by the following turn's `ready` and `asked`. Add a `not-ready` event with `kind: "nudge"` (the check's gets `kind: "check"`). Accepted `ready-for-review` are `message` events with `type: "ready-for-review"`. |
+| **mime's refusals** | mime lines with `outcome: "refused"`, by day, `reason` and `from`. | Nothing in mime. Sender can be a name that doesn't exist (a refused line keeps the name given), so counts are by `reason`, not by ticket. |
+| **barre's refusals** (connections) | barre's log. | **Not durable.** barre's viewer keeps a ring buffer of a few thousand lines in memory, which a restart empties and which holds hours of a busy host, not 7 days. The dashboard can show barre's refusals only for the buffer's time until barre has a durable log ([open questions](#open-questions)). Until then the 7-day chart shows mime's refusals only, and says so. |
+
+### What is not there, in short
+
+1. A ticket's first appearance (the cycle time's start): `ticket.seen`.
+2. The budget limits with a ticket's events: add them to `agent.spawned`.
+3. `kind` on `agent.blocked` and on `not-ready`, so the charts needn't match sentences.
+4. `tokens_in`/`out`/`cache` in `turn.ended`, or a per-harness reading of `usage`; and tokens
+   of a failed turn.
+5. A `why` on the human's `ticket.state`, which has `by` instead; the same event, two shapes. Fix
+   the code to write `why` and `by` both, for every change.
+6. mime's `log` takes only `after` and `limit`: the filters by endpoint, ticket ref and type that
+   the [design](#mime-viewer-socket-with-follow-and-one-write) promises aren't there, nor is
+   `follow` on the viewer socket ("only the host can follow the record"). The dashboard works
+   without them, at the cost below, they are W0's, and W4's live graph depends on them.
+7. barre's durable log, for refusals over days.
+
+None is an obstacle to starting W3: with 1 to 5 missing the charts can be drawn from today's
+events with the gaps marked, but "they agree with `regisseur ls` and mime's log" is only
+checkable for the numbers made of events that exist.
+
+### What reading the whole record on each request costs
+
+Both services read the record the same way: a file per UTC day, `read_to_string` of each file
+from the day of the starting id, every line parsed as JSON, those after `after` kept, at most
+`limit` (10 000 at most, 1000 by default) per call. Nothing is indexed and a call keeps nothing
+between calls: no filter, so a client that wants one type reads them all. regisseur's `spent()`
+reads *all* the days from the first (it is used by `ls` for the finished tickets), which grows
+without bound. Sizes below are estimates from the shapes above, not measurements; check them
+on the hemlock record before relying on them:
+
+- an event is about 250 bytes (`message`, `ticket.state`) to 600 (`turn.ended` with `usage`);
+  a mime line is about 300 bytes plus the body, up to the body limit.
+- a ticket of 20 turns is about 20×(started + ended + a few messages) = 80 events, 30 KB.
+  At 10 tickets a day: 300 KB a day, 2 MB for 7 days, 9 MB for 30 days in regisseur; mime's
+  record is of the same order.
+
+Reading and parsing 2 MB of JSON lines takes some tens of milliseconds, a month of it some
+hundreds, on one core, and the whole file is held in memory by `read_to_string`, a day at a
+time. That's fine for a person looking at a page now and then. It is not fine for a page that
+polls, for a second user, or for the `spent()` call as the record grows over a year. The
+number to watch is not the size on disk but the **calls**: a naive `GET /api/metrics` is 2 sockets
+× pages of 10 000 lines (a week at 10 tickets a day is about 7 000 events, so one page, but a
+busy week is several) × a parse of the whole range, each time.
+
+So the web app does what [The API](#the-api) already says, and no more than that:
+
+1. **Build once, then follow.** On start it reads the range's events (7 days) from both records
+   in pages, folds them into per-ticket and per-day aggregates in memory, and keeps `last_id` of
+   each. The SSE feed (`follow`) then updates the aggregates. `GET /api/metrics` reads the
+   aggregates, not the files, and costs nothing per request. A restart rebuilds in the time above.
+2. **The range is a start id.** A range of 7 days is a ULID made from the time (the id carries
+   it), so the days before it aren't opened. A longer range asks for more pages, not for a
+   different design.
+3. **Page with `limit`, not for all.** Use `events` and `log` in pages of 1000 until a page is
+   short; don't ask for 10 000 in one reply on a large record.
+4. **Don't change the writers' formats for this.** An index or a summary file written by regisseur
+   would be state of its own that matters (the principle in [What it is](#scope));
+   if the rebuild on start gets slow (it would take a record of some hundreds of MB), the answer
+   is a retention policy and a rollup by day in regisseur, as a separate decision for the human.
+5. `spent()` should stop reading the whole record once the aggregates exist: it is regisseur's,
+   not the web app's, so it is noted here only as the one place where the cost grows without
+   bound.
+
 ## Look and feel
 
 The direction, from the review: not another monitoring dashboard but **a window into a living
