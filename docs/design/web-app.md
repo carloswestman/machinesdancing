@@ -47,7 +47,7 @@ the human's, asked and answered over mime; each says so below.
 | Browser side | React and TypeScript, built with Vite. Tailwind and Radix primitives (the shadcn/ui way: components copied into the repo, not a dependency). Motion for transitions. Recharts for charts. React Flow for the live graph. three.js only later, as a showcase view. The human's choice (option B). | A UI the human runs the system from every day: the graph, charts and timelines need a real front end. |
 | Build | Node only on the build machine. `npm ci --ignore-scripts` from a lock file, Vite builds static assets, and they are embedded in the Rust binary. hemlock gets one static binary, installed by Ansible like the others, and never runs Node or npm. | Same install story as every tool; npm's supply chain stays off the host that holds credentials. |
 | Origin | The binary serves the app and a JSON and SSE API on **one origin**. No third-party CDN, font or script: everything is in the binary. | Nothing to fetch from outside, nothing to allow; a strict CSP is possible. |
-| Where it listens | On **one configured address**: on hemlock, its tailnet address. Never on localhost, the LAN or the µVM network, and it refuses to start if the address is one of those. The human's choice. | Reachability is the boundary. It works on any private network, and it doesn't depend on Tailscale. |
+| Where it listens | On **one configured address**, in the host's configuration (the file Ansible writes), not the instance: on hemlock, its tailnet address. Never on localhost, the LAN or the µVM network, and it refuses to start if the address is one of those. The human's choice. | Reachability is the boundary. It works on any private network, and it doesn't depend on Tailscale. |
 | Who is the human | Whoever reaches it. **No login.** There is one human for now. The human's choice. An identity layer comes with more people or with approvals ([later](#later)). | Honest about the threat: it is the same as access to the tailnet. The checks below cover the browser, which is inside the network when a website isn't. |
 | Where it runs | A systemd service under its own user, `webapp`, sandboxed, with no network but its listening address and the Unix sockets. | A web app serving a browser is the most exposed thing on the host; it must hold nothing. |
 | Access to the tools | A **viewer socket** in each of regisseur, mime and barre: beside its control socket, the same protocol, a short list of operations, group access for `webapp`. The human's choice. | Each tool narrows what its client can do; the web app holds no root and no broader access ([below](#what-each-tool-adds)). |
@@ -97,12 +97,13 @@ adds to the tool's attack surface.
 |---|---|
 | Viewer socket | `/run/regisseur/viewer.sock`, group `webapp`. Operations: `ls`, `show`, `follow`, `stop` from [Watching it](regisseur.md#watching-it), and the new `events` below. Nothing that sets a state but `stop`, which is the human's `cancelled`. |
 | `ls` gains | The slots (`max_agents`, in use), the queue's length and order, each ticket's budget limits next to its spend, and the VM id of each agent (so the web app can join it with mime's and barre's records). |
-| Event record | `/var/lib/regisseur/events/<date>.jsonl`, append-only, one line per event: a state change (ticket, from, to, reason, by whom), a spawn or a removal (agent, VM id, role), a turn started or ended (agent, turn number, duration, tokens in, out and cache, outcome), a check of a `ready-for-review` (passed or why not), a budget reached, a conflict or review delivered. A line has an id, a time and a schema version. It is the history behind `follow`: `follow` streams what the record gets. |
+| Event record | `/var/lib/regisseur/events/<date>.jsonl`, append-only, one line per event: a state change (ticket, from, to, reason, by whom), a spawn or a removal (agent, VM id, role), a turn started or ended (agent, turn number, duration, tokens in, out and cache, outcome), a check of a `ready-for-review` (passed or why not), a budget reached, a conflict or review delivered. A line has an id, a time and a schema version. Today `follow` streams events from memory, so the record is new, and `follow` is rebuilt on it: it reads from the record and then streams what is appended. |
 | `events` | Reads the record from a time or an id, so the web app builds its history on start and after a gap, and `follow` continues it. |
 
 *Cost.* A second listener with an operation filter (small; regisseur already has the listener);
-appending each event to a file (small, and it's where `follow` already gets its events from); a
-retention policy for the files. The agents' state files are untouched. The event record is also
+the event record itself, which is new (every event written to a file, with a schema); rebuilding
+`follow` on it, so it can resume from an id and doesn't lose what happened while a client was
+away; a retention policy for the files. The agents' state files are untouched. The event record is also
 the missing half of budgets: tokens and turns per ticket are in it.
 
 The record doesn't replace the work repo, which holds the tickets and every state change as
@@ -113,11 +114,13 @@ commits (principle 9). It adds what git doesn't have: turns, tokens and times.
 | Addition | What |
 |---|---|
 | Viewer socket | `/run/mime/viewer.sock`, group `webapp`. Operations: `log` (the record, from an id or time, filtered by endpoint, ticket ref or type), `follow` (the record as it grows, one JSON line each, accepted or rejected), `ls` (the attached endpoints), and `send`, **only** of type `answer`, **only** from `human`. |
-| `follow` | mime has `log --follow` on its control socket for the CLI already (see [the CLI](mime.md#the-cli)); the viewer exposes it, with a starting id so a client can resume without gaps. |
+| `follow` | New in the service. Today `mime log --follow` is the CLI tailing the record files, not an operation on the control socket, so the service needs a way to stream the record as it grows, with a starting id so a client can resume without gaps. |
 | `send` as `human` | The sender is taken from *which socket the connection came on*, as an agent's is from its vsock (principle 7): the viewer socket's sender is `human`, whatever the request says. The usual checks still apply: the channel `human` to the agent must allow `answer`, and the body must match its schema. The record gains a field, `via: "webapp"`, so the human can tell an answer sent from the app from one sent from a shell (principle 16). |
 
 *Cost.* A second listener (as for `attach`, which already hands mime sockets), a per-socket
-operation list and fixed sender, one field in the envelope, and resumable `follow`. mime's
+operation list and fixed sender, one field in the envelope, and a `follow` operation, which is
+the largest part: the service has to notify its listeners of each message it records, and read
+the record from an id. mime's
 checking is not touched: a message from the web app is checked like any other.
 
 An answer should point at the question it answers. `answer`'s schema in the instance would carry
@@ -226,7 +229,7 @@ Against that:
 
 ### Who can reach it
 
-- It listens on **one configured address** (`listen = "100.x.y.z:8443"` in the instance), the
+- It listens on **one configured address** (`listen = "100.x.y.z:8443"`, in the host's configuration file that Ansible writes, not in the instance), the
   tailnet's on hemlock. Not on `0.0.0.0`, not on localhost, not on the LAN. At start it refuses
   an address that is loopback, unspecified, in jete's µVM range (`10.200.0.0/16`) or not
   assigned to the host. It works the same on any private network; Tailscale is how hemlock
@@ -285,7 +288,8 @@ human on GitHub (principle 8).
 
 Every action through it is recorded where the tool records everything: an answer is a message in
 mime's record, from `human`, with `via: "webapp"` (principle 16); a stop is a state change in
-regisseur's event record and a commit to the work repo, as the human's (principle 9). The web app
+regisseur's event record and a commit to the work repo by regisseur's App, its message saying
+"stopped by the human" (principle 9). The web app
 keeps no separate log of what it did, except a line per request in the journal. An answer sent
 by an attacker who reached the app can't be told from the human's own, which is why reach is the
 boundary, and why identity is the first thing [later](#later).
@@ -318,7 +322,7 @@ its own user.
 |---|---|---|
 | W0 | The tools can be watched | regisseur's event record and viewer socket, mime's viewer socket (with `follow` and `send` of `answer` as `human` only) and barre's viewer socket exist, each tested with a plain client as `webapp`: an allowed operation works, anything else is refused, and an answer arrives in the agent's inbox, recorded with `via: "webapp"` and from `human` whatever the request says. regisseur's record holds a real ticket's turns, tokens and state changes. |
 | W1 | Read-only, live | `webapp` on hemlock, reached from the human's laptop over the tailnet, shows the tickets, a ticket's conversation and the live stream while a real ticket runs. A request with a wrong `Host` or `Origin` is refused. Run from a µVM, a connection to its address fails, with barre's refusal in the log. The libraries are checked: versions and licenses listed in the repo. |
-| W2 | Answer and stop | On a real ticket the agent asks a question; the human sees it first on the dashboard, answers it in the ticket view, and the agent continues. The human stops another ticket from the app. A `POST` without the CSRF token, or from another origin, is refused. Both are in the records, as the human's, and the answer says `via: "webapp"`. |
+| W2 | Answer and stop | On a real ticket the agent asks a question; the human sees it first on the dashboard, answers it in the ticket view, and the agent continues. The human stops another ticket from the app. A `POST` without the CSRF token, or from another origin, is refused. Both are in the records: the answer from `human` with `via: "webapp"`, the stop as a commit by regisseur's App saying "stopped by the human". |
 | W3 | The dashboard | The dashboard shows the KPIs and time charts of [The views](#the-views), computed from the records, including the split of cycle time into the agent's and the human's, and they agree with `regisseur ls` and mime's log on a day of real tickets. |
 | W4 | The graph and the timeline | The live graph shows a real ticket's messages as they happen, a refusal included, and each ticket has its timeline. |
 
