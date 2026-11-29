@@ -1,5 +1,7 @@
 // Renders the views to strings, for the render test (scripts/render.test.ts).
 import { renderToString } from "react-dom/server";
+import { Charts, Now } from "./components/Dashboard.tsx";
+import type { Metrics } from "./metrics.ts";
 import { Tickets } from "./components/Tickets.tsx";
 import { Chat } from "./components/Chat.tsx";
 import { Feed } from "./components/Feed.tsx";
@@ -7,7 +9,7 @@ import { StopButton, Waiting } from "./components/Actions.tsx";
 import type { FeedItem, Message, TicketList, Waiting as W } from "./model.ts";
 import { ApiError } from "./model.ts";
 
-export function render(which: "tickets" | "down" | "chat" | "answerable" | "stop" | "waiting" | "feed", data?: unknown): string {
+export function render(which: "tickets" | "down" | "chat" | "answerable" | "stop" | "waiting" | "feed" | "now" | "charts", data?: unknown): string {
   switch (which) {
     case "tickets":
       return renderToString(<Tickets state={{ data: data as TicketList, loading: false }} />);
@@ -21,6 +23,10 @@ export function render(which: "tickets" | "down" | "chat" | "answerable" | "stop
       return renderToString(<StopButton ticket={data as string} stop={async () => {}} />);
     case "waiting":
       return renderToString(<Waiting items={data as W[]} />);
+    case "now":
+      return renderToString(<Now list={data as TicketList} />);
+    case "charts":
+      return renderToString(<Charts m={data as Metrics} />);
     case "feed":
       return renderToString(<Feed items={data as FeedItem[]} />);
   }

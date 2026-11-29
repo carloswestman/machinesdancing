@@ -49,6 +49,7 @@ async fn run(path: &std::path::Path) -> Result<(), String> {
         .map_err(|e| format!("listening on {}: {e}", config.listen))?;
     eprintln!("webapp: listening on {}", config.listen);
     let app = Arc::new(webapp::App::new(&config));
+    tokio::spawn(webapp::metrics::run(app.clone()));
     let mut term = signal(SignalKind::terminate()).map_err(|e| e.to_string())?;
     tokio::select! {
         () = webapp::serve(listener, app) => {}

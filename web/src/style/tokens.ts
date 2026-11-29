@@ -27,6 +27,29 @@ export const lines = {
   line: "#2b3a50", // borders: not text, 3:1 against the panel is enough
 } as const;
 
+/** Chart series. Each has at least 4.5:1 against every surface (tested), so a mark
+ * can be read on the panel; none is the only signal either: a chart names its
+ * series in a legend and has its numbers as a table. Where a series is the same
+ * thing as an accent it has the accent's colour: agent time is active, waiting for
+ * the human is human, refusals are refused, done is allowed, blocked is blocked. */
+export const chart = {
+  agent: accents.active, // agent time, throughput's cousin: work done
+  human: accents.human, // waiting for the human
+  other: "#9aa9bd", // queue and the rest of the cycle: no meaning, so muted
+  done: accents.allowed, // tickets done
+  blocked: accents.blocked, // blocked reasons
+  refused: accents.refused, // refusals
+  check: "#ff9f6b", // failed ready-for-review: the check
+  nudge: "#f2d36b", // failed ready-for-review: the nudge
+  tokensIn: "#6ea8fe", // input tokens
+  tokensOut: "#f49ad2", // output tokens
+  cacheWrite: "#7ee0cf", // cache written
+  cacheRead: "#b9c4d6", // cache read
+  turns: "#8fd1ff", // turns
+  budget: "#e8eef6", // a budget's limit: a dashed line in the text colour
+  grid: "#2b3a50", // gridlines (not text)
+} as const;
+
 export const colors = { ...surfaces, ...text, ...accents, ...lines };
 
 export const fontFamily = {

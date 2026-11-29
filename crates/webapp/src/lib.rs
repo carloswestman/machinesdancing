@@ -7,6 +7,7 @@ pub mod api;
 pub mod assets;
 pub mod config;
 pub mod guard;
+pub mod metrics;
 pub mod session;
 pub mod sse;
 pub mod upstream;
@@ -72,6 +73,8 @@ pub struct App {
     pub barre: Upstream,
     /// The CSRF tokens made since this process started.
     pub sessions: Sessions,
+    /// The dashboard's numbers, built from the tools' records.
+    pub metrics: metrics::Metrics,
     /// The embedded front end, as `(url path, bytes)`.
     pub assets: &'static [(&'static str, &'static [u8])],
     /// How long a stream waits before it asks a tool's socket again.
@@ -86,6 +89,7 @@ impl App {
             mime: Upstream::new("mime", &config.mime_socket),
             barre: Upstream::new("barre", &config.barre_socket),
             sessions: Sessions::new(session::TTL),
+            metrics: metrics::Metrics::new(),
             assets: assets::EMBEDDED,
             retry: Duration::from_secs(2),
         }

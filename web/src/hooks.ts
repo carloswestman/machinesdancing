@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import * as api from "./api.ts";
 import { ApiError, feedItem, mergeMessages, type FeedItem, type Message, type Source, type Ticket, type TicketList, type ToolState } from "./model.ts";
 import { follow } from "./sse.ts";
+import type { Metrics, Range } from "./metrics.ts";
 
 export interface Loaded<T> {
   data?: T;
@@ -95,6 +96,11 @@ function useFetched<T>(load: (s: AbortSignal) => Promise<T>, tick: number, key: 
 
 export function useTickets(tick: number): Loaded<TicketList> {
   return useFetched((s) => api.tickets(s), tick, "tickets");
+}
+
+/** The dashboard's numbers for a range; they are computed once on the server, so asking is cheap. */
+export function useMetrics(range: Range): Loaded<Metrics> {
+  return useFetched((s) => api.metrics(range, s), 0, `metrics-${range}`);
 }
 
 export function useTicket(id: string, tick: number): Loaded<{ ticket: Ticket }> {

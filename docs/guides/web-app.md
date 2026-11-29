@@ -42,6 +42,44 @@ Below it, top to bottom:
   `✕ invalid ticket`, with why; fix the file as in [regisseur.md](regisseur.md#when-somethings-wrong).
 - **Live**: the feed of what's happening ([what the kinds mean](#the-feed)).
 
+## Reading the dashboard
+
+Under **Waiting for you** (always first) the page has two parts.
+
+**Now** is regisseur's live state: how many agents there are and how many are in a turn, the slots
+used, the **queue**, the tickets **in review**, and the **blocked** tickets with the reason each
+gives. Blocked is violet, with a ■ and the word, and glows; fix it as in
+[regisseur.md](regisseur.md#when-somethings-wrong).
+
+**Over time** has a range, **7 days** by default (**Today** and **30 days** beside it). A range is
+whole UTC days, today included, so "Today" is the day so far. Every chart has its numbers under
+**Show as a table**, and none of them moves, whatever your system's motion setting says.
+
+| Chart | Reads as | Check it against |
+|---|---|---|
+| **Throughput** | Tickets done per day, counted at a ticket's last `done` | `regisseur ls` shows finished tickets with when they finished |
+| **Cycle time per ticket** | One bar per ticket finished in the range, from the ticket first being seen to done: *agent time* (cyan, the turns), *waiting for the human* (amber, a question to its answer, and time in review), and *queue and the rest* (grey: waiting for a slot, blocked, idle). The note above it gives the three as shares of all the time | The questions and answers in `mime log`; the turns' seconds in the `turn.ended` lines of `/var/lib/regisseur/events/DATE.jsonl` |
+| **Tokens per day**, **Turns per day** | What the agents spent each day; tokens are split into input, output and cache. The dashed line is the limit of the agents that worked that day, added up | The `turn.ended` lines of `/var/lib/regisseur/events/DATE.jsonl` (`tokens`, `tokens_in`, …); the limits in the ticket's role in the instance |
+| **Tokens / Turns per ticket** | The share of its budget a ticket used, over its life in the record; the dashed line is 100% | `regisseur ls` shows each agent's turns and tokens against the budget |
+| **Why tickets blocked** | Blocks by kind: `budget-turns`, `budget-tokens`, `turn-timeout`, `turn-failed`, `no-progress`, `vm-gone`, `spawn-failed`, other | The `blocked` tickets' reasons in `regisseur ls`; the `ticket.state` lines with `"to": "blocked"` in `/var/lib/regisseur/events/DATE.jsonl` |
+| **Failed ready-for-review** | **check**: regisseur looked at the pull request and it wasn't ready (no pull request, tests not passing, …). **nudge**: the agent ended a turn with neither a question nor a ready-for-review, and regisseur told it so | The `not-ready` messages from `system` in mime's log |
+| **Messages mime refused** | Messages the bus didn't accept, by day, with the most common reasons | `mime log`: the lines with `outcome: refused` |
+| **Connections barre refused** | Only what barre still keeps: its viewer holds the last few thousand lines in memory, so it covers hours, not the range, and a restart of barre empties it. The chart says since when | `journalctl -u barre -o cat` on the host (the lines with a refusal) |
+
+**What these numbers can't say** lists, for the range you're looking at, what the record can't
+give. regisseur's record from before the dashboard's events (#84) has no first sighting of a ticket
+(so a cycle time starts when it went in-flight, without the queue), no budget (the limit is
+"unknown", not zero), no kind on a block (shown as "no kind recorded"), no split of the tokens,
+and no event for a nudge. A turn cut short by a restart counts as no time, and a failed turn
+reports no tokens, so spend is under-counted. The page says so instead of guessing, and a number it
+can't compute is written **unknown**, never drawn as zero.
+
+If a tool is down, the numbers that come from it say so: a section that never got its numbers is
+replaced by a note naming the tool and the error, and the rest of the dashboard works. A tool that
+goes down after it was read keeps its last numbers, with a note. The web app builds the numbers
+from the last 30 days of the records when it starts (a few seconds on a busy record) and keeps
+them current from the tools' streams, so a restart of the app rebuilds them.
+
 ## A ticket's conversation
 
 Click a ticket's name. The page shows:
