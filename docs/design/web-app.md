@@ -180,7 +180,7 @@ JSON for reads, SSE for streams, the same origin as the app. Names are a sketch.
 
 | Route | Gives |
 |---|---|
-| `GET /api/tickets`, `/api/tickets/:id` | regisseur's `ls` and `show` |
+| `GET /api/tickets`, `/api/tickets/:id` | regisseur's `ls` and `show`. `/api/tickets?finished=N` (0 to 200, 20 by default) also lists the N most recently finished tickets, newest first, after the others; the tickets view shows them below, quieter, each opening its ticket view |
 | `GET /api/tickets/:id/messages` | The ticket's conversation: mime's record, for the ticket's agents and `system`/`human` messages with its refs |
 | `GET /api/stream` | SSE: regisseur's events and mime's records, merged, each with its source and id |
 | `GET /api/egress?vm=ID`, `/api/egress/stream` | barre's `recent` and `follow`, per VM |

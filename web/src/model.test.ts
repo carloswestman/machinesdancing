@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { attention, bodyText, feedItem, mergeMessages, openQuestions, safeUrl, sortTickets, type Message, type Ticket } from "./model.ts";
+import { attention, bodyText, feedItem, mergeMessages, openQuestions, safeUrl, sortTickets, splitTickets, type Message, type Ticket } from "./model.ts";
 
 const agent = (o: object = {}) => ({ role: "worker", vm: "vmA", status: "active", turns: 1, tokens: 10, in_turn: false, ...o });
 
@@ -45,4 +45,16 @@ test("feed lines: a refusal is marked", () => {
   assert.equal(f.kind, "refused");
   assert.match(f.text, /no source/);
   assert.equal(feedItem("regisseur", "2", { event: "ticket.state", ticket: "t", from: "queued", to: "blocked" }).kind, "blocked");
+});
+
+test("finished tickets are set apart, newest first, those with no time last", () => {
+  const ts: Ticket[] = [
+    { ticket: "old", state: "done", finished: "2026-01-01T00:00:00Z" },
+    { ticket: "q", state: "queued" },
+    { ticket: "lost", state: "done" },
+    { ticket: "new", state: "cancelled", finished: "2026-02-01T00:00:00Z" },
+  ];
+  const { open, finished } = splitTickets(ts);
+  assert.deepEqual(open.map((t) => t.ticket), ["q"]);
+  assert.deepEqual(finished.map((t) => t.ticket), ["new", "old", "lost"]);
 });

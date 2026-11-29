@@ -21,7 +21,7 @@ async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
   return body as T;
 }
 
-export const tickets = (s?: AbortSignal) => getJson<TicketList>("/api/tickets", s);
+export const tickets = (s?: AbortSignal) => getJson<TicketList>("/api/tickets?finished=20", s);
 export const ticket = (id: string, s?: AbortSignal) => getJson<{ ticket: Ticket }>(`/api/tickets/${encodeURIComponent(id)}`, s);
 export const messages = (id: string, s?: AbortSignal) =>
   getJson<{ messages: Message[]; complete: boolean }>(`/api/tickets/${encodeURIComponent(id)}/messages`, s);

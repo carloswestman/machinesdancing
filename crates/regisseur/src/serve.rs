@@ -416,8 +416,12 @@ impl Regisseur {
                     .collect();
                 queue.sort();
                 let queue: Vec<&String> = queue.into_iter().map(|(_, id)| id).collect();
+                let mut tickets = self.listing(None);
+                if let Some(n) = req["finished"].as_u64() {
+                    tickets.extend(self.finished(n as usize));
+                }
                 json!({
-                    "ok": true, "tickets": self.listing(None),
+                    "ok": true, "tickets": tickets,
                     "slots": {"max": max, "used": self.agents.len()},
                     "queue": queue,
                 })
@@ -459,6 +463,14 @@ impl Regisseur {
             }
             _ => json!({"ok": false, "error": "ops: ls, show, stop, follow"}),
         }
+    }
+
+    fn finished(&self, n: usize) -> Vec<Value> {
+        let spent = self.record.spent().unwrap_or_else(|e| {
+            eprintln!("regisseur: reading the event record: {e}");
+            Default::default()
+        });
+        finished_listing(&self.tickets, &spent, n)
     }
 
     /// Tickets not finished (or the one asked for), with their agents.
@@ -1215,5 +1227,81 @@ pub async fn run(config: Config, paths: Paths) -> Result<(), String> {
             let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).unwrap();
             term.recv().await
         } => Ok(()),
+    }
+}
+
+/// The `n` most recently finished tickets, newest first, from the record:
+/// agents are gone by then. Those it never saw finish go last.
+fn finished_listing(
+    tickets: &BTreeMap<String, Result<crate::ticket::Ticket, String>>,
+    spent: &BTreeMap<String, crate::events::Spent>,
+    n: usize,
+) -> Vec<Value> {
+    let mut done: Vec<(Option<&str>, &str, &crate::ticket::Ticket)> = tickets
+        .iter()
+        .filter_map(|(id, t)| Some((id.as_str(), t.as_ref().ok()?)))
+        .filter(|(_, t)| t.state.finished())
+        .map(|(id, t)| (spent.get(id).and_then(|s| s.finished.as_deref()), id, t))
+        .collect();
+    // RFC 3339 times in UTC sort as text; None sorts before any time.
+    done.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(b.1)));
+    done.into_iter()
+        .take(n)
+        .map(|(finished, id, t)| {
+            let s = spent.get(id);
+            json!({
+                "ticket": id, "title": t.title, "state": t.state,
+                "pull_request": t.pull_request, "reason": t.reason,
+                "finished": finished,
+                "turns": s.map_or(0, |s| s.turns), "tokens": s.map_or(0, |s| s.tokens),
+                "agents": [],
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::events::Spent;
+
+    #[test]
+    fn lists_the_latest_finished_newest_first() {
+        let t = |id: &str, state: &str| {
+            let raw = format!(
+                "---\ntitle: T {id}\nstate: {state}\npull_request: https://x/pull/1\n---\n"
+            );
+            (id.to_string(), crate::ticket::parse(id, &raw))
+        };
+        let tickets: BTreeMap<_, _> = [
+            t("old", "done"),
+            t("new", "cancelled"),
+            t("lost", "done"),
+            t("busy", "in-flight"),
+        ]
+        .into();
+        let at = |s: &str, turns, tokens| Spent {
+            finished: Some(s.into()),
+            turns,
+            tokens,
+        };
+        let spent: BTreeMap<_, _> = [
+            ("old".to_string(), at("2026-01-01T00:00:00Z", 3, 300)),
+            ("new".to_string(), at("2026-02-01T00:00:00Z", 1, 50)),
+            ("busy".to_string(), at("2025-01-01T00:00:00Z", 1, 1)),
+        ]
+        .into();
+        let all = finished_listing(&tickets, &spent, 10);
+        let ids: Vec<_> = all.iter().map(|t| t["ticket"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["new", "old", "lost"]);
+        assert_eq!(all[0]["state"], "cancelled");
+        assert_eq!(all[0]["finished"], "2026-02-01T00:00:00Z");
+        assert_eq!(all[1]["turns"], 3);
+        assert_eq!(all[1]["tokens"], 300);
+        assert_eq!(all[1]["pull_request"], "https://x/pull/1");
+        assert_eq!(all[1]["title"], "T old");
+        assert_eq!(all[2]["finished"], Value::Null);
+        assert_eq!(finished_listing(&tickets, &spent, 1).len(), 1);
+        assert!(finished_listing(&tickets, &spent, 0).is_empty());
     }
 }

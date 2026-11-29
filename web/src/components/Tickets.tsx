@@ -1,4 +1,4 @@
-import { agentStatus, attention, sortTickets, type Agent, type Ticket, type TicketList } from "../model.ts";
+import { agentStatus, attention, splitTickets, type Agent, type Ticket, type TicketList } from "../model.ts";
 import type { Loaded } from "../hooks.ts";
 import { Badge, Link, MEANING, Notice, cn } from "./ui.tsx";
 import { go } from "../route.ts";
@@ -80,6 +80,36 @@ export function TicketCard({ t }: { t: Ticket }) {
   );
 }
 
+function go_(id: string) {
+  return (e: React.MouseEvent) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+    e.preventDefault();
+    go(`/tickets/${encodeURIComponent(id)}`);
+  };
+}
+
+/** A finished ticket: one quiet row, no glow, opening its ticket view. */
+export function FinishedRow({ t }: { t: Ticket }) {
+  const when = t.finished ? new Date(t.finished) : undefined;
+  return (
+    <li className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-line px-3 py-2 text-sm text-muted">
+      <div className="min-w-0">
+        <a href={`/tickets/${encodeURIComponent(t.ticket)}`} onClick={go_(t.ticket)} className="font-mono">
+          {t.ticket}
+        </a>
+        {t.title && <span className="ml-2">{t.title}</span>}
+      </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+        <span className="chip">{t.state}</span>
+        {t.pull_request && <Link href={t.pull_request} />}
+        {when && !Number.isNaN(when.getTime()) && <time dateTime={t.finished ?? undefined}>{when.toLocaleString()}</time>}
+        {t.turns ? <span className="font-mono">{t.turns} turns</span> : null}
+        {t.tokens ? <span className="font-mono">{t.tokens.toLocaleString()} tokens</span> : null}
+      </div>
+    </li>
+  );
+}
+
 export function Slots({ list }: { list?: TicketList }) {
   if (!list?.slots) return null;
   return (
@@ -92,6 +122,7 @@ export function Slots({ list }: { list?: TicketList }) {
 
 export function Tickets({ state }: { state: Loaded<TicketList> }) {
   const { data, error, loading } = state;
+  const { open, finished } = splitTickets(data?.tickets ?? []);
   return (
     <section aria-labelledby="tickets-h" className="space-y-3">
       <h2 id="tickets-h" className="text-lg font-semibold">
@@ -103,8 +134,20 @@ export function Tickets({ state }: { state: Loaded<TicketList> }) {
         </Notice>
       )}
       {loading && !data && <p className="text-muted">Loading…</p>}
-      {data && data.tickets.length === 0 && <p className="text-muted">No tickets that aren't finished.</p>}
-      <ul className="space-y-3">{data && sortTickets(data.tickets).map((t) => <TicketCard key={t.ticket} t={t} />)}</ul>
+      {data && open.length === 0 && <p className="text-muted">No tickets that aren't finished.</p>}
+      <ul className="space-y-3">{open.map((t) => <TicketCard key={t.ticket} t={t} />)}</ul>
+      {finished.length > 0 && (
+        <div className="space-y-1 pt-4 opacity-80">
+          <h3 id="finished-h" className="text-sm font-semibold text-muted">
+            Finished
+          </h3>
+          <ul aria-labelledby="finished-h">
+            {finished.map((t) => (
+              <FinishedRow key={t.ticket} t={t} />
+            ))}
+          </ul>
+        </div>
+      )}
     </section>
   );
 }

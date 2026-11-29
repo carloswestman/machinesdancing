@@ -26,6 +26,10 @@ export interface Ticket {
   reason?: string | null;
   agents?: Agent[];
   error?: string; // an invalid ticket file
+  /** Finished tickets only (from the event record): when, and what it cost. */
+  finished?: string | null;
+  turns?: number;
+  tokens?: number;
 }
 
 export interface TicketList {
@@ -85,6 +89,16 @@ const ORDER: Record<Attention, number> = { question: 0, blocked: 1, active: 2, q
 
 export function sortTickets(list: Ticket[]): Ticket[] {
   return [...list].sort((a, b) => ORDER[attention(a)] - ORDER[attention(b)] || a.ticket.localeCompare(b.ticket));
+}
+
+export function isFinished(t: Ticket): boolean {
+  return t.state === "done" || t.state === "cancelled";
+}
+
+/** The tickets still going, in the order of attention, and the finished ones, newest first. */
+export function splitTickets(list: Ticket[]): { open: Ticket[]; finished: Ticket[] } {
+  const finished = list.filter(isFinished).sort((a, b) => (b.finished ?? "").localeCompare(a.finished ?? "") || a.ticket.localeCompare(b.ticket));
+  return { open: sortTickets(list.filter((t) => !isFinished(t))), finished };
 }
 
 /** Only https links are links: what an agent writes is text. */

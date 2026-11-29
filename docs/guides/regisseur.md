@@ -77,6 +77,7 @@ itself. Write `state: draft` for a ticket that shouldn't start yet.
 
 ```bash
 ssh hemlock sudo regisseur ls          # tickets, their agents, questions waiting for you
+ssh hemlock sudo regisseur ls --finished 10   # and the 10 most recently finished, newest first
 ssh hemlock sudo regisseur follow      # events as they happen
 ssh hemlock sudo mime inbox            # questions, as JSON
 ssh hemlock "sudo mime send answer --to ID <<<'{\"text\": \"...\"}'"
