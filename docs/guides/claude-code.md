@@ -127,6 +127,8 @@ ssh hemlock sudo mime inbox                                      # the question,
 ssh hemlock "sudo mime send answer --to ID <<<'{\"text\": \"Merge them.\"}'"
 ```
 
+You can also answer in the [web app](web-app.md#answering-a-question).
+
 The answer is the agent's next prompt, in the same session, and it carries on. Whatever else
 reaches its inbox while it works is delivered the same way, when its turn ends.
 `CLAUDE_VM_TURNS` caps the turns (20 by default).
