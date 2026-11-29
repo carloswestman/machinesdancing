@@ -36,7 +36,7 @@ flowchart LR
     subgraph host[Host: hemlock]
         view[Web app<br/>the human's view: agents, messages, connections]
         cp[regisseur<br/>control plane: workflows, roles, connectors]
-        runner[Runner<br/>runs agent programs, through harness adapters]
+        runner[Runner, part of regisseur<br/>runs agent programs, through harness adapters]
         bus[mime<br/>agent message bus: channels, schemas, record]
         gw[barre<br/>egress gateway: allowlist, credentials, log]
         jete[jete<br/>µVM manager]
@@ -90,7 +90,7 @@ Each tool does one job, is usable on its own and knows nothing about the layers 
 | **jete** | Runs VMs: images, isolation, disks (including extra read-only ones), a vsock channel per VM, and a network link that reaches only the addresses it's given. | Agents, messages, roles, workflows, GitHub. | M1 and M2 done, with the egress proxy: [jete.md](design/jete.md). |
 | **Egress gateway** (barre) | Every connection a VM makes to the outside world: checks the destination's name and port against the VM's allowlist, adds credentials to approved requests, logs every request. | VMs' internals, agents, messages. It sees connections and a policy per source. | G1 (by name) done: [barre.md](design/barre.md). |
 | **Agent message bus** (mime) | Every message between agents, and between agents and the system: delivers it only over a declared channel, checks it against its schema and rules, rejects it with a reason, records it. | VMs, networking, workflows. It sees authenticated senders and typed messages. | Built: [mime.md](design/mime.md). |
-| **Runner** | Runs an agent program in a VM, through the program's harness adapter: starts its session with its first message, continues it with the next, stops it. See [Harnesses](#harnesses-plug-and-play). | Tickets, roles, workflows. It's told which VM, which harness and when. | `claude-vm` does it by hand, for Claude Code. Designed as a library regisseur uses: [regisseur.md](design/regisseur.md#the-runner). |
+| **Runner** | Runs an agent program in a VM, through the program's harness adapter: starts its session with its first message, continues it with the next, stops it. See [Harnesses](#harnesses-plug-and-play). | Tickets, roles, workflows. It's told which VM, which harness and when. | `claude-vm` does it by hand, for Claude Code. Designed as part of regisseur, with the same boundary: [regisseur.md](design/regisseur.md#the-runner). |
 | **Control plane** (regisseur) | Composes the others: roles, the work lifecycle, the workflow engine (events, rules, actions), connectors to external systems, spawning and destroying agents. See [How a ticket becomes an agent](#how-a-ticket-becomes-an-agent). | How VMs, connections or messages are implemented: it uses each tool through its interface. | Designed: [regisseur.md](design/regisseur.md). |
 | **Web app** | The human's view: the agents running, their messages as they happen, their connections and refusals, their pull requests. Answering an agent, as the human. See [The human's view](#the-humans-view). | Everything below it except their interfaces. Nothing depends on it. | Not designed. |
 

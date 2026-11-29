@@ -45,7 +45,7 @@ recommendations that need the human's call.
 | Rules | The instance's rules are only the reactions beyond the lifecycle. Each one binds an event to a built-in action. |
 | Events | Polled. GitHub every minute, with conditional requests. The work repo by `git fetch`. The bus by `mime wait --for system`. No webhooks, since hemlock isn't reachable from outside. |
 | Tickets | One Markdown file per ticket in the work repo, with TOML front matter. regisseur commits each state change itself. |
-| The runner | A library crate, `runner`, that regisseur uses. It also has a small CLI, so the runner can be used on its own. The Claude Code adapter is `harnesses/claude-code.toml`. |
+| The runner | Part of regisseur, not a tool of its own: a module that knows a VM, a harness adapter and an inbox, and nothing about tickets or rules. The Claude Code adapter is `harnesses/claude-code.toml`. See [The runner](#the-runner). |
 | Its identity on GitHub | A GitHub App of its own (`<instance>-regisseur`). It may write the work repo and read the instance repo, and only read the product repos. |
 | The instance on the host | regisseur keeps a clone of the instance repo and reads `main` after each fetch. A change takes effect once the human merges it. |
 
@@ -244,7 +244,7 @@ Questions and answers stay between the agent and the human, as in B1. Until the 
 
 ## The runner
 
-The runner is what `claude-vm`'s turn loop does now, as a library. For one agent, it:
+The runner is what `claude-vm`'s turn loop does now, as a module of regisseur. For one agent, it:
 
 - starts a session with the agent's first messages (its `task`);
 - when a turn ends, reads the agent's inbox, and continues the session with what's there;
@@ -282,8 +282,19 @@ ends, and jete-agent kills the turn. On start, regisseur continues every agent w
 short, in the same session: "your last turn was interrupted; carry on". Restarts should be rare: an
 upgrade of regisseur itself, not of mime or barre.
 
-`claude-vm` stays as the way to run an agent by hand, without regisseur. Later its turn loop
-becomes `runner`'s CLI.
+`claude-vm` stays as the way to run an agent by hand, without regisseur.
+
+### Why not a tool of its own
+
+Architecture had the runner as a separate tool. Nothing needs it on its own: `claude-vm` already
+runs an agent by hand, and only regisseur starts agents otherwise. What matters is the boundary:
+the runner knows nothing about tickets, and an agent program is added by an adapter file. That's a
+module's boundary, and it doesn't take a separate tool to keep it.
+
+The one thing a separate process would buy is that turns would survive a regisseur restart. That
+matters while regisseur changes often, at step 7 itself, and costs a resumed turn each time. If it
+proves to be a problem, the module can become its own service, one per agent, without changing what
+it does.
 
 ## Budgets
 
@@ -350,16 +361,15 @@ One host, one instance to start. Nothing in its state assumes there is only one.
 
 ## Open questions
 
-1. **The runner's name.** The other tools are named from ballet. The runner could be too.
-2. **Waiting VMs.** An agent in *review* keeps its VM until the merge, which could be days. That's
+1. **Waiting VMs.** An agent in *review* keeps its VM until the merge, which could be days. That's
    fine for two agents. Beyond that, the agent could end, and a new VM could continue from the
    branch and the saved session when a `review` or `conflict` comes. That needs the session copied
    out of the VM, or jete's snapshots (step 9).
-3. **After a reboot,** every VM is gone, and each in-flight ticket becomes `blocked: VM gone`. It
+2. **After a reboot,** every VM is gone, and each in-flight ticket becomes `blocked: VM gone`. It
    could be re-queued on its branch automatically, once that's trusted.
-4. **Telling the human.** A question waits until the human looks (`regisseur ls`, `mime inbox`).
+3. **Telling the human.** A question waits until the human looks (`regisseur ls`, `mime inbox`).
    A notification, on the phone for example, may be needed before the web app.
-5. **Webhooks.** Polling once a minute is enough for now. A relay, or GitHub Actions calling in
+4. **Webhooks.** Polling once a minute is enough for now. A relay, or GitHub Actions calling in
    over Tailscale, if a minute ever matters.
-6. **A planner.** Proposing tickets through `system`, and a rule deciding what becomes of them.
+5. **A planner.** Proposing tickets through `system`, and a rule deciding what becomes of them.
    Not at step 7.
