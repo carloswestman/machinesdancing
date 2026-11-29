@@ -15,7 +15,8 @@
     "@radix-ui/react-scroll-area": "^1.4.0",
     "@radix-ui/react-tabs": "^1.2.1",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "recharts": "^3.11.3"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

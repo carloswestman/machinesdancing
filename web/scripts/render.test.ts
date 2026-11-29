@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "vite";
 
-type R = (which: "tickets" | "down" | "chat" | "answerable" | "stop" | "waiting" | "feed", data?: unknown) => string;
+type R = (which: "tickets" | "down" | "chat" | "answerable" | "stop" | "waiting" | "feed" | "now" | "charts", data?: unknown) => string;
 let render: R;
 
 before(async () => {
@@ -95,4 +95,56 @@ test("the questions waiting say how long, and open their ticket", () => {
   assert.ok(html.includes('href="/tickets/t1"'));
   assert.ok(!html.includes("<img"));
   assert.match(render("waiting", []), /No agent is waiting/);
+});
+
+const sec = { needs: [], available: true, unavailable: [] as string[] };
+const metrics = (o: object = {}) => ({
+  range: "7d",
+  days: ["2026-11-26", "2026-11-27"],
+  from: "",
+  now: "",
+  sources: { regisseur: { loaded: true, available: true, error: null }, mime: { loaded: true, available: true, error: null } },
+  post84_since: null,
+  range_has_pre84_events: true,
+  interrupted_turns: 0,
+  throughput: { ...sec, per_day: [{ day: "2026-11-27", done: 2 }], total: 2 },
+  cycle: { ...sec, tickets: [{ ticket: "t1", done_at: "", start_basis: "seen", cycle_s: 7200, agent_s: 3600, human_s: 1800, other_s: 1800 }], median_cycle_s: 7200, with_cycle: 1, without_start: 0, start_in_flight: 0 },
+  usage: { ...sec, per_day: [{ day: "2026-11-27", turns: 3, tokens: 900, agent_seconds: 60, tokens_in: 1, tokens_out: 1, tokens_cache_write: 1, tokens_cache_read: 1, budget_turns: 30, budget_tokens: 1000, agents_without_budget: 0 }], per_ticket: [{ ticket: "t1", turns: 3, tokens: 900, turns_total: 3, tokens_total: 900, budget_turns: 30, budget_tokens: 1000, state: "done" }], totals: { turns: 3, tokens: 900, tokens_in: 1, tokens_out: 1, tokens_cache_write: 1, tokens_cache_read: 1 }, gaps: { turns_without_split: 2, turns_without_tokens: 0, agent_days_without_budget: 0 } },
+  blocked: { ...sec, by_kind: { "budget-tokens": 1, unknown: 1 } },
+  failed_ready: { ...sec, per_day: [{ day: "2026-11-27", check: 1, nudge: 2, accepted: 1 }], check_before_kind: 0 },
+  refusals: { mime: { ...sec, per_day: [{ day: "2026-11-27", refused: 1 }], by_reason: [{ reason: hostile, count: 1 }], total: 1 }, barre: { available: true, since: "2026-11-27T01:00:00Z", total: 4, per_day: [{ day: "2026-11-27", refused: 4 }], note: "barre keeps no record yet" } },
+  ...o,
+});
+
+test("the charts have titles, a table for their numbers, what can't be said, and barre's limit", () => {
+  const html = render("charts", metrics());
+  for (const t of ["Throughput", "Cycle time per ticket", "Tokens per day", "Turns per ticket", "Why tickets blocked", "Failed ready-for-review", "Messages mime refused", "Connections barre refused"]) assert.ok(html.includes(t), t);
+  assert.ok(html.includes("Show as a table"));
+  assert.ok(html.includes("What these numbers can&#x27;t say") || html.includes("What these numbers can't say"));
+  assert.ok(html.includes("barre keeps no record yet"));
+  assert.ok(html.includes("no kind recorded"), "an unknown block kind is named as such");
+  // A reason written by a sender is text.
+  assert.ok(!html.includes("<img src=x"));
+  assert.ok(!html.includes("<script>alert"));
+});
+
+test("a tool that can't be read is named, and the sections that don't need it are still there", () => {
+  const down = { needs: ["mime"], available: false, unavailable: ["mime"] };
+  const html = render("charts", metrics({ cycle: down, refusals: { mime: down, barre: { available: false, error: "no socket" } } }));
+  assert.ok(html.includes("not available"));
+  assert.ok(html.includes("mime"));
+  assert.ok(html.includes("Throughput"));
+  assert.ok(!html.includes("Cycle time per ticket"));
+});
+
+test("the live part says agents, queue, review and blocked with reasons", () => {
+  const html = render("now", {
+    slots: { max: 3, used: 1 },
+    queue: ["next"],
+    tickets: [
+      { ticket: "rev", state: "review" },
+      { ticket: "stuck", state: "blocked", reason: "budget: tokens" },
+    ],
+  });
+  for (const w of ["Agents", "Queue", "In review", "Blocked", "next", "rev", "stuck", "budget: tokens", "blocked"]) assert.ok(html.includes(w), w);
 });

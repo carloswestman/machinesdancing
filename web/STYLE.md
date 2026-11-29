@@ -29,6 +29,34 @@ and barre's refused connections.
 The order of weight on a page: question, blocked, refused, active, the rest. Tickets are sorted
 that way, and only the first two glow.
 
+### Chart colours
+
+Charts (Recharts, in `src/components/Charts.tsx`) take their colours from `chart` in
+`src/style/tokens.ts`, not from anywhere else. Every one has at least **4.5:1** against every
+surface (tested), and a series that is the same thing as an accent has the accent's colour. A chart
+also never relies on colour: it has a legend that names each series, and its numbers as a table
+under "Show as a table".
+
+| Series | Colour | Used for |
+|---|---|---|
+| `agent` | `#4cc9f0` (the `active` accent) | agent time in the cycle |
+| `human` | `#ffc247` (the `human` accent) | waiting for the human |
+| `other` | `#9aa9bd` (`muted`) | the rest of the cycle: queue, blocked, idle |
+| `done` | `#5ee38f` (the `allowed` accent) | tickets done |
+| `blocked` | `#c9a0ff` (the `blocked` accent) | blocked reasons |
+| `refused` | `#ff7088` (the `refused` accent) | refusals, mime's and barre's |
+| `check` | `#ff9f6b` | failed ready-for-review: regisseur's check |
+| `nudge` | `#f2d36b` | failed ready-for-review: the agent's nudge |
+| `tokensIn`, `tokensOut`, `cacheWrite`, `cacheRead` | `#6ea8fe`, `#f49ad2`, `#7ee0cf`, `#b9c4d6` | the token split (stacked, in this order) |
+| `turns` | `#8fd1ff` | turns |
+| `budget` | `#e8eef6` | a budget's limit: a dashed line, never a bar |
+| `grid` | `#2b3a50` | gridlines (not text) |
+
+Charts don't animate: `isAnimationActive` is off on every mark and tooltip, so `prefers-reduced-motion`
+changes nothing in them, and a refresh redraws in place. Amber and violet keep their meaning on
+the dashboard (waiting for the human, blocked); a number that is out of reach is written
+"unknown", never drawn as zero.
+
 ## Type
 
 System fonts only (nothing is fetched). A 1.2 scale from `xs` 0.75rem to `2xl` 1.73rem; body is

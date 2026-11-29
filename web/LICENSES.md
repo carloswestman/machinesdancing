@@ -60,6 +60,7 @@ in the binary. Fonts: none, the page uses the system's.
 | @radix-ui/react-use-effect-event | 0.0.5 | MIT | shipped |
 | @radix-ui/react-use-is-hydrated | 0.1.3 | MIT | shipped |
 | @radix-ui/react-use-layout-effect | 1.1.4 | MIT | shipped |
+| @reduxjs/toolkit | 2.16.0 | MIT | shipped |
 | @rollup/rollup-android-arm-eabi | 4.69.0 | MIT | build only, optional platform build |
 | @rollup/rollup-android-arm64 | 4.69.0 | MIT | build only, optional platform build |
 | @rollup/rollup-android-x64 | 4.69.0 | MIT | build only, optional platform build |
@@ -86,10 +87,22 @@ in the binary. Fonts: none, the page uses the system's.
 | @rollup/rollup-win32-ia32-msvc | 4.69.0 | MIT | build only, optional platform build |
 | @rollup/rollup-win32-x64-gnu | 4.69.0 | MIT | build only, optional platform build |
 | @rollup/rollup-win32-x64-msvc | 4.69.0 | MIT | build only, optional platform build |
+| @standard-schema/spec | 1.1.0 | MIT | shipped |
+| @standard-schema/utils | 0.3.0 | MIT | shipped |
+| @types/d3-array | 3.2.2 | MIT | shipped |
+| @types/d3-color | 3.1.3 | MIT | shipped |
+| @types/d3-ease | 3.0.2 | MIT | shipped |
+| @types/d3-interpolate | 3.0.4 | MIT | shipped |
+| @types/d3-path | 3.1.1 | MIT | shipped |
+| @types/d3-scale | 4.0.9 | MIT | shipped |
+| @types/d3-shape | 3.2.0 | MIT | shipped |
+| @types/d3-time | 3.0.4 | MIT | shipped |
+| @types/d3-timer | 3.0.2 | MIT | shipped |
 | @types/estree | 1.0.11 | MIT | build only |
 | @types/node | 26.6.11 | MIT | build only |
 | @types/react | 19.3.3 | MIT | shipped |
 | @types/react-dom | 19.3.0 | MIT | shipped |
+| @types/use-sync-external-store | 0.0.6 | MIT | shipped |
 | @typescript/typescript-aix-ppc64 | 7.0.2 | Apache-2.0 | build only, optional platform build |
 | @typescript/typescript-darwin-arm64 | 7.0.2 | Apache-2.0 | build only, optional platform build |
 | @typescript/typescript-darwin-x64 | 7.0.2 | Apache-2.0 | build only, optional platform build |
@@ -119,10 +132,24 @@ in the binary. Fonts: none, the page uses the system's.
 | chokidar | 3.6.0 | MIT | build only |
 | commander | 4.1.1 | MIT | build only |
 | csstype | 3.2.4 | MIT | shipped |
+| d3-array | 3.2.5 | ISC | shipped |
+| d3-color | 3.1.1 | ISC | shipped |
+| d3-ease | 3.0.2 | BSD-3-Clause | shipped |
+| d3-format | 3.1.3 | ISC | shipped |
+| d3-interpolate | 3.0.2 | ISC | shipped |
+| d3-path | 3.1.1 | ISC | shipped |
+| d3-scale | 4.0.3 | ISC | shipped |
+| d3-shape | 3.2.1 | ISC | shipped |
+| d3-time | 3.1.1 | ISC | shipped |
+| d3-time-format | 4.1.1 | ISC | shipped |
+| d3-timer | 3.0.2 | ISC | shipped |
+| decimal.js-light | 2.5.1 | MIT | shipped |
 | didyoumean | 1.2.2 | Apache-2.0 | build only |
 | dlv | 1.1.3 | MIT | build only |
 | es-errors | 1.3.0 | MIT | build only |
+| es-toolkit | 1.53.2 | MIT | shipped |
 | esbuild | 0.28.2 | MIT | build only |
+| eventemitter3 | 5.0.4 | MIT | shipped |
 | fast-glob | 3.3.3 | MIT | build only |
 | fastq | 1.20.3 | ISC | build only |
 | fdir | 6.5.0 | MIT | build only |
@@ -133,6 +160,8 @@ in the binary. Fonts: none, the page uses the system's.
 | glob-parent | 5.1.2 | ISC | build only |
 | glob-parent | 6.0.2 | ISC | build only |
 | hasown | 2.0.4 | MIT | build only |
+| immer | 11.2.14 | MIT | shipped |
+| internmap | 2.0.3 | ISC | shipped |
 | is-binary-path | 2.1.0 | MIT | build only |
 | is-core-module | 2.18.0 | MIT | build only |
 | is-extglob | 2.1.1 | MIT | build only |
@@ -165,8 +194,14 @@ in the binary. Fonts: none, the page uses the system's.
 | queue-microtask | 1.2.3 | MIT | build only |
 | react | 19.3.1 | MIT | shipped |
 | react-dom | 19.3.1 | MIT | shipped |
+| react-is | 19.3.1 | MIT | shipped |
+| react-redux | 9.3.1 | MIT | shipped |
 | read-cache | 1.0.2 | MIT | build only |
 | readdirp | 3.6.0 | MIT | build only |
+| recharts | 3.11.3 | MIT | shipped |
+| redux | 5.0.1 | MIT | shipped |
+| redux-thunk | 3.1.0 | MIT | shipped |
+| reselect | 5.2.0 | MIT | shipped |
 | resolve | 1.22.14 | MIT | build only |
 | reusify | 1.1.0 | MIT | build only |
 | rollup | 4.69.0 | MIT | build only |
@@ -178,10 +213,13 @@ in the binary. Fonts: none, the page uses the system's.
 | tailwindcss | 3.4.19 | MIT | build only |
 | thenify | 3.3.1 | MIT | build only |
 | thenify-all | 1.6.0 | MIT | build only |
+| tiny-invariant | 1.3.3 | MIT | shipped |
 | tinyglobby | 0.2.17 | MIT | build only |
 | to-regex-range | 5.0.1 | MIT | build only |
 | ts-interface-checker | 0.1.13 | Apache-2.0 | build only |
 | typescript | 7.0.2 | Apache-2.0 | build only |
 | undici-types | 8.9.0 | MIT | build only |
+| use-sync-external-store | 1.7.0 | MIT | shipped |
 | util-deprecate | 1.0.2 | MIT | build only |
+| victory-vendor | 38.1.1 | MIT AND ISC AND BSD-3-Clause | shipped |
 | vite | 7.3.8 | MIT | build only |

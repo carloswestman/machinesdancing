@@ -4,6 +4,7 @@ import { Slots, Tickets } from "./components/Tickets.tsx";
 import { TicketView } from "./components/TicketView.tsx";
 import { Feed } from "./components/Feed.tsx";
 import { Badge } from "./components/ui.tsx";
+import { Now, OverTime } from "./components/Dashboard.tsx";
 import { Waiting } from "./components/Actions.tsx";
 import { useNow } from "./hooks.ts";
 import { waiting } from "./model.ts";
@@ -50,6 +51,7 @@ export function App() {
         ) : (
           <div className="space-y-6">
           <Waiting items={waiting(list.data?.tickets ?? [], now)} />
+          <Now list={list.data} />
           <div className="grid gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
             <Tickets state={list} />
             <section aria-labelledby="live-h" className="space-y-3">
@@ -59,6 +61,7 @@ export function App() {
               <Feed items={live.feed} className="h-[70vh]" />
             </section>
           </div>
+          <OverTime />
           </div>
         )}
       </main>

@@ -96,6 +96,20 @@ async fn start_with(
     assets: &'static [(&'static str, &'static [u8])],
     ttl: Duration,
 ) -> Server {
+    start_full(name, assets, ttl, false).await
+}
+
+/// With the metrics' reader running, as `webapp serve` has it.
+async fn start_with_metrics(name: &str) -> Server {
+    start_full(name, &[], webapp::session::TTL, true).await
+}
+
+async fn start_full(
+    name: &str,
+    assets: &'static [(&'static str, &'static [u8])],
+    ttl: Duration,
+    metrics: bool,
+) -> Server {
     let d = dir(name);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -105,10 +119,15 @@ async fn start_with(
         mime: Upstream::new("mime", d.join("mime.sock")),
         barre: Upstream::new("barre", d.join("barre.sock")),
         sessions: Sessions::new(ttl),
+        metrics: webapp::metrics::Metrics::new(),
         assets,
         retry: Duration::from_millis(50),
     };
-    tokio::spawn(webapp::serve(listener, Arc::new(app)));
+    let app = Arc::new(app);
+    if metrics {
+        tokio::spawn(webapp::metrics::run(app.clone()));
+    }
+    tokio::spawn(webapp::serve(listener, app));
     Server {
         addr: addr.to_string(),
         app_dir: d,
@@ -1114,4 +1133,151 @@ async fn an_answer_to_the_second_question_leaves_the_first_open() {
         .await;
     assert_eq!(r.status, 200, "{}", r.body);
     assert_eq!(sent.lock().unwrap().len(), 1);
+}
+
+// ---- Metrics ----
+
+/// An event of regisseur's record `ago` before now.
+fn event_ago(id: &str, ago: Duration, mut e: Value) -> Value {
+    let at = webapp::metrics::now_ms() - ago.as_millis() as i64;
+    e["id"] = json!(id);
+    e["at"] = json!(webapp::metrics::iso(at));
+    e
+}
+
+/// A fake `events`/`follow` over `lines`, paged by `limit` as the tools do.
+fn paged(req: &Value, lines: &[Value], key: &str) -> Reply {
+    let after = req["after"].as_str().unwrap_or("");
+    let rest = lines.iter().filter(|l| l["id"].as_str().unwrap() > after);
+    match req["op"].as_str() {
+        Some("follow") => {
+            let mut out = vec![json!({"ok": true})];
+            out.extend(rest.cloned());
+            Reply::Stream(out)
+        }
+        _ => {
+            let limit = req["limit"].as_u64().unwrap() as usize;
+            let page: Vec<Value> = rest.take(limit).cloned().collect();
+            Reply::Lines(vec![json!({"ok": true, key: page})])
+        }
+    }
+}
+
+async fn metrics_when(s: &Server, ready: impl Fn(&Value) -> bool) -> Value {
+    for _ in 0..100 {
+        let r = s.get("/api/metrics", &[]).await;
+        assert_eq!(r.status, 200);
+        if ready(&r.json()) {
+            return r.json();
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the metrics never had what the test waits for");
+}
+
+#[tokio::test]
+async fn metrics_are_built_from_both_records_in_pages_and_kept_current() {
+    let s = start_with_metrics("metrics").await;
+    let hour = Duration::from_secs(3600);
+    // More than a page, so the paging is used.
+    let mut events: Vec<Value> = (0..1500)
+        .map(|i| {
+            event_ago(
+                &format!("7{:025}", 100 + i),
+                hour,
+                json!({"event": "not-ready", "ticket": "t", "vm": "v", "reason": "r", "kind": "check"}),
+            )
+        })
+        .collect();
+    events.push(event_ago("8", Duration::ZERO, json!({"event": "ticket.state", "ticket": "t", "from": "in-flight", "to": "done", "why": "merged", "by": "regisseur"})));
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let asked2 = asked.clone();
+    fake(&s.sock("regisseur"), move |req| {
+        asked2.lock().unwrap().push(req.clone());
+        paged(&req, &events, "events")
+    });
+    let record = vec![{
+        let mut l = event_ago(
+            "1",
+            hour,
+            json!({"from": "x", "to": "system", "type": "t", "outcome": "refused", "reason": "unknown type"}),
+        );
+        l["id"] = json!("7000000000000000000000001");
+        l
+    }];
+    fake(&s.sock("mime"), move |req| paged(&req, &record, "lines"));
+    fake(&s.sock("barre"), |_| {
+        Reply::Lines(vec![json!({"ok": true, "lines": [
+            {"id": "1", "at": "2026-01-01T00:00:00Z", "decision": "refuse"},
+        ]})])
+    });
+    let m = metrics_when(&s, |m| {
+        m["throughput"]["total"] == 1 && m["refusals"]["mime"]["total"] == 1
+    })
+    .await;
+    let checks: u64 = m["failed_ready"]["per_day"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["check"].as_u64().unwrap())
+        .sum();
+    assert_eq!(checks, 1500, "every page was folded");
+    assert_eq!(m["range"], "7d", "the default range");
+    // barre's section says what it covers.
+    assert!(
+        m["refusals"]["barre"]["note"]
+            .as_str()
+            .unwrap()
+            .contains("keeps no record")
+    );
+    let before = asked.lock().unwrap().len();
+    for _ in 0..5 {
+        assert_eq!(s.get("/api/metrics?range=30d", &[]).await.status, 200);
+    }
+    assert_eq!(
+        asked.lock().unwrap().len(),
+        before,
+        "a request reads no record"
+    );
+    assert_eq!(
+        s.get("/api/metrics?range=30d", &[]).await.json()["range"],
+        "30d"
+    );
+    assert_eq!(
+        s.get("/api/metrics?range=1d", &[]).await.json()["days"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let r = s.get("/api/metrics?range=1y", &[]).await;
+    assert_eq!(r.status, 400);
+    r.assert_security_headers();
+}
+
+#[tokio::test]
+async fn metrics_with_a_tool_down_say_so_and_the_rest_work() {
+    let s = start_with_metrics("metrics-down").await;
+    // Only regisseur is up; mime and barre have no socket.
+    let events = vec![event_ago(
+        "8",
+        Duration::ZERO,
+        json!({"event": "ticket.state", "ticket": "t", "from": "in-flight", "to": "done", "why": "merged", "by": "regisseur"}),
+    )];
+    fake(&s.sock("regisseur"), move |req| {
+        paged(&req, &events, "events")
+    });
+    let m = metrics_when(&s, |m| m["throughput"]["total"] == 1).await;
+    assert_eq!(m["refusals"]["mime"]["available"], false);
+    assert_eq!(m["refusals"]["mime"]["unavailable"], json!(["mime"]));
+    assert_eq!(m["cycle"]["available"], false);
+    assert_eq!(m["refusals"]["barre"]["available"], false);
+    assert_eq!(m["throughput"]["available"], true);
+    assert_eq!(m["sources"]["mime"]["loaded"], false);
+    assert!(
+        m["sources"]["mime"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("mime")
+    );
 }

@@ -1,0 +1,259 @@
+// The dashboard's numbers as the server gives them (GET /api/metrics), and
+// what the page derives from them. Pure: no DOM.
+
+import { isFinished, type Ticket, type TicketList } from "./model.ts";
+
+export type Range = "1d" | "7d" | "30d";
+export const RANGES: Range[] = ["1d", "7d", "30d"];
+export const DEFAULT_RANGE: Range = "7d";
+
+export interface Section {
+  needs: string[];
+  /** False when a tool it needs has never been read: the numbers are absent. */
+  available: boolean;
+  unavailable: string[];
+}
+
+export interface CycleRow {
+  ticket: string;
+  done_at: string;
+  start_basis: "seen" | "in-flight" | "none";
+  cycle_s: number | null;
+  agent_s: number;
+  human_s: number;
+  other_s: number | null;
+}
+
+export interface UsageDay {
+  day: string;
+  turns: number;
+  tokens: number;
+  agent_seconds: number;
+  tokens_in: number;
+  tokens_out: number;
+  tokens_cache_write: number;
+  tokens_cache_read: number;
+  budget_turns: number;
+  budget_tokens: number;
+  agents_without_budget: number;
+}
+
+export interface UsageTicket {
+  ticket: string;
+  turns: number;
+  tokens: number;
+  turns_total: number;
+  tokens_total: number;
+  budget_turns: number | null;
+  budget_tokens: number | null;
+  state: string | null;
+}
+
+export interface SourceStatus {
+  loaded: boolean;
+  available: boolean;
+  error: string | null;
+}
+
+export interface Metrics {
+  range: Range;
+  days: string[];
+  from: string;
+  now: string;
+  sources: { regisseur: SourceStatus; mime: SourceStatus };
+  post84_since: string | null;
+  range_has_pre84_events: boolean;
+  interrupted_turns: number;
+  throughput: Section & { per_day?: { day: string; done: number }[]; total?: number };
+  cycle: Section & { tickets?: CycleRow[]; median_cycle_s?: number | null; with_cycle?: number; without_start?: number; start_in_flight?: number };
+  usage: Section & {
+    per_day?: UsageDay[];
+    per_ticket?: UsageTicket[];
+    totals?: { turns: number; tokens: number; tokens_in: number; tokens_out: number; tokens_cache_write: number; tokens_cache_read: number };
+    gaps?: { turns_without_split: number; turns_without_tokens: number; agent_days_without_budget: number };
+  };
+  blocked: Section & { by_kind?: Record<string, number> };
+  failed_ready: Section & { per_day?: { day: string; check: number; nudge: number; accepted: number }[]; check_before_kind?: number };
+  refusals: {
+    mime: Section & { per_day?: { day: string; refused: number }[]; by_reason?: { reason: string; count: number }[]; total?: number };
+    barre: Partial<Section> & { since?: string | null; total?: number; per_day?: { day: string; refused: number }[]; note?: string; error?: string; kept_lines?: number };
+  };
+}
+
+/** "45s", "12m", "3h 05m", "2d 4h": a duration in seconds. */
+export function duration(s: number | null | undefined): string {
+  if (s === null || s === undefined || !Number.isFinite(s)) return "unknown";
+  s = Math.max(0, Math.round(s));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ${String(m % 60).padStart(2, "0")}m`;
+  return `${Math.floor(h / 24)}d ${h % 24}h`;
+}
+
+/** 950, 12.3k, 4.56M. */
+export function compact(n: number | null | undefined): string {
+  if (n === null || n === undefined) return "unknown";
+  if (Math.abs(n) < 1000) return String(n);
+  if (Math.abs(n) < 1e6) return `${(n / 1e3).toFixed(n < 1e4 ? 2 : 1).replace(/\.?0+$/, "")}k`;
+  return `${(n / 1e6).toFixed(n < 1e7 ? 2 : 1).replace(/\.?0+$/, "")}M`;
+}
+
+/** "2026-11-27" as "11-27". */
+export function shortDay(d: string): string {
+  return d.slice(5);
+}
+
+/** How much of a budget is spent, 0 to more than 1; undefined if there is no budget to say. */
+export function fraction(used: number, budget: number | null | undefined): number | undefined {
+  return budget ? used / budget : undefined;
+}
+
+/** What each `kind` of block means, in words (regisseur's kinds). */
+export const BLOCK_KINDS: Record<string, string> = {
+  "budget-turns": "turn budget spent",
+  "budget-tokens": "token budget spent",
+  "turn-timeout": "a turn took too long",
+  "turn-failed": "a turn failed",
+  "no-progress": "no progress",
+  "vm-gone": "its VM is gone",
+  "spawn-failed": "its VM didn't start",
+  other: "another reason",
+  unknown: "no kind recorded (before the kinds were added)",
+};
+
+export function blockKind(k: string): string {
+  return BLOCK_KINDS[k] ?? k;
+}
+
+/** The blocked reasons as rows, the most common first. */
+export function blockedRows(by: Record<string, number> | undefined): { kind: string; label: string; count: number }[] {
+  return Object.entries(by ?? {})
+    .map(([kind, count]) => ({ kind, label: blockKind(kind), count }))
+    .sort((a, b) => b.count - a.count || a.kind.localeCompare(b.kind));
+}
+
+/** A cycle row in hours, for a stacked bar. A ticket with no start has no bar. */
+export function cycleBars(rows: CycleRow[] | undefined): { ticket: string; agent: number; human: number; other: number }[] {
+  return (rows ?? [])
+    .filter((r) => r.cycle_s !== null && r.other_s !== null)
+    .map((r) => ({ ticket: r.ticket, agent: r.agent_s / 3600, human: r.human_s / 3600, other: (r.other_s as number) / 3600 }));
+}
+
+/** Where the cycle time went, as shares of the sum of the tickets': agent, human, the rest. */
+export function cycleShares(rows: CycleRow[] | undefined): { agent: number; human: number; other: number } | undefined {
+  const bars = (rows ?? []).filter((r) => r.cycle_s !== null && r.other_s !== null);
+  const total = bars.reduce((n, r) => n + (r.cycle_s as number), 0);
+  if (!total) return undefined;
+  const sum = (f: (r: CycleRow) => number) => bars.reduce((n, r) => n + f(r), 0) / total;
+  return { agent: sum((r) => r.agent_s), human: sum((r) => r.human_s), other: sum((r) => r.other_s as number) };
+}
+
+/** The line of a per-ticket chart: how much of its budget a ticket used, in per cent; unknown budget has none. */
+export function budgetRows(rows: UsageTicket[] | undefined): { ticket: string; tokens: number | undefined; turns: number | undefined; known: boolean }[] {
+  return (rows ?? [])
+    .map((r) => {
+      const tokens = fraction(r.tokens_total, r.budget_tokens);
+      const turns = fraction(r.turns_total, r.budget_turns);
+      return {
+        ticket: r.ticket,
+        tokens: tokens === undefined ? undefined : Math.round(tokens * 100),
+        turns: turns === undefined ? undefined : Math.round(turns * 100),
+        known: tokens !== undefined || turns !== undefined,
+      };
+    })
+    .sort((a, b) => Math.max(b.tokens ?? -1, b.turns ?? -1) - Math.max(a.tokens ?? -1, a.turns ?? -1) || a.ticket.localeCompare(b.ticket));
+}
+
+/** Whether a section has numbers to draw. */
+export function ready(s: Section | undefined): boolean {
+  return !!s && s.available;
+}
+
+/** The sections with no numbers, grouped by the tools they wait for. */
+export function unavailable(m: Metrics): { tools: string[]; titles: string[] }[] {
+  const all: [string, Section][] = [
+    ["Throughput", m.throughput],
+    ["Cycle time", m.cycle],
+    ["Tokens and turns", m.usage],
+    ["Blocked reasons", m.blocked],
+    ["Failed ready-for-review", m.failed_ready],
+    ["mime's refusals", m.refusals.mime],
+  ];
+  const groups = new Map<string, { tools: string[]; titles: string[] }>();
+  for (const [title, s] of all) {
+    if (s.available) continue;
+    const key = s.unavailable.join();
+    const g = groups.get(key) ?? { tools: s.unavailable, titles: [] };
+    g.titles.push(title);
+    groups.set(key, g);
+  }
+  return [...groups.values()];
+}
+
+/** What can't be computed for this range, in words: shown on the page, not guessed. */
+export function gaps(m: Metrics): string[] {
+  const out: string[] = [];
+  const since = m.post84_since;
+  if (m.range_has_pre84_events) {
+    out.push(
+      since
+        ? `Before ${since.slice(0, 16).replace("T", " ")} UTC regisseur's record lacks fields the dashboard uses (the start of a ticket, budgets, the kind of a block, the token split); what depends on them is marked below.`
+        : "regisseur's record has no event with the newer fields yet (the start of a ticket, budgets, the kind of a block, the token split); what depends on them is marked below.",
+    );
+  }
+  const c = m.cycle;
+  if (c.available) {
+    if (c.without_start) out.push(`${c.without_start} finished ${c.without_start === 1 ? "ticket has" : "tickets have"} no start in the record: their cycle time isn't computed.`);
+    if (c.start_in_flight) out.push(`${c.start_in_flight} cycle ${c.start_in_flight === 1 ? "time starts" : "times start"} when the ticket went in-flight, because the record has no first sighting: time in the queue isn't counted.`);
+  }
+  const g = m.usage.gaps;
+  if (m.usage.available && g) {
+    if (g.turns_without_split) out.push(`${g.turns_without_split} ${g.turns_without_split === 1 ? "turn has" : "turns have"} a token total but no split into input, output and cache: the split counts only the turns that have one.`);
+    if (g.turns_without_tokens) out.push(`${g.turns_without_tokens} ${g.turns_without_tokens === 1 ? "turn reports" : "turns report"} no tokens (the harness gave none, as for a failed turn): spend is under-counted.`);
+    if (g.agent_days_without_budget) out.push(`${g.agent_days_without_budget} agent-${g.agent_days_without_budget === 1 ? "day has" : "days have"} no budget recorded (before the budget was added to the record): no limit is drawn for ${g.agent_days_without_budget === 1 ? "it" : "them"}.`);
+  }
+  const unknown = m.blocked.by_kind?.unknown;
+  if (m.blocked.available && unknown) out.push(`${unknown} ${unknown === 1 ? "block has" : "blocks have"} no kind, from before kinds were recorded: shown as "no kind recorded".`);
+  const before = m.failed_ready.check_before_kind;
+  if (m.failed_ready.available && m.range_has_pre84_events) {
+    out.push(`Failed ready-for-review from before the kinds existed${before ? ` (${before} here)` : ""} are counted as checks: only the check wrote an event then, so nudges before that aren't known.`);
+  }
+  if (m.interrupted_turns) out.push(`${m.interrupted_turns} ${m.interrupted_turns === 1 ? "turn was" : "turns were"} cut short by a restart (started, never ended): counted as zero agent time. (Over the last 30 days.)`);
+  return out;
+}
+
+// ---- Now ----
+
+export interface NowSummary {
+  agents: number;
+  inTurn: number;
+  slots: { used: number; max: number | null } | undefined;
+  queue: string[];
+  review: Ticket[];
+  blocked: { ticket: string; title?: string; reason: string }[];
+}
+
+/** The live part of the dashboard, from regisseur's `ls`. */
+export function nowSummary(list: TicketList | undefined): NowSummary {
+  const open = (list?.tickets ?? []).filter((t) => !isFinished(t) && !t.error);
+  const agents = open.flatMap((t) => t.agents ?? []);
+  const blocked = open
+    .filter((t) => t.state === "blocked" || (t.agents ?? []).some((a) => typeof a.status === "object" && a.status && "blocked" in a.status))
+    .map((t) => {
+      const fromAgent = (t.agents ?? [])
+        .map((a) => (typeof a.status === "object" && a.status && "blocked" in a.status ? (a.status as { blocked?: { reason?: string } }).blocked?.reason : undefined))
+        .find(Boolean);
+      return { ticket: t.ticket, title: t.title, reason: t.reason || fromAgent || "no reason given" };
+    })
+    .sort((a, b) => a.ticket.localeCompare(b.ticket));
+  return {
+    agents: agents.length,
+    inTurn: agents.filter((a) => a.in_turn).length,
+    slots: list?.slots,
+    queue: list?.queue ?? [],
+    review: open.filter((t) => t.state === "review").sort((a, b) => a.ticket.localeCompare(b.ticket)),
+    blocked,
+  };
+}

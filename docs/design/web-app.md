@@ -184,7 +184,7 @@ JSON for reads, SSE for streams, the same origin as the app. Names are a sketch.
 | `GET /api/tickets/:id/messages` | The ticket's conversation: mime's record, for the ticket's agents and `system`/`human` messages with its refs |
 | `GET /api/stream` | SSE: regisseur's events and mime's records, merged, each with its source and id |
 | `GET /api/egress?vm=ID`, `/api/egress/stream` | barre's `recent` and `follow`, per VM |
-| `GET /api/metrics?range=…` | The dashboard's numbers ([below](#the-views)), computed from the event record and mime's record |
+| `GET /api/metrics?range=1d\|7d\|30d` | The dashboard's numbers ([below](#the-views)), 7 days by default (`400` for another range). Answered from aggregates held in memory, built on start from the last 30 days of regisseur's event record and mime's record and kept current from `follow`: a request reads no record. A range is the last N UTC days, today included. Each section (`throughput`, `cycle`, `usage`, `blocked`, `failed_ready`, `refusals.mime`, `refusals.barre`) says `available` and, if not, which tool (`unavailable`) it waits for; `sources` says whether each tool answers now; what a pre-#84 event can't give is counted (`gaps`, `post84_since`, `interrupted_turns`), not guessed |
 | `GET /api/session` | A fresh CSRF token (`{"token", "expires_in"}`; [Security](#security)) |
 | `POST /api/answer` | `{ticket, question, text}`: an `answer` to the agent that asked, as `human`, with the question's id in `refs`. Answers `{id}`, the message's. `403` without a valid token in `X-CSRF-Token` or without the app's own Origin; `409` if the question isn't an open question of the ticket; `422` with mime's own words if mime refuses it |
 | `POST /api/stop` | `{ticket}`: regisseur's `stop`. Answers `{ticket, state: "cancelled"}`; `404` for a ticket regisseur doesn't know, `409` with regisseur's words if it refuses |
@@ -489,8 +489,47 @@ its own user.
 | W0 | The tools can be watched | regisseur's event record and viewer socket, mime's viewer socket (with `follow` and `send` of `answer` as `human` only) and barre's viewer socket exist, each tested with a plain client as `webapp`: an allowed operation works, anything else is refused, and an answer arrives in the agent's inbox, recorded with `via: "viewer"` and from `human` whatever the request says. regisseur's record holds a real ticket's turns, tokens and state changes. |
 | W1 (done) | Read-only, live | `webapp` on hemlock, reached from the human's laptop over the tailnet, shows the tickets, a ticket's conversation and the live stream while a real ticket runs. A request with a wrong `Host` or `Origin` is refused. Run from a µVM, a connection to its address fails, with barre's refusal in the log. The libraries are checked: versions and licenses listed in the repo. |
 | W2 (done) | Answer and stop | On a real ticket the agent asks a question; the human sees it first on the dashboard, answers it in the ticket view, and the agent continues. The human stops another ticket from the app. A `POST` without the CSRF token, or from another origin, is refused. Both are in the records: the answer from `human` with `via: "viewer"`, the stop as a commit by regisseur's App saying "stopped by the human". |
-| W3 | The dashboard | The dashboard shows the KPIs and time charts of [The views](#the-views), computed from the records, including the split of cycle time into the agent's and the human's, and they agree with `regisseur ls` and mime's log on a day of real tickets. |
+| W3 (built; the human checks it) | The dashboard | The dashboard shows the KPIs and time charts of [The views](#the-views), computed from the records, including the split of cycle time into the agent's and the human's, and they agree with `regisseur ls` and mime's log on a day of real tickets. |
 | W4 | The graph and the timeline | The live graph is the home page and shows a real ticket's messages travelling as they happen, a refusal included, stopping where it was refused; a question waiting, a blocked ticket and a refusal are each unmistakable at a glance, in that order of weight; each ticket has its timeline. It holds its frame budget on a laptop with a day's traffic replayed, reads with `prefers-reduced-motion` on, and the style guide is in the repo. |
+
+W3 is built, and waits for the human's check on hemlock. Two pull requests: the events in regisseur
+(#84), then the dashboard. What was built: `GET /api/metrics` ([The API](#the-api)), the dashboard's
+**Now** (agents and slots, the queue, tickets in review, blocked tickets with their reasons, from
+`ls`) and **Over time** (throughput; cycle time per ticket split into agent time, waiting for the
+human and the rest; tokens and turns per day and per ticket against their budgets; blocked reasons
+by `kind`; failed `ready-for-review`, `check` and `nudge` apart; mime's refusals; barre's refusals
+for what barre still keeps, saying so), with Recharts, and the questions waiting still on top.
+
+How each number is made, as built (the page lists the gaps it has under "What these numbers can't
+say"):
+
+- **Throughput**: tickets by the day of their last `ticket.state` to `done`.
+- **Cycle time**: from `ticket.seen` (else, for a ticket from before #84, the first `in-flight`,
+  and the page says the queue isn't counted) to the last `done`. *Agent time* is the sum of
+  `turn.ended.seconds` for the ticket. *Waiting for the human* is each question to the human, from
+  mime's record, to its answer (by `refs`; with none, the first answer to that agent after it; one
+  never answered counts to the ticket's end, or to now while it goes on), joined to the ticket by
+  the VM id in `ROLE:VM`, plus the time in `review` until the next state. The rest is queue,
+  blocked and idle time.
+- **Tokens and turns**: `turn.ended` by day and by ticket. A ticket's budget is the sum of its
+  agents' budgets from `agent.spawned`; no budget in the record (before #84) is shown unknown, not
+  zero. A day's limit is the sum of the limits of the agents that had a turn that day. A turn with
+  a total but no split (before #84) counts in the total only; a turn with no tokens (failed) is
+  counted as such.
+- **Blocked reasons**: `ticket.state` to `blocked`, by its `kind`; before #84, `unknown`.
+- **Failed ready-for-review**: `not-ready` by `kind`; before #84 they have none and only the check
+  wrote them, so they are counted as checks, and nudges before then are not known.
+- **Refusals**: mime's `outcome: "refused"` lines by day and `reason`. barre's: its viewer's
+  `recent`, asked at most every 30 seconds, from the earliest line it still keeps.
+
+Choices made, for review: the aggregates are built from **30 days**, not 7, so the range can be
+widened without a new read (the ticket's text says 7: it is the default and the page's first
+range); a range is whole UTC days, so "today" is the day so far; the numbers are **in memory** and
+rebuilt on a restart, with pages of 1000 lines; a tool that's down at start leaves its numbers
+`available: false` and the app keeps retrying, and one that goes down later keeps its old numbers
+marked stale; the aggregates drop what is 35 days old. Recharts 3.11.3 (MIT) brings d3's modules
+(ISC, BSD-3-Clause) and a Redux toolkit, all listed in `web/LICENSES.md`; the bundle is about
+235 kB gzipped larger.
 
 W2 is done: the human checked each part of its done-when on hemlock. The agent of ticket
 guide-web-app asked where its guide goes; the question was first on the dashboard; the human

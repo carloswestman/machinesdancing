@@ -10,6 +10,7 @@ use hyper::{Method, StatusCode, Uri};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::metrics::Range;
 use crate::sse::{self, Cursor, Source};
 use crate::upstream::{Error, Upstream};
 use crate::{App, Resp, assets, error_response, json_response};
@@ -59,6 +60,7 @@ pub async fn route(
         ["tickets"] => tickets(app, &query).await,
         ["tickets", id] if valid_ticket(id) => ticket(app, id).await,
         ["tickets", id, "messages"] if valid_ticket(id) => messages(app, id).await,
+        ["metrics"] => metrics(app, &query).await,
         ["session"] => session(app),
         ["answer"] | ["stop"] => {
             let mut r = error_response(StatusCode::METHOD_NOT_ALLOWED, "this is a POST");
@@ -249,6 +251,19 @@ async fn messages(app: &App, id: &str) -> Resp {
             &json!({"ticket": id, "messages": c.messages, "complete": c.complete}),
         ),
         Err(r) => *r,
+    }
+}
+
+/// `GET /api/metrics?range=1d|7d|30d` (7d by default): the dashboard's numbers,
+/// from what the app holds; no record is read for it.
+async fn metrics(app: &App, query: &[(String, String)]) -> Resp {
+    let range = match param(query, "range") {
+        None => Some(Range::Week),
+        Some(r) => Range::parse(r),
+    };
+    match range {
+        Some(r) => json_response(StatusCode::OK, &app.metrics.report(app, r).await),
+        None => error_response(StatusCode::BAD_REQUEST, "range is 1d, 7d or 30d"),
     }
 }
 
