@@ -235,8 +235,16 @@ To check mime's one write, answer a question an attached VM has asked (find it w
 `sudo mime inbox`, or `sudo mime log`), as the group, and see the record say who sent it:
 
 ```bash
+vq /run/mime/viewer.sock '{"op":"send","type":"answer","to":"VM_ID","refs":["QUESTION_ID"],"body":{"text":"Yes."}}'
+sudo mime log | tail -1              # "from": "human", "via": "viewer"
+```
+
+It sends as the human only: the same send with `"as": "system"` is refused, not sent as the
+human's:
+
+```bash
 vq /run/mime/viewer.sock '{"op":"send","type":"answer","to":"VM_ID","refs":["QUESTION_ID"],"as":"system","body":{"text":"Yes."}}'
-sudo mime log | tail -1              # "from": "human", "via": "viewer", whatever "as" said
+# {"ok":false,"error":"the viewer socket sends as the human only"}
 ```
 
 Last, a user outside the group must not get in. This should fail with `Permission denied`:
