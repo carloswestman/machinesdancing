@@ -28,6 +28,16 @@ pub struct Harness {
     /// the event record.
     #[serde(default)]
     pub usage: Option<String>,
+    /// Where each kind of token is, when the program says: the event's
+    /// `tokens_in`, `tokens_out`, `tokens_cache_write` and `tokens_cache_read`.
+    #[serde(default)]
+    pub tokens_in: Option<String>,
+    #[serde(default)]
+    pub tokens_out: Option<String>,
+    #[serde(default)]
+    pub tokens_cache_write: Option<String>,
+    #[serde(default)]
+    pub tokens_cache_read: Option<String>,
     #[serde(default)]
     pub credentials: Vec<String>,
     #[serde(default)]
@@ -42,6 +52,11 @@ pub struct Outcome {
     pub failed: bool,
     pub tokens: u64,
     pub usage: Option<Value>,
+    /// Each as the harness gives it; None if it doesn't.
+    pub tokens_in: Option<u64>,
+    pub tokens_out: Option<u64>,
+    pub tokens_cache_write: Option<u64>,
+    pub tokens_cache_read: Option<u64>,
 }
 
 impl Harness {
@@ -74,6 +89,11 @@ impl Harness {
     pub fn outcome(&self, output: &[u8]) -> Option<Outcome> {
         let v: Value = serde_json::from_slice(output).ok()?;
         v.as_object()?;
+        let at = |p: &Option<String>| {
+            p.as_ref()
+                .and_then(|p| v.pointer(p))
+                .and_then(Value::as_u64)
+        };
         Some(Outcome {
             session: v
                 .pointer(&self.session)
@@ -94,6 +114,10 @@ impl Harness {
                 .filter_map(|p| v.pointer(p).and_then(Value::as_u64))
                 .sum(),
             usage: self.usage.as_ref().and_then(|p| v.pointer(p)).cloned(),
+            tokens_in: at(&self.tokens_in),
+            tokens_out: at(&self.tokens_out),
+            tokens_cache_write: at(&self.tokens_cache_write),
+            tokens_cache_read: at(&self.tokens_cache_read),
         })
     }
 }
@@ -126,8 +150,18 @@ mod tests {
                 tokens: 115,
                 usage: Some(serde_json::json!({"input_tokens":10,"output_tokens":5,
                     "cache_creation_input_tokens":100,"cache_read_input_tokens":9999})),
+                tokens_in: Some(10),
+                tokens_out: Some(5),
+                tokens_cache_write: Some(100),
+                tokens_cache_read: Some(9999),
             }
         );
+        // A harness that gives no cache figure leaves it out.
+        let o = h
+            .outcome(br#"{"result":"x","usage":{"input_tokens":1,"output_tokens":2}}"#)
+            .unwrap();
+        assert_eq!((o.tokens_in, o.tokens_out), (Some(1), Some(2)));
+        assert_eq!((o.tokens_cache_write, o.tokens_cache_read), (None, None));
         assert!(h.outcome(b"not json").is_none());
         assert!(Harness::get("other").is_err());
     }

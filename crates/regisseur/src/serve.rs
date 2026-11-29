@@ -67,7 +67,7 @@ pub struct Paths {
 enum Event {
     Tick,
     Bus(Vec<Value>),
-    Runner(Report),
+    Runner(Box<Report>),
     Ask(Ask),
 }
 
@@ -169,7 +169,7 @@ pub async fn serve(config: Config, paths: Paths) -> Result<(), String> {
         let tx = tx.clone();
         tokio::spawn(async move {
             while let Some(r) = reports_rx.recv().await {
-                let _ = tx.send(Event::Runner(r));
+                let _ = tx.send(Event::Runner(Box::new(r)));
             }
         });
     }
@@ -214,7 +214,7 @@ pub async fn serve(config: Config, paths: Paths) -> Result<(), String> {
         match event {
             Event::Tick => {}
             Event::Bus(m) => r.bus(m).await,
-            Event::Runner(report) => r.report(report).await,
+            Event::Runner(report) => r.report(*report).await,
             Event::Ask((req, reply)) => {
                 let answer = r.ask(&req).await;
                 let _ = reply.send(answer);
@@ -234,12 +234,88 @@ fn stop_why(via: Option<&str>) -> &'static str {
 }
 
 /// The `ticket.state` event; `via` is there only when the change came through a socket that says so.
-fn state_event(id: &str, from: Option<State>, to: State, why: &str, via: Option<&str>) -> Value {
-    let mut e = json!({"event": "ticket.state", "ticket": id, "from": from, "to": to, "why": why});
-    if let Some(via) = via {
+/// Where a state change came from, for its event.
+#[derive(Default, Clone, Copy)]
+struct Origin<'a> {
+    /// The socket it came in on, if one that says so.
+    via: Option<&'a str>,
+    /// Why a ticket became blocked, in a word; `other` if not given.
+    kind: Option<&'a str>,
+    /// The human, when they asked for it with `stop`; regisseur's own otherwise.
+    by: Option<&'a str>,
+}
+
+fn state_event(id: &str, from: Option<State>, to: State, why: &str, o: Origin) -> Value {
+    let mut e = json!({"event": "ticket.state", "ticket": id, "from": from, "to": to, "why": why, "by": o.by.unwrap_or("regisseur")});
+    if let Some(via) = o.via {
         e["via"] = json!(via);
     }
+    if to == State::Blocked {
+        e["kind"] = json!(o.kind.unwrap_or("other"));
+    }
     e
+}
+
+/// The `turn.ended` event. `tokens` is the budget's sum; each kind is there only if the harness gave it.
+#[allow(clippy::too_many_arguments)]
+fn turn_ended_event(
+    vm: &str,
+    ticket: &str,
+    role: &str,
+    turn: u32,
+    seconds: u64,
+    outcome: Option<&crate::harness::Outcome>,
+    asked: &Option<String>,
+    ready: bool,
+) -> Value {
+    let mut e = json!({
+        "event": "turn.ended", "vm": vm, "ticket": ticket, "role": role, "turn": turn,
+        "seconds": seconds,
+        "failed": outcome.map(|o| o.failed),
+        "tokens": outcome.map(|o| o.tokens),
+        "usage": outcome.and_then(|o| o.usage.clone()),
+        "asked": asked, "ready": ready,
+    });
+    if let Some(o) = outcome {
+        for (key, n) in [
+            ("tokens_in", o.tokens_in),
+            ("tokens_out", o.tokens_out),
+            ("tokens_cache_write", o.tokens_cache_write),
+            ("tokens_cache_read", o.tokens_cache_read),
+        ] {
+            if let Some(n) = n {
+                e[key] = json!(n);
+            }
+        }
+    }
+    e
+}
+
+/// The `agent.spawned` event, with the role's limits.
+fn spawned_event(
+    vm: &str,
+    ticket: &str,
+    role: &str,
+    repo: &str,
+    b: &crate::instance::Budget,
+) -> Value {
+    json!({"event": "agent.spawned", "vm": vm, "ticket": ticket, "role": role, "repo": repo,
+        "budget": {"turns": b.turns, "tokens": b.tokens, "turn_minutes": b.turn_minutes}})
+}
+
+/// The `ticket.seen` event: regisseur's first sight of a ticket, with its state.
+fn seen_event(ticket: &str, state: State) -> Value {
+    json!({"event": "ticket.seen", "ticket": ticket, "state": state})
+}
+
+/// The `ticket.state` event for a change the human made by editing the ticket.
+fn human_state_event(ticket: &str, from: State, to: State, why: &str) -> Value {
+    json!({"event": "ticket.state", "ticket": ticket, "from": from, "to": to, "why": why, "by": "human"})
+}
+
+/// The `not-ready` event; `kind` is `check` or `nudge`.
+fn not_ready_event(ticket: &str, vm: &str, reason: &str, kind: &str) -> Value {
+    json!({"event": "not-ready", "ticket": ticket, "vm": vm, "reason": reason, "kind": kind})
 }
 
 /// What a ready-for-review message says.
@@ -374,24 +450,29 @@ impl Regisseur {
                 let (nudges, ticket, role, turn) =
                     (a.nudges, a.ticket.clone(), a.role.clone(), a.turns);
                 self.save(&vm);
-                self.event(json!({
-                    "event": "turn.ended", "vm": vm, "ticket": ticket, "role": role, "turn": turn,
-                    "seconds": seconds,
-                    "failed": outcome.as_ref().map(|o| o.failed),
-                    "tokens": outcome.as_ref().map(|o| o.tokens),
-                    "usage": outcome.as_ref().and_then(|o| o.usage.clone()),
-                    "asked": asked, "ready": ready.is_some(),
-                }));
+                let ended = turn_ended_event(
+                    &vm,
+                    &ticket,
+                    &role,
+                    turn,
+                    seconds,
+                    outcome.as_ref(),
+                    &asked,
+                    ready.is_some(),
+                );
+                self.event(ended);
                 if nudge && nudges >= 2 {
-                    self.block(&vm, "it ended its turn twice without asking a question or sending ready-for-review".into());
+                    self.block(&vm, "no-progress", "it ended its turn twice without asking a question or sending ready-for-review".into());
                 } else if nudge {
-                    let body = json!({"reason": "You ended your turn without asking a question or sending ready-for-review. Carry on with the task, ask the human if you're blocked, or, when the pull request is open and pushed, send ready-for-review to system."});
+                    let reason = "You ended your turn without asking a question or sending ready-for-review. Carry on with the task, ask the human if you're blocked, or, when the pull request is open and pushed, send ready-for-review to system.";
+                    self.event(not_ready_event(&ticket, &vm, reason, "nudge"));
+                    let body = json!({"reason": reason});
                     if let Err(e) = self.host.send("not-ready", &vm, &[], &body).await {
                         self.event(json!({"event": "error", "vm": vm, "error": format!("sending not-ready: {e}")}));
                     }
                 }
             }
-            Report::Blocked { vm, reason } => self.block(&vm, reason),
+            Report::Blocked { vm, kind, reason } => self.block(&vm, kind, reason),
         }
     }
 
@@ -403,7 +484,7 @@ impl Regisseur {
     }
 
     /// Stops the agent, keeping its VM; the pass sets the ticket blocked.
-    fn block(&mut self, vm: &str, reason: String) {
+    fn block(&mut self, vm: &str, kind: &str, reason: String) {
         self.stop_runner(vm);
         let Some(a) = self.agents.get_mut(vm) else {
             return;
@@ -413,10 +494,11 @@ impl Regisseur {
         }
         a.status = Status::Blocked {
             reason: reason.clone(),
+            kind: kind.to_string(),
         };
         let ticket = a.ticket.clone();
         self.save(vm);
-        self.event(json!({"event": "agent.blocked", "vm": vm, "ticket": ticket, "reason": reason}));
+        self.event(json!({"event": "agent.blocked", "vm": vm, "ticket": ticket, "reason": reason, "kind": kind}));
     }
 
     fn stop_runner(&mut self, vm: &str) {
@@ -471,7 +553,11 @@ impl Regisseur {
                                 None,
                                 Some("stopped by the human".into()),
                                 stop_why(via),
-                                via,
+                                Origin {
+                                    via,
+                                    by: Some("human"),
+                                    ..Default::default()
+                                },
                             )
                             .await
                         {
@@ -816,10 +902,15 @@ impl Regisseur {
                 continue;
             };
             let prev = self.known.get(&id).map(|k| k.state);
+            if prev.is_none() {
+                // The first time regisseur sees it: where cycle time starts.
+                self.event(seen_event(&id, t.state));
+            }
             if lifecycle::human_may(prev, t.state) {
                 if prev != Some(t.state) {
-                    if prev.is_some() {
-                        self.event(json!({"event": "ticket.state", "ticket": id, "from": prev, "to": t.state, "by": "human"}));
+                    if let Some(from) = prev {
+                        let why = self.human_why(&id, t.state).await;
+                        self.event(human_state_event(&id, from, t.state, &why));
                     }
                     let first_seen = self.known.get(&id).map_or(now, |k| k.first_seen);
                     self.known.insert(
@@ -833,7 +924,21 @@ impl Regisseur {
                 }
                 continue;
             }
-            let prev = prev.unwrap_or(State::Draft);
+            let prev = match prev {
+                Some(p) => p,
+                None => {
+                    // Seen first in a state the human can't set: it was
+                    // never known, so it's put back to draft, from draft.
+                    self.known.insert(
+                        id.clone(),
+                        Known {
+                            state: State::Draft,
+                            first_seen: now,
+                        },
+                    );
+                    State::Draft
+                }
+            };
             let why = format!(
                 "back to {prev}: the human may set draft, queued or cancelled, not {}",
                 t.state
@@ -852,6 +957,18 @@ impl Regisseur {
         }
     }
 
+    /// What the human's change to `to` says for the record: what they set it
+    /// to, and the work repo's commit that has it, if at hand.
+    async fn human_why(&self, id: &str, to: State) -> String {
+        let mut why = format!("the human set it to {to}");
+        if let Some(work) = &self.work
+            && let Some(sha) = work.last_commit(&format!("tickets/{id}.md")).await
+        {
+            why.push_str(&format!(", in the work repo's commit {sha}"));
+        }
+        why
+    }
+
     async fn act(&mut self, t: &Ticket, agent: Option<&Agent>, d: Do) -> Result<(), String> {
         match d {
             Do::Spawn => self.spawn(t).await,
@@ -865,27 +982,31 @@ impl Regisseur {
                 reason,
             } => {
                 let why = reason.clone().unwrap_or_default();
-                self.set(
+                // An agent that was blocked says why; without one, it's `other`.
+                let kind = match agent.map(|a| &a.status) {
+                    Some(Status::Blocked { kind, .. }) => Some(kind.as_str()),
+                    _ => None,
+                };
+                let o = Origin {
+                    kind,
+                    ..Default::default()
+                };
+                self.set_via(
                     t,
                     state,
                     pull_request.or(t.pull_request.clone()),
                     reason,
                     &why,
+                    o,
                 )
                 .await
             }
-            Do::Block(reason) => {
+            Do::Block(kind, reason) => {
                 if let Some(a) = agent {
-                    self.block(&a.vm, reason.clone());
+                    self.block(&a.vm, kind, reason.clone());
                 }
-                self.set(
-                    t,
-                    State::Blocked,
-                    t.pull_request.clone(),
-                    Some(reason.clone()),
-                    &reason,
-                )
-                .await
+                self.set_blocked(t, kind, t.pull_request.clone(), reason)
+                    .await
             }
             Do::CheckReady => {
                 let a = agent.ok_or("no agent")?.clone();
@@ -932,7 +1053,7 @@ impl Regisseur {
                             .await
                     }
                     Err(why) => {
-                        self.event(json!({"event": "not-ready", "ticket": t.id, "vm": a.vm, "reason": why}));
+                        self.event(not_ready_event(&t.id, &a.vm, &why, "check"));
                         self.host
                             .send(
                                 "not-ready",
@@ -977,11 +1098,34 @@ impl Regisseur {
         reason: Option<String>,
         why: &str,
     ) -> Result<(), String> {
-        self.set_via(t, state, pull_request, reason, why, None)
+        self.set_via(t, state, pull_request, reason, why, Origin::default())
             .await
     }
 
-    /// `set`, with the socket the change came in on, for the event.
+    /// `set` into blocked, with its kind.
+    async fn set_blocked(
+        &mut self,
+        t: &Ticket,
+        kind: &str,
+        pull_request: Option<String>,
+        reason: String,
+    ) -> Result<(), String> {
+        let o = Origin {
+            kind: Some(kind),
+            ..Default::default()
+        };
+        self.set_via(
+            t,
+            State::Blocked,
+            pull_request,
+            Some(reason.clone()),
+            &reason,
+            o,
+        )
+        .await
+    }
+
+    /// `set`, with where the change came from, for the event.
     async fn set_via(
         &mut self,
         t: &Ticket,
@@ -989,7 +1133,7 @@ impl Regisseur {
         pull_request: Option<String>,
         reason: Option<String>,
         why: &str,
-        via: Option<&str>,
+        origin: Origin<'_>,
     ) -> Result<(), String> {
         let work = self.work.as_ref().ok_or("no work repo yet")?;
         let path = format!("tickets/{}.md", t.id);
@@ -1042,7 +1186,7 @@ impl Regisseur {
             .insert(t.id.clone(), Known { state, first_seen })
             .map(|k| k.state);
         let _ = self.store.save_known(&self.known);
-        self.event(state_event(&t.id, from, state, why, via));
+        self.event(state_event(&t.id, from, state, why, origin));
         Ok(())
     }
 
@@ -1077,17 +1221,18 @@ impl Regisseur {
         let inst = self.instance.as_ref().unwrap();
         let (role, repo) = match inst.assign(t.role.as_deref(), t.repo.as_deref()) {
             Ok(x) => x,
-            Err(e) => return self.set(t, State::Blocked, None, Some(e.clone()), &e).await,
+            Err(e) => return self.set_blocked(t, "spawn-failed", None, e).await,
         };
         let r = &inst.roles[&role];
         let harness = Harness::get(&r.harness)?;
+        let budget = r.budget.clone();
         let app = r.github_app.clone().unwrap();
         let mut needs: Vec<String> = harness.credentials.clone();
         needs.extend(["github-git".into(), "github-api".into()]);
         for c in &needs {
             if !r.allow.iter().any(|a| a.ends_with(&format!("@{c}"))) {
                 let e = format!("role {role}'s allow rules give no credential {c} (NAME@{c})");
-                return self.set(t, State::Blocked, None, Some(e.clone()), &e).await;
+                return self.set_blocked(t, "spawn-failed", None, e).await;
             }
         }
         let config = inst.mime_config(&role)?;
@@ -1100,9 +1245,7 @@ impl Regisseur {
             Ok(vm) => vm,
             Err(e) => {
                 let reason = format!("its VM didn't start: {e}");
-                return self
-                    .set(t, State::Blocked, None, Some(reason.clone()), &reason)
-                    .await;
+                return self.set_blocked(t, "spawn-failed", None, reason).await;
             }
         };
         let name = repo.split('/').nth(1).unwrap().to_string();
@@ -1132,9 +1275,7 @@ impl Regisseur {
         };
         self.agents.insert(vm.clone(), agent);
         self.save(&vm);
-        self.event(
-            json!({"event": "agent.spawned", "vm": vm, "ticket": t.id, "role": role, "repo": repo}),
-        );
+        self.event(spawned_event(&vm, &t.id, &role, &repo, &budget));
 
         let prepared = async {
             self.host.attach(&vm, &role, &config).await?;
@@ -1167,10 +1308,8 @@ impl Regisseur {
         .await;
         if let Err(e) = prepared {
             let reason = format!("its agent couldn't be set up: {e}");
-            self.block(&vm, reason.clone());
-            return self
-                .set(t, State::Blocked, None, Some(reason.clone()), &reason)
-                .await;
+            self.block(&vm, "spawn-failed", reason.clone());
+            return self.set_blocked(t, "spawn-failed", None, reason).await;
         }
         self.refreshed.insert(vm.clone(), Instant::now());
         self.start_runner(&vm).await?;
@@ -1343,18 +1482,108 @@ mod tests {
             Some(State::Queued),
             State::Cancelled,
             stop_why(Some("viewer")),
-            Some("viewer"),
+            Origin {
+                via: Some("viewer"),
+                by: Some("human"),
+                ..Default::default()
+            },
         );
         assert_eq!(e["via"], "viewer");
+        assert_eq!(e["by"], "human");
+        assert!(e.get("kind").is_none(), "{e}");
         assert_eq!(e["why"], "stopped by the human, from the web app");
         let e = state_event(
             "t",
             Some(State::Queued),
             State::Cancelled,
             stop_why(None),
-            None,
+            Origin::default(),
         );
         assert!(e.get("via").is_none(), "{e}");
+        let o = Origin {
+            kind: Some("turn-timeout"),
+            ..Default::default()
+        };
+        let e = state_event("t", Some(State::InFlight), State::Blocked, "w", o);
+        assert_eq!(
+            (e["kind"].as_str(), e["by"].as_str()),
+            (Some("turn-timeout"), Some("regisseur"))
+        );
+        let e = state_event(
+            "t",
+            Some(State::InFlight),
+            State::Blocked,
+            "w",
+            Origin::default(),
+        );
+        assert_eq!(e["kind"], "other");
+    }
+
+    #[test]
+    fn turn_ended_has_each_kind_of_token_the_harness_gave() {
+        let o = crate::harness::Outcome {
+            tokens: 115,
+            tokens_in: Some(10),
+            tokens_out: Some(5),
+            tokens_cache_write: Some(100),
+            tokens_cache_read: None,
+            ..Default::default()
+        };
+        let e = turn_ended_event("vm", "t", "dev", 3, 7, Some(&o), &None, false);
+        assert_eq!(e["tokens"], 115);
+        assert_eq!(
+            (e["tokens_in"].as_u64(), e["tokens_out"].as_u64()),
+            (Some(10), Some(5))
+        );
+        assert_eq!(e["tokens_cache_write"], 100);
+        assert!(e.get("tokens_cache_read").is_none(), "{e}");
+        let e = turn_ended_event("vm", "t", "dev", 3, 7, None, &None, false);
+        assert_eq!(e["tokens"], Value::Null);
+        assert!(e.get("tokens_in").is_none(), "{e}");
+    }
+
+    #[test]
+    fn spawned_has_the_budget() {
+        let b = crate::instance::Budget {
+            turns: 4,
+            tokens: 900,
+            turn_minutes: 12,
+        };
+        let e = spawned_event("vm", "t", "dev", "o/r", &b);
+        assert_eq!(
+            e["budget"],
+            json!({"turns": 4, "tokens": 900, "turn_minutes": 12})
+        );
+        assert_eq!(e["repo"], "o/r");
+    }
+
+    #[test]
+    fn seen_and_human_changes() {
+        let e = seen_event("t", State::Queued);
+        assert_eq!(
+            (e["event"].as_str(), e["state"].as_str()),
+            (Some("ticket.seen"), Some("queued"))
+        );
+        let e = human_state_event(
+            "t",
+            State::Draft,
+            State::Queued,
+            "the human set it to queued",
+        );
+        assert_eq!(
+            (e["by"].as_str(), e["from"].as_str()),
+            (Some("human"), Some("draft"))
+        );
+        assert_eq!(e["why"], "the human set it to queued");
+    }
+
+    #[test]
+    fn not_ready_has_a_kind() {
+        assert_eq!(not_ready_event("t", "vm", "r", "nudge")["kind"], "nudge");
+        assert_eq!(
+            not_ready_event("t", "vm", "r", "check")["event"],
+            "not-ready"
+        );
     }
 
     #[test]

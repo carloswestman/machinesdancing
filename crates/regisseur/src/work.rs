@@ -114,6 +114,18 @@ impl Checkout {
         Ok(())
     }
 
+    /// The commit that last touched `path` (relative to the clone), if any.
+    pub async fn last_commit(&self, path: &str) -> Option<String> {
+        let out = Command::new("git")
+            .current_dir(&self.dir)
+            .args(["log", "-1", "--format=%H", "--", path])
+            .output()
+            .await
+            .ok()?;
+        let sha = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (out.status.success() && !sha.is_empty()).then_some(sha)
+    }
+
     /// Commits `path` (relative to the clone), as `author`.
     pub async fn commit(
         &self,

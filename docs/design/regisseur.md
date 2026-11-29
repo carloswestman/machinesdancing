@@ -305,6 +305,24 @@ usage), checks, reviews, conflicts, errors. It's what git doesn't hold, and what
 dashboard is made from. `follow` with `after` streams the record from there, then each event
 as it happens; without `after`, from now. A client that falls behind is caught up from the record.
 
+What the dashboard needs of an event, all additions to `v: 1` (the fields before are unchanged):
+
+- `ticket.seen` (`ticket`, `state`): regisseur's first sight of a ticket, when it sets `first_seen`.
+  Where cycle time starts. Tickets known before this was written have none.
+- `agent.spawned` has `budget`: `{turns, tokens, turn_minutes}`, the role's limits.
+- `agent.blocked` and a `ticket.state` into `blocked` have `kind`: `budget-turns`, `budget-tokens`,
+  `turn-timeout`, `turn-failed` (two turns in a row failed), `no-progress` (two turns ended with no
+  question and no ready-for-review), `vm-gone`, `spawn-failed` (no VM, no credential, no role, or
+  the setup failed), `other`.
+- `not-ready` has `kind`: `check` (the check of a ready-for-review failed) or `nudge` (a turn ended
+  with no question and no ready-for-review; the event is new, written as the message is sent).
+- `turn.ended` has `tokens_in`, `tokens_out`, `tokens_cache_write` and `tokens_cache_read`, read
+  through the harness adapter's pointers of the same names, and left out when the harness doesn't
+  give one. `tokens` stays the budget's sum.
+- Every `ticket.state` has `why` and `by`. regisseur's own: `by: "regisseur"` (`stop`, which the
+  human asks for, has `by: "human"`). The human's edits of the file: `by: "human"` and a `why` of
+  "the human set it to STATE", with ", in the work repo's commit SHA" if the commit is found.
+
 `regisseur serve --viewer-group GROUP` also listens on `/run/regisseur/viewer.sock`, mode 0660,
 for that group: `ls`, `show`, `follow`, `events` and `stop`, and nothing else
 ([web-app.md](web-app.md)). `ls` says, beside the tickets, the slots (`max_agents`, in use) and
