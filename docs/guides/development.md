@@ -251,6 +251,10 @@ build, through `ansible/regisseur.yml`):
 MD_INSTANCE=~/path/to/instance scripts/install-regisseur
 ```
 
+Ansible copies files to hemlock piped through ssh (`transfer_method` in `ansible/ansible.cfg`),
+not over sftp: some uploads over the tailnet stall for good on their exact bytes, and piped ones
+go through.
+
 Changing hemlock itself:
 
 ```bash
