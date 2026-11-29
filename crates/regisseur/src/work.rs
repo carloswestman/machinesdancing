@@ -90,6 +90,24 @@ impl Checkout {
         }
         self.git(token, &["fetch", "--quiet", "--prune", "origin"], true)
             .await?;
+        // A clone of an empty repo has no origin/HEAD, and doesn't get one
+        // when the first commit comes: ask the remote. Still empty, there's
+        // nothing to reset to, and no tickets.
+        if self
+            .git(
+                token,
+                &["rev-parse", "--verify", "--quiet", "origin/HEAD"],
+                true,
+            )
+            .await
+            .is_err()
+            && self
+                .git(token, &["remote", "set-head", "origin", "--auto"], true)
+                .await
+                .is_err()
+        {
+            return Ok(());
+        }
         self.git(token, &["reset", "--quiet", "--hard", "origin/HEAD"], true)
             .await?;
         self.git(token, &["clean", "--quiet", "-fdx"], true).await?;
