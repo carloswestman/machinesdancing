@@ -85,6 +85,38 @@ impl Store {
         f.sync_data()
     }
 
+    /// The record's lines after the message `after` (all, without it),
+    /// oldest first, at most `limit`. A day's file before `after`'s day is
+    /// skipped unread: ids carry their time.
+    pub fn read_after(&self, after: Option<&str>, limit: usize) -> io::Result<Vec<Value>> {
+        let from_day = after.and_then(ulid_day);
+        let mut days: Vec<String> = match fs::read_dir(self.record_dir()) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            r => r?
+                .filter_map(|e| e.ok()?.file_name().into_string().ok())
+                .filter_map(|n| n.strip_suffix(".jsonl").map(String::from))
+                .filter(|d| d.len() == 10 && from_day.as_ref().is_none_or(|f| d >= f))
+                .collect(),
+        };
+        days.sort();
+        let mut out = Vec::new();
+        for day in days {
+            let text = fs::read_to_string(self.record_dir().join(format!("{day}.jsonl")))?;
+            for line in text.lines() {
+                let Ok(v) = serde_json::from_str::<Value>(line) else {
+                    continue;
+                };
+                if after.is_none_or(|a| v["id"].as_str().is_some_and(|id| id > a)) {
+                    out.push(v);
+                    if out.len() >= limit {
+                        return Ok(out);
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
     fn inbox(&self, endpoint: &str) -> PathBuf {
         self.dir.join("inbox").join(endpoint)
     }
@@ -129,6 +161,26 @@ impl Store {
         }
         Ok(out)
     }
+}
+
+/// The UTC day a ULID was made, as the record's files are named, or None
+/// if it isn't one.
+fn ulid_day(id: &str) -> Option<String> {
+    const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    if id.len() != 26 {
+        return None;
+    }
+    let mut ms: u64 = 0;
+    for c in id.bytes().take(10) {
+        ms = ms * 32 + ALPHABET.iter().position(|&a| a == c)? as u64;
+    }
+    let t = OffsetDateTime::from_unix_timestamp((ms / 1000) as i64).ok()?;
+    Some(format!(
+        "{:04}-{:02}-{:02}",
+        t.year(),
+        t.month() as u8,
+        t.day()
+    ))
 }
 
 /// A ULID's Crockford base32: 48 bits of milliseconds, 80 of randomness.
@@ -184,6 +236,34 @@ mod tests {
         assert_eq!(s.take("human").unwrap(), vec![a, b]);
         assert!(s.take("human").unwrap().is_empty());
         assert!(s.take("nobody").unwrap().is_empty());
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn the_record_is_read_after_an_id() {
+        let d = dir("after");
+        let s = Store::open(&d).unwrap();
+        let ms: Vec<Message> = (0..5).map(|i| message(&s, &format!("m{i}"))).collect();
+        for m in &ms {
+            s.record(&serde_json::to_value(m).unwrap()).unwrap();
+        }
+        let ids = |v: Vec<Value>| {
+            v.iter()
+                .map(|l| l["id"].as_str().unwrap().to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(s.read_after(None, 100).unwrap()).len(), 5);
+        assert_eq!(
+            ids(s.read_after(Some(&ms[2].id), 100).unwrap()),
+            [ms[3].id.clone(), ms[4].id.clone()]
+        );
+        assert_eq!(
+            ids(s.read_after(None, 2).unwrap()),
+            [ms[0].id.clone(), ms[1].id.clone()]
+        );
+        assert!(s.read_after(Some(&ms[4].id), 100).unwrap().is_empty());
+        assert_eq!(ulid_day(&ms[0].id).as_deref(), Some(&ms[0].at[..10]));
+        assert_eq!(ulid_day("not-an-id"), None);
         fs::remove_dir_all(d).unwrap();
     }
 

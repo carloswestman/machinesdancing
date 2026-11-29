@@ -253,6 +253,22 @@ the instance.
 | Inboxes | `/var/lib/mime/inbox/<endpoint>/` | Accepted messages not yet read, one file each, removed when read. Read means `mime inbox` returned it, or the runner delivered it. |
 | Attachments | `/run/mime/vms/<id>.json`, and systemd's file descriptor store | Each attached VM's role and channels, and its listening socket, kept in the service's file descriptor store so a restarted `mime serve` has it again. Gone at reboot, like the VMs. |
 
+## The viewer socket
+
+For a viewer of the bus, the web app first ([web-app.md](web-app.md)), `mime serve
+--viewer-group GROUP` also listens on `/run/mime/viewer.sock`, mode 0660, for that group. It
+speaks the same protocol, and mime decides what it may do:
+
+| Op | What |
+|---|---|
+| `log` | The record after a message id (`after`), oldest first, at most `limit` lines (1,000 by default, 10,000 at most). |
+| `follow` | The record after `after`, then each line as it's recorded, after `{"ok": true}`, until the client goes. A client that falls behind is caught up from the files, so it misses nothing. |
+| `ls` | The attached VMs. |
+| `send` | Of type `answer` only, and as `human`, whatever the request says: the sender comes from the socket, as an agent's does (principle 7). The usual checks apply. The record says `"via": "viewer"`. |
+
+Anything else is refused; a refused `send` is recorded like any other. `log` and `follow` work
+on the control socket too.
+
 ## Running it
 
 Like barre: a static binary installed by Ansible (`scripts/install-mime`), `mime serve` as a

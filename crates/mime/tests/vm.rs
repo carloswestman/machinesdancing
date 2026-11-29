@@ -105,7 +105,11 @@ async fn a_vm_talks_to_the_bus_as_itself() {
     std::fs::create_dir_all(&state).unwrap();
     std::fs::create_dir_all(&run).unwrap();
     let control = run.join(mime::CONTROL);
-    tokio::spawn(mime::serve::serve(mime::serve::Paths { state, run }));
+    tokio::spawn(mime::serve::serve(mime::serve::Paths {
+        state,
+        run,
+        viewer_group: None,
+    }));
 
     let vm = Vm::start(&Host::default(), &Spec::default()).await.unwrap();
     let guard = Cleanup(vm, dir);

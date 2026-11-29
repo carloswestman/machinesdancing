@@ -13,6 +13,11 @@
     msg: "No mime build at {{ mime_binary }}. Run scripts/install-mime, which builds it first."
   when: not mime_build.stat.exists
 
+- name: Create the viewers' group
+  ansible.builtin.group:
+    name: "{{ mime_viewer_group }}"
+    system: true
+
 - name: Create the mime user
   ansible.builtin.user:
     name: mime

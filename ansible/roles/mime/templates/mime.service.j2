@@ -7,7 +7,11 @@ After=local-fs.target
 Type=notify
 User=mime
 Group=mime
-ExecStart=/usr/local/bin/mime serve
+# The viewer socket is for the group viewers run in (the web app's): it reads
+# the record and sends answers as the human, nothing else. mime is in the
+# group so it can give the socket to it.
+SupplementaryGroups={{ mime_viewer_group }}
+ExecStart=/usr/local/bin/mime serve --viewer-group {{ mime_viewer_group }}
 Restart=on-failure
 
 # The record and the inboxes: /var/lib/mime, kept. The control socket and
@@ -16,7 +20,9 @@ Restart=on-failure
 StateDirectory=mime
 StateDirectoryMode=0750
 RuntimeDirectory=mime
-RuntimeDirectoryMode=0750
+# 0711: the viewer group can reach viewer.sock; the control socket (0600) and
+# vms/ (0700) stay mime's.
+RuntimeDirectoryMode=0711
 RuntimeDirectoryPreserve=yes
 
 # Each attached VM's listening socket, which only root can make (mime

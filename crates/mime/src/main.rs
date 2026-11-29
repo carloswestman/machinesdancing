@@ -101,6 +101,10 @@ enum Command {
         state: PathBuf,
         #[arg(long, default_value = mime::RUN_DIR)]
         run: PathBuf,
+        /// Also listen on the viewer socket, for this group: it reads the
+        /// record and sends answers as the human, and nothing else
+        #[arg(long, value_name = "GROUP")]
+        viewer_group: Option<String>,
     },
 }
 
@@ -183,8 +187,17 @@ async fn run(cli: Cli) -> io::Result<ExitCode> {
             follow,
             dir,
         } => log(&dir, from, to, last, follow).await?,
-        Command::Serve { state, run } => {
-            let paths = mime::serve::Paths { state, run };
+        Command::Serve {
+            state,
+            run,
+            viewer_group,
+        } => {
+            let viewer_group = viewer_group.map(|g| group_id(&g)).transpose()?;
+            let paths = mime::serve::Paths {
+                state,
+                run,
+                viewer_group,
+            };
             tokio::select! {
                 r = mime::serve::serve(paths) => r?,
                 _ = tokio::signal::ctrl_c() => {}
@@ -192,6 +205,17 @@ async fn run(cli: Cli) -> io::Result<ExitCode> {
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// A group's id, from /etc/group.
+fn group_id(name: &str) -> io::Result<u32> {
+    fs::read_to_string("/etc/group")?
+        .lines()
+        .find_map(|l| {
+            let mut f = l.split(':');
+            (f.next() == Some(name)).then(|| f.nth(1)?.parse().ok())?
+        })
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no group {name}")))
 }
 
 fn print_messages(r: &Value) -> io::Result<usize> {
