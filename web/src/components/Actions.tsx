@@ -1,0 +1,155 @@
+import { useState } from "react";
+import { ApiError, formatWait, type Waiting } from "../model.ts";
+import { Badge, Notice, cn } from "./ui.tsx";
+import { go } from "../route.ts";
+
+/** A server's refusal or failure, shown as one: its words, and which tool said them. */
+export function WriteError({ error }: { error: ApiError }) {
+  return (
+    <Notice kind={error.available ? "refused" : "blocked"} title={error.tool ? `${error.tool}: ${error.message}` : error.message}>
+      Nothing was sent or changed.
+    </Notice>
+  );
+}
+
+function toError(e: unknown): ApiError {
+  return e instanceof ApiError ? e : new ApiError(e instanceof Error ? e.message : String(e));
+}
+
+/** The box under an open question. `send` resolves when the answer is in the record. */
+export function AnswerBox({ send }: { send: (text: string) => Promise<void> }) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ApiError>();
+  const empty = text.trim() === "";
+  const submit = async () => {
+    if (empty || busy) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      await send(text);
+      setText("");
+    } catch (e) {
+      setError(toError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form
+      className="mt-2 space-y-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void submit();
+      }}
+    >
+      <label className="block text-xs text-muted" htmlFor="answer-box">
+        Your answer, sent to the agent as the human
+      </label>
+      <textarea
+        id="answer-box"
+        className="w-full rounded-md border border-line bg-raised p-2 text-sm text-fg"
+        rows={3}
+        maxLength={3000}
+        value={text}
+        disabled={busy}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+            e.preventDefault();
+            void submit();
+          }
+        }}
+      />
+      {error && <WriteError error={error} />}
+      <button type="submit" className="btn" disabled={empty || busy}>
+        {busy ? "Sending…" : "Answer"}
+      </button>
+    </form>
+  );
+}
+
+/** Stop, behind a confirmation in the page that says what it does. */
+export function StopButton({ ticket, stop }: { ticket: string; stop: () => Promise<void> }) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ApiError>();
+  const confirm = async () => {
+    setBusy(true);
+    setError(undefined);
+    try {
+      await stop();
+      setAsking(false);
+    } catch (e) {
+      setError(toError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="space-y-2">
+      {error && <WriteError error={error} />}
+      {!asking ? (
+        <button type="button" className={cn("btn", "btn-danger")} onClick={() => setAsking(true)}>
+          Stop this ticket
+        </button>
+      ) : (
+        <div role="alertdialog" aria-labelledby="stop-h" aria-describedby="stop-d" className="panel space-y-2 p-3">
+          <p id="stop-h" className="font-semibold">
+            Stop <span className="font-mono">{ticket}</span>?
+          </p>
+          <p id="stop-d" className="text-sm text-muted">
+            The ticket becomes <strong className="text-fg">cancelled</strong> and its VM is removed. An agent in the middle of a turn loses that turn. This can't be undone from here.
+          </p>
+          <div className="flex gap-2">
+            <button type="button" className={cn("btn", "btn-danger")} disabled={busy} onClick={() => void confirm()}>
+              {busy ? "Stopping…" : "Stop it"}
+            </button>
+            <button type="button" className="btn" disabled={busy} onClick={() => setAsking(false)}>
+              Keep it running
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The dashboard's first thing: the questions waiting for the human, each opening its ticket. */
+export function Waiting({ items }: { items: Waiting[] }) {
+  return (
+    <section aria-labelledby="waiting-h" className="space-y-2">
+      <h2 id="waiting-h" className="text-lg font-semibold">
+        Waiting for you
+      </h2>
+      {items.length === 0 ? (
+        <p className="text-sm text-muted">No agent is waiting for an answer.</p>
+      ) : (
+        <ul className="space-y-2">
+          {items.map((w) => (
+            <li key={w.question} className="panel glow flex flex-wrap items-center justify-between gap-2 p-3" style={{ ["--glow" as string]: "var(--c-human)" }}>
+              <div className="min-w-0">
+                <a
+                  href={`/tickets/${encodeURIComponent(w.ticket)}`}
+                  onClick={(e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                    e.preventDefault();
+                    go(`/tickets/${encodeURIComponent(w.ticket)}`);
+                  }}
+                  className="font-mono text-sm font-semibold"
+                >
+                  {w.ticket}
+                </a>
+                {w.title && <span className="ml-2 text-sm">{w.title}</span>}
+                <p className="font-mono text-xs text-muted">{w.agent}</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <Badge kind="question">{w.waited === undefined ? "waiting" : `waiting ${formatWait(w.waited)}`}</Badge>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}

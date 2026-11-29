@@ -33,6 +33,22 @@
   .chip {
     @apply inline-flex items-center gap-1.5 rounded-full border border-line bg-raised px-2 py-0.5 text-xs;
   }
+  .btn {
+    @apply rounded-md border border-line bg-raised px-3 py-1.5 text-sm text-fg;
+  }
+  .btn:hover:not(:disabled) {
+    border-color: var(--c-active);
+  }
+  .btn:disabled {
+    @apply opacity-50;
+  }
+  .btn-danger {
+    border-color: var(--c-refused);
+  }
+  .btn:focus-visible, textarea:focus-visible {
+    outline: 2px solid var(--c-active);
+    outline-offset: 2px;
+  }
   /* A light that matches the accent of the element: set --glow on it. */
   .glow {
     box-shadow: 0 0 0 1px var(--glow), 0 0 18px -2px var(--glow);

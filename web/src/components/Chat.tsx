@@ -1,12 +1,16 @@
 import { useEffect, useRef } from "react";
 import { bodyText, isRefused, openQuestions, type Message } from "../model.ts";
 import { Link, Scroll, MEANING, cn, time } from "./ui.tsx";
+import { AnswerBox } from "./Actions.tsx";
 
 function who(from: string): { name: string; side: "left" | "right" } {
   return { name: from, side: from === "human" ? "right" : "left" };
 }
 
-export function Bubble({ m, open }: { m: Message; open: boolean }) {
+/** `answer`, when given, puts a box under each open question; it resolves when the answer is sent. */
+export type Answer = (question: Message, text: string) => Promise<void>;
+
+export function Bubble({ m, open, answer }: { m: Message; open: boolean; answer?: Answer }) {
   const { name, side } = who(m.from);
   const refused = isRefused(m);
   const glow = refused ? MEANING.refused.glow : open ? MEANING.question.glow : "transparent";
@@ -46,12 +50,13 @@ export function Bubble({ m, open }: { m: Message; open: boolean }) {
             ))}
           </ul>
         )}
+        {open && answer && <AnswerBox send={(text) => answer(m, text)} />}
       </article>
     </li>
   );
 }
 
-export function Chat({ messages }: { messages: Message[] }) {
+export function Chat({ messages, answer }: { messages: Message[]; answer?: Answer }) {
   const open = openQuestions(messages);
   const end = useRef<HTMLLIElement>(null);
   const n = messages.length;
@@ -63,7 +68,7 @@ export function Chat({ messages }: { messages: Message[] }) {
     <Scroll className="h-[60vh] min-h-72">
       <ol className="space-y-3 p-3" aria-label="Conversation">
         {messages.map((m) => (
-          <Bubble key={m.id} m={m} open={open.has(m.id)} />
+          <Bubble key={m.id} m={m} open={open.has(m.id)} answer={answer} />
         ))}
         <li ref={end} aria-hidden />
       </ol>

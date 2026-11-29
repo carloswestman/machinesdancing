@@ -261,14 +261,16 @@ group `webapp`.
 
 The web app's server, `webapp` ([web-app.md](../design/web-app.md)), is the human's view of the
 tools through their [viewer sockets](#the-viewer-sockets). It's a crate, `crates/webapp`, on hyper.
-This far it only reads: tickets, a ticket's messages, a merged event stream and each VM's egress,
-and the front end shows the first three. `answer` and `stop` come with W2.
+It reads tickets, a ticket's messages, a merged event stream and each VM's egress, and it has the
+two writes: `answer` (an agent's question, as the human) and `stop` (a ticket). A write needs a
+token from `GET /api/session` in the `X-CSRF-Token` header, the app's own `Origin`, and a JSON body
+of at most 16 KiB.
 
 Build and test it anywhere, with no Node:
 
 ```bash
 cargo build -p webapp
-cargo test -p webapp       # Host and Origin checks, headers, routes and SSE against fake sockets
+cargo test -p webapp       # Host and Origin checks, tokens, writes, headers, routes and SSE against fake sockets
 ```
 
 The front end is in `web/` (React and TypeScript on Vite, Tailwind, Radix primitives). Node is for
@@ -352,6 +354,29 @@ curl -si -H 'Origin: http://evil.example' http://ADDR:8080/api/tickets   # 403
 sudo systemctl stop mime; curl -si http://ADDR:8080/api/tickets/TICKET/messages | head -1   # 503, and the rest still work
 sudo systemctl start mime
 ```
+
+To check W2 by hand (`ADDR` as above; these change nothing, each is refused):
+
+```bash
+# A POST without a token, then with a wrong one: 403, "a write needs a session token", then "isn't valid"
+curl -si -X POST http://ADDR:8080/api/stop -H 'Origin: http://ADDR:8080' \
+  -H 'Content-Type: application/json' -d '{"ticket":"TICKET"}' | head -1
+curl -si -X POST http://ADDR:8080/api/stop -H 'Origin: http://ADDR:8080' -H 'X-CSRF-Token: wrong' \
+  -H 'Content-Type: application/json' -d '{"ticket":"TICKET"}' | head -1
+# With a real token but another Origin, or none: 403, "this isn't the app's own origin"
+TOKEN=$(curl -s http://ADDR:8080/api/session | sed 's/.*"token":"\([0-9a-f]*\)".*/\1/')
+curl -si -X POST http://ADDR:8080/api/stop -H 'Origin: http://evil.example' -H "X-CSRF-Token: $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"ticket":"TICKET"}' | head -1
+curl -si -X POST http://ADDR:8080/api/stop -H "X-CSRF-Token: $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"ticket":"TICKET"}' | head -1
+# After `sudo systemctl restart webapp`, the old $TOKEN is refused: 403, "reload the page"
+```
+
+Then, in the browser: with a ticket whose agent has asked a question, the dashboard's "Waiting for
+you" lists it with its wait; opening it shows the box under the question; the answer appears as the
+human's, and `mime log` shows it from `human` with `"via": "viewer"`. On another ticket, "Stop this
+ticket" asks first; confirming makes it `cancelled`, and the work repo gets regisseur's commit
+"stopped by the human".
 
 And that no µVM reaches it: from one (`id=$(sudo barre-vm run)`), `sudo jete exec "$id" -- curl -m 5
 http://ADDR:8080/` must fail, with barre's refusal in `journalctl -u barre`.

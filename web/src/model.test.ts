@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { attention, bodyText, feedItem, endpoints, mergeMessages, openQuestions, related, safeUrl, sortTickets, splitTickets, type Message, type Ticket } from "./model.ts";
+import { formatWait, ulidTime, waiting, attention, bodyText, feedItem, endpoints, mergeMessages, openQuestions, related, safeUrl, sortTickets, splitTickets, type Message, type Ticket } from "./model.ts";
 
 const agent = (o: object = {}) => ({ role: "worker", vm: "vmA", status: "active", turns: 1, tokens: 10, in_turn: false, ...o });
 
@@ -88,4 +88,33 @@ test("finished tickets are set apart, newest first, those with no time last", ()
   const { open, finished } = splitTickets(ts);
   assert.deepEqual(open.map((t) => t.ticket), ["q"]);
   assert.deepEqual(finished.map((t) => t.ticket), ["new", "old", "lost"]);
+});
+
+test("a ULID's time, and how long a wait is said", () => {
+  // 2026-11-29T00:00:00Z is 1795910400000 ms.
+  const ms = 1795910400000;
+  const id = ms.toString(32).padStart(10, "0").toUpperCase().replace(/./g, (c) => "0123456789ABCDEFGHJKMNPQRSTVWXYZ"["0123456789ABCDEFGHIJKLMNOPQRSTUV".indexOf(c)]) + "0".repeat(16);
+  assert.equal(ulidTime(id), ms);
+  assert.equal(ulidTime("nope"), undefined);
+  assert.equal(ulidTime("0".repeat(26)), undefined);
+  assert.equal(formatWait(42_000), "42s");
+  assert.equal(formatWait(5 * 60_000 + 9_000), "5m");
+  assert.equal(formatWait(3 * 3600_000 + 20 * 60_000), "3h 20m");
+  assert.equal(formatWait(2 * 86400_000 + 4 * 3600_000), "2d 4h");
+  assert.equal(formatWait(-5), "0s");
+});
+
+test("the questions waiting are the open tickets' agents' asks, longest wait first", () => {
+  const ms = 1795910400000;
+  const ulid = (t: number) => t.toString(32).padStart(10, "0").toUpperCase().replace(/./g, (c) => "0123456789ABCDEFGHJKMNPQRSTVWXYZ"["0123456789ABCDEFGHIJKLMNOPQRSTUV".indexOf(c)]) + "0".repeat(16);
+  const ts: Ticket[] = [
+    { ticket: "new", state: "in-flight", agents: [agent({ waiting_for_answer: ulid(ms + 60_000) })] },
+    { ticket: "old", title: "Old one", state: "in-flight", agents: [agent({ waiting_for_answer: ulid(ms) })] },
+    { ticket: "busy", state: "in-flight", agents: [agent()] },
+    { ticket: "gone", state: "cancelled", agents: [agent({ waiting_for_answer: ulid(ms) })] },
+  ];
+  const w = waiting(ts, ms + 120_000);
+  assert.deepEqual(w.map((x) => [x.ticket, x.waited]), [["old", 120_000], ["new", 60_000]]);
+  assert.equal(w[0].title, "Old one");
+  assert.equal(waiting([{ ticket: "x", state: "in-flight", agents: [agent({ waiting_for_answer: "not-a-ulid" })] }], ms)[0].waited, undefined);
 });

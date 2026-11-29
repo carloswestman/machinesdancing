@@ -1,0 +1,70 @@
+// The two writes. Each carries a session token from `GET /api/session`, kept in memory only (no
+// cookie, no storage); one that's refused as expired is fetched again, once.
+
+import { ApiError } from "./model.ts";
+
+export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
+
+async function failure(r: Response): Promise<ApiError> {
+  let b: { error?: string; tool?: string; available?: boolean } = {};
+  try {
+    b = (await r.json()) ?? {};
+  } catch {
+    /* not JSON: say the status */
+  }
+  return new ApiError(b.error ?? `HTTP ${r.status}`, b.tool, b.available ?? true);
+}
+
+export function writer(f: Fetch = (i, n) => fetch(i, n)) {
+  let token: Promise<string> | undefined;
+  const fresh = (): Promise<string> => {
+    const p = (async () => {
+      let r: Response;
+      try {
+        r = await f("/api/session", { headers: { Accept: "application/json" }, cache: "no-store" });
+      } catch {
+        throw new ApiError("the web app itself can't be reached", "webapp", false);
+      }
+      if (!r.ok) throw await failure(r);
+      const t = ((await r.json()) as { token?: unknown }).token;
+      if (typeof t !== "string" || !t) throw new ApiError("the web app gave no session token", "webapp", false);
+      return t;
+    })();
+    token = p;
+    // A failed fetch isn't kept: the next write asks again.
+    p.catch(() => {
+      if (token === p) token = undefined;
+    });
+    return p;
+  };
+  const once = async (path: string, body: unknown, t: string): Promise<Response> => {
+    try {
+      return await f(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json", "X-CSRF-Token": t },
+        body: JSON.stringify(body),
+        cache: "no-store",
+      });
+    } catch {
+      throw new ApiError("the web app itself can't be reached", "webapp", false);
+    }
+  };
+  return async function post<T>(path: string, body: unknown): Promise<T> {
+    let r = await once(path, body, await (token ?? fresh()));
+    // A 403 may be a token that expired or died with a restart: one new token, one more try.
+    if (r.status === 403) {
+      const err = await failure(r.clone());
+      if (/session token/.test(err.message)) {
+        token = undefined;
+        r = await once(path, body, await fresh());
+      }
+    }
+    if (!r.ok) throw await failure(r);
+    return (await r.json()) as T;
+  };
+}
+
+const post = writer();
+
+export const answer = (ticket: string, question: string, text: string) => post<{ id: string }>("/api/answer", { ticket, question, text });
+export const stop = (ticket: string) => post<{ ticket: string; state: string }>("/api/stop", { ticket });

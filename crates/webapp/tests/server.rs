@@ -10,6 +10,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream, UnixListener};
 use webapp::App;
 use webapp::guard::Guard;
+use webapp::session::Sessions;
 use webapp::upstream::Upstream;
 
 // ---- Fake tools ----
@@ -79,6 +80,14 @@ struct Server {
 }
 
 async fn start(name: &str, assets: &'static [(&'static str, &'static [u8])]) -> Server {
+    start_with(name, assets, webapp::session::TTL).await
+}
+
+async fn start_with(
+    name: &str,
+    assets: &'static [(&'static str, &'static [u8])],
+    ttl: Duration,
+) -> Server {
     let d = dir(name);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -87,6 +96,7 @@ async fn start(name: &str, assets: &'static [(&'static str, &'static [u8])]) -> 
         regisseur: Upstream::new("regisseur", d.join("regisseur.sock")),
         mime: Upstream::new("mime", d.join("mime.sock")),
         barre: Upstream::new("barre", d.join("barre.sock")),
+        sessions: Sessions::new(ttl),
         assets,
         retry: Duration::from_millis(50),
     };
@@ -330,8 +340,15 @@ async fn nothing_but_get_works_and_a_post_needs_its_origin() {
             &[("Origin", &own), ("Content-Length", "0")],
         )
         .await;
-    assert_eq!(r.status, 405, "no writes in W1");
-    assert_eq!(r.header("allow"), Some("GET"));
+    assert_eq!(r.status, 403, "an Origin of its own, but no token");
+    let r = s
+        .request("PUT", "/api/answer", Some(&s.addr), &[("Origin", &own)])
+        .await;
+    assert_eq!(r.status, 405);
+    assert_eq!(r.header("allow"), Some("GET, POST"));
+    let r = s.get("/api/answer", &[]).await;
+    assert_eq!(r.status, 405);
+    assert_eq!(r.header("allow"), Some("POST"));
     // A preflight gets no CORS answer.
     let r = s
         .request(
@@ -764,4 +781,302 @@ async fn the_egress_stream_follows_a_vm_and_resumes() {
         (Some("status"), &json!(false))
     );
     assert_eq!(e.data["source"], "barre");
+}
+
+// ---- Writes ----
+
+impl Server {
+    fn own(&self) -> String {
+        format!("http://{}", self.addr)
+    }
+
+    async fn token(&self) -> String {
+        let r = self.get("/api/session", &[]).await;
+        assert_eq!(r.status, 200);
+        assert_eq!(r.header("cache-control"), Some("no-store"));
+        r.json()["token"].as_str().unwrap().to_string()
+    }
+
+    /// A POST of `body`, with an Origin of its own and the token, unless said otherwise.
+    async fn post(
+        &self,
+        path: &str,
+        body: &str,
+        token: Option<&str>,
+        origin: Option<&str>,
+    ) -> Response {
+        let len = body.len().to_string();
+        let mut h = vec![
+            ("Content-Type", "application/json"),
+            ("Content-Length", &len),
+        ];
+        if let Some(t) = token {
+            h.push(("X-CSRF-Token", t));
+        }
+        if let Some(o) = origin {
+            h.push(("Origin", o));
+        }
+        let mut s = TcpStream::connect(&self.addr).await.unwrap();
+        let mut req = format!(
+            "POST {path} HTTP/1.1\r\nConnection: close\r\nHost: {}\r\n",
+            self.addr
+        );
+        for (k, v) in h {
+            req += &format!("{k}: {v}\r\n");
+        }
+        req += &format!("\r\n{body}");
+        s.write_all(req.as_bytes()).await.unwrap();
+        let mut raw = Vec::new();
+        s.read_to_end(&mut raw).await.unwrap();
+        Response::parse(&String::from_utf8(raw).unwrap())
+    }
+}
+
+type Sent = Arc<Mutex<Vec<Value>>>;
+
+/// A ticket `t1` with an agent `worker:vmA`, and a record with its question `Q1`.
+fn answerable(s: &Server, record: Vec<Value>) -> Sent {
+    fake(&s.sock("regisseur"), |req| {
+        Reply::Lines(vec![match req["op"].as_str() {
+            Some("stop") if req["ticket"] == "t1" => json!({"ok": true}),
+            Some("stop") => json!({"ok": false, "error": "no ticket nope"}),
+            _ => json!({"ok": true, "ticket": {"ticket": req["ticket"],
+                "agents": [{"role": "worker", "vm": "vmA"}]}}),
+        }])
+    });
+    let sent: Sent = Arc::default();
+    let seen = sent.clone();
+    fake(&s.sock("mime"), move |req| {
+        if req["op"] == "send" {
+            seen.lock().unwrap().push(req);
+            return Reply::Lines(vec![json!({"ok": true, "id": "A1"})]);
+        }
+        Reply::Lines(vec![json!({"ok": true, "lines": record})])
+    });
+    sent
+}
+
+fn q(id: &str, from: &str, to: &str, ty: &str) -> Value {
+    json!({"id": id, "from": from, "to": to, "type": ty, "outcome": "accepted", "body": {"text": "x"}})
+}
+
+const ANSWER: &str = r#"{"ticket":"t1","question":"Q1","text":"Merge them"}"#;
+
+#[tokio::test]
+async fn a_token_is_needed_and_a_wrong_one_is_refused() {
+    let s = start("tokens", &[]).await;
+    let sent = answerable(&s, vec![q("Q1", "worker:vmA", "human", "question")]);
+    let own = s.own();
+    let r = s.post("/api/answer", ANSWER, None, Some(&own)).await;
+    assert_eq!(r.status, 403);
+    assert!(r.json()["error"].as_str().unwrap().contains("X-CSRF-Token"));
+    r.assert_security_headers();
+    let r = s
+        .post("/api/answer", ANSWER, Some("0123"), Some(&own))
+        .await;
+    assert_eq!(r.status, 403);
+    let r = s
+        .post("/api/stop", r#"{"ticket":"t1"}"#, Some("0123"), Some(&own))
+        .await;
+    assert_eq!(r.status, 403);
+    assert!(sent.lock().unwrap().is_empty(), "nothing was sent");
+}
+
+#[tokio::test]
+async fn a_token_expires() {
+    let s = start_with("expiry", &[], Duration::from_millis(150)).await;
+    let sent = answerable(&s, vec![q("Q1", "worker:vmA", "human", "question")]);
+    let t = s.token().await;
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    let r = s
+        .post("/api/answer", ANSWER, Some(&t), Some(&s.own()))
+        .await;
+    assert_eq!(r.status, 403);
+    assert!(r.json()["error"].as_str().unwrap().contains("expired"));
+    assert!(sent.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_token_from_before_a_restart_is_refused() {
+    let old = start("restart-a", &[]).await;
+    let t = old.token().await;
+    let new = start("restart-b", &[]).await;
+    answerable(&new, vec![q("Q1", "worker:vmA", "human", "question")]);
+    let r = new
+        .post("/api/answer", ANSWER, Some(&t), Some(&new.own()))
+        .await;
+    assert_eq!(r.status, 403);
+    assert!(r.json()["error"].as_str().unwrap().contains("restarted"));
+}
+
+#[tokio::test]
+async fn a_write_needs_the_apps_own_origin_even_with_a_token() {
+    let s = start("origin", &[]).await;
+    let sent = answerable(&s, vec![q("Q1", "worker:vmA", "human", "question")]);
+    let t = s.token().await;
+    for origin in [
+        None,
+        Some("http://evil.example"),
+        Some("null"),
+        Some("https://x"),
+    ] {
+        for path in ["/api/answer", "/api/stop"] {
+            let r = s.post(path, ANSWER, Some(&t), origin).await;
+            assert_eq!(r.status, 403, "{path} {origin:?}");
+        }
+    }
+    assert!(sent.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_answer_goes_to_the_agent_with_the_question_in_refs() {
+    let s = start("answer", &[]).await;
+    let sent = answerable(&s, vec![q("Q1", "worker:vmA", "human", "question")]);
+    let t = s.token().await;
+    let r = s
+        .post("/api/answer", ANSWER, Some(&t), Some(&s.own()))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["id"], "A1");
+    let sent = sent.lock().unwrap();
+    assert_eq!(
+        sent[0],
+        json!({"op": "send", "type": "answer", "to": "worker:vmA", "refs": ["Q1"], "body": {"text": "Merge them"}})
+    );
+}
+
+#[tokio::test]
+async fn only_an_open_question_of_the_ticket_is_answered() {
+    let s = start("notopen", &[]).await;
+    let mut refused = q("Q5", "worker:vmA", "human", "question");
+    refused["outcome"] = json!("refused");
+    let record = vec![
+        q("Q1", "worker:vmA", "human", "question"),
+        q("Q1a", "human", "worker:vmA", "answer"), // answers Q1
+        q("Q2", "worker:vmA", "human", "question"),
+        q("P3", "worker:vmA", "human", "progress"), // not a question
+        q("Q4", "worker:vmA", "system", "question"), // not to the human
+        refused,
+        q("Q6", "worker:other", "human", "question"), // not this ticket's agent (and not in it)
+        // Another ticket's, by ref only.
+        json!({"id": "Q7", "from": "worker:gone", "to": "human", "type": "question", "refs": ["t1"]}),
+    ];
+    let sent = answerable(&s, record);
+    let t = s.token().await;
+    let own = s.own();
+    let body = |q: &str| format!(r#"{{"ticket":"t1","question":"{q}","text":"yes"}}"#);
+    for (id, why) in [
+        ("Q1", "answered"),
+        ("P3", "not a question"),
+        ("Q4", "not to the human"),
+        ("Q5", "refused by mime"),
+        ("Q6", "another ticket's"),
+        ("Q7", "from a VM the ticket no longer has"),
+        ("NOPE", "not in the record"),
+    ] {
+        let r = s.post("/api/answer", &body(id), Some(&t), Some(&own)).await;
+        assert_eq!(r.status, 409, "{why}: {}", r.body);
+    }
+    assert!(sent.lock().unwrap().is_empty());
+    // Q2 is open.
+    let r = s
+        .post("/api/answer", &body("Q2"), Some(&t), Some(&own))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+}
+
+#[tokio::test]
+async fn bodies_are_small_json_without_unknown_fields() {
+    let s = start("bodies", &[]).await;
+    let sent = answerable(&s, vec![q("Q1", "worker:vmA", "human", "question")]);
+    let t = s.token().await;
+    let own = s.own();
+    for (body, status) in [
+        (
+            r#"{"ticket":"t1","question":"Q1","text":"x","as":"system"}"#,
+            400,
+        ),
+        (r#"{"ticket":"t1","question":"Q1"}"#, 400),
+        (r#"{"ticket":"../x","question":"Q1","text":"x"}"#, 400),
+        (r#"{"ticket":"t1","question":"Q1","text":"  "}"#, 400),
+        ("not json", 400),
+    ] {
+        let r = s.post("/api/answer", body, Some(&t), Some(&own)).await;
+        assert_eq!(r.status, status, "{body}");
+    }
+    let r = s
+        .post(
+            "/api/stop",
+            r#"{"ticket":"t1","force":true}"#,
+            Some(&t),
+            Some(&own),
+        )
+        .await;
+    assert_eq!(r.status, 400);
+    let big = format!(
+        r#"{{"ticket":"t1","question":"Q1","text":"{}"}}"#,
+        "x".repeat(17 << 10)
+    );
+    let r = s.post("/api/answer", &big, Some(&t), Some(&own)).await;
+    assert_eq!(r.status, 413);
+    assert!(sent.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn mimes_refusal_is_passed_back() {
+    let s = start("mimerefuses", &[]).await;
+    fake(&s.sock("regisseur"), |req| {
+        Reply::Lines(vec![json!({"ok": true, "ticket": {"ticket": req["ticket"],
+            "agents": [{"role": "worker", "vm": "vmA"}]}})])
+    });
+    fake(&s.sock("mime"), |req| {
+        if req["op"] == "send" {
+            return Reply::Lines(vec![
+                json!({"ok": false, "error": "the body breaks the schema of answer"}),
+            ]);
+        }
+        Reply::Lines(vec![
+            json!({"ok": true, "lines": [q("Q1", "worker:vmA", "human", "question")]}),
+        ])
+    });
+    let t = s.token().await;
+    let r = s
+        .post("/api/answer", ANSWER, Some(&t), Some(&s.own()))
+        .await;
+    assert_eq!(r.status, 422);
+    assert_eq!(r.json()["error"], "the body breaks the schema of answer");
+}
+
+#[tokio::test]
+async fn a_stop_goes_to_regisseur() {
+    let s = start("stop", &[]).await;
+    let sent = answerable(&s, vec![]);
+    let t = s.token().await;
+    let own = s.own();
+    let r = s
+        .post("/api/stop", r#"{"ticket":"t1"}"#, Some(&t), Some(&own))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["state"], "cancelled");
+    let r = s
+        .post("/api/stop", r#"{"ticket":"nope"}"#, Some(&t), Some(&own))
+        .await;
+    assert_eq!(r.status, 404);
+    assert!(sent.lock().unwrap().is_empty(), "no answer was sent");
+}
+
+#[tokio::test]
+async fn a_stop_regisseur_refuses_is_passed_back() {
+    let s = start("stoprefused", &[]).await;
+    fake(&s.sock("regisseur"), |_| {
+        Reply::Lines(vec![
+            json!({"ok": false, "error": "t1 is done: nothing to stop"}),
+        ])
+    });
+    let t = s.token().await;
+    let r = s
+        .post("/api/stop", r#"{"ticket":"t1"}"#, Some(&t), Some(&s.own()))
+        .await;
+    assert_eq!(r.status, 409);
+    assert_eq!(r.json()["error"], "t1 is done: nothing to stop");
 }

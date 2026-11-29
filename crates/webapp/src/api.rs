@@ -1,11 +1,13 @@
-//! The routes (docs/design/web-app.md, The API). Reads only: `answer` and
-//! `stop` come with W2.
+//! The routes (docs/design/web-app.md, The API): reads, a token for the
+//! writes, and the two writes, `answer` and `stop`, which are narrow.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use hyper::body::Bytes;
 use hyper::header::{self, HeaderMap, HeaderValue};
 use hyper::{Method, StatusCode, Uri};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::sse::{self, Cursor, Source};
@@ -21,11 +23,30 @@ const HISTORY: std::time::Duration = std::time::Duration::from_secs(3600);
 /// What barre keeps.
 const EGRESS_MAX: u64 = 5000;
 
-pub async fn route(app: &Arc<App>, method: &Method, uri: &Uri, headers: &HeaderMap) -> Resp {
-    if method != Method::GET {
-        let mut r = error_response(StatusCode::METHOD_NOT_ALLOWED, "only GET is allowed");
+pub async fn route(
+    app: &Arc<App>,
+    method: &Method,
+    uri: &Uri,
+    headers: &HeaderMap,
+    body: Result<Bytes, StatusCode>,
+) -> Resp {
+    if method == Method::POST {
+        let mut r = match uri.path() {
+            "/api/answer" => write(app, headers, body, answer).await,
+            "/api/stop" => write(app, headers, body, stop).await,
+            _ => error_response(StatusCode::NOT_FOUND, "no such route"),
+        };
         r.headers_mut()
-            .insert(header::ALLOW, HeaderValue::from_static("GET"));
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        return r;
+    }
+    if method != Method::GET {
+        let mut r = error_response(
+            StatusCode::METHOD_NOT_ALLOWED,
+            "only GET and POST are allowed",
+        );
+        r.headers_mut()
+            .insert(header::ALLOW, HeaderValue::from_static("GET, POST"));
         return r;
     }
     let path = uri.path();
@@ -38,6 +59,13 @@ pub async fn route(app: &Arc<App>, method: &Method, uri: &Uri, headers: &HeaderM
         ["tickets"] => tickets(app, &query).await,
         ["tickets", id] if valid_ticket(id) => ticket(app, id).await,
         ["tickets", id, "messages"] if valid_ticket(id) => messages(app, id).await,
+        ["session"] => session(app),
+        ["answer"] | ["stop"] => {
+            let mut r = error_response(StatusCode::METHOD_NOT_ALLOWED, "this is a POST");
+            r.headers_mut()
+                .insert(header::ALLOW, HeaderValue::from_static("POST"));
+            r
+        }
         ["stream"] => stream(app, headers),
         ["egress"] => egress(app, &query).await,
         ["egress", "stream"] => egress_stream(app, &query, headers),
@@ -135,26 +163,33 @@ async fn ticket(app: &App, id: &str) -> Resp {
     .await
 }
 
+/// A ticket's conversation, as found in mime's record.
+struct Conversation {
+    /// The `ROLE:VM` endpoints of the agents regisseur lists for it now.
+    agents: BTreeSet<String>,
+    messages: Vec<Value>,
+    /// Whether the whole record was searched.
+    complete: bool,
+}
+
 /// The ticket's conversation: the record's lines to or from its agents'
 /// endpoints (`ROLE:VM`), and those that name the ticket in their refs. A VM that's gone is
 /// no longer known to regisseur, so what is found by it is what its refs
 /// say (design, open question 6).
-async fn messages(app: &App, id: &str) -> Resp {
-    let shown = match app
+async fn conversation(app: &App, id: &str) -> Result<Conversation, Box<Resp>> {
+    let shown = app
         .regisseur
         .call(&json!({"op": "show", "ticket": id}))
         .await
-    {
-        Ok(v) => v,
-        Err(e) => return tool_error(&app.regisseur, e),
-    };
+        .map_err(|e| Box::new(tool_error(&app.regisseur, e)))?;
     // mime names an agent's endpoint `ROLE:VM`.
-    let mut endpoints: BTreeSet<String> = shown["ticket"]["agents"]
+    let agents: BTreeSet<String> = shown["ticket"]["agents"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|a| Some(format!("{}:{}", a["role"].as_str()?, a["vm"].as_str()?)))
         .collect();
+    let mut endpoints = agents.clone();
     // A finished ticket lists no agents: its task in the record names them.
     let task_url = format!("/tickets/{id}.md");
     let mut found = Vec::new();
@@ -165,10 +200,11 @@ async fn messages(app: &App, id: &str) -> Resp {
         if let Some(a) = &after {
             req["after"] = json!(a);
         }
-        let reply = match app.mime.call(&req).await {
-            Ok(v) => v,
-            Err(e) => return tool_error(&app.mime, e),
-        };
+        let reply = app
+            .mime
+            .call(&req)
+            .await
+            .map_err(|e| Box::new(tool_error(&app.mime, e)))?;
         let lines = reply["lines"].as_array().map_or(&[][..], |l| l.as_slice());
         for m in lines {
             if m["from"] == "system"
@@ -199,10 +235,204 @@ async fn messages(app: &App, id: &str) -> Resp {
             }
         }
     }
+    Ok(Conversation {
+        agents,
+        messages: found,
+        complete,
+    })
+}
+
+async fn messages(app: &App, id: &str) -> Resp {
+    match conversation(app, id).await {
+        Ok(c) => json_response(
+            StatusCode::OK,
+            &json!({"ticket": id, "messages": c.messages, "complete": c.complete}),
+        ),
+        Err(r) => *r,
+    }
+}
+
+/// `GET /api/session`: a token for the writes of this page.
+fn session(app: &App) -> Resp {
     json_response(
         StatusCode::OK,
-        &json!({"ticket": id, "messages": found, "complete": complete}),
+        &json!({"token": app.sessions.issue(), "expires_in": app.sessions.ttl().as_secs()}),
     )
+}
+
+const TOKEN_HEADER: &str = "x-csrf-token";
+
+/// What a write passes after the Host and Origin check: a valid token in
+/// a header, a JSON body of no more than the limit, and no unknown field.
+async fn write<'a, T, F, Fut>(
+    app: &'a Arc<App>,
+    headers: &HeaderMap,
+    body: Result<Bytes, StatusCode>,
+    run: F,
+) -> Resp
+where
+    T: for<'de> Deserialize<'de>,
+    F: FnOnce(&'a App, T) -> Fut,
+    Fut: Future<Output = Resp>,
+{
+    let mut tokens = headers.get_all(TOKEN_HEADER).iter();
+    let token = match (tokens.next(), tokens.next()) {
+        (Some(t), None) => t.to_str().ok(),
+        _ => None,
+    };
+    match token {
+        None => {
+            return error_response(
+                StatusCode::FORBIDDEN,
+                "a write needs a session token in the X-CSRF-Token header (GET /api/session)",
+            );
+        }
+        Some(t) if !app.sessions.valid(t) => {
+            return error_response(
+                StatusCode::FORBIDDEN,
+                "the session token isn't valid: it expired, or the app restarted; reload the page",
+            );
+        }
+        Some(_) => {}
+    }
+    let is_json = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| {
+            v.split(';')
+                .next()
+                .is_some_and(|m| m.trim().eq_ignore_ascii_case("application/json"))
+        });
+    if !is_json {
+        return error_response(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "the body is JSON, with Content-Type: application/json",
+        );
+    }
+    let body = match body {
+        Ok(b) => b,
+        Err(status) => return error_response(status, "the body is too large or unreadable"),
+    };
+    match serde_json::from_slice::<T>(&body) {
+        Ok(v) => run(app, v).await,
+        Err(e) => error_response(
+            StatusCode::BAD_REQUEST,
+            &format!("the body isn't right: {e}"),
+        ),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AnswerBody {
+    ticket: String,
+    /// The id of the question's message in mime's record.
+    question: String,
+    text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StopBody {
+    ticket: String,
+}
+
+fn accepted(m: &Value) -> bool {
+    m["outcome"].as_str().is_none_or(|o| o == "accepted")
+}
+
+/// `POST /api/answer`: the question must be in mime's record, a `question`
+/// from one of the ticket's agents to the human, accepted, with no answer
+/// of the human's to that agent since. Then mime's `answer`, with the
+/// question in its refs; mime checks the channel and the schema again.
+async fn answer(app: &App, b: AnswerBody) -> Resp {
+    if !valid_ticket(&b.ticket) {
+        return error_response(StatusCode::BAD_REQUEST, "ticket isn't a ticket id");
+    }
+    if !sse::valid_id(&b.question) {
+        return error_response(StatusCode::BAD_REQUEST, "question isn't a message id");
+    }
+    if b.text.trim().is_empty() {
+        return error_response(StatusCode::BAD_REQUEST, "the answer has no text");
+    }
+    let conv = match conversation(app, &b.ticket).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let Some(q) = conv
+        .messages
+        .iter()
+        .find(|m| m["id"] == b.question.as_str())
+    else {
+        return error_response(
+            StatusCode::CONFLICT,
+            "that message isn't in the record of this ticket",
+        );
+    };
+    let agent = q["from"].as_str().unwrap_or_default();
+    if q["type"] != "question" || q["to"] != "human" || !accepted(q) {
+        return error_response(
+            StatusCode::CONFLICT,
+            "that message isn't a question to the human",
+        );
+    }
+    if !conv.agents.contains(agent) {
+        return error_response(
+            StatusCode::CONFLICT,
+            "that question isn't from an agent that this ticket has now",
+        );
+    }
+    let answered = conv.messages.iter().any(|m| {
+        m["type"] == "answer"
+            && m["from"] == "human"
+            && m["to"] == agent
+            && accepted(m)
+            && m["id"].as_str().unwrap_or_default() > b.question.as_str()
+    });
+    if answered {
+        return error_response(StatusCode::CONFLICT, "that question has an answer already");
+    }
+    let sent = app
+        .mime
+        .call(&json!({
+            "op": "send", "type": "answer", "to": agent,
+            "refs": [b.question], "body": {"text": b.text},
+        }))
+        .await;
+    match sent {
+        Ok(v) => json_response(StatusCode::OK, &json!({"id": v["id"]})),
+        // mime's own refusal, as it said it.
+        Err(Error::Refused(m)) => json_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &json!({"error": m, "tool": "mime", "available": true}),
+        ),
+        Err(e) => tool_error(&app.mime, e),
+    }
+}
+
+/// `POST /api/stop`: regisseur's `stop`, which makes the ticket `cancelled`.
+async fn stop(app: &App, b: StopBody) -> Resp {
+    if !valid_ticket(&b.ticket) {
+        return error_response(StatusCode::BAD_REQUEST, "ticket isn't a ticket id");
+    }
+    match app
+        .regisseur
+        .call(&json!({"op": "stop", "ticket": b.ticket}))
+        .await
+    {
+        Ok(_) => json_response(
+            StatusCode::OK,
+            &json!({"ticket": b.ticket, "state": "cancelled"}),
+        ),
+        Err(Error::Refused(m)) if m.starts_with("no ticket") => {
+            error_response(StatusCode::NOT_FOUND, &m)
+        }
+        Err(Error::Refused(m)) => json_response(
+            StatusCode::CONFLICT,
+            &json!({"error": m, "tool": "regisseur", "available": true}),
+        ),
+        Err(e) => tool_error(&app.regisseur, e),
+    }
 }
 
 fn last_event_id(headers: &HeaderMap) -> Option<&str> {
