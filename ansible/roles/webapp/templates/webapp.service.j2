@@ -19,10 +19,9 @@ RuntimeDirectoryMode=0700
 # No network but its address, and the clients that use it, and the Unix
 # sockets of the tools. µVMs, the LAN and the internet are out of reach.
 IPAddressDeny=any
-# The µVM network is never let in. Naming it here would not do it, since an
-# allow wins over a deny: the role refuses a client range that reaches it, and
-# webapp drops a connection from it itself.
-IPAddressDeny=10.200.0.0/16
+# The µVM network is never let in, but not by a deny here: an allow wins over
+# a deny. The role refuses a client range that reaches it, and webapp drops a
+# connection from it itself.
 IPAddressAllow={{ webapp_listen }}
 {% for range in webapp_client_ranges %}
 IPAddressAllow={{ range }}

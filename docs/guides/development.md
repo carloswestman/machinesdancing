@@ -279,7 +279,7 @@ each build while `web/dist` is missing, which costs a recompile of `webapp` only
 It runs as `webapp serve --config FILE`, with a TOML file:
 
 ```toml
-listen = "100.64.1.2:8443"            # the one address; never loopback, 0.0.0.0 or 10.200.0.0/16
+listen = "100.64.1.2:8080"            # the one address; never loopback, 0.0.0.0 or 10.200.0.0/16
 allowed_hosts = ["hemlock.tail1234.ts.net"]   # names besides the address; any other Host is refused
 regisseur_socket = "/run/regisseur/viewer.sock"
 mime_socket = "/run/mime/viewer.sock"
@@ -299,7 +299,7 @@ writes `/etc/webapp/config.toml` from Ansible variables, and runs the `webapp` s
 a read-only filesystem, no capabilities, a system call filter, `RestrictAddressFamilies=AF_INET
 AF_UNIX`, and `IPAddressDeny=any` with `IPAddressAllow` for its address and the tailnet's range
 (the clients' addresses; see the variables). Its variables, in `roles/webapp/defaults/main.yml`:
-`webapp_listen_address` (empty: the host's `tailscale ip -4`), `webapp_port` (8443),
+`webapp_listen_address` (empty: the host's `tailscale ip -4`), `webapp_port` (8080),
 `webapp_allowed_hosts` (the MagicDNS name, say), the three socket paths and
 `webapp_client_ranges`. The tools must run with `--viewer-group webapp`
 (`scripts/install-mime`, `install-barre` and `install-regisseur` do).
@@ -308,19 +308,19 @@ To check it on hemlock, from the laptop on the tailnet (`ADDR` is the listening 
 
 ```bash
 systemctl status webapp; journalctl -u webapp -o cat       # running; one line per request
-curl -si http://ADDR:8443/ | head -20                      # 200, with the CSP and the other headers
-curl -s http://ADDR:8443/api/tickets                       # regisseur's tickets
-curl -s http://ADDR:8443/api/tickets/TICKET/messages       # the ticket's messages
-curl -sN http://ADDR:8443/api/stream                       # events as they happen; Ctrl-C
-curl -s "http://ADDR:8443/api/egress?vm=VM_ID&n=5"         # barre's last decisions for a VM
-curl -si -H 'Host: evil.example' http://ADDR:8443/         # 403
-curl -si -H 'Origin: http://evil.example' http://ADDR:8443/api/tickets   # 403
-sudo systemctl stop mime; curl -si http://ADDR:8443/api/tickets/TICKET/messages | head -1   # 503, and the rest still work
+curl -si http://ADDR:8080/ | head -20                      # 200, with the CSP and the other headers
+curl -s http://ADDR:8080/api/tickets                       # regisseur's tickets
+curl -s http://ADDR:8080/api/tickets/TICKET/messages       # the ticket's messages
+curl -sN http://ADDR:8080/api/stream                       # events as they happen; Ctrl-C
+curl -s "http://ADDR:8080/api/egress?vm=VM_ID&n=5"         # barre's last decisions for a VM
+curl -si -H 'Host: evil.example' http://ADDR:8080/         # 403
+curl -si -H 'Origin: http://evil.example' http://ADDR:8080/api/tickets   # 403
+sudo systemctl stop mime; curl -si http://ADDR:8080/api/tickets/TICKET/messages | head -1   # 503, and the rest still work
 sudo systemctl start mime
 ```
 
 And that no µVM reaches it: from one (`id=$(sudo barre-vm run)`), `sudo jete exec "$id" -- curl -m 5
-http://ADDR:8443/` must fail, with barre's refusal in `journalctl -u barre`.
+http://ADDR:8080/` must fail, with barre's refusal in `journalctl -u barre`.
 
 The routes, all `GET`: `/api/tickets`, `/api/tickets/ID` (regisseur's `ls` and `show`),
 `/api/tickets/ID/messages` (mime's record: lines to or from the ticket's agents' VMs, and lines

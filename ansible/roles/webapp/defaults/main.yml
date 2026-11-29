@@ -11,7 +11,7 @@ webapp_group: webapp
 # IPv4 address, from `tailscale ip -4` (the service is IPv4 only). Never loopback, 0.0.0.0 or the µVM
 # range; webapp refuses to start on those.
 webapp_listen_address: ""
-webapp_port: 8443
+webapp_port: 8080
 
 # Host names the app answers to besides the address, e.g. the host's
 # MagicDNS name ("hemlock.tail1234.ts.net"). A request with any other Host is

@@ -355,7 +355,7 @@ its own user.
   packets by their other end: with only the listening address allowed, the browser's own packets
   (source and destination both) would be dropped. The µVM network (`10.200.0.0/16`) is never let
   in, whatever range is set: an allow wins over a deny in systemd, so the role refuses a range
-  that reaches it, the unit denies it, and `webapp` itself drops a connection from it.
+  that reaches it, and `webapp` itself drops a connection from it.
 - Its configuration is the listening address, the allowed host names and the three socket paths,
   in a file Ansible writes. It reads no instance.
 - It starts after the tools, but doesn't need them: with a socket missing, its views for that
