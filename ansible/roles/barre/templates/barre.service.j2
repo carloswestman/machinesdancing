@@ -38,6 +38,9 @@ MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallFilter=~@privileged @resources
+# Back, from @privileged: giving the viewer socket to the viewers' group,
+# which the service is a member of (no capability needed).
+SystemCallFilter=@chown
 UMask=0077
 
 [Install]
