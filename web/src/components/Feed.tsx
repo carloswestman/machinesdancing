@@ -1,0 +1,34 @@
+import type { FeedItem } from "../model.ts";
+import { Scroll, MEANING, cn, time } from "./ui.tsx";
+
+const KIND = { refused: "refused", human: "question", blocked: "blocked", plain: "quiet" } as const;
+
+export function Feed({ items, empty, className }: { items: FeedItem[]; empty?: string; className?: string }) {
+  return (
+    <Scroll className={cn("panel", className)}>
+      {items.length === 0 ? (
+        <p className="p-3 text-sm text-muted">{empty ?? "Nothing yet. Events appear here as they happen."}</p>
+      ) : (
+        <ul className="divide-y divide-line/60" aria-live="off">
+          {items.map((i) => {
+            const m = MEANING[KIND[i.kind]];
+            return (
+              <li key={i.key} className="arrive flex gap-2 px-3 py-1.5 text-sm">
+                <span aria-hidden className={cn("w-4 shrink-0 text-center", m.text)}>
+                  {i.kind === "plain" ? "·" : m.glyph}
+                </span>
+                <span className="min-w-0 flex-1">
+                  {i.kind !== "plain" && <span className={cn("mr-1 font-semibold", m.text)}>{m.label}</span>}
+                  <span className="break-words">{i.text}</span>
+                </span>
+                <span className="shrink-0 font-mono text-xs text-muted">
+                  {i.source} {time(i.at)}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Scroll>
+  );
+}

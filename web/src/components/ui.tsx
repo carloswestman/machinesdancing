@@ -1,0 +1,69 @@
+import type { ReactNode } from "react";
+import * as ScrollArea from "@radix-ui/react-scroll-area";
+import { safeUrl, type Attention } from "../model.ts";
+
+export function cn(...parts: (string | false | null | undefined)[]): string {
+  return parts.filter(Boolean).join(" ");
+}
+
+/** What each accent means, with a glyph and a word: colour is never the only signal. */
+export const MEANING: Record<Attention | "refused" | "allowed", { glyph: string; label: string; text: string; glow: string }> = {
+  question: { glyph: "?", label: "question waiting", text: "text-human", glow: "var(--c-human)" },
+  blocked: { glyph: "■", label: "blocked", text: "text-blocked", glow: "var(--c-blocked)" },
+  refused: { glyph: "✕", label: "refused", text: "text-refused", glow: "var(--c-refused)" },
+  active: { glyph: "●", label: "active", text: "text-active", glow: "var(--c-active)" },
+  allowed: { glyph: "✓", label: "ok", text: "text-allowed", glow: "var(--c-allowed)" },
+  quiet: { glyph: "○", label: "quiet", text: "text-muted", glow: "transparent" },
+};
+
+export function Badge({ kind, children }: { kind: keyof typeof MEANING; children?: ReactNode }) {
+  const m = MEANING[kind];
+  return (
+    <span className={cn("chip", m.text)}>
+      <span aria-hidden className={cn(kind === "active" && "pulse")}>
+        {m.glyph}
+      </span>
+      <span>{children ?? m.label}</span>
+    </span>
+  );
+}
+
+/** A link only if it's https; otherwise the text, as text. */
+export function Link({ href, children }: { href: unknown; children?: ReactNode }) {
+  const url = safeUrl(href);
+  if (!url) return <span className="break-all">{children ?? String(href)}</span>;
+  return (
+    <a href={url} target="_blank" rel="noopener noreferrer">
+      {children ?? url}
+    </a>
+  );
+}
+
+export function Scroll({ children, className }: { children: ReactNode; className?: string }) {
+  return (
+    <ScrollArea.Root className={cn("overflow-hidden", className)}>
+      <ScrollArea.Viewport className="h-full w-full">{children}</ScrollArea.Viewport>
+      <ScrollArea.Scrollbar orientation="vertical" className="flex w-2 touch-none select-none p-0.5">
+        <ScrollArea.Thumb className="relative flex-1 rounded-full bg-line" />
+      </ScrollArea.Scrollbar>
+    </ScrollArea.Root>
+  );
+}
+
+export function Notice({ kind, title, children }: { kind: "blocked" | "refused"; title: string; children?: ReactNode }) {
+  const m = MEANING[kind];
+  return (
+    <div role="status" className={cn("panel glow p-3 text-sm")} style={{ ["--glow" as string]: m.glow }}>
+      <p className={cn("font-semibold", m.text)}>
+        <span aria-hidden>{m.glyph}</span> {title}
+      </p>
+      {children && <p className="mt-1 text-muted">{children}</p>}
+    </div>
+  );
+}
+
+export function time(at?: string): string {
+  if (!at) return "";
+  const d = new Date(at);
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}

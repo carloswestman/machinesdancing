@@ -1,17 +1,22 @@
 #!/usr/bin/env bash
-# install-webapp: builds webapp (release) and installs it on the VM hosts as
-# a service, through ansible/webapp.yml. The front end is embedded if web/dist
-# is there when it's built; without it the binary serves a plain page saying
-# so. Arguments go to ansible-playbook, e.g. --check --diff for a dry run, or
-# --limit <host>, or -e webapp_allowed_hosts='["hemlock.tailnet.ts.net"]'.
+# install-webapp: builds the front end (web/dist, with Node on this machine),
+# then webapp (release) with it embedded, and installs it on the VM hosts as
+# a service, through ansible/webapp.yml. hemlock never runs Node: the binary
+# carries the pages. Arguments go to ansible-playbook, e.g. --check --diff
+# for a dry run, or --limit <host>, or
+# -e webapp_allowed_hosts='["hemlock.tailnet.ts.net"]'.
 
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 
-if [ ! -d "$repo/web/dist" ]; then
-  echo "install-webapp: no web/dist: the app will serve its API and a page saying the front end isn't built" >&2
-fi
+command -v npm >/dev/null || { echo "install-webapp: npm not found: the front end is built with Node (see docs/guides/development.md)" >&2; exit 1; }
+# From the lock file, no install scripts (npm's supply chain stays off the host);
+# the build checks the libraries' licenses and fails on one that isn't permissive.
+(cd "$repo/web" && npm ci --ignore-scripts && npm run build)
+[ -f "$repo/web/dist/index.html" ] || { echo "install-webapp: web/dist/index.html wasn't built" >&2; exit 1; }
+# build.rs embeds web/dist; touch it so a rebuilt front end is always picked up.
+touch "$repo/crates/webapp/build.rs"
 cargo build --release --package webapp --manifest-path "$repo/Cargo.toml"
 cd "$repo/ansible"
 ansible-playbook webapp.yml "$@"
