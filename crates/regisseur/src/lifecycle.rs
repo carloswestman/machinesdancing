@@ -125,6 +125,38 @@ pub fn decide(s: &Seen) -> Vec<Do> {
     }
 }
 
+/// Why a ready-for-review isn't accepted.
+#[derive(Debug, PartialEq)]
+pub struct NotReady {
+    /// For the agent.
+    pub reason: String,
+    /// The head is the only thing wrong: GitHub may just not have caught up
+    /// with a push made a moment ago.
+    pub head_only: bool,
+}
+
+/// How often, and how many times, to look at GitHub again when only the head
+/// is wrong: the first look and four more, about ten seconds in all.
+pub const LOOKS: u32 = 5;
+pub const LOOK_EVERY: std::time::Duration = std::time::Duration::from_millis(2500);
+
+/// What to do with a failed check, after `looks` looks at GitHub.
+#[derive(Debug, PartialEq)]
+pub enum Verdict {
+    /// Look again later.
+    Wait,
+    /// Tell the agent.
+    Refuse(String),
+}
+
+pub fn verdict(failed: NotReady, looks: u32) -> Verdict {
+    if failed.head_only && looks < LOOKS {
+        Verdict::Wait
+    } else {
+        Verdict::Refuse(failed.reason)
+    }
+}
+
 /// Checks a ready-for-review against the pull requests from the ticket's
 /// branch: the pull request it names is one of them, open, opened by the
 /// role's App, with the commit it names at its head. Its URL, or why not,
@@ -134,28 +166,35 @@ pub fn check_ready(
     pulls: &[Pull],
     branch: &str,
     app: &str,
-) -> Result<String, String> {
+) -> Result<String, NotReady> {
+    let refuse = |reason: String| NotReady {
+        reason,
+        head_only: false,
+    };
     let Some(p) = pulls.iter().find(|p| p.url == ready.pull_request) else {
-        return Err(format!(
+        return Err(refuse(format!(
             "{} isn't a pull request from {branch}: open it from that branch",
             ready.pull_request
-        ));
+        )));
     };
     if !p.open {
-        return Err(format!("{} is closed", p.url));
+        return Err(refuse(format!("{} is closed", p.url)));
     }
     let bot = format!("{app}[bot]");
     if p.author != bot {
-        return Err(format!(
+        return Err(refuse(format!(
             "{} was opened by {}, not by {bot}",
             p.url, p.author
-        ));
+        )));
     }
     if p.head != ready.head {
-        return Err(format!(
-            "{}'s head on GitHub is {}, not {}, the commit you named: push it, or name the one that's there",
-            p.url, p.head, ready.head
-        ));
+        return Err(NotReady {
+            reason: format!(
+                "{}'s head on GitHub is {}, not {}, the commit you named: push it, or name the one that's there",
+                p.url, p.head, ready.head
+            ),
+            head_only: true,
+        });
     }
     Ok(p.url.clone())
 }
@@ -415,13 +454,16 @@ mod tests {
             check_ready(&ready, std::slice::from_ref(&p), "ticket/t", app).unwrap(),
             p.url
         );
-        let e = check_ready(&ready, &[], "ticket/t", app).unwrap_err();
+        let e = check_ready(&ready, &[], "ticket/t", app)
+            .unwrap_err()
+            .reason;
         assert!(e.contains("isn't a pull request from ticket/t"), "{e}");
         let mut other = p.clone();
         other.author = "someone".into();
         assert!(
             check_ready(&ready, &[other], "ticket/t", app)
                 .unwrap_err()
+                .reason
                 .contains("opened by someone")
         );
         let mut moved = p.clone();
@@ -429,12 +471,71 @@ mod tests {
         assert!(
             check_ready(&ready, &[moved], "ticket/t", app)
                 .unwrap_err()
+                .reason
                 .contains("push it")
         );
         assert!(
             check_ready(&ready, &[pull(false, false)], "ticket/t", app)
                 .unwrap_err()
+                .reason
                 .contains("closed")
         );
+    }
+
+    /// Looks as serve does: until accepted, refused, or told to wait out of looks.
+    fn looks(ready: &Ready, seen: Vec<Pull>) -> Result<String, String> {
+        let mut n = 0;
+        loop {
+            let p = seen[n.min(seen.len() - 1)].clone();
+            n += 1;
+            match check_ready(ready, &[p], "ticket/t", "example-worker") {
+                Ok(url) => return Ok(url),
+                Err(e) => match verdict(e, n as u32) {
+                    Verdict::Wait => {}
+                    Verdict::Refuse(why) => return Err(why),
+                },
+            }
+        }
+    }
+
+    #[test]
+    fn a_head_that_catches_up_is_accepted() {
+        let p = pull(true, false);
+        let ready = Ready {
+            id: "01A".into(),
+            pull_request: p.url.clone(),
+            head: p.head.clone(),
+        };
+        let mut old = p.clone();
+        old.head = "b".repeat(40);
+        assert_eq!(looks(&ready, vec![old, p.clone()]), Ok(p.url));
+    }
+
+    #[test]
+    fn a_head_that_never_catches_up_is_refused() {
+        let p = pull(true, false);
+        let ready = Ready {
+            id: "01A".into(),
+            pull_request: p.url.clone(),
+            head: p.head.clone(),
+        };
+        let mut old = p.clone();
+        old.head = "b".repeat(40);
+        let want = check_ready(&ready, &[old.clone()], "ticket/t", "example-worker")
+            .unwrap_err()
+            .reason;
+        assert_eq!(looks(&ready, vec![old]), Err(want));
+    }
+
+    #[test]
+    fn other_reasons_are_refused_at_once() {
+        let p = pull(false, false);
+        let ready = Ready {
+            id: "01A".into(),
+            pull_request: p.url.clone(),
+            head: p.head.clone(),
+        };
+        let e = check_ready(&ready, &[p], "ticket/t", "example-worker").unwrap_err();
+        assert!(matches!(verdict(e, 1), Verdict::Refuse(_)));
     }
 }
