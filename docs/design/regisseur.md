@@ -397,7 +397,7 @@ unauthenticated requests an hour. Its own App, not one of the others:
 An App's permissions are the same on every repo it's installed on, so they're narrowed per token:
 `github-token` mints a token for one repo with only the permissions asked for. regisseur's App has
 contents write and pull requests read. regisseur asks for contents write on the work repo, and
-read only on the instance repo and the product repos (`github-token --read`). The product repos'
+read only on the instance repo and the product repos (`github-token --contents` and `--read`). The product repos'
 `main` is protected by the ruleset either way. The App is made with
 `scripts/create-github-app NAME --permissions contents=write,pull_requests=read`.
 

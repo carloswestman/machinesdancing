@@ -148,12 +148,10 @@ impl Host {
         self.run(&argv, None).await.map(drop)
     }
 
-    /// A token for regisseur's own App, narrowed to `repo`.
+    /// A token for regisseur's own App, narrowed to `repo`: read only, or
+    /// contents write, for the work repo.
     pub async fn github_token(&self, app: &str, repo: &str, read: bool) -> Result<String, String> {
-        let mut argv = vec![GITHUB_TOKEN];
-        if read {
-            argv.push("--read");
-        }
+        let mut argv = vec![GITHUB_TOKEN, if read { "--read" } else { "--contents" }];
         argv.extend([app, repo]);
         let t = String::from_utf8_lossy(&self.run(&argv, None).await?)
             .trim()
