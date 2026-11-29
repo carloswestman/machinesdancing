@@ -179,12 +179,11 @@ impl Host {
         refs: &[String],
         body: &Value,
     ) -> Result<String, String> {
-        let mut argv = vec![MIME, "send", ty, "--to", to];
+        // First: the sudoers file allows `mime send --as system *` only.
+        let mut argv = vec![MIME, "send", "--as", "system", ty, "--to", to];
         for r in refs {
             argv.extend(["--ref", r]);
         }
-        // Last: the sudoers file allows `mime send * --as system` only.
-        argv.extend(["--as", "system"]);
         let body = serde_json::to_vec(body).unwrap();
         let out = self.run(&argv, Some(&body)).await?;
         Ok(String::from_utf8_lossy(&out).trim().to_string())
