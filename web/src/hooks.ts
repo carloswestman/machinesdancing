@@ -111,3 +111,13 @@ export function useMessages(id: string, tick: number): Loaded<Message[]> & { com
   }, [r.data]);
   return { data: r.data ? list : seen.id === id && seen.list.length ? seen.list : undefined, error: r.error, loading: r.loading, complete: r.data?.complete };
 }
+
+/** The time, as milliseconds, renewed every `every` ms: for how long something has waited. */
+export function useNow(every: number): number {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), every);
+    return () => clearInterval(t);
+  }, [every]);
+  return now;
+}

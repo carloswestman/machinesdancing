@@ -185,8 +185,12 @@ JSON for reads, SSE for streams, the same origin as the app. Names are a sketch.
 | `GET /api/stream` | SSE: regisseur's events and mime's records, merged, each with its source and id |
 | `GET /api/egress?vm=ID`, `/api/egress/stream` | barre's `recent` and `follow`, per VM |
 | `GET /api/metrics?range=…` | The dashboard's numbers ([below](#the-views)), computed from the event record and mime's record |
-| `GET /api/session` | A fresh CSRF token ([Security](#security)) |
-| `POST /api/answer`, `POST /api/stop` | The two writes |
+| `GET /api/session` | A fresh CSRF token (`{"token", "expires_in"}`; [Security](#security)) |
+| `POST /api/answer` | `{ticket, question, text}`: an `answer` to the agent that asked, as `human`, with the question's id in `refs`. Answers `{id}`, the message's. `403` without a valid token in `X-CSRF-Token` or without the app's own Origin; `409` if the question isn't an open question of the ticket; `422` with mime's own words if mime refuses it |
+| `POST /api/stop` | `{ticket}`: regisseur's `stop`. Answers `{ticket, state: "cancelled"}`; `404` for a ticket regisseur doesn't know, `409` with regisseur's words if it refuses |
+
+A write's body is JSON (`Content-Type: application/json`), at most 16 KiB (`413` past it), with no
+field but the ones named (`400`).
 
 The web app caches nothing beyond a short window; the tools are the truth. History is read from
 the tools' records on start, so a restart of the app loses nothing.
@@ -376,6 +380,23 @@ its own user.
 | W2 | Answer and stop | On a real ticket the agent asks a question; the human sees it first on the dashboard, answers it in the ticket view, and the agent continues. The human stops another ticket from the app. A `POST` without the CSRF token, or from another origin, is refused. Both are in the records: the answer from `human` with `via: "viewer"`, the stop as a commit by regisseur's App saying "stopped by the human". |
 | W3 | The dashboard | The dashboard shows the KPIs and time charts of [The views](#the-views), computed from the records, including the split of cycle time into the agent's and the human's, and they agree with `regisseur ls` and mime's log on a day of real tickets. |
 | W4 | The graph and the timeline | The live graph is the home page and shows a real ticket's messages travelling as they happen, a refusal included, stopping where it was refused; a question waiting, a blocked ticket and a refusal are each unmistakable at a glance, in that order of weight; each ticket has its timeline. It holds its frame budget on a laptop with a day's traffic replayed, reads with `prefers-reduced-motion` on, and the style guide is in the repo. |
+
+W2 is built, not yet run on hemlock: the server has `GET /api/session`, `POST /api/answer` and
+`POST /api/stop` ([The API](#the-api)), and the front end has the answer box under an open
+question (the answer shows at once as the human's, and the record's line replaces it), the stop
+button with a confirmation in the page, and the dashboard's first part, the questions waiting
+for the human with how long each has waited, each opening its ticket. What W2 still needs is its
+done-when on hemlock, with a real ticket that asks and another that is stopped. Choices made,
+for review: a token is 256 random bits held in the process's memory, with its birth time, and
+valid for 12 hours; a table of the tokens made (at most 1000, the oldest dropped) is the
+secret, so a restart forgets them all and no hash or signature library is needed. The
+front end fetches one on its first write, keeps it in memory, and asks for another once if the
+server says it isn't valid. A question is *open* as in the page: an accepted `question` from one
+of the ticket's agents now listed by regisseur to `human`, with no accepted `answer` from
+`human` to that agent that names it in its `refs` (an answer with no refs, from a shell, closes
+the agent's earlier questions). The stop's confirmation says the ticket becomes cancelled, the VM
+goes, and a turn in progress is lost (open question 8: a `review` ticket isn't made harder to
+stop). The request body is read only for a `POST`, up to the limit.
 
 W1 is done: the human checked each part of its done-when on hemlock. `webapp` at the host's tailnet
 address on port 8080, from the laptop, showed the tickets (the finished ones too), a ticket's

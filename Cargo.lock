@@ -1752,6 +1752,7 @@ dependencies = [
  "clap",
  "hyper",
  "hyper-util",
+ "rustix",
  "serde",
  "serde_json",
  "tokio",

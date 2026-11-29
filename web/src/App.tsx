@@ -4,11 +4,15 @@ import { Slots, Tickets } from "./components/Tickets.tsx";
 import { TicketView } from "./components/TicketView.tsx";
 import { Feed } from "./components/Feed.tsx";
 import { Badge } from "./components/ui.tsx";
+import { Waiting } from "./components/Actions.tsx";
+import { useNow } from "./hooks.ts";
+import { waiting } from "./model.ts";
 
 export function App() {
   const route = useRoute();
   const live = useLive();
   const list = useTickets(live.ticks.regisseur);
+  const now = useNow(1000);
   return (
     <div className="mx-auto max-w-7xl px-4 py-4">
       <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
@@ -44,6 +48,8 @@ export function App() {
         {route.page === "ticket" ? (
           <TicketView id={route.id} live={live} />
         ) : (
+          <div className="space-y-6">
+          <Waiting items={waiting(list.data?.tickets ?? [], now)} />
           <div className="grid gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
             <Tickets state={list} />
             <section aria-labelledby="live-h" className="space-y-3">
@@ -52,6 +58,7 @@ export function App() {
               </h2>
               <Feed items={live.feed} className="h-[70vh]" />
             </section>
+          </div>
           </div>
         )}
       </main>

@@ -7,6 +7,7 @@ pub mod api;
 pub mod assets;
 pub mod config;
 pub mod guard;
+pub mod session;
 pub mod sse;
 pub mod upstream;
 
@@ -27,6 +28,7 @@ use tokio::sync::{Semaphore, mpsc};
 
 use config::Config;
 use guard::Guard;
+use session::Sessions;
 use upstream::Upstream;
 
 /// What a response holds: bytes known in full, or a stream of them.
@@ -68,6 +70,8 @@ pub struct App {
     pub regisseur: Upstream,
     pub mime: Upstream,
     pub barre: Upstream,
+    /// The CSRF tokens made since this process started.
+    pub sessions: Sessions,
     /// The embedded front end, as `(url path, bytes)`.
     pub assets: &'static [(&'static str, &'static [u8])],
     /// How long a stream waits before it asks a tool's socket again.
@@ -81,6 +85,7 @@ impl App {
             regisseur: Upstream::new("regisseur", &config.regisseur_socket),
             mime: Upstream::new("mime", &config.mime_socket),
             barre: Upstream::new("barre", &config.barre_socket),
+            sessions: Sessions::new(session::TTL),
             assets: assets::EMBEDDED,
             retry: Duration::from_secs(2),
         }
@@ -110,10 +115,11 @@ pub async fn handle(
     method: &hyper::Method,
     uri: &hyper::Uri,
     headers: &hyper::HeaderMap,
+    body: Result<Bytes, StatusCode>,
 ) -> Resp {
     let mut response = match app.guard.check(method, headers) {
         Err(refusal) => error_response(StatusCode::FORBIDDEN, refusal.reason()),
-        Ok(()) => api::route(app, method, uri, headers).await,
+        Ok(()) => api::route(app, method, uri, headers, body).await,
     };
     guard::add_security_headers(response.headers_mut());
     // No CORS header is ever sent; the other end of what the check refuses.
@@ -129,6 +135,31 @@ pub async fn handle(
         response.status().as_u16()
     );
     response
+}
+
+/// The most a request's body may be: a write is a ticket, an id and a few lines.
+pub const BODY_LIMIT: usize = 16 << 10;
+
+/// A request's body, up to [`BODY_LIMIT`]; past it, the status to refuse with.
+async fn read_body(mut body: Incoming, headers: &hyper::HeaderMap) -> Result<Bytes, StatusCode> {
+    let declared = headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<usize>().ok());
+    if declared.is_some_and(|n| n > BODY_LIMIT) {
+        return Err(StatusCode::PAYLOAD_TOO_LARGE);
+    }
+    let mut out = Vec::new();
+    while let Some(frame) = std::future::poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await {
+        let frame = frame.map_err(|_| StatusCode::BAD_REQUEST)?;
+        if let Some(data) = frame.data_ref() {
+            if out.len() + data.len() > BODY_LIMIT {
+                return Err(StatusCode::PAYLOAD_TOO_LARGE);
+            }
+            out.extend_from_slice(data);
+        }
+    }
+    Ok(Bytes::from(out))
 }
 
 /// The most connections served at once.
@@ -158,9 +189,14 @@ pub async fn serve(listener: TcpListener, app: Arc<App>) {
             let service = service_fn(move |req: Request<Incoming>| {
                 let app = app.clone();
                 async move {
-                    let (parts, _body) = req.into_parts();
+                    let (parts, body) = req.into_parts();
+                    let body = if parts.method == hyper::Method::POST {
+                        read_body(body, &parts.headers).await
+                    } else {
+                        Ok(Bytes::new())
+                    };
                     Ok::<_, Infallible>(
-                        handle(&app, &parts.method, &parts.uri, &parts.headers).await,
+                        handle(&app, &parts.method, &parts.uri, &parts.headers, body).await,
                     )
                 }
             });

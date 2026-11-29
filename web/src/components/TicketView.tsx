@@ -1,7 +1,9 @@
 import * as Tabs from "@radix-ui/react-tabs";
-import { useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useMessages, useTicket, type Live } from "../hooks.ts";
-import { endpoints, mergeMessages, related, type Message } from "../model.ts";
+import { endpoints, isFinished, mergeMessages, related, type Message } from "../model.ts";
+import * as write from "../write.ts";
+import { StopButton } from "./Actions.tsx";
 import { Badge, Link, Notice, cn } from "./ui.tsx";
 import { AgentLine } from "./Tickets.tsx";
 import { Chat } from "./Chat.tsx";
@@ -17,12 +19,21 @@ export function TicketView({ id, live }: { id: string; live: Live }) {
   const t = useTicket(id, live.ticks.regisseur);
   const msgs = useMessages(id, live.ticks.mime);
   const ticket = t.data?.ticket;
+  // What this page sent, shown at once as the human's; the record's own line replaces it (same id).
+  const [sent, setSent] = useState<Message[]>([]);
+  const answer = useCallback(
+    async (q: Message, text: string) => {
+      const r = await write.answer(id, q.id, text);
+      setSent((s) => [...s, { id: r.id, at: new Date().toISOString(), from: "human", to: q.from, type: "answer", refs: [q.id], body: { text } }]);
+    },
+    [id],
+  );
   const all = useMemo<Message[]>(() => {
-    const fetched = msgs.data ?? [];
+    const fetched = mergeMessages(msgs.data ?? [], sent);
     const ends = ticket ? endpoints(ticket, fetched, live.mime) : new Set<string>();
     const streamed = ticket ? live.mime.filter((m) => related(m, ticket, ends)) : [];
     return mergeMessages(fetched, streamed);
-  }, [msgs.data, live.mime, ticket]);
+  }, [msgs.data, sent, live.mime, ticket]);
   const events = live.feed.filter((f) => f.ticket === id);
 
   return (
@@ -57,6 +68,11 @@ export function TicketView({ id, live }: { id: string; live: Live }) {
               pull request: <Link href={ticket.pull_request} />
             </p>
           )}
+          {!isFinished(ticket) && !ticket.error && (
+            <div className="mt-3">
+              <StopButton ticket={ticket.ticket} stop={async () => void (await write.stop(ticket.ticket))} />
+            </div>
+          )}
         </header>
       )}
       <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
@@ -73,7 +89,7 @@ export function TicketView({ id, live }: { id: string; live: Live }) {
           {msgs.data && msgs.complete === false && (
             <p className="text-xs text-muted">The record is long: only the oldest part of it was searched.</p>
           )}
-          {msgs.data && <Chat messages={all} />}
+          {msgs.data && <Chat messages={all} answer={ticket && !isFinished(ticket) ? answer : undefined} />}
         </section>
         <Tabs.Root defaultValue="agents" className="space-y-2">
           <Tabs.List className="flex border-b border-line" aria-label="Ticket details">

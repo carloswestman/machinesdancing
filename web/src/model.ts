@@ -131,8 +131,9 @@ export function openQuestions(messages: Message[]): Set<string> {
     if (isRefused(m)) continue;
     if (m.type === "question" && m.to === "human") open.add(m.id);
     else if (m.type === "answer" && m.from === "human") {
-      // An answer closes the earlier questions of its recipient.
-      for (const q of messages) if (q.type === "question" && q.from === m.to && q.id < m.id) open.delete(q.id);
+      // An answer closes the questions its refs name; one with no refs, the earlier questions of its recipient.
+      const refs = m.refs ?? [];
+      for (const q of messages) if (q.type === "question" && q.from === m.to && (refs.length ? refs.includes(q.id) : q.id < m.id)) open.delete(q.id);
     }
   }
   return open;
@@ -198,4 +199,48 @@ export function feedItem(source: Source, id: string | null, e: Record<string, un
     kind: blocked ? "blocked" : name === "error" ? "fault" : name === "not-ready" || name === "conflict" ? "told" : "plain",
     ticket: s(e.ticket) || undefined,
   };
+}
+
+const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/** When a message was made, from its id (a ULID: 48 bits of milliseconds first); undefined if the id isn't one. */
+export function ulidTime(id: string): number | undefined {
+  if (!/^[0-9A-HJKMNP-TV-Z]{26}$/i.test(id)) return undefined;
+  let ms = 0;
+  for (const c of id.slice(0, 10).toUpperCase()) ms = ms * 32 + CROCKFORD.indexOf(c);
+  return ms <= 2 ** 48 - 1 && ms > 0 ? ms : undefined;
+}
+
+/** "42s", "5m", "3h 20m", "2d 4h": how long something has waited. */
+export function formatWait(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ${m % 60}m`;
+  return `${Math.floor(h / 24)}d ${h % 24}h`;
+}
+
+export interface Waiting {
+  ticket: string;
+  title?: string;
+  agent: string;
+  question: string;
+  /** Milliseconds since the question was asked, if its id says. */
+  waited?: number;
+}
+
+/** The questions waiting for the human, the longest wait first. */
+export function waiting(list: Ticket[], now: number): Waiting[] {
+  const out: Waiting[] = [];
+  for (const t of list) {
+    if (isFinished(t)) continue;
+    for (const a of t.agents ?? []) {
+      if (!a.waiting_for_answer) continue;
+      const at = ulidTime(a.waiting_for_answer);
+      out.push({ ticket: t.ticket, title: t.title, agent: `${a.role} ${a.vm}`, question: a.waiting_for_answer, waited: at === undefined ? undefined : Math.max(0, now - at) });
+    }
+  }
+  return out.sort((a, b) => (b.waited ?? -1) - (a.waited ?? -1) || a.ticket.localeCompare(b.ticket));
 }

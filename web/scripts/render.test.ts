@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "vite";
 
-type R = (which: "tickets" | "down" | "chat" | "feed", data?: unknown) => string;
+type R = (which: "tickets" | "down" | "chat" | "answerable" | "stop" | "waiting" | "feed", data?: unknown) => string;
 let render: R;
 
 before(async () => {
@@ -68,4 +68,31 @@ test("a conversation shows refs, open questions and refusals, as text", () => {
 
 test("the feed marks a refusal with a word, not only a colour", () => {
   assert.match(render("feed", [{ key: "k", source: "mime", text: "a → b: x", kind: "refused" }]), /refused/);
+});
+
+test("only an open question has an answer box, and only where answering is possible", () => {
+  const log = [
+    { id: "1", from: "vm1", to: "human", type: "question", body: { text: hostile } },
+    { id: "2", from: "human", to: "vm1", type: "answer", body: { text: "yes" } },
+    { id: "3", from: "vm1", to: "human", type: "question", body: { text: "again?" } },
+  ];
+  const html = render("answerable", log);
+  assert.equal(html.split("<textarea").length - 1, 1, "one box, under the open question");
+  assert.ok(html.indexOf("again?") < html.indexOf("<textarea"));
+  assert.ok(!html.includes("<img"));
+  assert.ok(!render("chat", log).includes("<textarea"), "no box when the view can't answer");
+});
+
+test("the stop button's confirmation is built into the page and says what stopping does", () => {
+  const html = render("stop", "t1");
+  assert.match(html, /Stop this ticket/);
+  assert.ok(!html.includes("alertdialog"), "asks only after the click");
+});
+
+test("the questions waiting say how long, and open their ticket", () => {
+  const html = render("waiting", [{ ticket: "t1", title: hostile, agent: "worker vm1", question: "Q", waited: 5 * 60_000 }]);
+  assert.match(html, /waiting 5m/);
+  assert.ok(html.includes('href="/tickets/t1"'));
+  assert.ok(!html.includes("<img"));
+  assert.match(render("waiting", []), /No agent is waiting/);
 });
