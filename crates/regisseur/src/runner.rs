@@ -20,8 +20,10 @@ use crate::state::Agent;
 /// The largest prompt in one turn: an argument can't be much longer
 /// (Linux's limit is 128 KiB). More messages wait for the next turn.
 const PROMPT_LIMIT: usize = 100 << 10;
-/// How long one wait on the inbox lasts before checking for a stop.
-const WAIT: u64 = 30;
+/// How long one wait on the inbox lasts before checking for a stop. Long:
+/// each wait is a sudo session in the host's journal, and removing an agent
+/// doesn't wait on it (its VM goes, and the wait ends with it).
+const WAIT: u64 = 300;
 
 /// What the runner tells regisseur.
 #[derive(Debug)]
@@ -133,6 +135,11 @@ impl Runner {
                     None => return,
                 },
             };
+            // Stopped while it waited: what it took stays pending in the
+            // agent's saved state, which was saved before it was taken.
+            if self.stopped() {
+                return;
+            }
             let budget = &self.budget;
             if self.agent.turns >= budget.turns {
                 return self.blocked(format!("its budget of {} turns is spent", budget.turns));

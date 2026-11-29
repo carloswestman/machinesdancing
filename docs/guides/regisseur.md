@@ -89,6 +89,30 @@ agent named at its head. Then the ticket is `review`. If not, the agent gets `no
 Review and merge on GitHub, as usual. Within a minute of the merge, the ticket is `done` and the
 µVM is gone, with its access. Closing the pull request without merging cancels the ticket.
 
+With the rules on (below), a review asking for changes, or commenting, reaches the agent within a
+minute: the ticket goes back to `in-flight`, and the agent reads your review with `gh`, pushes a
+fix and sends `ready-for-review` again. When `main` moves, regisseur merges it into the branches
+of tickets in review; on a conflict, the agent is told, with the files, and resolves it.
+
+## Rules
+
+Reactions beyond the lifecycle are rules, in the instance, each with its channel:
+
+```toml
+[[regisseur.rules]]
+on = "review.submitted"
+do = "send-review"
+
+[[regisseur.rules]]
+on = "main.updated"
+do = "update-branches"
+
+[[mime.channels]]
+from = "system"
+to = "worker"
+types = ["task", "not-ready", "review", "conflict"]
+```
+
 ## Stopping one
 
 - `state: cancelled` in the ticket, or `ssh hemlock sudo regisseur stop ID`: its agent is removed.

@@ -15,11 +15,11 @@ use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc, watch};
 
 use crate::control::Ask;
-use crate::github::{self, GitHub, Pull};
+use crate::github::{self, GitHub, Pull, Review};
 use crate::harness::Harness;
 use crate::host::Host;
 use crate::instance::{Instance, github_repo};
-use crate::lifecycle::{self, Do, Seen};
+use crate::lifecycle::{self, Do, Seen, Updated};
 use crate::runner::{Report, Runner};
 use crate::state::{Agent, Known, Ready, Status, Store};
 use crate::ticket::{self, State, Ticket};
@@ -79,6 +79,10 @@ struct Regisseur {
     agents: BTreeMap<String, Agent>,
     runners: HashMap<String, watch::Sender<bool>>,
     pulls: HashMap<String, Option<Pull>>,
+    /// The reviews of tickets' pull requests, for send-review.
+    reviews: HashMap<String, Vec<Review>>,
+    /// The head of each product repo's main, for update-branches.
+    heads: HashMap<String, String>,
     vms: BTreeSet<String>,
     refreshed: HashMap<String, Instant>,
     bots: HashMap<String, u64>,
@@ -112,7 +116,7 @@ pub async fn serve(config: Config, paths: Paths) -> Result<(), String> {
         let (tx, host) = (tx.clone(), host.clone());
         async move {
             loop {
-                match host.wait("system", 30).await {
+                match host.wait("system", 300).await {
                     Ok(m) if m.is_empty() => {}
                     Ok(m) => {
                         let _ = tx.send(Event::Bus(m));
@@ -166,6 +170,8 @@ pub async fn serve(config: Config, paths: Paths) -> Result<(), String> {
         agents,
         runners: HashMap::new(),
         pulls: HashMap::new(),
+        reviews: HashMap::new(),
+        heads: HashMap::new(),
         vms: BTreeSet::new(),
         refreshed: HashMap::new(),
         bots: HashMap::new(),
@@ -481,6 +487,7 @@ impl Regisseur {
                 }
             }
         }
+        self.rules().await;
         self.keep_running().await;
         self.push().await;
     }
@@ -547,6 +554,153 @@ impl Regisseur {
                     self.pulls.insert(id, p.into_iter().next());
                 }
                 Err(e) => self.event(json!({"event": "error", "ticket": id, "error": e})),
+            }
+        }
+
+        // What the rules react to: reviews of pull requests in review, and
+        // main, for the repos with branches in review.
+        let settings = self.instance.as_ref().map(|i| i.settings());
+        let send_review = settings.is_some_and(|s| s.has_rule("send-review"));
+        let update = settings.is_some_and(|s| s.has_rule("update-branches"));
+        let in_review: Vec<(String, String, u64)> = self
+            .tickets
+            .values()
+            .filter_map(|t| t.as_ref().ok())
+            .filter(|t| t.state == State::Review)
+            .filter_map(|t| {
+                let a = self.agents.values().find(|a| a.ticket == t.id)?;
+                let p = self.pulls.get(&t.id)?.as_ref()?;
+                Some((t.id.clone(), a.repo.clone(), p.number))
+            })
+            .collect();
+        if send_review {
+            for (id, repo, number) in &in_review {
+                match self.gh.reviews(repo, *number).await {
+                    Ok(r) => {
+                        self.reviews.insert(id.clone(), r);
+                    }
+                    Err(e) => self.event(json!({"event": "error", "ticket": id, "error": e})),
+                }
+            }
+        }
+        if update {
+            let repos: BTreeSet<String> = in_review.iter().map(|(_, r, _)| r.clone()).collect();
+            for repo in repos {
+                match self.gh.head(&repo).await {
+                    Ok(h) => {
+                        self.heads.insert(repo, h);
+                    }
+                    Err(e) => self.event(json!({"event": "error", "repo": repo, "error": e})),
+                }
+            }
+        }
+    }
+
+    /// The rules the instance turns on, for tickets in review: a review
+    /// goes to the agent, and its branch is brought up to main.
+    async fn rules(&mut self) {
+        let in_review: Vec<(Ticket, Agent, Pull)> = self
+            .tickets
+            .values()
+            .filter_map(|t| t.as_ref().ok())
+            .filter(|t| t.state == State::Review)
+            .filter_map(|t| {
+                let a = self.agents.values().find(|a| a.ticket == t.id)?;
+                let p = self.pulls.get(&t.id)?.as_ref()?;
+                (a.status == Status::Active && p.open).then(|| (t.clone(), a.clone(), p.clone()))
+            })
+            .collect();
+        for (t, a, p) in in_review {
+            if let Err(e) = self.review_rule(&t, &a, &p).await {
+                self.event(json!({"event": "error", "ticket": t.id, "error": e}));
+            }
+        }
+    }
+
+    async fn review_rule(&mut self, t: &Ticket, a: &Agent, p: &Pull) -> Result<(), String> {
+        let app = self.role_app(&a.role)?;
+        let bot = format!("{app}[bot]");
+        let reviews = self.reviews.get(&t.id).cloned().unwrap_or_default();
+        let new: Vec<Review> = lifecycle::new_reviews(&reviews, a.reviews_seen, &bot)
+            .into_iter()
+            .cloned()
+            .collect();
+        if let Some(last) = new.last() {
+            for r in &new {
+                let state = if r.state == "CHANGES_REQUESTED" {
+                    "changes-requested"
+                } else {
+                    "commented"
+                };
+                let body =
+                    json!({"pull_request": p.url, "review": r.url, "state": state, "by": r.author});
+                self.host
+                    .send("review", &a.vm, std::slice::from_ref(&p.url), &body)
+                    .await?;
+                self.event(json!({"event": "review", "ticket": t.id, "vm": a.vm, "review": r.url, "state": state}));
+            }
+            if let Some(ag) = self.agents.get_mut(&a.vm) {
+                ag.reviews_seen = last.id;
+            }
+            self.save(&a.vm);
+            let why = format!("{} reviewed it: {}", last.author, last.url);
+            return self
+                .set(t, State::InFlight, Some(p.url.clone()), None, &why)
+                .await;
+        }
+
+        // Up to main, unless a turn is running: then the agent is at work
+        // in its clone, and this waits for the next pass.
+        let Some(head) = self.heads.get(&a.repo).cloned() else {
+            return Ok(());
+        };
+        if a.main.as_deref() == Some(head.as_str()) || a.in_turn {
+            return Ok(());
+        }
+        let harness = Harness::get(&a.harness)?;
+        let (_, email) = self.bot(&app).await?;
+        let name = format!("{} (µVM {})", a.role, a.vm);
+        let mut argv: Vec<String> = ["runuser", "-u", &harness.user, "--", "env"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        for k in ["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"] {
+            argv.push(format!("{k}={name}"));
+        }
+        for k in ["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"] {
+            argv.push(format!("{k}={email}"));
+        }
+        argv.extend(["bash", "-c", lifecycle::UPDATE, "update", &a.workspace].map(String::from));
+        let out = self.host.exec(&a.vm, &argv).await?;
+        let result =
+            lifecycle::updated(out.code, &String::from_utf8_lossy(&out.stdout), &out.stderr)?;
+        if let Some(ag) = self.agents.get_mut(&a.vm) {
+            ag.main = Some(head.clone());
+        }
+        self.save(&a.vm);
+        match result {
+            Updated::Current => Ok(()),
+            Updated::Merged => {
+                self.event(
+                    json!({"event": "branch.updated", "ticket": t.id, "vm": a.vm, "main": head}),
+                );
+                Ok(())
+            }
+            Updated::Conflict(files) => {
+                let body = json!({"pull_request": p.url, "main": head, "files": files});
+                self.host
+                    .send("conflict", &a.vm, std::slice::from_ref(&p.url), &body)
+                    .await?;
+                self.event(
+                    json!({"event": "conflict", "ticket": t.id, "vm": a.vm, "files": files}),
+                );
+                let why = format!(
+                    "main ({}) conflicts with it, in {}",
+                    &head[..12],
+                    files.join(", ")
+                );
+                self.set(t, State::InFlight, Some(p.url.clone()), None, &why)
+                    .await
             }
         }
     }
@@ -832,6 +986,8 @@ impl Regisseur {
             asked: None,
             ready: None,
             checked: None,
+            reviews_seen: 0,
+            main: None,
             started: crate::now(),
         };
         self.agents.insert(vm.clone(), agent);
@@ -909,7 +1065,9 @@ says what you may send). If you're blocked on a decision that's the human's, ask
 your turn: the answer comes back as your next prompt.\n\
 - When the pull request is open and your last commit is pushed, send ready-for-review to system, \
 with the pull request's URL, the commit (`git rev-parse HEAD`) and a summary, and end your turn. \
-The system checks it; if something's missing, it says what.\n\n\
+The system checks it; if something's missing, it says what.\n\
+- After that, the system may send you a review of your pull request (read it with `gh`) or a \
+conflict with main. Address it, push, and send ready-for-review again.\n\n\
 Your task is the message below.",
             role = a.role,
             ticket = a.ticket,

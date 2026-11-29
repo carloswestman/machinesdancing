@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "review",
+  "description": "From the system: someone reviewed your pull request. Read it with gh, address it, push, and send ready-for-review again.",
+  "type": "object",
+  "required": ["pull_request", "review", "state", "by"],
+  "additionalProperties": false,
+  "properties": {
+    "pull_request": {"type": "string", "pattern": "^https://github\\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+$"},
+    "review": {"type": "string", "minLength": 1},
+    "state": {"enum": ["changes-requested", "commented"]},
+    "by": {"type": "string", "minLength": 1}
+  }
+}

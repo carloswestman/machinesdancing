@@ -17,6 +17,16 @@ pub const BUILTIN: &[(&str, &str)] = &[
         include_str!("../types/ready-for-review.json"),
     ),
     ("not-ready", include_str!("../types/not-ready.json")),
+    ("review", include_str!("../types/review.json")),
+    ("conflict", include_str!("../types/conflict.json")),
+];
+
+/// The rules there are: an event, and the built-in action it may trigger,
+/// with the message type the action sends to the role
+/// (docs/design/regisseur.md#rules).
+pub const RULES: &[(&str, &str, &str)] = &[
+    ("review.submitted", "send-review", "review"),
+    ("main.updated", "update-branches", "conflict"),
 ];
 
 /// The channels a role that delivers a pull request needs, for the lifecycle.
@@ -119,6 +129,24 @@ pub struct Settings {
     pub github_app: String,
     #[serde(default = "two")]
     pub max_agents: usize,
+    /// The reactions beyond the lifecycle.
+    #[serde(default)]
+    pub rules: Vec<Rule>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Rule {
+    pub on: String,
+    #[serde(rename = "do")]
+    pub action: String,
+}
+
+impl Settings {
+    /// Whether the instance turns on the rule with this action.
+    pub fn has_rule(&self, action: &str) -> bool {
+        self.rules.iter().any(|r| r.action == action)
+    }
 }
 
 fn two() -> usize {
@@ -159,6 +187,23 @@ impl Instance {
                 settings.work
             )
         })?;
+        for r in &settings.rules {
+            if !RULES
+                .iter()
+                .any(|(on, action, _)| *on == r.on && *action == r.action)
+            {
+                let known: Vec<String> = RULES
+                    .iter()
+                    .map(|(on, a, _)| format!("{a} on {on}"))
+                    .collect();
+                return Err(format!(
+                    "no rule {} on {}; there are: {}",
+                    r.action,
+                    r.on,
+                    known.join(", ")
+                ));
+            }
+        }
         for r in &self.repos {
             github_repo(&r.url).ok_or_else(|| {
                 format!("repo url must be https://github.com/OWNER/REPO: {}", r.url)
@@ -203,6 +248,18 @@ impl Instance {
                 {
                     return Err(format!(
                         "regisseur needs a mime channel from {from} to {to} carrying {ty}"
+                    ));
+                }
+            }
+            // And those the rules use.
+            for (_, action, ty) in RULES {
+                if settings.has_rule(action)
+                    && !mime.channels.iter().any(|c| {
+                        c.from == "system" && c.to == *name && c.types.iter().any(|t| t == ty)
+                    })
+                {
+                    return Err(format!(
+                        "the rule {action} needs a mime channel from system to {name} carrying {ty}"
                     ));
                 }
             }
@@ -350,6 +407,32 @@ from = "worker"
 to = "system"
 types = ["ready-for-review"]
 "#;
+
+    #[test]
+    fn rules_need_their_channels() {
+        let dir = std::env::temp_dir().join(format!("regisseur-rules-{}", std::process::id()));
+        let rules = "\n[[regisseur.rules]]\non = \"review.submitted\"\ndo = \"send-review\"\n";
+        // The rule's table goes in [regisseur]'s place: after the sample's.
+        let with = |channels: &str| sample(&dir, "", &format!("{rules}{SYSTEM}{channels}"));
+        let e = with("").unwrap_err();
+        assert!(
+            e.contains("send-review needs a mime channel from system to worker carrying review"),
+            "{e}"
+        );
+        let inst =
+            with("\n[[mime.channels]]\nfrom = \"system\"\nto = \"worker\"\ntypes = [\"review\"]\n")
+                .unwrap();
+        assert!(inst.settings().has_rule("send-review"));
+        assert!(!inst.settings().has_rule("update-branches"));
+        let bad = sample(
+            &dir,
+            "",
+            "\n[[regisseur.rules]]\non = \"main.updated\"\ndo = \"send-review\"\n",
+        )
+        .unwrap_err();
+        assert!(bad.contains("no rule send-review on main.updated"), "{bad}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn loads_and_builds_the_attach_configuration() {

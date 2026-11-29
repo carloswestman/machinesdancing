@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "conflict",
+  "description": "From the system: main moved, and merging it into your branch conflicts. Merge it yourself, resolve the files, push, and send ready-for-review again.",
+  "type": "object",
+  "required": ["pull_request", "main", "files"],
+  "additionalProperties": false,
+  "properties": {
+    "pull_request": {"type": "string", "pattern": "^https://github\\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+$"},
+    "main": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "files": {"type": "array", "items": {"type": "string"}}
+  }
+}

@@ -71,6 +71,13 @@ pub struct Agent {
     /// The last ready-for-review checked, by id: each is checked once.
     #[serde(default)]
     pub checked: Option<String>,
+    /// The newest review of its pull request passed to it, by GitHub's id.
+    #[serde(default)]
+    pub reviews_seen: u64,
+    /// The commit of main its branch was last brought up to, or found
+    /// conflicting with.
+    #[serde(default)]
+    pub main: Option<String>,
     pub started: String,
 }
 

@@ -2,7 +2,7 @@
 //! what to do (docs/design/regisseur.md#the-lifecycle). No effects here, so
 //! every step can be checked on its own, and repeating one is harmless.
 
-use crate::github::Pull;
+use crate::github::{Pull, Review};
 use crate::state::{Agent, Ready, Status};
 use crate::ticket::{State, Ticket};
 
@@ -160,6 +160,50 @@ pub fn check_ready(
     Ok(p.url.clone())
 }
 
+/// The reviews to pass to the agent: newer than the last it was given, by
+/// someone other than its own App, asking for changes or commenting.
+pub fn new_reviews<'a>(reviews: &'a [Review], seen: u64, bot: &str) -> Vec<&'a Review> {
+    reviews
+        .iter()
+        .filter(|r| r.id > seen && r.author != bot)
+        .filter(|r| matches!(r.state.as_str(), "CHANGES_REQUESTED" | "COMMENTED"))
+        .collect()
+}
+
+/// What bringing a branch up to main came to, in the agent's workspace.
+#[derive(Debug, PartialEq)]
+pub enum Updated {
+    /// It had main already.
+    Current,
+    /// main merged in, and pushed.
+    Merged,
+    /// main conflicts with it, in these files; the merge was undone.
+    Conflict(Vec<String>),
+}
+
+/// Brings the branch in the workspace `$1` up to main, as the agent would:
+/// exit 3 and the conflicting files on a conflict, with the merge undone.
+pub const UPDATE: &str = "cd \"$1\" && git fetch --quiet origin || exit 1
+if git merge-base --is-ancestor origin/HEAD HEAD; then echo current; exit 0; fi
+base=$(git rev-parse --abbrev-ref origin/HEAD); base=${base#origin/}
+if git merge --quiet -m \"Merge $base into $(git branch --show-current)\" origin/HEAD >/dev/null; then
+  git push --quiet origin HEAD && echo merged
+else
+  git diff --name-only --diff-filter=U; git merge --abort; exit 3
+fi";
+
+pub fn updated(code: Option<i32>, stdout: &str, stderr: &str) -> Result<Updated, String> {
+    match (code, stdout.trim()) {
+        (Some(0), "current") => Ok(Updated::Current),
+        (Some(0), "merged") => Ok(Updated::Merged),
+        (Some(3), files) => Ok(Updated::Conflict(files.lines().map(String::from).collect())),
+        _ => Err(format!(
+            "bringing the branch up to main: exit code {code:?}: {}",
+            stderr.trim()
+        )),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -200,6 +244,8 @@ mod tests {
             asked: None,
             ready: None,
             checked: None,
+            reviews_seen: 0,
+            main: None,
             started: String::new(),
         }
     }
@@ -300,6 +346,42 @@ mod tests {
             [Do::Remove(blocked.vm.clone())]
         );
         assert_eq!(decide(&seen(&ticket(Done), None, None)), []);
+    }
+
+    #[test]
+    fn reviews_and_updates() {
+        let r = |id, author: &str, state: &str| Review {
+            id,
+            url: format!("u{id}"),
+            author: author.into(),
+            state: state.into(),
+        };
+        let all = [
+            r(1, "carlos", "CHANGES_REQUESTED"),
+            r(2, "example-worker[bot]", "COMMENTED"),
+            r(3, "carlos", "APPROVED"),
+            r(4, "carlos", "COMMENTED"),
+        ];
+        let ids = |seen| {
+            new_reviews(&all, seen, "example-worker[bot]")
+                .iter()
+                .map(|r| r.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(0), [1, 4]);
+        assert_eq!(ids(1), [4]);
+        assert_eq!(ids(4), Vec::<u64>::new());
+
+        assert_eq!(updated(Some(0), "current\n", ""), Ok(Updated::Current));
+        assert_eq!(updated(Some(0), "merged\n", ""), Ok(Updated::Merged));
+        assert_eq!(
+            updated(Some(3), "README.md\nsrc/a.rs\n", ""),
+            Ok(Updated::Conflict(vec![
+                "README.md".into(),
+                "src/a.rs".into()
+            ]))
+        );
+        assert!(updated(Some(1), "", "fatal: no remote").is_err());
     }
 
     #[test]
