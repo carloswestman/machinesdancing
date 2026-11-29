@@ -142,3 +142,5 @@ for a slot, oldest first.
 - `regisseur ls` shows a ticket it can't read as `invalid`, with why: fix the file.
 - `journalctl -u regisseur -o cat` has every event and error.
 - barre's log says what an agent reached, or was refused ([claude-code.md](claude-code.md#seeing-what-it-did)).
+- An answer the agent seems not to have had: `sudo mime log --to ID` shows whether mime accepted
+  it, and `regisseur ls` whether the agent is still waiting.
