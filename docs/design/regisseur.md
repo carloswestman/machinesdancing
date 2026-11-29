@@ -490,6 +490,15 @@ that would have to be undone.
   `done`. `priority` orders the queue, then oldest first.
 - **Trackers.** A Jira or GitHub Issues connector writes ticket files, with `origin` naming the
   issue, so the work repo stays the truth.
+- **Archiving.** Finished tickets would fill `tickets/`: GitHub's web view lists at most 1,000
+  files in a directory, and open work gets hard to find among done. Once a ticket is `done` or
+  `cancelled`, regisseur moves it to `archive/<year>-<month>/<id>.md`, in a commit of its own, so
+  `tickets/` holds only live work and regisseur reads only that. History follows the file
+  (`git log --follow`). Ids stay unique across both: regisseur refuses a new ticket named like an
+  archived one. Not a directory per state (`tickets/queued/<id>.md`): every change of state would
+  be a rename, splitting the history, breaking links (the `task` message's among them), and
+  turning the human's edit and regisseur's change, made at the same time, into an edit against a
+  rename, the hardest conflict for git. A state field is a one-line change; a ticket moves once.
 
 ## Open questions
 
