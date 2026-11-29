@@ -1,0 +1,712 @@
+//! The server against fake viewer sockets and a raw HTTP client, so each
+//! request's Host and Origin are whatever the test says.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{TcpListener, TcpStream, UnixListener};
+use webapp::App;
+use webapp::guard::Guard;
+use webapp::upstream::Upstream;
+
+// ---- Fake tools ----
+
+/// What a fake socket does with a request: reply with these lines and hang
+/// up, or reply and then hold the connection open, as `follow` does.
+enum Reply {
+    Lines(Vec<Value>),
+    Stream(Vec<Value>),
+}
+
+type Handler = Arc<dyn Fn(Value) -> Reply + Send + Sync>;
+
+fn dir(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("webapp-test-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn fake(path: &Path, handler: impl Fn(Value) -> Reply + Send + Sync + 'static) {
+    let listener = UnixListener::bind(path).unwrap();
+    let handler: Handler = Arc::new(handler);
+    tokio::spawn(async move {
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            let handler = handler.clone();
+            tokio::spawn(async move {
+                let (read, mut write) = stream.into_split();
+                let mut read = BufReader::new(read);
+                let mut line = String::new();
+                read.read_line(&mut line).await.unwrap();
+                let (lines, hold) = match handler(serde_json::from_str(&line).unwrap()) {
+                    Reply::Lines(l) => (l, false),
+                    Reply::Stream(l) => (l, true),
+                };
+                for l in lines {
+                    write.write_all(format!("{l}\n").as_bytes()).await.unwrap();
+                }
+                if hold {
+                    // Until the client goes.
+                    let _ = read.read_line(&mut String::new()).await;
+                }
+            });
+        }
+    });
+}
+
+/// A `follow` over `lines`, which have ids: the ones after `after`.
+fn follow(req: &Value, lines: &[Value]) -> Reply {
+    let after = req["after"].as_str().unwrap_or("");
+    let mut out = vec![json!({"ok": true})];
+    out.extend(
+        lines
+            .iter()
+            .filter(|l| l["id"].as_str().unwrap() > after)
+            .cloned(),
+    );
+    Reply::Stream(out)
+}
+
+// ---- The app, and a client ----
+
+struct Server {
+    addr: String,
+    app_dir: PathBuf,
+}
+
+async fn start(name: &str, assets: &'static [(&'static str, &'static [u8])]) -> Server {
+    let d = dir(name);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = App {
+        guard: Guard::new(addr, &["webapp.test".to_string()]),
+        regisseur: Upstream::new("regisseur", d.join("regisseur.sock")),
+        mime: Upstream::new("mime", d.join("mime.sock")),
+        barre: Upstream::new("barre", d.join("barre.sock")),
+        assets,
+        retry: Duration::from_millis(50),
+    };
+    tokio::spawn(webapp::serve(listener, Arc::new(app)));
+    Server {
+        addr: addr.to_string(),
+        app_dir: d,
+    }
+}
+
+impl Server {
+    fn sock(&self, tool: &str) -> PathBuf {
+        self.app_dir.join(format!("{tool}.sock"))
+    }
+
+    /// A request with the Host of the server, and these extra headers.
+    async fn get(&self, path: &str, headers: &[(&str, &str)]) -> Response {
+        self.request("GET", path, Some(&self.addr), headers).await
+    }
+
+    async fn request(
+        &self,
+        method: &str,
+        path: &str,
+        host: Option<&str>,
+        headers: &[(&str, &str)],
+    ) -> Response {
+        let mut s = TcpStream::connect(&self.addr).await.unwrap();
+        let mut req = format!("{method} {path} HTTP/1.1\r\nConnection: close\r\n");
+        if let Some(h) = host {
+            req += &format!("Host: {h}\r\n");
+        }
+        for (k, v) in headers {
+            req += &format!("{k}: {v}\r\n");
+        }
+        req += "\r\n";
+        s.write_all(req.as_bytes()).await.unwrap();
+        let mut raw = Vec::new();
+        s.read_to_end(&mut raw).await.unwrap();
+        Response::parse(&String::from_utf8(raw).unwrap())
+    }
+
+    /// An open stream: the status and headers read, the events to come.
+    async fn stream(&self, path: &str, headers: &[(&str, &str)]) -> Events {
+        let mut s = TcpStream::connect(&self.addr).await.unwrap();
+        let mut req = format!("GET {path} HTTP/1.1\r\nHost: {}\r\n", self.addr);
+        for (k, v) in headers {
+            req += &format!("{k}: {v}\r\n");
+        }
+        req += "\r\n";
+        s.write_all(req.as_bytes()).await.unwrap();
+        let mut reader = BufReader::new(s);
+        let mut head = String::new();
+        loop {
+            let mut l = String::new();
+            reader.read_line(&mut l).await.unwrap();
+            if l == "\r\n" {
+                break;
+            }
+            head += &l;
+        }
+        assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+        assert!(
+            head.to_lowercase()
+                .contains("content-type: text/event-stream"),
+            "{head}"
+        );
+        Events { reader }
+    }
+}
+
+struct Response {
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: String,
+}
+
+impl Response {
+    fn parse(raw: &str) -> Response {
+        let (head, body) = raw.split_once("\r\n\r\n").unwrap();
+        let mut lines = head.lines();
+        let status = lines
+            .next()
+            .unwrap()
+            .split(' ')
+            .nth(1)
+            .unwrap()
+            .parse()
+            .unwrap();
+        let headers = lines
+            .map(|l| {
+                let (k, v) = l.split_once(": ").unwrap();
+                (k.to_lowercase(), v.to_string())
+            })
+            .collect();
+        Response {
+            status,
+            headers,
+            body: body.to_string(),
+        }
+    }
+
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
+    }
+
+    fn json(&self) -> Value {
+        serde_json::from_str(&self.body).unwrap_or_else(|e| panic!("{e}: {}", self.body))
+    }
+
+    fn assert_security_headers(&self) {
+        let csp = self.header("content-security-policy").expect("a CSP");
+        for d in [
+            "default-src 'self'",
+            "frame-ancestors 'none'",
+            "base-uri 'none'",
+            "form-action 'none'",
+        ] {
+            assert!(csp.contains(d), "{csp}");
+        }
+        assert!(!csp.contains("unsafe"), "{csp}");
+        assert_eq!(self.header("x-content-type-options"), Some("nosniff"));
+        assert_eq!(self.header("referrer-policy"), Some("no-referrer"));
+        assert_eq!(self.header("x-frame-options"), Some("DENY"));
+        assert!(
+            self.headers
+                .iter()
+                .all(|(k, _)| !k.starts_with("access-control-")),
+            "CORS"
+        );
+    }
+}
+
+struct Events {
+    reader: BufReader<TcpStream>,
+}
+
+#[derive(Debug)]
+struct Event {
+    id: Option<String>,
+    name: Option<String>,
+    data: Value,
+}
+
+impl Events {
+    /// The next event that isn't a comment or the retry advice.
+    async fn next(&mut self) -> Event {
+        let (mut id, mut name, mut data) = (None, None, None);
+        loop {
+            let mut l = String::new();
+            let n = tokio::time::timeout(Duration::from_secs(5), self.reader.read_line(&mut l))
+                .await
+                .expect("an event in time")
+                .unwrap();
+            assert!(n > 0, "the stream ended");
+            // Chunked encoding puts sizes between lines; they carry no `:`.
+            let l = l.trim_end();
+            if l.is_empty() {
+                if let Some(data) = data.take() {
+                    return Event { id, name, data };
+                }
+            } else if let Some(v) = l.strip_prefix("id: ") {
+                id = Some(v.to_string());
+            } else if let Some(v) = l.strip_prefix("event: ") {
+                name = Some(v.to_string());
+            } else if let Some(v) = l.strip_prefix("data: ") {
+                data = Some(serde_json::from_str(v).unwrap());
+            }
+        }
+    }
+}
+
+// ---- Host, Origin and the headers ----
+
+#[tokio::test]
+async fn a_wrong_host_is_refused_and_the_response_still_has_its_headers() {
+    let s = start("host", &[]).await;
+    for host in ["evil.example", "evil.example:1", "127.0.0.1", "webapp.test"] {
+        let r = s.request("GET", "/api/tickets", Some(host), &[]).await;
+        assert_eq!(r.status, 403, "{host}");
+        r.assert_security_headers();
+    }
+    let r = s.request("GET", "/", None, &[]).await;
+    assert_eq!(r.status, 403, "no Host at all");
+    // The configured name and the address are answered to.
+    let port = s.addr.rsplit(':').next().unwrap();
+    let named = format!("webapp.test:{port}");
+    assert_eq!(s.request("GET", "/", Some(&named), &[]).await.status, 200);
+    assert_eq!(s.get("/", &[]).await.status, 200);
+}
+
+#[tokio::test]
+async fn a_foreign_origin_is_refused() {
+    let s = start("origin", &[]).await;
+    let own = format!("http://{}", s.addr);
+    for origin in [
+        "http://evil.example",
+        "null",
+        "https://127.0.0.1",
+        &format!("{own}/x"),
+    ] {
+        let r = s.get("/api/tickets", &[("Origin", origin)]).await;
+        assert_eq!(r.status, 403, "{origin}");
+        r.assert_security_headers();
+    }
+    // Its own origin is fine (the tool's socket is missing: not the check).
+    let r = s.get("/api/tickets", &[("Origin", &own)]).await;
+    assert_eq!(r.status, 503);
+}
+
+#[tokio::test]
+async fn nothing_but_get_works_and_a_post_needs_its_origin() {
+    let s = start("methods", &[]).await;
+    let own = format!("http://{}", s.addr);
+    let r = s
+        .request(
+            "POST",
+            "/api/answer",
+            Some(&s.addr),
+            &[("Content-Length", "0")],
+        )
+        .await;
+    assert_eq!(r.status, 403, "no Origin");
+    let r = s
+        .request(
+            "POST",
+            "/api/answer",
+            Some(&s.addr),
+            &[("Origin", "http://evil.example"), ("Content-Length", "0")],
+        )
+        .await;
+    assert_eq!(r.status, 403, "foreign Origin");
+    let r = s
+        .request(
+            "POST",
+            "/api/answer",
+            Some(&s.addr),
+            &[("Origin", &own), ("Content-Length", "0")],
+        )
+        .await;
+    assert_eq!(r.status, 405, "no writes in W1");
+    assert_eq!(r.header("allow"), Some("GET"));
+    // A preflight gets no CORS answer.
+    let r = s
+        .request(
+            "OPTIONS",
+            "/api/tickets",
+            Some(&s.addr),
+            &[("Origin", "http://evil.example")],
+        )
+        .await;
+    assert_eq!(r.status, 403);
+    assert!(
+        r.headers
+            .iter()
+            .all(|(k, _)| !k.starts_with("access-control-"))
+    );
+}
+
+#[tokio::test]
+async fn every_kind_of_response_has_the_headers() {
+    static ASSETS: &[(&str, &[u8])] = &[("/index.html", b"<p>app</p>")];
+    let s = start("headers", ASSETS).await;
+    for path in [
+        "/",
+        "/api/tickets",
+        "/api/nope",
+        "/missing.js",
+        "/some/route",
+    ] {
+        s.get(path, &[]).await.assert_security_headers();
+    }
+}
+
+// ---- The front end ----
+
+#[tokio::test]
+async fn without_a_front_end_the_root_says_so() {
+    let s = start("nofront", &[]).await;
+    let r = s.get("/", &[]).await;
+    assert_eq!(r.status, 200);
+    assert!(r.body.contains("front end isn't built"));
+    assert_eq!(s.get("/app.js", &[]).await.status, 404);
+}
+
+#[tokio::test]
+async fn an_embedded_front_end_is_served_with_its_routes() {
+    static ASSETS: &[(&str, &[u8])] = &[
+        ("/index.html", b"<p>app</p>"),
+        ("/assets/app.js", b"console.log(1)"),
+    ];
+    let s = start("front", ASSETS).await;
+    let r = s.get("/", &[]).await;
+    assert_eq!((r.status, r.body.as_str()), (200, "<p>app</p>"));
+    let r = s.get("/assets/app.js", &[]).await;
+    assert_eq!(
+        r.header("content-type"),
+        Some("text/javascript; charset=utf-8")
+    );
+    assert_eq!(
+        s.get("/tickets/x", &[]).await.body,
+        "<p>app</p>",
+        "a route of the app"
+    );
+    assert_eq!(s.get("/assets/gone.js", &[]).await.status, 404);
+    assert_eq!(s.get("/api/nope", &[]).await.status, 404);
+}
+
+// ---- Routes against fake sockets ----
+
+#[tokio::test]
+async fn tickets_and_a_ticket() {
+    let s = start("tickets", &[]).await;
+    fake(&s.sock("regisseur"), |req| {
+        match req["op"].as_str().unwrap() {
+            "ls" => Reply::Lines(vec![
+                json!({"ok": true, "tickets": [{"ticket": "t1"}], "slots": {"max": 2, "used": 0}, "queue": []}),
+            ]),
+            "show" if req["ticket"] == "t1" => Reply::Lines(vec![
+                json!({"ok": true, "ticket": {"ticket": "t1", "state": "working"}}),
+            ]),
+            "show" => Reply::Lines(vec![json!({"ok": false, "error": "no ticket nope"})]),
+            op => panic!("{op}"),
+        }
+    });
+    let r = s.get("/api/tickets", &[]).await;
+    assert_eq!(r.status, 200);
+    assert_eq!(r.header("content-type"), Some("application/json"));
+    assert_eq!(r.json()["tickets"][0]["ticket"], "t1");
+    assert_eq!(r.json()["slots"]["max"], 2);
+    assert!(r.json().get("ok").is_none());
+    let r = s.get("/api/tickets/t1", &[]).await;
+    assert_eq!(r.json()["ticket"]["state"], "working");
+    assert_eq!(s.get("/api/tickets/nope", &[]).await.status, 404);
+    // Ids that aren't ticket ids never reach the tool.
+    assert_eq!(s.get("/api/tickets/..", &[]).await.status, 404);
+    assert_eq!(s.get("/api/tickets/a%2Fb", &[]).await.status, 404);
+}
+
+#[tokio::test]
+async fn a_tickets_messages_are_its_agents_and_its_refs() {
+    let s = start("messages", &[]).await;
+    fake(&s.sock("regisseur"), |req| {
+        assert_eq!(req["ticket"], "t1");
+        Reply::Lines(vec![
+            json!({"ok": true, "ticket": {"ticket": "t1", "agents": [{"vm": "vmA"}]}}),
+        ])
+    });
+    let record = vec![
+        json!({"id": "01", "from": "system", "to": "vmA", "type": "task", "refs": [], "body": {}}),
+        json!({"id": "02", "from": "vmB", "to": "human", "type": "question", "refs": [], "body": {}}),
+        json!({"id": "03", "from": "vmA", "to": "human", "type": "question", "refs": [], "body": {}}),
+        json!({"id": "04", "from": "human", "to": "vmC", "type": "answer", "refs": ["t1"], "body": {}}),
+        json!({"id": "05", "from": "human", "to": "vmC", "type": "answer", "refs": ["t2"], "body": {}}),
+    ];
+    fake(&s.sock("mime"), move |req| {
+        assert_eq!(req["op"], "log");
+        Reply::Lines(vec![json!({"ok": true, "lines": record})])
+    });
+    let r = s.get("/api/tickets/t1/messages", &[]).await;
+    assert_eq!(r.status, 200);
+    let body = r.json();
+    let ids: Vec<&str> = body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["01", "03", "04"]);
+    assert_eq!(r.json()["complete"], true);
+}
+
+#[tokio::test]
+async fn a_missing_socket_is_said_and_the_rest_work() {
+    let s = start("missing", &[]).await;
+    // Only mime is up.
+    fake(&s.sock("mime"), |_| {
+        Reply::Lines(vec![json!({"ok": true, "lines": []})])
+    });
+    for path in [
+        "/api/tickets",
+        "/api/tickets/t1",
+        "/api/tickets/t1/messages",
+    ] {
+        let r = s.get(path, &[]).await;
+        assert_eq!(r.status, 503, "{path}");
+        assert_eq!(r.json()["tool"], "regisseur");
+        assert_eq!(r.json()["available"], false);
+        r.assert_security_headers();
+    }
+    let r = s.get("/api/egress", &[]).await;
+    assert_eq!((r.status, r.json()["tool"].as_str()), (503, Some("barre")));
+    // The page and the others still work.
+    assert_eq!(s.get("/", &[]).await.status, 200);
+}
+
+#[tokio::test]
+async fn egress_is_barres_recent_for_a_vm() {
+    let s = start("egress", &[]).await;
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let seen2 = seen.clone();
+    fake(&s.sock("barre"), move |req| {
+        seen2.lock().unwrap().push(req);
+        Reply::Lines(vec![
+            json!({"ok": true, "lines": [{"id": "b1", "vm": "vmA", "decision": "allow"}]}),
+        ])
+    });
+    let r = s.get("/api/egress?vm=vmA&n=3", &[]).await;
+    assert_eq!(r.json()["lines"][0]["decision"], "allow");
+    assert_eq!(
+        seen.lock().unwrap()[0],
+        json!({"op": "recent", "vm": "vmA", "n": 3})
+    );
+    assert_eq!(s.get("/api/egress?vm=a%20b", &[]).await.status, 400);
+    assert_eq!(s.get("/api/egress?n=0", &[]).await.status, 400);
+    assert_eq!(
+        seen.lock().unwrap().len(),
+        1,
+        "bad requests never reached barre"
+    );
+}
+
+// ---- SSE ----
+
+fn regisseur_events() -> Vec<Value> {
+    (1..=3)
+        .map(|i| json!({"id": format!("R{i}"), "event": "turn.ended", "n": i}))
+        .collect()
+}
+
+fn mime_record() -> Vec<Value> {
+    (1..=3)
+        .map(|i| json!({"id": format!("M{i}"), "from": "vmA", "to": "human", "type": "progress"}))
+        .collect()
+}
+
+#[tokio::test]
+async fn without_a_cursor_the_stream_starts_from_now() {
+    let s = start("stream", &[]).await;
+    let reg = Arc::new(Mutex::new(Vec::new()));
+    let mim = Arc::new(Mutex::new(Vec::new()));
+    let (r2, m2) = (reg.clone(), mim.clone());
+    fake(&s.sock("regisseur"), move |req| {
+        r2.lock().unwrap().push(req.clone());
+        // Without `after`, regisseur goes from now: nothing to send yet.
+        follow(
+            &req,
+            &if req["after"].is_null() {
+                vec![]
+            } else {
+                regisseur_events()
+            },
+        )
+    });
+    fake(&s.sock("mime"), move |req| {
+        m2.lock().unwrap().push(req.clone());
+        follow(&req, &mime_record())
+    });
+    let mut ev = s.stream("/api/stream", &[]).await;
+    // From now: the fake mime's records are all older, regisseur has nothing.
+    let mut statuses = 0;
+    while statuses < 2 {
+        let e = ev.next().await;
+        assert_eq!(e.name.as_deref(), Some("status"));
+        assert_eq!(e.data["available"], true);
+        statuses += 1;
+    }
+    assert!(reg.lock().unwrap()[0].get("after").is_none());
+    let after = mim.lock().unwrap()[0]["after"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        after.len(),
+        26,
+        "mime is asked from now, not from the start: {after}"
+    );
+}
+
+#[tokio::test]
+async fn the_stream_resumes_from_last_event_id() {
+    let s = start("resume", &[]).await;
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let seen2 = seen.clone();
+    fake(&s.sock("regisseur"), move |req| {
+        seen2.lock().unwrap().push(("regisseur", req.clone()));
+        follow(&req, &regisseur_events())
+    });
+    let seen3 = seen.clone();
+    fake(&s.sock("mime"), move |req| {
+        seen3.lock().unwrap().push(("mime", req.clone()));
+        follow(&req, &mime_record())
+    });
+    let mut ev = s
+        .stream("/api/stream", &[("Last-Event-ID", "r=R1;m=M2")])
+        .await;
+    let mut got = Vec::new();
+    while got.len() < 3 {
+        let e = ev.next().await;
+        if e.name.as_deref() != Some("status") {
+            got.push(e);
+        }
+    }
+    // Only what came after: R2, R3 from regisseur and M3 from mime.
+    let mut ids: Vec<String> = got
+        .iter()
+        .map(|e| e.data["id"].as_str().unwrap().to_string())
+        .collect();
+    ids.sort();
+    assert_eq!(ids, ["M3", "R2", "R3"]);
+    for e in &got {
+        assert_eq!(e.name.as_deref(), e.data["source"].as_str());
+        assert_eq!(e.data["event"]["id"], e.data["id"]);
+    }
+    // Each event's id is the cursor after it, so a reconnect there loses nothing.
+    let last_reg = got
+        .iter()
+        .rfind(|e| e.data["source"] == "regisseur")
+        .unwrap();
+    assert!(
+        last_reg.id.as_deref().unwrap().starts_with("r=R3;"),
+        "{:?}",
+        last_reg.id
+    );
+    {
+        let requests = seen.lock().unwrap();
+        let asked = |tool: &str, after: &str| {
+            requests
+                .iter()
+                .any(|(t, r)| *t == tool && r["after"] == after)
+        };
+        assert!(asked("regisseur", "R1"));
+        assert!(asked("mime", "M2"));
+    }
+    // An id that isn't one is ignored.
+    let mut ev = s
+        .stream("/api/stream", &[("Last-Event-ID", "r=;m=x y; $$")])
+        .await;
+    ev.next().await;
+}
+
+#[tokio::test]
+async fn the_stream_asks_again_from_its_cursor_when_a_socket_goes_and_comes_back() {
+    let s = start("reconnect", &[]).await;
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let asked2 = asked.clone();
+    // The first connection gets one line and is closed; later ones, the rest.
+    fake(&s.sock("mime"), move |req| {
+        let mut asked = asked2.lock().unwrap();
+        asked.push(req.clone());
+        let lines = mime_record();
+        if asked.len() == 1 {
+            Reply::Lines(vec![json!({"ok": true}), lines[0].clone()])
+        } else {
+            follow(&req, &lines)
+        }
+    });
+    // regisseur isn't there at all.
+    let mut ev = s.stream("/api/stream", &[("Last-Event-ID", "m=M0")]).await;
+    let mut seen = Vec::new();
+    while seen
+        .iter()
+        .filter(|e: &&Event| e.name.as_deref() == Some("mime"))
+        .count()
+        < 3
+    {
+        seen.push(ev.next().await);
+    }
+    let ids: Vec<&str> = seen
+        .iter()
+        .filter(|e| e.name.as_deref() == Some("mime"))
+        .map(|e| e.data["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["M1", "M2", "M3"], "no line twice, none missed");
+    assert_eq!(asked.lock().unwrap()[1]["after"], "M1");
+    let down = seen
+        .iter()
+        .find(|e| e.name.as_deref() == Some("status") && e.data["source"] == "regisseur")
+        .expect("regisseur said to be down");
+    assert_eq!(down.data["available"], false);
+}
+
+#[tokio::test]
+async fn the_egress_stream_follows_a_vm_and_resumes() {
+    let s = start("egress-stream", &[]).await;
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let seen2 = seen.clone();
+    let lines: Vec<Value> = (1..=3)
+        .map(|i| json!({"id": format!("B{i}"), "vm": "vmA", "decision": "refuse"}))
+        .collect();
+    fake(&s.sock("barre"), move |req| {
+        seen2.lock().unwrap().push(req.clone());
+        follow(&req, &lines)
+    });
+    let mut ev = s
+        .stream("/api/egress/stream?vm=vmA", &[("Last-Event-ID", "B1")])
+        .await;
+    let status = ev.next().await;
+    assert_eq!(status.name.as_deref(), Some("status"));
+    let e = ev.next().await;
+    assert_eq!(
+        (e.id.as_deref(), e.name.as_deref()),
+        (Some("B2"), Some("barre"))
+    );
+    assert_eq!(e.data["event"]["decision"], "refuse");
+    assert_eq!(ev.next().await.id.as_deref(), Some("B3"));
+    assert_eq!(
+        seen.lock().unwrap()[0],
+        json!({"op": "follow", "vm": "vmA", "after": "B1"})
+    );
+    // Without barre, the stream says so.
+    let none = start("egress-none", &[]).await;
+    let mut ev = none.stream("/api/egress/stream", &[]).await;
+    let e = ev.next().await;
+    assert_eq!(
+        (e.name.as_deref(), &e.data["available"]),
+        (Some("status"), &json!(false))
+    );
+    assert_eq!(e.data["source"], "barre");
+}

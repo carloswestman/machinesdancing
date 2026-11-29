@@ -372,6 +372,20 @@ its own user.
 | W3 | The dashboard | The dashboard shows the KPIs and time charts of [The views](#the-views), computed from the records, including the split of cycle time into the agent's and the human's, and they agree with `regisseur ls` and mime's log on a day of real tickets. |
 | W4 | The graph and the timeline | The live graph is the home page and shows a real ticket's messages travelling as they happen, a refusal included, stopping where it was refused; a question waiting, a blocked ticket and a refusal are each unmistakable at a glance, in that order of weight; each ticket has its timeline. It holds its frame budget on a laptop with a day's traffic replayed, reads with `prefers-reduced-motion` on, and the style guide is in the repo. |
 
+W1's server is built, not yet run on hemlock: `crates/webapp` has the read routes of [The
+API](#the-api), the checks of [What a browser can do](#what-a-browser-can-do) that apply to reads
+(Host, Origin, no CORS, the headers), the front end embedded from `web/dist` when it's there
+(without it, `/` says it isn't built), and the Ansible role and `scripts/install-webapp`. Its tests
+(`cargo test -p webapp`) cover the Host and Origin checks, the headers, routes against fake
+sockets, a missing socket, and resuming the streams. What W1 still needs: the front end (the next
+ticket), the checks on hemlock from the laptop and from a µVM, and the libraries' versions and
+licenses. Choices made on the way, for review: `/api/stream` starts mime from the current time
+without a `Last-Event-ID` (mime's `follow` without `after` replays the whole record); a ticket's
+messages are found by its running agents' VM ids and by `refs` naming the ticket, so a ticket
+whose VM is gone shows only the latter (open question 6); and `IPAddressAllow` names the tailnet's
+range beside the listening address, because systemd filters on the other end of a packet and the
+human's browser is on it.
+
 ## Later
 
 - **An identity layer**, when more than one person reaches it, or when approvals come (principle 8,

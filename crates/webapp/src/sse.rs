@@ -1,0 +1,226 @@
+//! Server-sent events from the tools' `follow` streams: one task per source
+//! asks the tool's socket for what comes after the stream's cursor, and
+//! asks again, from the cursor, whenever the socket goes or isn't there. The
+//! cursor is what `Last-Event-ID` carries, so a browser that reconnects
+//! resumes where it was; it holds the last id seen from each source.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use hyper::StatusCode;
+use hyper::body::Bytes;
+use hyper::header::{self, HeaderValue};
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
+
+use crate::upstream::Upstream;
+use crate::{App, Body, Resp};
+
+/// The last id seen from each source, by the source's name.
+pub type Cursor = BTreeMap<&'static str, String>;
+
+/// Makes a `follow` request from after an id, if there is one.
+pub type Request = Box<dyn Fn(Option<&str>) -> Value + Send + Sync>;
+
+pub struct Source {
+    pub name: &'static str,
+    pub upstream: Upstream,
+    /// The `follow` request, from after this id (if there is one).
+    pub request: Request,
+}
+
+enum Item {
+    Event {
+        source: &'static str,
+        line: Value,
+    },
+    Status {
+        source: &'static str,
+        error: Option<String>,
+    },
+}
+
+const KEEP_ALIVE: Duration = Duration::from_secs(15);
+
+/// The response for a stream of `sources`, from `cursor`; `event_id` makes
+/// the cursor into the `id:` an event carries.
+pub fn response(
+    app: &App,
+    sources: Vec<Source>,
+    cursor: Cursor,
+    event_id: fn(&Cursor) -> String,
+) -> Resp {
+    let (body_tx, body_rx) = mpsc::channel::<Bytes>(64);
+    let (tx, mut rx) = mpsc::channel::<Item>(256);
+    let cursor = Arc::new(Mutex::new(cursor));
+    for source in sources {
+        tokio::spawn(pump(source, cursor.clone(), tx.clone(), app.retry));
+    }
+    drop(tx);
+    // What the browser waits before it reconnects.
+    let retry = format!("retry: {}\n\n", app.retry.as_millis().max(1000));
+    tokio::spawn(async move {
+        if body_tx.send(Bytes::from(retry)).await.is_err() {
+            return;
+        }
+        let mut tick = tokio::time::interval(KEEP_ALIVE);
+        tick.tick().await;
+        loop {
+            let text = tokio::select! {
+                item = rx.recv() => match item {
+                    None => return,
+                    Some(Item::Status { source, error }) => {
+                        let data = json!({"source": source, "available": error.is_none(), "error": error});
+                        format!("event: status\ndata: {data}\n\n")
+                    }
+                    Some(Item::Event { source, line }) => {
+                        let id = line["id"].as_str().map(String::from);
+                        let mut id_line = String::new();
+                        if let Some(id) = &id {
+                            let mut c = cursor.lock().unwrap();
+                            // Already sent: a restarted stream may go over it again.
+                            if c.get(source).is_some_and(|last| last.as_str() >= id.as_str()) {
+                                continue;
+                            }
+                            c.insert(source, id.clone());
+                            id_line = format!("id: {}\n", event_id(&c));
+                        }
+                        let data = json!({"source": source, "id": id, "event": line});
+                        format!("{id_line}event: {source}\ndata: {data}\n\n")
+                    }
+                },
+                _ = tick.tick() => ": keep-alive\n\n".to_string(),
+                _ = body_tx.closed() => return,
+            };
+            if body_tx.send(Bytes::from(text)).await.is_err() {
+                return;
+            }
+        }
+    });
+    let mut r = hyper::Response::new(Body::Stream(body_rx));
+    *r.status_mut() = StatusCode::OK;
+    let h = r.headers_mut();
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/event-stream"),
+    );
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    h.insert("x-accel-buffering", HeaderValue::from_static("no"));
+    r
+}
+
+/// Keeps one source's lines coming, until the stream's reader is gone.
+async fn pump(source: Source, cursor: Arc<Mutex<Cursor>>, tx: mpsc::Sender<Item>, retry: Duration) {
+    let mut up: Option<bool> = None;
+    loop {
+        let after = cursor.lock().unwrap().get(source.name).cloned();
+        let request = (source.request)(after.as_deref());
+        let error = match source.upstream.open(&request).await {
+            Ok(mut opened) => {
+                if up != Some(true) {
+                    up = Some(true);
+                    let item = Item::Status {
+                        source: source.name,
+                        error: None,
+                    };
+                    if tx.send(item).await.is_err() {
+                        return;
+                    }
+                }
+                loop {
+                    let line = tokio::select! {
+                        line = opened.lines.next() => line,
+                        _ = tx.closed() => return,
+                    };
+                    match line {
+                        Ok(Some(line)) if line["ok"] == false => {
+                            break format!(
+                                "{}: {}",
+                                source.upstream.tool,
+                                line["error"].as_str().unwrap_or("failed")
+                            );
+                        }
+                        Ok(Some(line)) => {
+                            let item = Item::Event {
+                                source: source.name,
+                                line,
+                            };
+                            if tx.send(item).await.is_err() {
+                                return;
+                            }
+                        }
+                        Ok(None) => break format!("{} closed the stream", source.upstream.tool),
+                        Err(e) => break format!("{e:?}"),
+                    }
+                }
+            }
+            Err(e) => match e {
+                crate::upstream::Error::Unavailable(m)
+                | crate::upstream::Error::Refused(m)
+                | crate::upstream::Error::Protocol(m) => m,
+            },
+        };
+        if up != Some(false) {
+            up = Some(false);
+            let item = Item::Status {
+                source: source.name,
+                error: Some(error),
+            };
+            if tx.send(item).await.is_err() {
+                return;
+            }
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(retry) => {}
+            _ = tx.closed() => return,
+        }
+    }
+}
+
+/// An id as the tools make them: letters, digits, dashes.
+pub fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// A ULID for this moment, the smallest there is for it: mime's `follow`
+/// without an `after` goes through the whole record, and a stream that has
+/// no cursor means from now.
+pub fn ulid_now() -> String {
+    let ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    ulid_at(ms)
+}
+
+fn ulid_at(ms: u64) -> String {
+    const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let mut s: String = (0..10)
+        .rev()
+        .map(|i| ALPHABET[((ms >> (5 * i)) & 31) as usize] as char)
+        .collect();
+    s.push_str(&"0".repeat(16));
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_ulid_for_a_time() {
+        assert_eq!(ulid_at(0), "0".repeat(26));
+        assert_eq!(ulid_at(1), format!("{}1{}", "0".repeat(9), "0".repeat(16)));
+        assert_eq!(
+            ulid_at(32),
+            format!("{}10{}", "0".repeat(8), "0".repeat(16))
+        );
+        // Later times sort later.
+        assert!(ulid_at(1_800_000_000_001) > ulid_at(1_800_000_000_000));
+        assert_eq!(ulid_now().len(), 26);
+    }
+}

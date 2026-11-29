@@ -257,6 +257,81 @@ Do the same for the other two sockets. The group itself shows with `ls -l /run/m
 /run/barre/viewer/viewer.sock /run/regisseur/viewer.sock`: `srw-rw----`, owned by the tool's user,
 group `webapp`.
 
+### Running the web app
+
+The web app's server, `webapp` ([web-app.md](../design/web-app.md)), is the human's view of the
+tools through their [viewer sockets](#the-viewer-sockets). It's a crate, `crates/webapp`, on hyper.
+This far it only reads: tickets, a ticket's messages, a merged event stream and each VM's egress.
+`answer` and `stop` come with W2.
+
+Build and test it anywhere, with no Node:
+
+```bash
+cargo build -p webapp
+cargo test -p webapp       # Host and Origin checks, headers, routes and SSE against fake sockets
+```
+
+The front end is embedded from `web/dist` when that directory exists at build time (the front end
+is the next ticket and builds it with Node, on the Mac). Without it, the binary serves the API and,
+at `/`, a plain page saying the front end isn't built. `cargo` runs the crate's `build.rs` again on
+each build while `web/dist` is missing, which costs a recompile of `webapp` only.
+
+It runs as `webapp serve --config FILE`, with a TOML file:
+
+```toml
+listen = "100.64.1.2:8443"            # the one address; never loopback, 0.0.0.0 or 10.200.0.0/16
+allowed_hosts = ["hemlock.tail1234.ts.net"]   # names besides the address; any other Host is refused
+regisseur_socket = "/run/regisseur/viewer.sock"
+mime_socket = "/run/mime/viewer.sock"
+barre_socket = "/run/barre/viewer/viewer.sock"
+```
+
+Installing it on hemlock (a release build, through `ansible/webapp.yml`; the role is
+`ansible/roles/webapp`):
+
+```bash
+scripts/install-webapp --check --diff   # dry run
+scripts/install-webapp
+```
+
+The role makes the user `webapp` (in the group `webapp`, which owns the three viewer sockets),
+writes `/etc/webapp/config.toml` from Ansible variables, and runs the `webapp` service, sandboxed:
+a read-only filesystem, no capabilities, a system call filter, `RestrictAddressFamilies=AF_INET
+AF_UNIX`, and `IPAddressDeny=any` with `IPAddressAllow` for its address and the tailnet's range
+(the clients' addresses; see the variables). Its variables, in `roles/webapp/defaults/main.yml`:
+`webapp_listen_address` (empty: the host's `tailscale ip -4`), `webapp_port` (8443),
+`webapp_allowed_hosts` (the MagicDNS name, say), the three socket paths and
+`webapp_client_ranges`. The tools must run with `--viewer-group webapp`
+(`scripts/install-mime`, `install-barre` and `install-regisseur` do).
+
+To check it on hemlock, from the laptop on the tailnet (`ADDR` is the listening address):
+
+```bash
+systemctl status webapp; journalctl -u webapp -o cat       # running; one line per request
+curl -si http://ADDR:8443/ | head -20                      # 200, with the CSP and the other headers
+curl -s http://ADDR:8443/api/tickets                       # regisseur's tickets
+curl -s http://ADDR:8443/api/tickets/TICKET/messages       # the ticket's messages
+curl -sN http://ADDR:8443/api/stream                       # events as they happen; Ctrl-C
+curl -s "http://ADDR:8443/api/egress?vm=VM_ID&n=5"         # barre's last decisions for a VM
+curl -si -H 'Host: evil.example' http://ADDR:8443/         # 403
+curl -si -H 'Origin: http://evil.example' http://ADDR:8443/api/tickets   # 403
+sudo systemctl stop mime; curl -si http://ADDR:8443/api/tickets/TICKET/messages | head -1   # 503, and the rest still work
+sudo systemctl start mime
+```
+
+And that no µVM reaches it: from one (`id=$(sudo barre-vm run)`), `sudo jete exec "$id" -- curl -m 5
+http://ADDR:8443/` must fail, with barre's refusal in `journalctl -u barre`.
+
+The routes, all `GET`: `/api/tickets`, `/api/tickets/ID` (regisseur's `ls` and `show`),
+`/api/tickets/ID/messages` (mime's record: lines to or from the ticket's agents' VMs, and lines
+whose `refs` name the ticket), `/api/stream` (SSE of regisseur's events and mime's records), and
+`/api/egress?vm=ID&n=N` and `/api/egress/stream?vm=ID` (barre's `recent` and `follow`). An event of
+`/api/stream` is named by its source (`regisseur`, `mime`), carries `{"source", "id", "event"}` as
+data, and has as its `id` the cursor after it, `r=<regisseur id>;m=<mime id>`, which the browser
+sends back as `Last-Event-ID` to resume. A stream also says `event: status` when a tool's socket
+goes or comes back, and asks it again every two seconds. A route whose tool's socket is missing is
+a 503 saying which tool.
+
 ### Running Claude Code in a VM
 
 See [claude-code.md](claude-code.md).
@@ -322,6 +397,12 @@ Installing mime, the message bus, on hemlock as a service (release build, throug
 
 ```bash
 scripts/install-mime
+```
+
+Installing the web app's server on hemlock (see [Running the web app](#running-the-web-app)):
+
+```bash
+scripts/install-webapp
 ```
 
 Installing regisseur, the control plane, on hemlock as a service, running an instance (release

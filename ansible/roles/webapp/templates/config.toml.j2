@@ -1,0 +1,6 @@
+# {{ ansible_managed }}
+listen = "{{ webapp_listen }}:{{ webapp_port }}"
+allowed_hosts = {{ webapp_allowed_hosts | to_json }}
+regisseur_socket = "{{ webapp_regisseur_socket }}"
+mime_socket = "{{ webapp_mime_socket }}"
+barre_socket = "{{ webapp_barre_socket }}"
