@@ -419,7 +419,7 @@ the Ansible role, by exact command and arguments where sudoers can say so:
 | `barre-vm run`, `barre-vm rm` | Booting and removing VMs, with their policy, credentials and mime attachment |
 | `agent-credentials` | Giving barre a VM's credentials: the Claude token, and the role's App token for its repo, minted on the host. regisseur never sees them |
 | `github-token` | Minting tokens for regisseur's own App, and no other |
-| `mime attach`, `mime send … --as system`, `mime inbox`, `mime wait`, `mime log` | The bus, as `system`. `--as system` must come last, and mime refuses `--as` twice, so it can't send as the human |
+| `mime attach`, `mime send --as system …`, `mime inbox`, `mime wait`, `mime log` | The bus, as `system`. `--as system` must come first, and mime refuses `--as` twice, so it can't send as the human |
 | `jete ls`, `jete exec` | Seeing which VMs are there; preparing the workspace, and running turns |
 
 The Claude token is on the host for this, in `/etc/machinesdancing/credentials/claude/token`

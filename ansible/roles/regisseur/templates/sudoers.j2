@@ -1,15 +1,16 @@
 # {{ ansible_managed }}
 # What regisseur may run as root: the tools' commands it uses, and nothing
-# else (docs/design/regisseur.md#running-it). It sends on the bus as system
-# only: `--as system` must come last, and mime refuses `--as` twice.
-Defaults:regisseur !requiretty
+# else (docs/design/regisseur.md#running-it). sudo-rs, Ubuntu's sudo, allows
+# `*` only as the last argument, for any further ones. regisseur sends on the
+# bus as system only: `--as system` comes first, and mime refuses `--as`
+# twice.
 regisseur ALL=(root) NOPASSWD: \
   /usr/local/bin/barre-vm run *, \
   /usr/local/bin/barre-vm rm *, \
   /usr/local/bin/jete ls, \
   /usr/local/bin/jete exec *, \
   /usr/local/bin/mime attach *, \
-  /usr/local/bin/mime send * --as system, \
+  /usr/local/bin/mime send --as system *, \
   /usr/local/bin/mime inbox --for *, \
   /usr/local/bin/mime wait --for *, \
   /usr/local/bin/mime log *, \
