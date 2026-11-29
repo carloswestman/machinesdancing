@@ -171,6 +171,34 @@ impl GitHub {
         Ok(t)
     }
 
+    /// GET `path` on `repo`'s behalf, read only, with what GitHub said
+    /// last unless `fresh`: an unchanged answer costs nothing.
+    async fn get(&mut self, repo: &str, path: String, fresh: bool) -> Result<Vec<u8>, String> {
+        let token = self.token(repo, true).await?;
+        let etag = if fresh {
+            None
+        } else {
+            self.seen.get(&path).map(|(e, _)| e.clone())
+        };
+        let r = request(Method::GET, &path, Some(&token), etag.as_deref(), None).await?;
+        match r.status {
+            200 => {
+                if let Some(e) = r.etag {
+                    self.seen.insert(path, (e, r.body.clone()));
+                }
+                Ok(r.body)
+            }
+            304 => Ok(self.seen[&path].1.clone()),
+            s => Err(format!(
+                "GitHub GET {path}: {s}: {}",
+                String::from_utf8_lossy(&r.body)
+                    .chars()
+                    .take(300)
+                    .collect::<String>()
+            )),
+        }
+    }
+
     /// The pull requests from `branch` on `repo`, newest first. With
     /// `fresh`, asks again rather than trusting what GitHub said last.
     pub async fn pulls_from(
@@ -184,35 +212,54 @@ impl GitHub {
             "/repos/{repo}/pulls?state=all&per_page=20&head={owner}:{}",
             branch.replace('/', "%2F")
         );
-        let token = self.token(repo, true).await?;
-        let etag = if fresh {
-            None
-        } else {
-            self.seen.get(&path).map(|(e, _)| e.clone())
-        };
-        let r = request(Method::GET, &path, Some(&token), etag.as_deref(), None).await?;
-        let body = match r.status {
-            200 => {
-                if let Some(e) = r.etag {
-                    self.seen.insert(path, (e, r.body.clone()));
-                }
-                r.body
-            }
-            304 => self.seen[&path].1.clone(),
-            s => {
-                return Err(format!(
-                    "GitHub GET {path}: {s}: {}",
-                    String::from_utf8_lossy(&r.body)
-                        .chars()
-                        .take(300)
-                        .collect::<String>()
-                ));
-            }
-        };
-        let mut list = pulls(&body)?;
+        let mut list = pulls(&self.get(repo, path, fresh).await?)?;
         list.sort_by_key(|p| std::cmp::Reverse(p.number));
         Ok(list)
     }
+
+    /// The reviews of pull request `number`, oldest first.
+    pub async fn reviews(&mut self, repo: &str, number: u64) -> Result<Vec<Review>, String> {
+        let path = format!("/repos/{repo}/pulls/{number}/reviews?per_page=100");
+        reviews(&self.get(repo, path, false).await?)
+    }
+
+    /// The commit at the head of `repo`'s default branch.
+    pub async fn head(&mut self, repo: &str) -> Result<String, String> {
+        let body = self
+            .get(repo, format!("/repos/{repo}/commits/HEAD"), false)
+            .await?;
+        let v: Value = serde_json::from_slice(&body).map_err(|e| format!("{repo}'s head: {e}"))?;
+        v["sha"]
+            .as_str()
+            .map(String::from)
+            .ok_or_else(|| format!("{repo}'s head: no sha"))
+    }
+}
+
+/// A review of a pull request.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Review {
+    pub id: u64,
+    pub url: String,
+    pub author: String,
+    /// GitHub's: APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED, PENDING.
+    pub state: String,
+}
+
+pub fn reviews(body: &[u8]) -> Result<Vec<Review>, String> {
+    let v: Value = serde_json::from_slice(body).map_err(|e| format!("reviews: {e}"))?;
+    let list = v.as_array().ok_or("reviews: not a list")?;
+    Ok(list
+        .iter()
+        .filter_map(|r| {
+            Some(Review {
+                id: r["id"].as_u64()?,
+                url: r["html_url"].as_str()?.to_string(),
+                author: r["user"]["login"].as_str()?.to_string(),
+                state: r["state"].as_str()?.to_string(),
+            })
+        })
+        .collect())
 }
 
 /// The numeric id of an App's bot user, for commits GitHub links to it.
@@ -256,5 +303,15 @@ mod tests {
         assert_eq!(p[0].author, "example-worker[bot]");
         assert!(p[1].open && !p[1].merged);
         assert!(pulls(b"{}").is_err());
+    }
+
+    #[test]
+    fn reads_reviews() {
+        let body = br#"[{"id":11,"html_url":"https://github.com/o/r/pull/7#pullrequestreview-11",
+            "user":{"login":"carlos"},"state":"CHANGES_REQUESTED","body":"Shorter."},
+            {"id":12,"html_url":"u","user":{"login":"carlos"},"state":"APPROVED"}]"#;
+        let r = reviews(body).unwrap();
+        assert_eq!(r.len(), 2);
+        assert_eq!((r[0].id, r[0].state.as_str()), (11, "CHANGES_REQUESTED"));
     }
 }

@@ -224,7 +224,7 @@ action. Rules are only added: none can turn the lifecycle off.
 ```toml
 [[regisseur.rules]]
 on = "main.updated"                 # a product repo's main moved
-do = "update-branches"              # tickets in review: GitHub's update-branch; on a conflict, `conflict` to the agent
+do = "update-branches"              # tickets in review: main merged into their branch; on a conflict, `conflict` to the agent
 
 [[regisseur.rules]]
 on = "review.submitted"             # a review by someone other than the role's App
@@ -233,11 +233,20 @@ do = "send-review"                  # `review` to the agent, with the review's U
 
 The two step 7 rules:
 
-- **`update-branches`.** Uses GitHub's update-branch, with the role's App token, so the merge
-  commit is the role's, on its own branch. If GitHub reports a conflict, the agent gets a
-  `conflict` message naming the pull request. It merges `main` itself.
-- **`send-review`.** Sends the agent a `review` message. The agent reads the review with `gh`,
-  pushes, and sends `ready-for-review` again.
+- **`update-branches`.** When a product repo's `main` has a commit a ticket in review doesn't,
+  regisseur merges it into the branch in the agent's own clone, through `jete exec`, as the
+  agent's commit author, and pushes: a deterministic step in the agent's workspace, while no turn
+  runs. Not GitHub's update-branch: that would need the role's App token, which regisseur never
+  holds (barre does, for the VM). If the merge conflicts, it's undone, the agent gets a
+  `conflict` message naming the pull request, `main`'s commit and the files, and the ticket goes
+  back to `in-flight`. The agent merges `main` itself, pushes, and sends `ready-for-review` again.
+- **`send-review`.** A review by anyone but the role's App, asking for changes or commenting,
+  sends the agent a `review` message with its URL, and the ticket goes back to `in-flight`.
+  Approvals send nothing. The agent reads the review with `gh`, pushes, and sends
+  `ready-for-review` again, which is checked as the first one was.
+
+Each needs its channel, from `system` to the role, carrying `review` or `conflict`: regisseur
+checks, when it loads the instance, that every rule it turns on has one.
 
 Events, to start: `ticket.<state>`, `main.updated`, `review.submitted`, `pr.merged`, `pr.closed`,
 `message.<type>` (to `system`), `turn.ended`. Actions, to start: `update-branches`, `send-review`,
@@ -254,8 +263,8 @@ channels, but can't redefine them.
 | `task` | system → role | `ticket`, `title`, `text`, `repo`, `branch`, `workspace`: the ticket, as written, and where its clone is in the VM |
 | `ready-for-review` | role → system | `pull_request`, `head`: the commit, `summary` |
 | `not-ready` | system → role | `reason` |
-| `review` | system → role | `pull_request`, `review`: its URL, `state`: changes requested or commented |
-| `conflict` | system → role | `pull_request`, `files` |
+| `review` | system → role | `pull_request`, `review`: its URL, `state`: `changes-requested` or `commented`, `by`: who |
+| `conflict` | system → role | `pull_request`, `main`: the commit that conflicts, `files` |
 
 The instance declares the channels, as now. When it loads, regisseur checks that every channel its
 lifecycle and rules need is declared. If one is missing, it stops with a message naming the
