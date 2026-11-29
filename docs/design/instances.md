@@ -12,7 +12,8 @@ harness. It's the *instance config* store of [architecture.md](../architecture.m
 - The instance's repos, and which role works on each.
 - Roles: what an agent in each role may reach (barre rules) and which credentials it uses.
 - Channels and message schemas, for mime.
-- Later: workflow rules (regisseur), the skills each role is given.
+- The work repo, rules, harnesses and budgets, for regisseur ([regisseur.md](regisseur.md#configuration)).
+- Later: the skills each role is given.
 
 **Does not hold**
 

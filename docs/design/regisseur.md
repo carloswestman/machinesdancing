@@ -1,0 +1,365 @@
+# regisseur — design
+
+regisseur is the control plane. It turns a queued ticket into an agent, runs the work through its
+states, and removes the agent when the work is merged or stopped. It does all of this through the
+other tools' interfaces: jete, barre, mime, GitHub. Step 7 of the [build order](../build-order.md).
+Its place in the whole is in [architecture.md](../architecture.md#how-a-ticket-becomes-an-agent).
+
+In a ballet company, the régisseur runs the performances, keeps the repertoire and calls the cues,
+so each show runs as set.
+
+This is a starting design, for review before any code. Decisions marked *(to confirm)* are
+recommendations that need the human's call.
+
+## Scope
+
+**Does**
+
+- Read the instance, and the tickets in its work repo.
+- Spawn an agent for a queued ticket. That means booting its µVM with its role's egress rules,
+  giving barre its credentials, attaching it to mime, preparing its workspace, and sending it its
+  `task`.
+- Run the agent's sessions through the runner, and keep them within a budget.
+- Move the ticket through its states, on events from the bus, GitHub and the runner, and commit
+  each change to the work repo.
+- Run the instance's rules: event in, deterministic action out.
+- Remove the agent, with its access, when its work is done, cancelled or blocked and cleared.
+
+**Does not**
+
+- Do judgment. When a step needs a decision, it sends a message to an agent or the human.
+- Merge. Only the human merges (principle 8).
+- Check messages on their way. That's mime's job. regisseur is an endpoint on the bus (`system`),
+  like an agent or the human.
+- Know how a VM, a connection or a message works inside. It runs `barre-vm`, `barre`, `mime`,
+  `github-token` and `jete exec`, as `claude-vm` does today.
+
+## Decisions
+
+| Topic | Decision |
+|---|---|
+| Packaging | Its own crate and binary, `regisseur`, run as a systemd service on hemlock. Not part of jete: jete has no daemon, and jete must never depend on it. |
+| Privilege | Its own user. A sudoers file (from Ansible) lets it run exactly the commands it needs as root, and nothing else. See [Running it](#running-it). |
+| Workflow engine | Our own, small, as a reconcile loop. Not Temporal *(to confirm)*. See [Why not Temporal](#why-not-temporal). |
+| Lifecycle | Fixed in regisseur: ticket states and the moves between them. |
+| Rules | The instance's rules are only the reactions beyond the lifecycle. Each one binds an event to a built-in action. |
+| Events | Polled. GitHub every minute, with conditional requests. The work repo by `git fetch`. The bus by `mime wait --for system`. No webhooks, since hemlock isn't reachable from outside. |
+| Tickets | One Markdown file per ticket in the work repo, with TOML front matter. regisseur commits each state change itself. |
+| The runner | A library crate, `runner`, that regisseur uses. It also has a small CLI, so the runner can be used on its own. The Claude Code adapter is `harnesses/claude-code.toml`. |
+| Its identity on GitHub | A GitHub App of its own (`<instance>-regisseur`). It may write the work repo and read the instance repo, and only read the product repos. |
+| The instance on the host | regisseur keeps a clone of the instance repo and reads `main` after each fetch. A change takes effect once the human merges it. |
+
+### Why a reconcile loop
+
+regisseur doesn't record "what to do next". It holds two things:
+
+- **What should be:** the tickets in the work repo, each in a state.
+- **What is:** the VMs running, the runners, the pull requests on GitHub, the messages to `system`.
+
+Every pass compares the two and takes the step that closes the gap. A queued ticket with no agent
+gets one. A ticket in *review* whose pull request has merged moves to *done*, and its VM is
+removed. Each step is safe to repeat, so a restart, a crash or a missed event costs at most a
+repeated check, never lost or doubled work. The loop runs after every event, and once a minute
+anyway.
+
+The few facts that aren't in git or on GitHub are kept in `/var/lib/regisseur/agents/<vm>.json`:
+the agent's ticket, role and repo, its session, the last message id it was given, and what it has
+spent.
+
+### Why not Temporal
+
+Temporal would give durable workflows, with timers, retries and waiting on people. Architecture
+open question 7 left the choice to this step. For step 7, the recommendation is not to use it:
+
+- **The state is already durable.** Ticket state must live in the work repo (principle 9), and
+  agent state lives in jete, mime and GitHub. Temporal would hold a second copy of where each
+  ticket has got to, which can disagree with the first.
+- **Rules are configuration and Temporal workflows are code.** regisseur would end up interpreting
+  the rules inside Temporal workflows anyway.
+- **It's a server and a database to run on hemlock,** for a handful of rules and a few agents.
+- **Its Rust SDK isn't stable.** That would need checking before relying on it.
+
+A reconcile loop over durable state gets most of what Temporal offers: restarts, retries, and
+waiting for hours, because waiting is just a state. Revisit this if long timers or multi-step
+compensation become common (step 9).
+
+## Tickets
+
+The work repo is the instance's: a private repo, one file per ticket, so parallel changes don't
+conflict.
+
+```markdown
++++
+title = "README: mention mime"
+repo = "OWNER/REPO"          # optional: the role's only repo
+role = "worker"              # optional: the instance's only role
+state = "queued"
++++
+
+The README doesn't mention mime, the message bus, which now exists (docs/design/mime.md). Add it.
+Ask whether it belongs with the tools that exist or with what's coming.
+```
+
+The file is `tickets/<id>.md`. The id is the file's name, in lowercase letters, digits and dashes.
+regisseur adds to the front matter as the work goes on:
+
+- `vm`: the µVM working on it.
+- `branch`: always `ticket/<id>`.
+- `pull_request`: the pull request's URL.
+- `reason`: why the ticket is blocked.
+
+It commits each change to `main` with its own App, one commit per change, rebasing and retrying if
+the human pushed in between.
+
+Why TOML: the instance is TOML too, so regisseur needs only one parser (the `toml` crate, a new
+dependency). GitHub renders YAML
+front matter as a table and shows TOML front matter as plain text, so tickets read a little worse
+on GitHub *(to confirm)*.
+
+### States
+
+```mermaid
+stateDiagram-v2
+    [*] --> draft
+    draft --> queued: human
+    [*] --> queued: human
+    queued --> in_flight: spawned
+    in_flight --> review: ready-for-review, checked
+    review --> in_flight: changes requested
+    review --> done: merged
+    in_flight --> blocked: budget, failure, VM gone
+    review --> blocked: budget, failure, VM gone
+    blocked --> queued: human
+    queued --> cancelled: human
+    in_flight --> cancelled: human
+    review --> cancelled: human, or PR closed
+    blocked --> cancelled: human
+    done --> [*]
+    cancelled --> [*]
+```
+
+| State | Means | Set by |
+|---|---|---|
+| `draft` | Written, not to start yet. | The human |
+| `queued` | To start, when there's a free slot. | The human |
+| `in-flight` | An agent is working on it. | regisseur |
+| `review` | Its pull request is open, and the agent waits for review. | regisseur |
+| `done` | Its pull request was merged. The agent is gone. | regisseur |
+| `blocked` | Stopped, with a `reason`. The VM is kept, so the human can look. | regisseur |
+| `cancelled` | Stopped for good. The agent is gone. | The human, or regisseur when the pull request is closed unmerged |
+
+The human writes only `draft`, `queued` and `cancelled`. Setting a blocked ticket back to `queued`
+starts a fresh agent on the same branch, if the branch was pushed. regisseur refuses other changes
+the human makes to `state`: it reverts them and says why in the commit.
+
+## The lifecycle
+
+Fixed in regisseur, the same for every instance (principle 13).
+
+| Event | What regisseur does |
+|---|---|
+| A ticket is `queued`, and there's a slot | **Spawn.** `barre-vm run` with the role's rules. Credentials for barre: `claude`, and the role's GitHub App token for the ticket's repo, renewed every 50 minutes. `mime attach` with the role's channels. In the VM, as `agent`: clone the repo and check out `ticket/<id>`, new or from the remote. Send `task` from `system`, with the ticket. Start the runner. Commit `in-flight`. |
+| The agent sends `ready-for-review` to `system` | **Check.** There's an open pull request from `ticket/<id>`, opened by the role's App, and the branch head on GitHub is the commit the agent names. If so, commit `review` with `pull_request`. If not, send the agent `not-ready`, with the reason. |
+| The agent's turn ends with nothing waiting, no open question, and no `ready-for-review` | **Nudge once.** Send `not-ready`: "you ended your turn without asking or sending ready-for-review". If it happens again, **block** the ticket. |
+| A pull request from `ticket/<id>` is merged | **Done.** Commit `done`. Remove the agent. |
+| A pull request from `ticket/<id>` is closed unmerged | **Cancel.** Commit `cancelled`. Remove the agent. |
+| The human sets `cancelled` | Remove the agent. |
+| The budget runs out, a turn fails twice, or the VM is gone | **Block.** Stop the runner. Commit `blocked`, with the reason. |
+
+**Remove the agent** means: stop its runner, `barre-vm rm` (which revokes its policy and
+credentials and detaches it from mime), and forget its state file. Its messages stay in mime's
+record, and its branch stays on GitHub.
+
+Where architecture's example had a rule open the pull request on `ready-for-review`, the agent
+opens it here, with `gh`, as it does today, since its title and description are judgment.
+regisseur checks it instead of trusting the message.
+
+### The checks are replies, not refusals
+
+`ready-for-review` goes to `system`, which is regisseur itself. A failed check is regisseur, as the
+recipient, answering `not-ready`. mime has already accepted and recorded the message, which is
+right: the agent did send it. Refusing in mime, before delivery (architecture's *before* rules), is
+for messages between other parties, where the recipient shouldn't see a bad message at all. No
+step 7 rule needs that, so mime doesn't change.
+
+## Rules
+
+Everything beyond the lifecycle is a rule in the instance. A rule binds an event to a built-in
+action. Rules are only added: none can turn the lifecycle off.
+
+```toml
+[[regisseur.rules]]
+on = "main.updated"                 # a product repo's main moved
+do = "update-branches"              # tickets in review: GitHub's update-branch; on a conflict, `conflict` to the agent
+
+[[regisseur.rules]]
+on = "review.submitted"             # a review by someone other than the role's App
+do = "send-review"                  # `review` to the agent, with the review's URL; the ticket goes back to in-flight
+```
+
+The two step 7 rules:
+
+- **`update-branches`.** Uses GitHub's update-branch, with the role's App token, so the merge
+  commit is the role's, on its own branch. If GitHub reports a conflict, the agent gets a
+  `conflict` message naming the pull request. It merges `main` itself.
+- **`send-review`.** Sends the agent a `review` message. The agent reads the review with `gh`,
+  pushes, and sends `ready-for-review` again.
+
+Events, to start: `ticket.<state>`, `main.updated`, `review.submitted`, `pr.merged`, `pr.closed`,
+`message.<type>` (to `system`), `turn.ended`. Actions, to start: `update-branches`, `send-review`,
+`comment` (on the ticket's pull request). More come as rules need them.
+
+## Messages
+
+regisseur sends and reads a few types. Their shapes are regisseur's, because its code depends on
+them, so their schemas are in this repo (`crates/regisseur/types/`). An instance names them in its
+channels, but can't redefine them.
+
+| Type | From → to | Body |
+|---|---|---|
+| `task` | system → role | `ticket`, `title`, `text`, `repo`, `branch`, `workspace`: the ticket, as written, and where its clone is in the VM |
+| `ready-for-review` | role → system | `pull_request`, `head`: the commit, `summary` |
+| `not-ready` | system → role | `reason` |
+| `review` | system → role | `pull_request`, `review`: its URL, `state`: changes requested or commented |
+| `conflict` | system → role | `pull_request`, `files` |
+
+The instance declares the channels, as now. When it loads, regisseur checks that every channel its
+lifecycle and rules need is declared. If one is missing, it stops with a message naming the
+channel. Nothing is added silently (principle 4).
+
+```toml
+[[mime.channels]]
+from = "system"
+to = "worker"
+types = ["task", "not-ready", "review", "conflict"]
+
+[[mime.channels]]
+from = "worker"
+to = "system"
+types = ["ready-for-review", "progress"]
+```
+
+Questions and answers stay between the agent and the human, as in B1. Until the web app (step 8),
+`regisseur ls` shows the tickets, their agents, and any question waiting for the human.
+
+## The runner
+
+The runner is what `claude-vm`'s turn loop does now, as a library. For one agent, it:
+
+- starts a session with the agent's first messages (its `task`);
+- when a turn ends, reads the agent's inbox, and continues the session with what's there;
+- when nothing is there, waits (`mime wait --for ID`) for as long as needed, whether or not a
+  question is open, since an agent in *review* waits for its review;
+- enforces the budget, and tells regisseur each turn's outcome.
+
+What differs between agent programs is in the harness adapter, a file in this repo
+([architecture.md](../architecture.md#harnesses-plug-and-play)):
+
+```toml
+# harnesses/claude-code.toml
+user = "agent"
+start = ["claude", "-p", "--dangerously-skip-permissions", "--output-format", "json", "{prompt}"]
+continue = ["claude", "-p", "--dangerously-skip-permissions", "--output-format", "json", "--resume", "{session}", "{prompt}"]
+session = "/session_id"          # JSON pointers into the output
+result = "/result"
+failed = "/is_error"
+usage = "/usage"
+
+[env]
+CLAUDE_CODE_OAUTH_TOKEN = "sk-ant-oat01-placeholder-barre-sets-the-real-one"
+NODE_EXTRA_CA_CERTS = "/usr/local/share/ca-certificates/barre.crt"
+CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1"
+DISABLE_AUTOUPDATER = "1"
+
+[credentials]
+claude = "api.anthropic.com"
+```
+
+A role names its harness in the instance: `harness = "claude-code"`, which is the default.
+
+Each turn runs in a `jete exec` session that regisseur holds. If regisseur restarts, the session
+ends, and jete-agent kills the turn. On start, regisseur continues every agent whose turn was cut
+short, in the same session: "your last turn was interrupted; carry on". Restarts should be rare: an
+upgrade of regisseur itself, not of mime or barre.
+
+`claude-vm` stays as the way to run an agent by hand, without regisseur. Later its turn loop
+becomes `runner`'s CLI.
+
+## Budgets
+
+Agents run without a human watching from this step on, so every agent has limits (architecture
+open question 8). Per role, in the instance, with defaults:
+
+```toml
+[roles.worker.budget]
+turns = 30              # turns over the ticket's life
+turn_minutes = 60       # one turn longer than this is stopped
+tokens = 5_000_000      # input and output, as the harness reports them
+```
+
+When a limit is reached, the runner stops the agent and the ticket is `blocked`, with the reason.
+barre's log counts requests to `api.anthropic.com` per VM, which checks the count independently.
+
+How many agents run at once is the instance's `regisseur.max_agents`: 2 to start, for hemlock's
+memory. Queued tickets wait for a slot, oldest first (architecture open question 10).
+
+## Configuration
+
+In `instance.toml`, beside what's there:
+
+```toml
+[regisseur]
+work = "https://github.com/OWNER/example-work"    # the work repo
+github_app = "example-regisseur"                 # its App: work repo write, instance repo read, product repos read
+max_agents = 2
+
+[roles.worker]
+harness = "claude-code"
+# github_app, allow, budget, as before
+```
+
+## Running it
+
+Like mime and barre: a static binary installed by Ansible (`scripts/install-regisseur`), and
+`regisseur serve` as a systemd service. Its state is in `/var/lib/regisseur`: the clones of the
+instance and work repos, and the agents' state files.
+
+It runs as the user `regisseur`. The commands it needs as root are allowed by a sudoers file, from
+the Ansible role, by exact command and arguments where sudoers can say so:
+
+| Command | For |
+|---|---|
+| `barre-vm run`, `barre-vm rm` | Booting and removing VMs, with their policy |
+| `barre credential` | Giving barre the credentials |
+| `github-token` | Minting App tokens: the role's, for its repo, and regisseur's own |
+| `mime attach`, `mime detach`, `mime send --as system`, `mime inbox`, `mime wait` | The bus, as `system` |
+| `jete exec` | Preparing the workspace, and running turns |
+
+`jete exec` is root in any VM, which is fine: every VM is an agent's, and untrusted anyway. What
+regisseur reads is partly written by agents: messages (checked by mime), and pull requests. So it
+parses them as data. Nothing an agent writes reaches a command line or a shell.
+
+One host, one instance to start. Nothing in its state assumes there is only one.
+
+## Milestones
+
+| | Goal | Done when |
+|---|---|---|
+| R1 | Ticket to merge, unattended | The human commits a queued ticket to the work repo and does nothing else but answer a question, if asked. regisseur spawns a worker, which gets its `task` over mime, opens a pull request, and sends `ready-for-review`. The ticket moves to `review`. The human merges, and the ticket moves to `done`, with the VM, its credentials and its mime attachment gone. A `ready-for-review` without a pull request gets `not-ready`. An agent over its turn budget ends `blocked`. Every state change is a commit in the work repo, and every message is in mime's record. |
+| R2 | Review and main | A review requesting changes reaches the agent as a `review`, and it pushes a fix and sends `ready-for-review` again. A merge into `main` updates the branches of tickets in review, and a conflict reaches the agent as a `conflict`. |
+
+## Open questions
+
+1. **The runner's name.** The other tools are named from ballet. The runner could be too.
+2. **Waiting VMs.** An agent in *review* keeps its VM until the merge, which could be days. That's
+   fine for two agents. Beyond that, the agent could end, and a new VM could continue from the
+   branch and the saved session when a `review` or `conflict` comes. That needs the session copied
+   out of the VM, or jete's snapshots (step 9).
+3. **After a reboot,** every VM is gone, and each in-flight ticket becomes `blocked: VM gone`. It
+   could be re-queued on its branch automatically, once that's trusted.
+4. **Telling the human.** A question waits until the human looks (`regisseur ls`, `mime inbox`).
+   A notification, on the phone for example, may be needed before the web app.
+5. **Webhooks.** Polling once a minute is enough for now. A relay, or GitHub Actions calling in
+   over Tailscale, if a minute ever matters.
+6. **A planner.** Proposing tickets through `system`, and a rule deciding what becomes of them.
+   Not at step 7.
