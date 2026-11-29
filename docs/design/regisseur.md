@@ -143,7 +143,7 @@ a table above the text, and TOML front matter as plain text run into one paragra
 second parser in regisseur, which is a new dependency, as is the `toml` crate for the instance.
 `serde_yaml` is no longer maintained, so it's a maintained YAML crate, chosen when it's built. The
 fields are plain strings and lists, so YAML's surprises don't come into play: regisseur checks
-each field's type and refuses a ticket that doesn't match, saying why in its commit.
+each field's type and leaves a ticket that doesn't match alone, saying why in `regisseur ls`.
 
 ### States
 
@@ -356,14 +356,15 @@ open question 8). Per role, in the instance, with defaults:
 [roles.worker.budget]
 turns = 30              # turns over the ticket's life
 turn_minutes = 60       # one turn longer than this is stopped
-tokens = 5_000_000      # input and output, as the harness reports them
+tokens = 5_000_000      # as the harness counts them: for Claude Code, input, output and cache writes
 ```
 
 When a limit is reached, the runner stops the agent and the ticket is `blocked`, with the reason.
 barre's log counts requests to `api.anthropic.com` per VM, which checks the count independently.
 
 How many agents run at once is the instance's `regisseur.max_agents`: 2 to start, for hemlock's
-memory. Queued tickets wait for a slot, oldest first (architecture open question 10).
+memory. It counts every agent with a VM, blocked ones too, since they keep theirs. Queued tickets
+wait for a slot, oldest first (architecture open question 10).
 
 ## Configuration
 
@@ -396,10 +397,13 @@ unauthenticated requests an hour. Its own App, not one of the others:
 An App's permissions are the same on every repo it's installed on, so they're narrowed per token:
 `github-token` mints a token for one repo with only the permissions asked for. regisseur's App has
 contents write and pull requests read. regisseur asks for contents write on the work repo, and
-read only on the instance repo and the product repos. `github-token` always asks for write today.
-R1 adds a read-only option, in the `credentials` Ansible role. The product repos' `main` is
-protected by the ruleset either way. The App is made with `scripts/create-github-app`, like the
-role's.
+read only on the instance repo and the product repos (`github-token --read`). The product repos'
+`main` is protected by the ruleset either way. The App is made with
+`scripts/create-github-app NAME --permissions contents=write,pull_requests=read`.
+
+regisseur needs its App's name before it can read the instance, so the host's configuration,
+`/etc/regisseur/config.toml`, says it too, with the instance repo. `scripts/install-regisseur`
+copies both from the instance's checkout, for that run: neither is written to this repo.
 
 ## Running it
 
@@ -412,11 +416,15 @@ the Ansible role, by exact command and arguments where sudoers can say so:
 
 | Command | For |
 |---|---|
-| `barre-vm run`, `barre-vm rm` | Booting and removing VMs, with their policy |
-| `barre credential` | Giving barre the credentials |
-| `github-token` | Minting App tokens: the role's, for its repo, and regisseur's own |
-| `mime attach`, `mime detach`, `mime send --as system`, `mime inbox`, `mime wait` | The bus, as `system` |
-| `jete exec` | Preparing the workspace, and running turns |
+| `barre-vm run`, `barre-vm rm` | Booting and removing VMs, with their policy, credentials and mime attachment |
+| `agent-credentials` | Giving barre a VM's credentials: the Claude token, and the role's App token for its repo, minted on the host. regisseur never sees them |
+| `github-token` | Minting tokens for regisseur's own App, and no other |
+| `mime attach`, `mime send … --as system`, `mime inbox`, `mime wait`, `mime log` | The bus, as `system`. `--as system` must come last, and mime refuses `--as` twice, so it can't send as the human |
+| `jete ls`, `jete exec` | Seeing which VMs are there; preparing the workspace, and running turns |
+
+The Claude token is on the host for this, in `/etc/machinesdancing/credentials/claude/token`
+(`scripts/install-claude-token` copies it from the Mac). The service has little systemd
+sandboxing: the commands it runs through sudo run in its namespace, and need the host as it is.
 
 `jete exec` is root in any VM, which is fine: every VM is an agent's, and untrusted anyway. What
 regisseur reads is partly written by agents: messages (checked by mime), and pull requests. So it

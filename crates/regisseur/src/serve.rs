@@ -1,0 +1,989 @@
+//! `regisseur serve`: the reconcile loop (docs/design/regisseur.md#why-a-reconcile-loop).
+//!
+//! What should be is the tickets in the work repo; what is, the agents, their
+//! VMs, the pull requests from tickets' branches, and messages to `system`.
+//! Each pass compares them and takes the steps that close the gap; every
+//! step is safe to repeat. Passes run after every event, and every minute
+//! anyway, when the work repo, the instance and GitHub are read again.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio::sync::{broadcast, mpsc, watch};
+
+use crate::control::Ask;
+use crate::github::{self, GitHub, Pull};
+use crate::harness::Harness;
+use crate::host::Host;
+use crate::instance::{Instance, github_repo};
+use crate::lifecycle::{self, Do, Seen};
+use crate::runner::{Report, Runner};
+use crate::state::{Agent, Known, Ready, Status, Store};
+use crate::ticket::{self, State, Ticket};
+use crate::work::{Checkout, Pushed};
+
+/// How often the work repo, the instance and GitHub are read.
+const POLL: Duration = Duration::from_secs(60);
+/// How often a VM's GitHub token is replaced; each lasts an hour.
+const REFRESH: Duration = Duration::from_secs(50 * 60);
+
+/// regisseur's own configuration, from Ansible: which instance, as which
+/// App. Everything else is the instance's.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    /// The instance repo, https://github.com/OWNER/REPO.
+    pub instance: String,
+    /// regisseur's GitHub App: a credential name on the host.
+    pub github_app: String,
+}
+
+impl Config {
+    pub fn load(path: &std::path::Path) -> Result<Config, String> {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let c: Config = toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+        github_repo(&c.instance).ok_or_else(|| {
+            format!(
+                "{}: instance must be https://github.com/OWNER/REPO",
+                path.display()
+            )
+        })?;
+        Ok(c)
+    }
+}
+
+pub struct Paths {
+    pub state: PathBuf,
+    pub run: PathBuf,
+}
+
+enum Event {
+    Tick,
+    Bus(Vec<Value>),
+    Runner(Report),
+    Ask(Ask),
+}
+
+struct Regisseur {
+    host: Host,
+    gh: GitHub,
+    store: Store,
+    instance_repo: Checkout,
+    work: Option<Checkout>,
+    instance: Option<Instance>,
+    tickets: BTreeMap<String, Result<Ticket, String>>,
+    known: BTreeMap<String, Known>,
+    agents: BTreeMap<String, Agent>,
+    runners: HashMap<String, watch::Sender<bool>>,
+    pulls: HashMap<String, Option<Pull>>,
+    vms: BTreeSet<String>,
+    refreshed: HashMap<String, Instant>,
+    bots: HashMap<String, u64>,
+    polled: Option<Instant>,
+    /// Commits made this pass, to push at its end.
+    dirty: bool,
+    reports: mpsc::UnboundedSender<Report>,
+    events: broadcast::Sender<Value>,
+    state_dir: PathBuf,
+}
+
+pub async fn serve(config: Config, paths: Paths) -> Result<(), String> {
+    let host = Host::default();
+    let store = Store::new(&paths.state).map_err(|e| format!("{}: {e}", paths.state.display()))?;
+    let agents = store.agents().map_err(|e| e.to_string())?;
+    let (tx, mut rx) = mpsc::unbounded_channel::<Event>();
+    let (reports, mut reports_rx) = mpsc::unbounded_channel::<Report>();
+    let (asks, mut asks_rx) = mpsc::unbounded_channel::<Ask>();
+    let (events, _) = broadcast::channel(1024);
+
+    let control = paths.run.join(crate::CONTROL);
+    let ev = events.clone();
+    tokio::spawn(async move {
+        if let Err(e) = crate::control::serve(&control, asks, ev).await {
+            eprintln!("regisseur: control socket: {e}");
+            std::process::exit(1);
+        }
+    });
+    // Messages to system: pushed as they arrive.
+    let bus = {
+        let (tx, host) = (tx.clone(), host.clone());
+        async move {
+            loop {
+                match host.wait("system", 30).await {
+                    Ok(m) if m.is_empty() => {}
+                    Ok(m) => {
+                        let _ = tx.send(Event::Bus(m));
+                    }
+                    Err(e) => {
+                        eprintln!("regisseur: reading system's inbox: {e}");
+                        tokio::time::sleep(Duration::from_secs(10)).await;
+                    }
+                }
+            }
+        }
+    };
+    tokio::spawn(bus);
+    {
+        let tx = tx.clone();
+        tokio::spawn(async move {
+            let mut every = tokio::time::interval(POLL);
+            loop {
+                every.tick().await;
+                let _ = tx.send(Event::Tick);
+            }
+        });
+    }
+    {
+        let tx = tx.clone();
+        tokio::spawn(async move {
+            while let Some(r) = reports_rx.recv().await {
+                let _ = tx.send(Event::Runner(r));
+            }
+        });
+    }
+    {
+        let tx = tx.clone();
+        tokio::spawn(async move {
+            while let Some(a) = asks_rx.recv().await {
+                let _ = tx.send(Event::Ask(a));
+            }
+        });
+    }
+
+    let known = store.known();
+    let mut r = Regisseur {
+        gh: GitHub::new(&config.github_app, host.clone()),
+        host,
+        store,
+        instance_repo: Checkout::new(&config.instance, &paths.state.join("instance")),
+        work: None,
+        instance: None,
+        tickets: BTreeMap::new(),
+        known,
+        agents,
+        runners: HashMap::new(),
+        pulls: HashMap::new(),
+        vms: BTreeSet::new(),
+        refreshed: HashMap::new(),
+        bots: HashMap::new(),
+        polled: None,
+        dirty: false,
+        reports,
+        events,
+        state_dir: paths.state.clone(),
+    };
+    eprintln!("regisseur: started, with {} agents", r.agents.len());
+    while let Some(event) = rx.recv().await {
+        match event {
+            Event::Tick => {}
+            Event::Bus(m) => r.bus(m).await,
+            Event::Runner(report) => r.report(report).await,
+            Event::Ask((req, reply)) => {
+                let answer = r.ask(&req).await;
+                let _ = reply.send(answer);
+            }
+        }
+        r.pass().await;
+    }
+    Ok(())
+}
+
+/// What a ready-for-review message says.
+fn ready_of(m: &Value) -> Option<Ready> {
+    Some(Ready {
+        id: m["id"].as_str()?.to_string(),
+        pull_request: m["body"]["pull_request"].as_str()?.to_string(),
+        head: m["body"]["head"].as_str()?.to_string(),
+    })
+}
+
+fn agent_ref(m: &Value) -> Option<String> {
+    m["from"]
+        .as_str()?
+        .split_once(':')
+        .map(|(_, vm)| vm.to_string())
+}
+
+impl Regisseur {
+    fn event(&self, mut e: Value) {
+        e["at"] = json!(crate::now());
+        eprintln!("regisseur: {e}");
+        let _ = self.events.send(e);
+    }
+
+    fn save(&self, vm: &str) {
+        if let Some(a) = self.agents.get(vm)
+            && let Err(e) = self.store.save(a)
+        {
+            eprintln!("regisseur: saving {vm}: {e}");
+        }
+    }
+
+    // ---- What arrives ----
+
+    /// Messages to system.
+    async fn bus(&mut self, messages: Vec<Value>) {
+        for m in messages {
+            let ty = m["type"].as_str().unwrap_or_default().to_string();
+            let vm = agent_ref(&m);
+            self.event(json!({"event": "message", "type": ty, "from": m["from"], "id": m["id"]}));
+            let Some(a) = vm.as_ref().and_then(|v| self.agents.get_mut(v)) else {
+                continue;
+            };
+            if ty == "ready-for-review" {
+                if let Some(r) = ready_of(&m)
+                    && a.checked.as_deref() != Some(r.id.as_str())
+                {
+                    a.ready = Some(r);
+                }
+                a.nudges = 0;
+                let vm = a.vm.clone();
+                self.save(&vm);
+            }
+        }
+    }
+
+    async fn report(&mut self, report: Report) {
+        match report {
+            Report::Progress(p) => {
+                let Some(a) = self.agents.get_mut(&p.vm) else {
+                    return;
+                };
+                let started = p.in_turn && !a.in_turn;
+                // The runner's own fields; the rest are regisseur's.
+                a.session = p.session;
+                a.seen = p.seen;
+                a.pending = p.pending;
+                a.turns = p.turns;
+                a.tokens = p.tokens;
+                a.in_turn = p.in_turn;
+                a.failures = p.failures;
+                if started {
+                    a.asked = None;
+                }
+                let (vm, ticket, turns) = (a.vm.clone(), a.ticket.clone(), a.turns);
+                self.save(&vm);
+                if started {
+                    self.event(json!({"event": "turn.started", "vm": vm, "ticket": ticket, "turn": turns + 1}));
+                }
+            }
+            Report::Turn {
+                vm,
+                outcome,
+                asked,
+                ready,
+            } => {
+                let state = self
+                    .agents
+                    .get(&vm)
+                    .and_then(|a| self.ticket_state(&a.ticket));
+                let Some(a) = self.agents.get_mut(&vm) else {
+                    return;
+                };
+                a.asked = asked.clone();
+                if asked.is_some() || ready.is_some() {
+                    a.nudges = 0;
+                }
+                // In case system's inbox lost it: regisseur stopped between
+                // taking the message and saving what it said.
+                if let Some(m) = &ready
+                    && let Some(r) = ready_of(m)
+                    && a.ready.is_none()
+                    && a.checked.as_deref() != Some(r.id.as_str())
+                    && state == Some(State::InFlight)
+                {
+                    a.ready = Some(r);
+                }
+                let nudge = asked.is_none()
+                    && ready.is_none()
+                    && a.ready.is_none()
+                    && a.pending.is_empty()
+                    && a.status == Status::Active
+                    && state == Some(State::InFlight)
+                    && outcome.as_ref().is_some_and(|o| !o.failed);
+                if nudge {
+                    a.nudges += 1;
+                }
+                let (nudges, ticket) = (a.nudges, a.ticket.clone());
+                self.save(&vm);
+                self.event(json!({
+                    "event": "turn.ended", "vm": vm, "ticket": ticket,
+                    "failed": outcome.as_ref().map(|o| o.failed),
+                    "tokens": outcome.as_ref().map(|o| o.tokens),
+                    "asked": asked, "ready": ready.is_some(),
+                }));
+                if nudge && nudges >= 2 {
+                    self.block(&vm, "it ended its turn twice without asking a question or sending ready-for-review".into());
+                } else if nudge {
+                    let body = json!({"reason": "You ended your turn without asking a question or sending ready-for-review. Carry on with the task, ask the human if you're blocked, or, when the pull request is open and pushed, send ready-for-review to system."});
+                    if let Err(e) = self.host.send("not-ready", &vm, &[], &body).await {
+                        self.event(json!({"event": "error", "vm": vm, "error": format!("sending not-ready: {e}")}));
+                    }
+                }
+            }
+            Report::Blocked { vm, reason } => self.block(&vm, reason),
+        }
+    }
+
+    fn ticket_state(&self, id: &str) -> Option<State> {
+        self.tickets
+            .get(id)
+            .and_then(|t| t.as_ref().ok())
+            .map(|t| t.state)
+    }
+
+    /// Stops the agent, keeping its VM; the pass sets the ticket blocked.
+    fn block(&mut self, vm: &str, reason: String) {
+        self.stop_runner(vm);
+        let Some(a) = self.agents.get_mut(vm) else {
+            return;
+        };
+        if a.status != Status::Active {
+            return;
+        }
+        a.status = Status::Blocked {
+            reason: reason.clone(),
+        };
+        let ticket = a.ticket.clone();
+        self.save(vm);
+        self.event(json!({"event": "agent.blocked", "vm": vm, "ticket": ticket, "reason": reason}));
+    }
+
+    fn stop_runner(&mut self, vm: &str) {
+        if let Some(stop) = self.runners.remove(vm) {
+            let _ = stop.send(true);
+        }
+    }
+
+    // ---- The control socket ----
+
+    async fn ask(&mut self, req: &Value) -> Value {
+        match req["op"].as_str() {
+            Some("ls") => json!({"ok": true, "tickets": self.listing(None)}),
+            Some("show") => {
+                let id = req["ticket"].as_str().unwrap_or_default();
+                match self.listing(Some(id)).pop() {
+                    Some(t) => json!({"ok": true, "ticket": t}),
+                    None => json!({"ok": false, "error": format!("no ticket {id}")}),
+                }
+            }
+            Some("stop") => {
+                let id = req["ticket"].as_str().unwrap_or_default().to_string();
+                match self.tickets.get(&id) {
+                    Some(Ok(t)) if !t.state.finished() => {
+                        let t = t.clone();
+                        match self
+                            .set(
+                                &t,
+                                State::Cancelled,
+                                None,
+                                Some("stopped by the human".into()),
+                                "stopped by the human, with regisseur stop",
+                            )
+                            .await
+                        {
+                            Ok(()) => {
+                                self.push().await;
+                                json!({"ok": true})
+                            }
+                            Err(e) => json!({"ok": false, "error": e}),
+                        }
+                    }
+                    Some(Ok(t)) => {
+                        json!({"ok": false, "error": format!("{id} is {} already", t.state)})
+                    }
+                    _ => json!({"ok": false, "error": format!("no ticket {id}")}),
+                }
+            }
+            _ => json!({"ok": false, "error": "ops: ls, show, stop, follow"}),
+        }
+    }
+
+    /// Tickets not finished (or the one asked for), with their agents.
+    fn listing(&self, only: Option<&str>) -> Vec<Value> {
+        let mut out = Vec::new();
+        for (id, t) in &self.tickets {
+            if only.is_some_and(|o| o != id) {
+                continue;
+            }
+            match t {
+                Err(e) => out.push(json!({"ticket": id, "error": e})),
+                Ok(t) if t.state.finished() && only.is_none() => {}
+                Ok(t) => {
+                    let agents: Vec<Value> = self
+                        .agents
+                        .values()
+                        .filter(|a| a.ticket == *id)
+                        .map(|a| {
+                            json!({
+                                "role": a.role, "vm": a.vm, "status": a.status, "turns": a.turns,
+                                "tokens": a.tokens, "in_turn": a.in_turn,
+                                "waiting_for_answer": if a.in_turn { None } else { a.asked.clone() },
+                            })
+                        })
+                        .collect();
+                    out.push(json!({
+                        "ticket": id, "title": t.title, "state": t.state, "pull_request": t.pull_request,
+                        "reason": t.reason, "agents": agents,
+                    }));
+                }
+            }
+        }
+        out
+    }
+
+    // ---- A pass ----
+
+    async fn pass(&mut self) {
+        if self.polled.is_none_or(|p| p.elapsed() >= POLL) {
+            self.polled = Some(Instant::now());
+            self.poll().await;
+        }
+        match self.host.vms().await {
+            Ok(v) => self.vms = v,
+            Err(e) => {
+                self.event(json!({"event": "error", "error": format!("listing VMs: {e}")}));
+                return;
+            }
+        }
+        if self.instance.is_none() || self.work.is_none() {
+            return;
+        }
+        self.check_human_changes().await;
+
+        // Oldest first, as the queue goes.
+        let mut order: Vec<(u64, String)> = self
+            .tickets
+            .iter()
+            .filter_map(|(id, t)| t.as_ref().ok().map(|_| id.clone()))
+            .map(|id| (self.known.get(&id).map_or(0, |k| k.first_seen), id))
+            .collect();
+        order.sort();
+        for (_, id) in order {
+            let Some(Ok(t)) = self.tickets.get(&id).cloned() else {
+                continue;
+            };
+            let agent = self.agents.values().find(|a| a.ticket == id).cloned();
+            let max = self.instance.as_ref().unwrap().settings().max_agents;
+            let seen = Seen {
+                ticket: &t,
+                agent: agent.as_ref(),
+                vm_alive: agent.as_ref().is_some_and(|a| self.vms.contains(&a.vm)),
+                pull: self.pulls.get(&id).and_then(|p| p.as_ref()),
+                slot: self.agents.len() < max,
+            };
+            for d in lifecycle::decide(&seen) {
+                if let Err(e) = self.act(&t, agent.as_ref(), d).await {
+                    self.event(json!({"event": "error", "ticket": id, "error": e}));
+                }
+            }
+        }
+        self.keep_running().await;
+        self.push().await;
+    }
+
+    /// Reads the instance, the work repo and GitHub again.
+    async fn poll(&mut self) {
+        let inst_repo = github_repo(&self.instance_repo.url).unwrap();
+        let synced = match self.gh.token(&inst_repo, true).await {
+            Ok(t) => self.instance_repo.sync(&t).await,
+            Err(e) => Err(e),
+        };
+        match synced.and_then(|_| Instance::load(&self.instance_repo.dir)) {
+            Ok(inst) => {
+                let url = inst.settings().work.clone();
+                if self.work.as_ref().is_none_or(|w| w.url != url) {
+                    self.work = Some(Checkout::new(&url, &self.state_dir.join("work")));
+                }
+                self.instance = Some(inst);
+            }
+            Err(e) => self.event(json!({"event": "error", "error": format!("the instance: {e}")})),
+        }
+        let Some(work) = &self.work else { return };
+        let work_repo = github_repo(&work.url).unwrap();
+        let synced = match self.gh.token(&work_repo, false).await {
+            Ok(t) => work.sync(&t).await,
+            Err(e) => Err(e),
+        };
+        if let Err(e) = synced {
+            self.event(json!({"event": "error", "error": format!("the work repo: {e}")}));
+            return;
+        }
+        let mut tickets = BTreeMap::new();
+        for (id, raw) in work.tickets() {
+            let parsed = ticket::parse(&id, &raw);
+            if let Err(e) = &parsed
+                && !matches!(self.tickets.get(&id), Some(Err(old)) if old == e)
+            {
+                self.event(json!({"event": "ticket.invalid", "ticket": id, "error": e}));
+            }
+            tickets.insert(id, parsed);
+        }
+        self.tickets = tickets;
+
+        // The pull requests of tickets with work out.
+        let watched: Vec<(String, String)> = self
+            .tickets
+            .values()
+            .filter_map(|t| t.as_ref().ok())
+            .filter(|t| matches!(t.state, State::InFlight | State::Review))
+            .filter_map(|t| {
+                self.agents
+                    .values()
+                    .find(|a| a.ticket == t.id)
+                    .map(|a| (t.id.clone(), a.repo.clone()))
+            })
+            .collect();
+        for (id, repo) in watched {
+            match self
+                .gh
+                .pulls_from(&repo, &format!("ticket/{id}"), false)
+                .await
+            {
+                Ok(p) => {
+                    self.pulls.insert(id, p.into_iter().next());
+                }
+                Err(e) => self.event(json!({"event": "error", "ticket": id, "error": e})),
+            }
+        }
+    }
+
+    /// The human may queue, hold back or cancel a ticket; any other change
+    /// to its state is put back, with why.
+    async fn check_human_changes(&mut self) {
+        let now = crate::epoch();
+        let ids: Vec<String> = self.tickets.keys().cloned().collect();
+        for id in ids {
+            let Some(Ok(t)) = self.tickets.get(&id).cloned() else {
+                continue;
+            };
+            let prev = self.known.get(&id).map(|k| k.state);
+            if lifecycle::human_may(prev, t.state) {
+                if prev != Some(t.state) {
+                    if prev.is_some() {
+                        self.event(json!({"event": "ticket.state", "ticket": id, "from": prev, "to": t.state, "by": "human"}));
+                    }
+                    let first_seen = self.known.get(&id).map_or(now, |k| k.first_seen);
+                    self.known.insert(
+                        id.clone(),
+                        Known {
+                            state: t.state,
+                            first_seen,
+                        },
+                    );
+                    let _ = self.store.save_known(&self.known);
+                }
+                continue;
+            }
+            let prev = prev.unwrap_or(State::Draft);
+            let why = format!(
+                "back to {prev}: the human may set draft, queued or cancelled, not {}",
+                t.state
+            );
+            let reason = if prev == State::Blocked {
+                t.reason.clone()
+            } else {
+                None
+            };
+            if let Err(e) = self
+                .set(&t, prev, t.pull_request.clone(), reason, &why)
+                .await
+            {
+                self.event(json!({"event": "error", "ticket": id, "error": e}));
+            }
+        }
+    }
+
+    async fn act(&mut self, t: &Ticket, agent: Option<&Agent>, d: Do) -> Result<(), String> {
+        match d {
+            Do::Spawn => self.spawn(t).await,
+            Do::Remove(vm) => {
+                self.remove(&vm).await;
+                Ok(())
+            }
+            Do::Set {
+                state,
+                pull_request,
+                reason,
+            } => {
+                let why = reason.clone().unwrap_or_default();
+                self.set(
+                    t,
+                    state,
+                    pull_request.or(t.pull_request.clone()),
+                    reason,
+                    &why,
+                )
+                .await
+            }
+            Do::Block(reason) => {
+                if let Some(a) = agent {
+                    self.block(&a.vm, reason.clone());
+                }
+                self.set(
+                    t,
+                    State::Blocked,
+                    t.pull_request.clone(),
+                    Some(reason.clone()),
+                    &reason,
+                )
+                .await
+            }
+            Do::CheckReady => {
+                let a = agent.ok_or("no agent")?.clone();
+                let ready = a.ready.clone().ok_or("nothing to check")?;
+                let app = self.role_app(&a.role)?;
+                let pulls = self.gh.pulls_from(&a.repo, &a.branch, true).await?;
+                if let Some(a) = self.agents.get_mut(&a.vm) {
+                    a.ready = None;
+                    a.checked = Some(ready.id.clone());
+                }
+                self.save(&a.vm);
+                match lifecycle::check_ready(&ready, &pulls, &a.branch, &app) {
+                    Ok(url) => {
+                        self.pulls
+                            .insert(t.id.clone(), pulls.into_iter().find(|p| p.url == url));
+                        self.set(t, State::Review, Some(url), None, "ready for review")
+                            .await
+                    }
+                    Err(why) => {
+                        self.event(json!({"event": "not-ready", "ticket": t.id, "vm": a.vm, "reason": why}));
+                        self.host
+                            .send(
+                                "not-ready",
+                                &a.vm,
+                                &[ready.pull_request],
+                                &json!({"reason": why}),
+                            )
+                            .await
+                            .map(drop)
+                    }
+                }
+            }
+        }
+    }
+
+    fn role_app(&self, role: &str) -> Result<String, String> {
+        self.instance
+            .as_ref()
+            .and_then(|i| i.roles.get(role))
+            .and_then(|r| r.github_app.clone())
+            .ok_or_else(|| format!("no role {role}, or it has no github_app"))
+    }
+
+    async fn bot(&mut self, app: &str) -> Result<(String, String), String> {
+        let id = match self.bots.get(app) {
+            Some(id) => *id,
+            None => {
+                let id = github::bot_id(app).await?;
+                self.bots.insert(app.to_string(), id);
+                id
+            }
+        };
+        Ok((format!("{app}[bot]"), github::bot_email(app, id)))
+    }
+
+    /// Writes the ticket's state, and the fields with it, and commits it.
+    async fn set(
+        &mut self,
+        t: &Ticket,
+        state: State,
+        pull_request: Option<String>,
+        reason: Option<String>,
+        why: &str,
+    ) -> Result<(), String> {
+        let work = self.work.as_ref().ok_or("no work repo yet")?;
+        let path = format!("tickets/{}.md", t.id);
+        let file = work.dir.join(&path);
+        let raw = std::fs::read_to_string(&file).map_err(|e| format!("{path}: {e}"))?;
+        let agents: BTreeMap<String, String> = self
+            .agents
+            .values()
+            .filter(|a| a.ticket == t.id)
+            .map(|a| (a.role.clone(), a.vm.clone()))
+            .collect();
+        let mut changes = vec![("state", Some(state.as_str().to_string()))];
+        if !agents.is_empty() {
+            changes.push(("agents", Some(ticket::yaml_agents(&agents))));
+            changes.push(("branch", Some(ticket::yaml_str(&t.branch()))));
+        }
+        changes.push((
+            "pull_request",
+            pull_request.as_deref().map(ticket::yaml_str),
+        ));
+        changes.push(("reason", reason.as_deref().map(ticket::yaml_str)));
+        let new = ticket::edit(&raw, &changes)?;
+        if new == raw {
+            return Ok(());
+        }
+        std::fs::write(&file, &new).map_err(|e| format!("{path}: {e}"))?;
+        let token = self
+            .gh
+            .token(&github_repo(&work.url).unwrap(), false)
+            .await?;
+        let app = self.gh.app.clone();
+        let author = self.bot(&app).await?;
+        let mut message = format!("{}: {state}", t.id);
+        if !why.is_empty() {
+            message.push_str(&format!("\n\n{why}"));
+        }
+        let work = self.work.as_ref().unwrap();
+        work.commit(&token, &path, &message, (&author.0, &author.1))
+            .await?;
+        self.dirty = true;
+        if let Ok(parsed) = ticket::parse(&t.id, &new) {
+            self.tickets.insert(t.id.clone(), Ok(parsed));
+        }
+        let first_seen = self
+            .known
+            .get(&t.id)
+            .map_or(crate::epoch(), |k| k.first_seen);
+        let from = self
+            .known
+            .insert(t.id.clone(), Known { state, first_seen })
+            .map(|k| k.state);
+        let _ = self.store.save_known(&self.known);
+        self.event(
+            json!({"event": "ticket.state", "ticket": t.id, "from": from, "to": state, "why": why}),
+        );
+        Ok(())
+    }
+
+    async fn push(&mut self) {
+        if !self.dirty {
+            return;
+        }
+        self.dirty = false;
+        let Some(work) = &self.work else { return };
+        let token = match self.gh.token(&github_repo(&work.url).unwrap(), false).await {
+            Ok(t) => t,
+            Err(e) => return self.event(json!({"event": "error", "error": e})),
+        };
+        match work.push(&token).await {
+            Ok(Pushed::Yes) => {}
+            Ok(Pushed::Behind) => {
+                self.event(json!({"event": "work.behind", "note": "someone pushed first; the next pass does it again"}));
+                self.polled = None;
+            }
+            Err(e) => {
+                self.event(
+                    json!({"event": "error", "error": format!("pushing the work repo: {e}")}),
+                );
+                self.polled = None;
+            }
+        }
+    }
+
+    // ---- Agents ----
+
+    async fn spawn(&mut self, t: &Ticket) -> Result<(), String> {
+        let inst = self.instance.as_ref().unwrap();
+        let (role, repo) = match inst.assign(t.role.as_deref(), t.repo.as_deref()) {
+            Ok(x) => x,
+            Err(e) => return self.set(t, State::Blocked, None, Some(e.clone()), &e).await,
+        };
+        let r = &inst.roles[&role];
+        let harness = Harness::get(&r.harness)?;
+        let app = r.github_app.clone().unwrap();
+        let mut needs: Vec<String> = harness.credentials.clone();
+        needs.extend(["github-git".into(), "github-api".into()]);
+        for c in &needs {
+            if !r.allow.iter().any(|a| a.ends_with(&format!("@{c}"))) {
+                let e = format!("role {role}'s allow rules give no credential {c} (NAME@{c})");
+                return self.set(t, State::Blocked, None, Some(e.clone()), &e).await;
+            }
+        }
+        let config = inst.mime_config(&role)?;
+        let rules = r.allow.clone();
+        let work_url = inst.settings().work.clone();
+
+        let vm = self.host.vm_run(&rules).await?;
+        let name = repo.split('/').nth(1).unwrap().to_string();
+        let agent = Agent {
+            vm: vm.clone(),
+            ticket: t.id.clone(),
+            role: role.clone(),
+            repo: repo.clone(),
+            branch: t.branch(),
+            workspace: format!("/home/{}/{name}", harness.user),
+            harness: r.harness.clone(),
+            status: Status::Active,
+            session: None,
+            seen: None,
+            pending: Vec::new(),
+            turns: 0,
+            tokens: 0,
+            in_turn: false,
+            failures: 0,
+            nudges: 0,
+            asked: None,
+            ready: None,
+            checked: None,
+            started: crate::now(),
+        };
+        self.agents.insert(vm.clone(), agent);
+        self.save(&vm);
+        self.event(
+            json!({"event": "agent.spawned", "vm": vm, "ticket": t.id, "role": role, "repo": repo}),
+        );
+
+        let prepared = async {
+            self.host.attach(&vm, &role, &config).await?;
+            self.host
+                .credentials(&vm, harness.credentials.iter().any(|c| c == "claude"), Some((&app, &repo)))
+                .await?;
+            // Its clone, on the ticket's branch: from the remote if it was
+            // pushed before.
+            let script = "cd && git clone --quiet \"https://github.com/$1\" \"$2\" && cd \"$2\" && \
+                if git ls-remote --exit-code --heads origin \"$3\" >/dev/null; then \
+                git checkout --quiet -b \"$3\" \"origin/$3\"; else git checkout --quiet -b \"$3\"; fi";
+            let argv: Vec<String> = [
+                "runuser", "-u", &harness.user, "--", "bash", "-c", script, "prepare", &repo, &name,
+                &t.branch(),
+            ]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+            let out = self.host.exec(&vm, &argv).await?;
+            if out.code != Some(0) {
+                return Err(format!("preparing its clone: {}", out.stderr.trim()));
+            }
+            let body = json!({
+                "ticket": t.id, "title": t.title, "text": t.text, "repo": repo,
+                "branch": t.branch(), "workspace": format!("/home/{}/{name}", harness.user),
+            });
+            let url = format!("{}/blob/HEAD/tickets/{}.md", work_url.trim_end_matches('/'), t.id);
+            self.host.send("task", &vm, &[url], &body).await.map(drop)
+        }
+        .await;
+        if let Err(e) = prepared {
+            let reason = format!("its agent couldn't be set up: {e}");
+            self.block(&vm, reason.clone());
+            return self
+                .set(t, State::Blocked, None, Some(reason.clone()), &reason)
+                .await;
+        }
+        self.refreshed.insert(vm.clone(), Instant::now());
+        self.start_runner(&vm).await?;
+        self.set(
+            t,
+            State::InFlight,
+            None,
+            None,
+            &format!("{role} in µVM {vm}"),
+        )
+        .await
+    }
+
+    async fn start_runner(&mut self, vm: &str) -> Result<(), String> {
+        let a = self.agents.get(vm).ok_or("no agent")?.clone();
+        let inst = self.instance.as_ref().ok_or("no instance")?;
+        let role = inst
+            .roles
+            .get(&a.role)
+            .ok_or_else(|| format!("no role {}", a.role))?;
+        let harness = Harness::get(&a.harness)?;
+        let budget = role.budget.clone();
+        let wait_after = inst.wait_after();
+        let app = self.role_app(&a.role)?;
+        let (_, email) = self.bot(&app).await?;
+        let preamble = format!(
+            "You're an agent in the {role} role, working on ticket {ticket}. Your workspace is {ws}, \
+a clone of https://github.com/{repo}, on the branch {branch}, with git and gh signed in for it.\n\n\
+- Deliver the work as a pull request from {branch}. You can't merge: the human does.\n\
+- You reach the human and the system with the mime command (the mime skill says how; `mime types` \
+says what you may send). If you're blocked on a decision that's the human's, ask with mime and end \
+your turn: the answer comes back as your next prompt.\n\
+- When the pull request is open and your last commit is pushed, send ready-for-review to system, \
+with the pull request's URL, the commit (`git rev-parse HEAD`) and a summary, and end your turn. \
+The system checks it; if something's missing, it says what.\n\n\
+Your task is the message below.",
+            role = a.role,
+            ticket = a.ticket,
+            ws = a.workspace,
+            repo = a.repo,
+            branch = a.branch,
+        );
+        let (stop, stop_rx) = watch::channel(false);
+        let runner = Runner {
+            host: self.host.clone(),
+            author: (format!("{} (µVM {})", a.role, a.vm), email),
+            agent: a,
+            harness,
+            budget,
+            preamble,
+            wait_after,
+            reports: self.reports.clone(),
+            stop: stop_rx,
+        };
+        self.runners.insert(vm.to_string(), stop);
+        tokio::spawn(runner.run());
+        Ok(())
+    }
+
+    /// Runners for active agents whose VMs are there, after a restart; and
+    /// fresh GitHub tokens for them, before the last ones end.
+    async fn keep_running(&mut self) {
+        let active: Vec<Agent> = self
+            .agents
+            .values()
+            .filter(|a| a.status == Status::Active && self.vms.contains(&a.vm))
+            .cloned()
+            .collect();
+        for a in active {
+            if !self.runners.contains_key(&a.vm)
+                && let Err(e) = self.start_runner(&a.vm).await
+            {
+                self.event(json!({"event": "error", "vm": a.vm, "error": format!("starting its runner: {e}")}));
+            }
+            let due = self
+                .refreshed
+                .get(&a.vm)
+                .is_none_or(|t| t.elapsed() >= REFRESH);
+            if due {
+                let first = !self.refreshed.contains_key(&a.vm);
+                let app = match self.role_app(&a.role) {
+                    Ok(app) => app,
+                    Err(_) => continue,
+                };
+                // After a restart, barre may have lost the Claude token too
+                // (it keeps credentials in memory, under /run).
+                match self.host.credentials(&a.vm, first, Some((&app, &a.repo))).await {
+                    Ok(()) => {
+                        self.refreshed.insert(a.vm.clone(), Instant::now());
+                    }
+                    Err(e) => self.event(json!({"event": "error", "vm": a.vm, "error": format!("refreshing its credentials: {e}")})),
+                }
+            }
+        }
+    }
+
+    async fn remove(&mut self, vm: &str) {
+        self.stop_runner(vm);
+        if self.vms.contains(vm)
+            && let Err(e) = self.host.vm_rm(vm).await
+        {
+            self.event(json!({"event": "error", "vm": vm, "error": format!("removing it: {e}")}));
+            return;
+        }
+        let ticket = self.agents.remove(vm).map(|a| a.ticket);
+        self.refreshed.remove(vm);
+        let _ = self.store.forget(vm);
+        self.event(json!({"event": "agent.removed", "vm": vm, "ticket": ticket}));
+    }
+}
+
+/// For `regisseur serve`: runs until it's stopped.
+pub async fn run(config: Config, paths: Paths) -> Result<(), String> {
+    tokio::select! {
+        r = serve(config, paths) => r,
+        _ = tokio::signal::ctrl_c() => Ok(()),
+        _ = async {
+            let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).unwrap();
+            term.recv().await
+        } => Ok(()),
+    }
+}

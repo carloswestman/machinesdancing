@@ -1,0 +1,120 @@
+# Running tickets with regisseur
+
+regisseur turns a ticket you commit into an agent that works on it, and takes it through to your
+merge ([regisseur.md](../design/regisseur.md)). You write tickets, answer questions, review and
+merge. regisseur does the rest: it boots a µVM, gives the agent its task over mime, checks its
+pull request, and removes the µVM when the work is merged or stopped.
+
+## What you need
+
+Everything [claude-code.md](claude-code.md) needs for working on a repo and talking over mime:
+barre and mime on hemlock, a guest image with Claude Code and mime, and an instance with a role, its
+GitHub App and a `[mime]` section. Then, once:
+
+1. **The Claude token on hemlock.** regisseur starts agents on the host, so the token has to be
+   there: `scripts/install-claude-token` copies it from the Mac, over ssh's stdin, to
+   `/etc/machinesdancing/credentials/claude/token`, root only. regisseur never reads it:
+   `agent-credentials` gives it to barre for each VM.
+2. **A work repo**, private, for the tickets: `tickets/<id>.md`, one file each.
+3. **regisseur's App.** Its own GitHub identity, so its commits are its own
+   ([why](../design/regisseur.md#its-github-app)):
+
+   ```bash
+   scripts/create-github-app example-regisseur --permissions contents=write,pull_requests=read
+   scripts/install-github-app example-regisseur
+   ```
+
+   Install it on the work repo, the instance repo and the repos the roles work on. Its tokens are
+   narrowed per repo: write on the work repo, read elsewhere.
+4. **The instance says so.** A `[regisseur]` section, and the channels with `system`
+   ([instances.md](../design/instances.md#format)):
+
+   ```toml
+   [regisseur]
+   work = "https://github.com/OWNER/example-work"
+   github_app = "example-regisseur"
+   max_agents = 2
+
+   [[mime.channels]]
+   from = "system"
+   to = "worker"
+   types = ["task", "not-ready"]
+
+   [[mime.channels]]
+   from = "worker"
+   to = "system"
+   types = ["ready-for-review"]
+   ```
+
+   `task`, `ready-for-review` and `not-ready` are regisseur's own types: name them in channels,
+   don't define them. Push the instance: regisseur reads it from GitHub, not from your Mac. Check it
+   first with `regisseur check` ([development.md](development.md#running-regisseur)).
+5. **Apply `site.yml`**, for `github-token --read` and `agent-credentials`, then install regisseur:
+
+   ```bash
+   MD_INSTANCE=~/path/to/instance scripts/install-regisseur
+   ```
+
+## A ticket
+
+Commit a file to the work repo's `tickets/`, named for the ticket:
+
+```markdown
+---
+title: "README: mention mime"
+state: queued
+---
+
+The README doesn't mention mime, the message bus (docs/design/mime.md). Add it.
+```
+
+`repo` and `role` are optional when the instance has one of each. Within a minute, regisseur picks
+it up: it boots a µVM, clones the repo on the branch `ticket/<id>`, sends the agent its `task`,
+and commits `state: in-flight`, with the agent's µVM. From then on it commits each change of state
+itself. Write `state: draft` for a ticket that shouldn't start yet.
+
+## While it works
+
+```bash
+ssh hemlock sudo regisseur ls          # tickets, their agents, questions waiting for you
+ssh hemlock sudo regisseur follow      # events as they happen
+ssh hemlock sudo mime inbox            # questions, as JSON
+ssh hemlock "sudo mime send answer --to ID <<<'{\"text\": \"...\"}'"
+```
+
+When the agent's pull request is open, it sends `ready-for-review` to `system`. regisseur checks
+that the pull request is from the ticket's branch, opened by the role's App, with the commit the
+agent named at its head. Then the ticket is `review`. If not, the agent gets `not-ready`, with why.
+
+Review and merge on GitHub, as usual. Within a minute of the merge, the ticket is `done` and the
+µVM is gone, with its access. Closing the pull request without merging cancels the ticket.
+
+## Stopping one
+
+- `state: cancelled` in the ticket, or `ssh hemlock sudo regisseur stop ID`: its agent is removed.
+- A ticket regisseur `blocked` says why in `reason`: a budget spent, turns failing, a VM gone. The
+  µVM is kept, so you can look (`sudo jete exec ID -- ...`). Set `state: queued` to start a fresh
+  agent on the same branch, or `cancelled` to end it.
+
+You may set `draft`, `queued` and `cancelled`. Any other change you make to `state`, regisseur puts
+back, and says why in its commit.
+
+## Budgets
+
+Each role has limits, in the instance, so an agent stuck in a loop stops by itself:
+
+```toml
+[roles.worker.budget]
+turns = 30            # over the ticket's life
+turn_minutes = 60     # a longer turn is stopped
+tokens = 5_000_000    # input, output and cache writes, as Claude Code reports them
+```
+
+`max_agents` is how many µVMs regisseur keeps at once, blocked ones included. Queued tickets wait
+for a slot, oldest first.
+
+## When something's wrong
+
+- `regisseur ls` shows a ticket it can't read as `invalid`, with why: fix the file.
+- `journalctl -u regisseur -o cat` has every event and error.
+- barre's log says what an agent reached, or was refused ([claude-code.md](claude-code.md#seeing-what-it-did)).

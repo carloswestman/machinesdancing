@@ -130,10 +130,12 @@ print("allow=(" + " ".join(shlex.quote(a) for a in r.get("allow", [])) + ")")
 bus = inst.get("mime")
 if bus:
     types = bus.get("types", {})
+    # Channels with system are regisseur's, whose types are its own: without
+    # regisseur, nothing is there to send or read them.
     channels = [
         {"from": c.get("from"), "to": c.get("to"), "types": c.get("types", [])}
         for c in bus.get("channels", [])
-        if role in (c.get("from"), c.get("to"))
+        if role in (c.get("from"), c.get("to")) and "system" not in (c.get("from"), c.get("to"))
     ]
     schemas = {}
     for t in sorted({t for c in channels for t in c["types"]}):

@@ -1,0 +1,260 @@
+//! GitHub's API, as regisseur's App: the pull requests from tickets'
+//! branches, polled with conditional requests, so a poll that finds nothing
+//! new doesn't count against the rate limit
+//! (docs/design/regisseur.md#why-a-reconcile-loop).
+
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock};
+use std::time::{Duration, Instant};
+
+use http_body_util::{BodyExt, Full, Limited};
+use hyper::body::Bytes;
+use hyper::{Method, Request};
+use hyper_util::rt::TokioIo;
+use rustls::pki_types::ServerName;
+use rustls::{ClientConfig, RootCertStore};
+use serde::Serialize;
+use serde_json::Value;
+use tokio_rustls::TlsConnector;
+
+use crate::host::Host;
+
+const API: &str = "api.github.com";
+const TIMEOUT: Duration = Duration::from_secs(30);
+const BODY_LIMIT: usize = 8 << 20;
+/// Tokens last an hour; a new one after this.
+const TOKEN_LIFE: Duration = Duration::from_secs(50 * 60);
+
+static TLS: LazyLock<Arc<ClientConfig>> = LazyLock::new(|| {
+    let roots = RootCertStore {
+        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+    };
+    let mut config = ClientConfig::builder()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    Arc::new(config)
+});
+
+pub struct Response {
+    pub status: u16,
+    pub etag: Option<String>,
+    pub body: Vec<u8>,
+}
+
+/// One request to the API, on its own connection.
+pub async fn request(
+    method: Method,
+    path: &str,
+    token: Option<&str>,
+    etag: Option<&str>,
+    body: Option<&Value>,
+) -> Result<Response, String> {
+    let what = format!("GitHub {method} {path}");
+    let go = async {
+        let tcp = tokio::net::TcpStream::connect((API, 443))
+            .await
+            .map_err(|e| e.to_string())?;
+        let tls = TlsConnector::from(TLS.clone())
+            .connect(ServerName::try_from(API).unwrap(), tcp)
+            .await
+            .map_err(|e| e.to_string())?;
+        let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(tls))
+            .await
+            .map_err(|e| e.to_string())?;
+        tokio::spawn(conn);
+        let mut req = Request::builder()
+            .method(method.clone())
+            .uri(path)
+            .header("host", API)
+            .header("user-agent", "regisseur")
+            .header("accept", "application/vnd.github+json")
+            .header("x-github-api-version", "2022-11-28");
+        if let Some(t) = token {
+            req = req.header("authorization", format!("Bearer {t}"));
+        }
+        if let Some(e) = etag {
+            req = req.header("if-none-match", e);
+        }
+        let payload = match body {
+            Some(b) => {
+                req = req.header("content-type", "application/json");
+                Bytes::from(serde_json::to_vec(b).unwrap())
+            }
+            None => Bytes::new(),
+        };
+        let resp = sender
+            .send_request(req.body(Full::new(payload)).map_err(|e| e.to_string())?)
+            .await
+            .map_err(|e| e.to_string())?;
+        let status = resp.status().as_u16();
+        let etag = resp
+            .headers()
+            .get("etag")
+            .and_then(|v| v.to_str().ok())
+            .map(String::from);
+        let body = Limited::new(resp.into_body(), BODY_LIMIT)
+            .collect()
+            .await
+            .map_err(|e| e.to_string())?
+            .to_bytes()
+            .to_vec();
+        Ok::<_, String>(Response { status, etag, body })
+    };
+    match tokio::time::timeout(TIMEOUT, go).await {
+        Ok(Ok(r)) => Ok(r),
+        Ok(Err(e)) => Err(format!("{what}: {e}")),
+        Err(_) => Err(format!("{what}: no answer in {}s", TIMEOUT.as_secs())),
+    }
+}
+
+/// A pull request, as regisseur needs it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Pull {
+    pub url: String,
+    pub number: u64,
+    pub open: bool,
+    pub merged: bool,
+    /// The commit at its head.
+    pub head: String,
+    /// Who opened it: `example-worker[bot]` for a role's App.
+    pub author: String,
+}
+
+pub fn pulls(body: &[u8]) -> Result<Vec<Pull>, String> {
+    let v: Value = serde_json::from_slice(body).map_err(|e| format!("pull requests: {e}"))?;
+    let list = v.as_array().ok_or("pull requests: not a list")?;
+    Ok(list
+        .iter()
+        .filter_map(|p| {
+            Some(Pull {
+                url: p["html_url"].as_str()?.to_string(),
+                number: p["number"].as_u64()?,
+                open: p["state"] == "open",
+                merged: p["merged_at"].is_string(),
+                head: p["head"]["sha"].as_str()?.to_string(),
+                author: p["user"]["login"].as_str()?.to_string(),
+            })
+        })
+        .collect())
+}
+
+/// regisseur's App on GitHub: tokens for it, minted on the host and kept
+/// until they're near their end, and the answers to its polls.
+pub struct GitHub {
+    pub app: String,
+    host: Host,
+    tokens: HashMap<(String, bool), (String, Instant)>,
+    seen: HashMap<String, (String, Vec<u8>)>,
+}
+
+impl GitHub {
+    pub fn new(app: &str, host: Host) -> GitHub {
+        GitHub {
+            app: app.to_string(),
+            host,
+            tokens: HashMap::new(),
+            seen: HashMap::new(),
+        }
+    }
+
+    /// A token for `repo`: write, or read only.
+    pub async fn token(&mut self, repo: &str, read: bool) -> Result<String, String> {
+        let key = (repo.to_string(), read);
+        if let Some((t, at)) = self.tokens.get(&key)
+            && at.elapsed() < TOKEN_LIFE
+        {
+            return Ok(t.clone());
+        }
+        let t = self.host.github_token(&self.app, repo, read).await?;
+        self.tokens.insert(key, (t.clone(), Instant::now()));
+        Ok(t)
+    }
+
+    /// The pull requests from `branch` on `repo`, newest first. With
+    /// `fresh`, asks again rather than trusting what GitHub said last.
+    pub async fn pulls_from(
+        &mut self,
+        repo: &str,
+        branch: &str,
+        fresh: bool,
+    ) -> Result<Vec<Pull>, String> {
+        let owner = repo.split('/').next().unwrap();
+        let path = format!(
+            "/repos/{repo}/pulls?state=all&per_page=20&head={owner}:{}",
+            branch.replace('/', "%2F")
+        );
+        let token = self.token(repo, true).await?;
+        let etag = if fresh {
+            None
+        } else {
+            self.seen.get(&path).map(|(e, _)| e.clone())
+        };
+        let r = request(Method::GET, &path, Some(&token), etag.as_deref(), None).await?;
+        let body = match r.status {
+            200 => {
+                if let Some(e) = r.etag {
+                    self.seen.insert(path, (e, r.body.clone()));
+                }
+                r.body
+            }
+            304 => self.seen[&path].1.clone(),
+            s => {
+                return Err(format!(
+                    "GitHub GET {path}: {s}: {}",
+                    String::from_utf8_lossy(&r.body)
+                        .chars()
+                        .take(300)
+                        .collect::<String>()
+                ));
+            }
+        };
+        let mut list = pulls(&body)?;
+        list.sort_by_key(|p| std::cmp::Reverse(p.number));
+        Ok(list)
+    }
+}
+
+/// The numeric id of an App's bot user, for commits GitHub links to it.
+pub async fn bot_id(app: &str) -> Result<u64, String> {
+    let r = request(
+        Method::GET,
+        &format!("/users/{app}%5Bbot%5D"),
+        None,
+        None,
+        None,
+    )
+    .await?;
+    if r.status != 200 {
+        return Err(format!("GitHub has no user {app}[bot] ({})", r.status));
+    }
+    let v: Value = serde_json::from_slice(&r.body).map_err(|e| e.to_string())?;
+    v["id"]
+        .as_u64()
+        .ok_or_else(|| format!("{app}[bot] has no id"))
+}
+
+/// How an App's bot signs commits: `name`, and its email.
+pub fn bot_email(app: &str, id: u64) -> String {
+    format!("{id}+{app}[bot]@users.noreply.github.com")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_pull_requests() {
+        let body = br#"[{"html_url":"https://github.com/o/r/pull/7","number":7,"state":"closed",
+            "merged_at":"2026-11-28T10:00:00Z","head":{"sha":"abc","ref":"ticket/x"},
+            "user":{"login":"example-worker[bot]"}},
+            {"html_url":"https://github.com/o/r/pull/8","number":8,"state":"open","merged_at":null,
+            "head":{"sha":"def"},"user":{"login":"someone"}}]"#;
+        let p = pulls(body).unwrap();
+        assert_eq!(p.len(), 2);
+        assert!(p[0].merged && !p[0].open);
+        assert_eq!(p[0].author, "example-worker[bot]");
+        assert!(p[1].open && !p[1].merged);
+        assert!(pulls(b"{}").is_err());
+    }
+}

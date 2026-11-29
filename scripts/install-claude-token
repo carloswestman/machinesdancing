@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# install-claude-token: copies the Claude token from the Mac to a VM host,
+# where agent-credentials gives it to barre for the VMs regisseur starts.
+#
+#   scripts/install-claude-token
+#
+# Reads CLAUDE_TOKEN_FILE (default ~/.config/machinesdancing/claude-token,
+# from `claude setup-token`; see docs/guides/claude-code.md) and writes
+# /etc/machinesdancing/credentials/claude/token on the host, root only. The
+# token goes over ssh's stdin: never on a command line. Overwrites what is
+# there, so it also installs a new token.
+#
+# Environment:
+#   JETE_HOST          SSH host (default: hemlock)
+#   CLAUDE_TOKEN_FILE  default: ~/.config/machinesdancing/claude-token
+
+set -euo pipefail
+
+host=${JETE_HOST:-hemlock}
+token=${CLAUDE_TOKEN_FILE:-$HOME/.config/machinesdancing/claude-token}
+dest=/etc/machinesdancing/credentials/claude
+
+[[ $# -eq 0 ]] || { echo "usage: install-claude-token" >&2; exit 2; }
+[[ -s $token ]] || { echo "install-claude-token: no token in $token; run \`claude setup-token\` and save it there" >&2; exit 1; }
+
+ssh "$host" "sudo test -d /etc/machinesdancing/credentials" ||
+  { echo "install-claude-token: no /etc/machinesdancing/credentials on $host; apply site.yml first" >&2; exit 1; }
+head -n 1 "$token" | tr -d '\r\n' | ssh "$host" "sudo sh -c 'umask 077 && mkdir -p $dest && cat >$dest/token'"
+echo "installed the Claude token on $host: $dest/token" >&2

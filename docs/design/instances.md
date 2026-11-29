@@ -77,6 +77,33 @@ types = ["answer"]
 `claude-vm` reads it: it attaches a VM to mime with the channels to and from its role, and the
 schemas of the types they carry. Without a `[mime]` section, VMs aren't on the bus.
 
+For regisseur ([regisseur.md](regisseur.md#configuration)), the work repo, regisseur's App, and
+channels with `system`, which carry regisseur's own types (`task`, `not-ready`,
+`ready-for-review`): they're named in channels, never in `[mime.types]`. `claude-vm` leaves
+channels with `system` out, since nothing answers there without regisseur.
+
+```toml
+[regisseur]
+work = "https://github.com/example-org/example-work"
+github_app = "example-regisseur"
+max_agents = 2
+
+[roles.worker.budget]                # optional; these are the defaults
+turns = 30
+turn_minutes = 60
+tokens = 5_000_000
+
+[[mime.channels]]
+from = "system"
+to = "worker"
+types = ["task", "not-ready"]
+
+[[mime.channels]]
+from = "worker"
+to = "system"
+types = ["ready-for-review"]
+```
+
 The format is a starting point and will change as we build.
 
 ## Credentials

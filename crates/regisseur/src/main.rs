@@ -1,0 +1,161 @@
+//! regisseur: the control plane's command. `regisseur serve` is the service;
+//! the rest are clients of its control socket, for root.
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use clap::{Parser, Subcommand};
+use serde_json::{Value, json};
+
+#[derive(Parser)]
+#[command(
+    name = "regisseur",
+    version,
+    about = "The control plane: turns queued tickets into agents, and runs the work through its states"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// The tickets not finished, with their agents
+    Ls {
+        /// As JSON, one line
+        #[arg(long)]
+        json: bool,
+    },
+    /// One ticket, as JSON
+    Show { ticket: String },
+    /// Stop a ticket's agents and cancel it, as the human
+    Stop { ticket: String },
+    /// Events as they happen, one JSON line each
+    Follow,
+    /// Check an instance's checkout and, if given, a work repo's tickets
+    Check {
+        instance: PathBuf,
+        #[arg(long)]
+        work: Option<PathBuf>,
+    },
+    /// Run the service
+    Serve {
+        #[arg(long, default_value = regisseur::CONFIG)]
+        config: PathBuf,
+        #[arg(long, default_value = regisseur::STATE_DIR)]
+        state: PathBuf,
+        #[arg(long, default_value = regisseur::RUN_DIR)]
+        run: PathBuf,
+    },
+}
+
+fn socket() -> PathBuf {
+    std::env::var_os("REGISSEUR_SOCKET")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(regisseur::RUN_DIR).join(regisseur::CONTROL))
+}
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    match run(Cli::parse()).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("regisseur: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run(cli: Cli) -> Result<(), String> {
+    let s = socket();
+    let ask = |req: Value| regisseur::control::request(&s, &req).map_err(|e| e.to_string());
+    match cli.command {
+        Command::Ls { json } => {
+            let r = ask(json!({"op": "ls"}))?;
+            if json {
+                println!("{}", r["tickets"]);
+            } else {
+                print_ls(&r["tickets"]);
+            }
+        }
+        Command::Show { ticket } => {
+            let r = ask(json!({"op": "show", "ticket": ticket}))?;
+            println!("{}", serde_json::to_string_pretty(&r["ticket"]).unwrap());
+        }
+        Command::Stop { ticket } => {
+            ask(json!({"op": "stop", "ticket": ticket}))?;
+        }
+        Command::Follow => regisseur::control::follow(&s).map_err(|e| e.to_string())?,
+        Command::Check { instance, work } => {
+            let inst = regisseur::instance::Instance::load(&instance)?;
+            println!(
+                "{}: ok, roles {:?}",
+                instance.display(),
+                inst.roles.keys().collect::<Vec<_>>()
+            );
+            if let Some(w) = work {
+                let c = regisseur::work::Checkout::new("", &w);
+                let mut bad = 0;
+                for (id, raw) in c.tickets() {
+                    match regisseur::ticket::parse(&id, &raw) {
+                        Ok(t) => match inst.assign(t.role.as_deref(), t.repo.as_deref()) {
+                            Ok((role, repo)) => println!("{id}: {}, {role} on {repo}", t.state),
+                            Err(e) => {
+                                bad += 1;
+                                println!("{id}: {e}");
+                            }
+                        },
+                        Err(e) => {
+                            bad += 1;
+                            println!("{id}: {e}");
+                        }
+                    }
+                }
+                if bad > 0 {
+                    return Err(format!("{bad} tickets have problems"));
+                }
+            }
+        }
+        Command::Serve { config, state, run } => {
+            let config = regisseur::serve::Config::load(&config)?;
+            regisseur::serve::run(config, regisseur::serve::Paths { state, run }).await?;
+        }
+    }
+    Ok(())
+}
+
+fn print_ls(tickets: &Value) {
+    println!(
+        "{:<28}  {:<9}  {:<8}  {:>5}  {:>9}  NOTE",
+        "TICKET", "STATE", "VM", "TURNS", "TOKENS"
+    );
+    for t in tickets.as_array().into_iter().flatten() {
+        let id = t["ticket"].as_str().unwrap_or("");
+        if let Some(e) = t["error"].as_str() {
+            println!(
+                "{id:<28}  {:<9}  {:<8}  {:>5}  {:>9}  {e}",
+                "invalid", "", "", ""
+            );
+            continue;
+        }
+        let agents = t["agents"].as_array().cloned().unwrap_or_default();
+        let a = agents.first();
+        let field = |k: &str| a.map(|a| a[k].to_string()).unwrap_or_default();
+        let note = if let Some(q) = a.and_then(|a| a["waiting_for_answer"].as_str()) {
+            format!("waiting for your answer to {q}")
+        } else if a.is_some_and(|a| a["in_turn"] == true) {
+            "working".to_string()
+        } else if let Some(r) = t["reason"].as_str() {
+            r.to_string()
+        } else {
+            t["pull_request"].as_str().unwrap_or("").to_string()
+        };
+        println!(
+            "{id:<28}  {:<9}  {:<8}  {:>5}  {:>9}  {note}",
+            t["state"].as_str().unwrap_or(""),
+            a.and_then(|a| a["vm"].as_str()).unwrap_or(""),
+            field("turns"),
+            field("tokens"),
+        );
+    }
+}

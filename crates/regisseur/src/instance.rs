@@ -1,0 +1,393 @@
+//! The instance: `instance.toml` in a checkout of the instance repo
+//! (docs/design/instances.md), as regisseur reads it.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+/// The message types regisseur sends and reads. Their shapes are its own,
+/// so their schemas are here; an instance names them in its channels, but
+/// can't define them.
+pub const BUILTIN: &[(&str, &str)] = &[
+    ("task", include_str!("../types/task.json")),
+    (
+        "ready-for-review",
+        include_str!("../types/ready-for-review.json"),
+    ),
+    ("not-ready", include_str!("../types/not-ready.json")),
+];
+
+/// The channels a role that delivers a pull request needs, for the lifecycle.
+const NEEDED: &[(&str, &str)] = &[
+    ("system", "task"),
+    ("system", "not-ready"),
+    ("role", "ready-for-review"),
+];
+
+#[derive(Debug, Deserialize)]
+pub struct Instance {
+    pub name: String,
+    #[serde(default)]
+    pub roles: BTreeMap<String, Role>,
+    #[serde(default)]
+    pub repos: Vec<Repo>,
+    #[serde(default)]
+    pub mime: Option<Mime>,
+    #[serde(default)]
+    pub regisseur: Option<Settings>,
+    /// The instance's directory, for the schema files.
+    #[serde(skip)]
+    pub dir: PathBuf,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Role {
+    pub github_app: Option<String>,
+    #[serde(default)]
+    pub allow: Vec<String>,
+    #[serde(default = "claude_code")]
+    pub harness: String,
+    #[serde(default = "pull_request")]
+    pub delivers: String,
+    #[serde(default)]
+    pub budget: Budget,
+}
+
+fn claude_code() -> String {
+    "claude-code".into()
+}
+
+fn pull_request() -> String {
+    "pull-request".into()
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Budget {
+    /// Turns over the ticket's life.
+    pub turns: u32,
+    /// One turn longer than this is stopped.
+    pub turn_minutes: u64,
+    /// Tokens, as the harness counts them.
+    pub tokens: u64,
+}
+
+impl Default for Budget {
+    fn default() -> Self {
+        Budget {
+            turns: 30,
+            turn_minutes: 60,
+            tokens: 5_000_000,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Repo {
+    pub url: String,
+    #[serde(default)]
+    pub roles: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Mime {
+    #[serde(default)]
+    pub wait_after: Option<Vec<String>>,
+    #[serde(default)]
+    pub types: BTreeMap<String, String>,
+    #[serde(default)]
+    pub channels: Vec<Channel>,
+}
+
+#[derive(Clone, Debug, Deserialize, serde::Serialize)]
+pub struct Channel {
+    pub from: String,
+    pub to: String,
+    pub types: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Settings {
+    /// The work repo, https://github.com/OWNER/REPO.
+    pub work: String,
+    /// regisseur's GitHub App. The host's configuration says it too, since
+    /// it's needed to read the instance; install-regisseur copies it there.
+    pub github_app: String,
+    #[serde(default = "two")]
+    pub max_agents: usize,
+}
+
+fn two() -> usize {
+    2
+}
+
+/// OWNER/REPO from https://github.com/OWNER/REPO(.git).
+pub fn github_repo(url: &str) -> Option<String> {
+    let r = url
+        .strip_prefix("https://github.com/")?
+        .trim_end_matches('/')
+        .trim_end_matches(".git");
+    crate::is_repo(r).then(|| r.to_string())
+}
+
+impl Instance {
+    /// Reads and checks `dir/instance.toml`.
+    pub fn load(dir: &Path) -> Result<Instance, String> {
+        let path = dir.join("instance.toml");
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let mut inst: Instance =
+            toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+        inst.dir = dir.to_path_buf();
+        inst.check()
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(inst)
+    }
+
+    fn check(&self) -> Result<(), String> {
+        let settings = self
+            .regisseur
+            .as_ref()
+            .ok_or("no [regisseur] section: regisseur needs one")?;
+        github_repo(&settings.work).ok_or_else(|| {
+            format!(
+                "regisseur.work must be https://github.com/OWNER/REPO: {}",
+                settings.work
+            )
+        })?;
+        for r in &self.repos {
+            github_repo(&r.url).ok_or_else(|| {
+                format!("repo url must be https://github.com/OWNER/REPO: {}", r.url)
+            })?;
+        }
+        let mime = self
+            .mime
+            .as_ref()
+            .ok_or("no [mime] section: regisseur's agents are on the bus")?;
+        for t in mime.types.keys() {
+            if BUILTIN.iter().any(|(b, _)| b == t) {
+                return Err(format!(
+                    "[mime.types] defines {t}, which is regisseur's own: name it in channels only"
+                ));
+            }
+        }
+        for (name, role) in &self.roles {
+            if !crate::is_name(name) {
+                return Err(format!("bad role name: {name}"));
+            }
+            if role.delivers != "pull-request" {
+                return Err(format!(
+                    "role {name} delivers {}: only pull-request exists yet",
+                    role.delivers
+                ));
+            }
+            if role.github_app.is_none() {
+                return Err(format!("role {name} has no github_app"));
+            }
+            // Every channel the lifecycle uses must be declared: nothing is
+            // added silently.
+            for (from, ty) in NEEDED {
+                let (from, to) = if *from == "system" {
+                    ("system", name.as_str())
+                } else {
+                    (name.as_str(), "system")
+                };
+                if !mime
+                    .channels
+                    .iter()
+                    .any(|c| c.from == from && c.to == to && c.types.iter().any(|t| t == ty))
+                {
+                    return Err(format!(
+                        "regisseur needs a mime channel from {from} to {to} carrying {ty}"
+                    ));
+                }
+            }
+            // And the attach configuration must build.
+            self.mime_config(name)?;
+        }
+        Ok(())
+    }
+
+    pub fn settings(&self) -> &Settings {
+        self.regisseur.as_ref().unwrap()
+    }
+
+    /// The questions the agent waits on an answer to.
+    pub fn wait_after(&self) -> Vec<String> {
+        self.mime
+            .as_ref()
+            .and_then(|m| m.wait_after.clone())
+            .unwrap_or_else(|| vec!["question".into()])
+    }
+
+    /// For `mime attach`: the channels to and from `role`, and the schemas
+    /// of the types they carry.
+    pub fn mime_config(&self, role: &str) -> Result<Value, String> {
+        let mime = self.mime.as_ref().ok_or("no [mime] section")?;
+        let channels: Vec<&Channel> = mime
+            .channels
+            .iter()
+            .filter(|c| c.from == role || c.to == role)
+            .collect();
+        let names: BTreeSet<&String> = channels.iter().flat_map(|c| &c.types).collect();
+        let mut types = serde_json::Map::new();
+        for t in names {
+            let schema = if let Some((_, s)) = BUILTIN.iter().find(|(b, _)| *b == t.as_str()) {
+                serde_json::from_str(s).unwrap()
+            } else {
+                let file = mime.types.get(t).ok_or_else(|| {
+                    format!("a mime channel carries {t}, which isn't in [mime.types]")
+                })?;
+                let path = self.dir.join(file);
+                let text = std::fs::read_to_string(&path)
+                    .map_err(|e| format!("mime type {t}: {}: {e}", path.display()))?;
+                serde_json::from_str(&text)
+                    .map_err(|e| format!("mime type {t}: {}: {e}", path.display()))?
+            };
+            types.insert(t.clone(), schema);
+        }
+        Ok(json!({"types": types, "channels": channels}))
+    }
+
+    /// The role a ticket goes to, and the repo it works on.
+    pub fn assign(
+        &self,
+        role: Option<&str>,
+        repo: Option<&str>,
+    ) -> Result<(String, String), String> {
+        let role = match role {
+            Some(r) => {
+                if !self.roles.contains_key(r) {
+                    return Err(format!("the instance has no role {r}"));
+                }
+                r.to_string()
+            }
+            None => {
+                if self.roles.len() != 1 {
+                    return Err("the instance has several roles: say which, with role".into());
+                }
+                self.roles.keys().next().unwrap().clone()
+            }
+        };
+        let mine: Vec<String> = self
+            .repos
+            .iter()
+            .filter(|r| r.roles.contains(&role))
+            .filter_map(|r| github_repo(&r.url))
+            .collect();
+        let repo = match repo {
+            Some(r) if mine.iter().any(|m| m == r) => r.to_string(),
+            Some(r) => return Err(format!("role {role} doesn't work on {r}")),
+            None if mine.len() == 1 => mine[0].clone(),
+            None if mine.is_empty() => return Err(format!("role {role} works on no repo")),
+            None => {
+                return Err(format!(
+                    "role {role} works on several repos: say which, with repo"
+                ));
+            }
+        };
+        Ok((role, repo))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    pub fn sample(dir: &Path, types: &str, extra: &str) -> Result<Instance, String> {
+        std::fs::create_dir_all(dir.join("mime")).unwrap();
+        std::fs::write(
+            dir.join("mime/question.json"),
+            r#"{"type": "object", "required": ["text"]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("instance.toml"),
+            format!(
+                r#"
+name = "example"
+
+[roles.worker]
+github_app = "example-worker"
+allow = ["api.anthropic.com@claude"]
+
+[[repos]]
+url = "https://github.com/o/r"
+roles = ["worker"]
+
+[regisseur]
+work = "https://github.com/o/work"
+github_app = "example-regisseur"
+
+[mime.types]
+question = "mime/question.json"
+{types}
+
+[[mime.channels]]
+from = "worker"
+to = "human"
+types = ["question"]
+{extra}
+"#
+            ),
+        )
+        .unwrap();
+        Instance::load(dir)
+    }
+
+    const SYSTEM: &str = r#"
+[[mime.channels]]
+from = "system"
+to = "worker"
+types = ["task", "not-ready"]
+
+[[mime.channels]]
+from = "worker"
+to = "system"
+types = ["ready-for-review"]
+"#;
+
+    #[test]
+    fn loads_and_builds_the_attach_configuration() {
+        let dir = std::env::temp_dir().join(format!("regisseur-inst-{}", std::process::id()));
+        let inst = sample(&dir, "", SYSTEM).unwrap();
+        assert_eq!(inst.settings().max_agents, 2);
+        assert_eq!(inst.roles["worker"].budget.turns, 30);
+        let c = inst.mime_config("worker").unwrap();
+        assert_eq!(c["channels"].as_array().unwrap().len(), 3);
+        assert_eq!(c["types"]["question"]["required"][0], "text");
+        assert_eq!(c["types"]["task"]["title"], "task");
+        assert_eq!(
+            inst.assign(None, None).unwrap(),
+            ("worker".to_string(), "o/r".to_string())
+        );
+        assert!(inst.assign(None, Some("o/other")).is_err());
+        assert!(inst.assign(Some("planner"), None).is_err());
+
+        // A missing channel is named.
+        let e = sample(&dir, "", "").unwrap_err();
+        assert!(e.contains("from system to worker carrying task"), "{e}");
+        // regisseur's own types can't be redefined.
+        let e = sample(&dir, "task = \"mime/question.json\"", SYSTEM).unwrap_err();
+        assert!(e.contains("regisseur's own"), "{e}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn repo_urls() {
+        assert_eq!(
+            github_repo("https://github.com/o/r.git").as_deref(),
+            Some("o/r")
+        );
+        assert_eq!(
+            github_repo("https://github.com/o/r/").as_deref(),
+            Some("o/r")
+        );
+        assert_eq!(github_repo("https://gitlab.com/o/r"), None);
+        assert_eq!(github_repo("https://github.com/o/r/x"), None);
+    }
+}
