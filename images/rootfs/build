@@ -13,12 +13,18 @@
 #
 # Environment:
 #   ROOTFS_OUT     output directory (default: /var/lib/vms/images/rootfs)
-#   ROOTFS_SIZE    image size, sparse (default: 2G)
+#   ROOTFS_SIZE    image size, sparse (default: 12G: a toolchain and a
+#                  workspace's builds)
 #   ROOTFS_MIRROR  Ubuntu archive (default: http://archive.ubuntu.com/ubuntu)
 #   CLAUDE_CODE_VERSION  Claude Code release to include: stable, latest or
 #                  a version number (default: stable)
 #   GH_VERSION     GitHub CLI release to include: latest or a version number
 #                  (default: latest)
+#   RUST_VERSION   Rust release to include, with the musl target (the build
+#                  stops without it; scripts/build-rootfs passes
+#                  rust-toolchain.toml's)
+#   NODE_VERSION   Node.js release to include, with npm: lts or a version
+#                  number (default: lts)
 #   BARRE_CA       barre's certificate authority, for the guest to trust
 #                  (default: /etc/barre/ca.crt; the build stops without it)
 
@@ -27,19 +33,25 @@ set -euo pipefail
 version=26.04
 suite=resolute
 out=${ROOTFS_OUT:-/var/lib/vms/images/rootfs}
-size=${ROOTFS_SIZE:-2G}
+size=${ROOTFS_SIZE:-12G}
 mirror=${ROOTFS_MIRROR:-http://archive.ubuntu.com/ubuntu}
 claude_version=${CLAUDE_CODE_VERSION:-stable}
 claude_releases=https://downloads.claude.ai/claude-code-releases
 gh_version=${GH_VERSION:-latest}
 gh_releases=https://github.com/cli/cli/releases
+rust_version=${RUST_VERSION:-}
+rust_dist=https://static.rust-lang.org/dist
+node_version=${NODE_VERSION:-lts}
+node_dist=https://nodejs.org/dist
 barre_ca=${BARRE_CA:-/etc/barre/ca.crt}
 
 # systemd as init, udev for /dev, CA certificates for TLS, curl for HTTP
 # (agents need it, and the gateway's tests use it), git for the repos agents
 # work on, Python because agents reach for it for small edits and scripts.
-# Everything else is added when something in the guest needs it.
-packages=systemd-sysv,udev,ca-certificates,curl,git,python3
+# A C compiler and libc's headers for Rust's build scripts and proc macros,
+# which link for the guest itself. Everything else is added when something in
+# the guest needs it.
+packages=systemd-sysv,udev,ca-certificates,curl,git,python3,gcc,libc6-dev
 
 here=$(cd "$(dirname "$0")" && pwd)
 
@@ -50,6 +62,10 @@ fi
 # barre sets credentials on requests to some names by terminating their TLS
 # with its own authority's certificates (docs/design/barre.md, G2); the guest
 # trusts it, and programs in it hold no credentials.
+if [[ ! $rust_version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "build: RUST_VERSION must be a version number; run scripts/build-rootfs, which sets it" >&2
+  exit 1
+fi
 if [[ ! -r $barre_ca ]]; then
   echo "build: no $barre_ca; install barre first (scripts/install-barre), which makes it" >&2
   exit 1
@@ -98,6 +114,36 @@ echo "$gh_sum  $work/$gh_tar" | sha256sum --check --quiet
 mkdir "$work/gh"
 tar -C "$work/gh" --strip-components=1 -xzf "$work/$gh_tar"
 
+# Rust, for agents to build and test the workspace: the standalone release
+# (rustc, cargo, clippy, rustfmt, the Linux std) and the musl target's std,
+# which .cargo/config.toml builds for, each checked against its .sha256.
+# Installed under /usr/local without rustup: the image has the one release.
+# C for the musl target (zig, in scripts/zig-cc) isn't included: only barre
+# builds C.
+mkdir "$work/rust"
+for part in rust-$rust_version-x86_64-unknown-linux-gnu rust-std-$rust_version-x86_64-unknown-linux-musl; do
+  curl -fsS -o "$work/$part.tar.xz" "$rust_dist/$part.tar.xz"
+  rust_sum=$(curl -fsS "$rust_dist/$part.tar.xz.sha256" | cut -d' ' -f1)
+  echo "$rust_sum  $work/$part.tar.xz" | sha256sum --check --quiet
+  tar -C "$work/rust" -xJf "$work/$part.tar.xz"
+  echo "$part sha256:$rust_sum" >> "$work/rust.manifest"
+done
+
+# Node.js and npm, for the web app's front end: the release's Linux build,
+# checked against its SHASUMS256.txt. Installed in /usr/local/lib/node, with
+# links in /usr/local/bin.
+if [[ $node_version == lts ]]; then
+  node_version=$(curl -fsS "$node_dist/index.json" |
+    python3 -c 'import json, sys; print(next(r["version"] for r in json.load(sys.stdin) if r["lts"]).lstrip("v"))')
+fi
+node_tar=node-v$node_version-linux-x64.tar.xz
+curl -fsS -o "$work/$node_tar" "$node_dist/v$node_version/$node_tar"
+node_sum=$(curl -fsS "$node_dist/v$node_version/SHASUMS256.txt" | awk -v f="$node_tar" '$2 == f { print $1 }')
+[[ -n $node_sum ]] || { echo "build: no checksum for $node_tar" >&2; exit 1; }
+echo "$node_sum  $work/$node_tar" | sha256sum --check --quiet
+mkdir "$work/node"
+tar -C "$work/node" --strip-components=1 -xJf "$work/$node_tar"
+
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 name=ubuntu-$version-$stamp
 
@@ -110,6 +156,10 @@ mmdebstrap \
   --customize-hook="copy-in '$here/mime' /usr/local/bin" \
   --customize-hook="copy-in '$work/claude' /usr/local/bin" \
   --customize-hook="copy-in '$work/gh' /usr/local/lib" \
+  --customize-hook="copy-in '$work/rust' /tmp" \
+  --customize-hook='for d in "$1"/tmp/rust/*/; do chroot "$1" bash "/tmp/rust/$(basename "$d")/install.sh" --prefix=/usr/local --without=rust-docs >/dev/null; done; rm -rf "$1/tmp/rust"' \
+  --customize-hook="copy-in '$work/node' /usr/local/lib" \
+  --customize-hook='for b in node npm npx; do ln -s ../lib/node/bin/$b "$1/usr/local/bin/$b"; done' \
   --customize-hook="upload '$barre_ca' /usr/local/share/ca-certificates/barre.crt" \
   --customize-hook='chroot "$1" update-ca-certificates' \
   --customize-hook='chroot "$1" systemctl enable jete-agent.service' \
@@ -122,6 +172,8 @@ echo "jete-agent sha256:$(sha256sum "$here/jete-agent" | cut -d' ' -f1)" >> "$wo
 echo "mime sha256:$(sha256sum "$here/mime" | cut -d' ' -f1)" >> "$work/$name.manifest"
 echo "claude-code $claude_version sha256:$claude_sum" >> "$work/$name.manifest"
 echo "gh $gh_version sha256:$gh_sum" >> "$work/$name.manifest"
+cat "$work/rust.manifest" >> "$work/$name.manifest"
+echo "node $node_version sha256:$node_sum" >> "$work/$name.manifest"
 echo "barre-ca sha256:$(sha256sum "$barre_ca" | cut -d' ' -f1)" >> "$work/$name.manifest"
 
 # The guest kernel configures the network from jete's boot line (ip=...) and

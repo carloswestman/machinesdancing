@@ -6,6 +6,12 @@ barre_binary: "{{ playbook_dir }}/../target/x86_64-unknown-linux-musl/release/ba
 # is given. barre-vm uses it.
 barre_port: 15001
 
+# Each VM's size, as barre-vm boots it: enough for an agent to build and
+# test Rust and the web app's front end in it. With regisseur's max_agents,
+# this is what agents take of the host.
+barre_vm_vcpus: 4
+barre_vm_mem_mib: 4096
+
 # The group whose members may read barre's log through its viewer socket:
 # the web app's (docs/design/web-app.md).
 barre_viewer_group: webapp

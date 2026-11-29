@@ -550,7 +550,8 @@ that would have to be undone.
 ## Open questions
 
 1. **Waiting VMs.** An agent keeps its VM running while it waits for an answer or a review,
-   which could be days. That's fine for a few agents: hemlock has 14 GiB, and a VM takes 512 MiB.
+   which could be days. That's fine for a few agents: hemlock has 14 GiB, and a VM takes 4 GiB
+   (`barre_vm_mem_mib`), enough to build Rust.
    The path beyond that, when it's needed: park the VM while it waits. Everything that must
    survive between turns is on its disk: the clone, uncommitted work, and the agent's session,
    which `--resume` continues in a new process. So regisseur stops a VM idle for a while and keeps

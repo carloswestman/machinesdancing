@@ -3,7 +3,9 @@
 #
 # Builds jete-agent and mime (release), copies them and images/rootfs to the
 # host, and runs the build script there under sudo. Prints the path of the new image on the host. See images/rootfs/build
-# for what it produces and its settings (ROOTFS_*, CLAUDE_CODE_VERSION, GH_VERSION, BARRE_CA), which are forwarded.
+# for what it produces and its settings (ROOTFS_*, CLAUDE_CODE_VERSION, GH_VERSION, NODE_VERSION,
+# BARRE_CA), which are forwarded. RUST_VERSION is rust-toolchain.toml's channel, so agents build
+# with the toolchain the repo pins.
 #
 # Environment:
 #   JETE_HOST   SSH host to build on (default: hemlock)
@@ -15,7 +17,8 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 remote_dir=.cache/jete-build
 
 env_prefix=""
-for var in ROOTFS_OUT ROOTFS_SIZE ROOTFS_MIRROR CLAUDE_CODE_VERSION GH_VERSION BARRE_CA; do
+RUST_VERSION=$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$repo/rust-toolchain.toml")
+for var in ROOTFS_OUT ROOTFS_SIZE ROOTFS_MIRROR CLAUDE_CODE_VERSION GH_VERSION NODE_VERSION RUST_VERSION BARRE_CA; do
   if [[ -n ${!var:-} ]]; then
     env_prefix+="$var=$(printf '%q' "${!var}") "
   fi
