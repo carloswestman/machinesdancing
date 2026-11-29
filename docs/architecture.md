@@ -93,7 +93,7 @@ Each tool does one job, is usable on its own and knows nothing about the layers 
 | **Agent message bus** (mime) | Every message between agents, and between agents and the system: delivers it only over a declared channel, checks it against its schema and rules, rejects it with a reason, records it. | VMs, networking, workflows. It sees authenticated senders and typed messages. | Built: [mime.md](design/mime.md). |
 | **Runner** | Runs an agent program in a VM, through the program's harness adapter: starts its session with its first message, continues it with the next, stops it. See [Harnesses](#harnesses-plug-and-play). | Tickets, roles, workflows. It's told which VM, which harness and when. | `claude-vm` does it by hand, for Claude Code. Designed as part of regisseur, with the same boundary: [regisseur.md](design/regisseur.md#the-runner). |
 | **Control plane** (regisseur) | Composes the others: roles, the work lifecycle, the workflow engine (events, rules, actions), connectors to external systems, spawning and destroying agents. See [How a ticket becomes an agent](#how-a-ticket-becomes-an-agent). | How VMs, connections or messages are implemented: it uses each tool through its interface. | Built, R1 and R2 done: [regisseur.md](design/regisseur.md). |
-| **Web app** | The human's view: the agents running, their messages as they happen, their connections and refusals, their pull requests. Answering an agent, as the human. See [The human's view](#the-humans-view). | Everything below it except their interfaces. Nothing depends on it. | Not designed. |
+| **Web app** | The human's view: the agents running, their messages as they happen, their connections and refusals, their pull requests. Answering an agent, as the human. See [The human's view](#the-humans-view). | Everything below it except their interfaces. Nothing depends on it. | Designed, not built: [web-app.md](design/web-app.md). |
 
 The bus and the control plane are named from ballet, like jete and barre. The bus is mime (see
 [The bus](#the-bus)). The control plane is regisseur: in a ballet company, the régisseur runs the
@@ -278,8 +278,12 @@ each tool through its interface, and nothing depends on it, so the system runs w
 - **Acts, narrowly:** answer an agent's question, sent as `human` through mime like any message,
   checked and recorded the same way; ask regisseur to stop an agent. Nothing else. Merges and
   approvals stay where they are, on GitHub (principle 8).
-- **Reached** over the tailnet only, as the human. Anyone who reaches it acts as the human, so
-  access to it is as sensitive as the human's GitHub account.
+- **Reached** only on one configured address, the tailnet's on hemlock, as the human, with no login
+  for now. Anyone who reaches it acts as the human, so access to it is as sensitive as the
+  human's GitHub account; no µVM can reach it, and every request is checked for its `Host` and
+  `Origin`, and every write for a CSRF token.
+- **Built** as one Rust binary with a React front end embedded in it, and given each tool's
+  narrow *viewer socket* rather than root. Design: [web-app.md](design/web-app.md).
 
 ## The egress gateway
 
@@ -340,8 +344,8 @@ review with it.
    committed.
 5. **One host or many.** Everything above runs on hemlock. Nothing prevents more hosts later, but
    nothing plans for them yet.
-6. **The web app's stack.** Settled that there is one ([The human's view](#the-humans-view)); what
-   it's built with, and how it gets live updates from each tool, comes with its design.
+6. **The web app's stack.** Settled in [web-app.md](design/web-app.md): a Rust binary on hyper,
+   a React front end embedded in it, and a viewer socket in each tool for live updates.
 7. **regisseur's workflow engine.** Our own, or built on Temporal. Temporal gives durable,
    long-running workflows (restarts, retries, timers, waiting on people), which the work lifecycle
    needs. Against it: rules are configuration here and Temporal workflows are code, so regisseur

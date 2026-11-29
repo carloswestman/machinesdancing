@@ -300,7 +300,7 @@ response line, `{"ok": true, ...}` or `{"ok": false, "error": ...}`.
 `sudo regisseur ls` and the others are clients of it, as `mime ls` is of mime's socket. Until the
 web app (step 8), they're how the human sees what's going on. The web app's backend will be a
 client too, so the API it needs exists from R1, and is used from the start. How that backend gets
-access, and how it sends as `human`, is the web app's design.
+access, and how it sends as `human`, is the web app's design: [web-app.md](web-app.md).
 
 ## The runner
 
