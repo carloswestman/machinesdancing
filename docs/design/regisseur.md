@@ -42,8 +42,8 @@ recommendations that need the human's call.
 |---|---|
 | Packaging | Its own crate and binary, `regisseur`, run as a systemd service on hemlock. Not part of jete: jete has no daemon, and jete must never depend on it. |
 | Privilege | Its own user. A sudoers file (from Ansible) lets it run exactly the commands it needs as root, and nothing else. See [Running it](#running-it). |
-| Workflow engine | Our own, small, as a reconcile loop. Not Temporal *(to confirm)*. See [Why not Temporal](#why-not-temporal). |
-| Lifecycle | Fixed in regisseur: ticket states and the moves between them. |
+| Workflow engine | Our own, small, as a reconcile loop. Not Temporal or another engine *(to confirm)*. See [Why not a workflow engine](#why-not-a-workflow-engine). |
+| Lifecycle | A workflow: stages, each a role doing something, with a condition for when it's finished. Step 7 has one workflow, built in, the [lifecycle](#the-lifecycle) below. Workflows the instance declares come with the second role ([Later](#later-and-how-it-fits)). |
 | Rules | The instance's rules are only the reactions beyond the lifecycle. Each one binds an event to a built-in action. |
 | Events | Polled. GitHub every minute, with conditional requests. The work repo by `git fetch`. The bus by `mime wait --for system`. No webhooks, since hemlock isn't reachable from outside. |
 | Tickets | One Markdown file per ticket in the work repo, with TOML front matter. regisseur commits each state change itself. |
@@ -71,22 +71,35 @@ The few facts that aren't in git or on GitHub are kept in `/var/lib/regisseur/ag
 the agent's ticket, role and repo, its session, the last message id it was given, and what it has
 spent.
 
-### Why not Temporal
+### Why not a workflow engine
 
-Temporal would give durable workflows, with timers, retries and waiting on people. Architecture
-open question 7 left the choice to this step. For step 7, the recommendation is not to use it:
+Architecture open question 7 left Temporal to this step. The recommendation is our own loop, for
+now:
 
 - **The state is already durable.** Ticket state must live in the work repo (principle 9), and
-  agent state lives in jete, mime and GitHub. Temporal would hold a second copy of where each
+  agent state lives in jete, mime and GitHub. An engine would hold a second copy of where each
   ticket has got to, which can disagree with the first.
-- **Rules are configuration and Temporal workflows are code.** regisseur would end up interpreting
-  the rules inside Temporal workflows anyway.
-- **It's a server and a database to run on hemlock,** for a handful of rules and a few agents.
-- **Its Rust SDK isn't stable.** That would need checking before relying on it.
+- **The steps are ours either way.** They're calls into jete, barre, mime and GitHub, and the
+  conditions for a stage being finished are our events: a message type, a merge, an approval. An
+  engine adds ordering, retries and waiting, which the loop already has, because a stage is just
+  state and every step is safe to repeat.
+- **The scale is small.** A few agents, stages that take hours or days.
 
-A reconcile loop over durable state gets most of what Temporal offers: restarts, retries, and
-waiting for hours, because waiting is just a state. Revisit this if long timers or multi-step
-compensation become common (step 9).
+| Kind | Examples | Why not, for now |
+|---|---|---|
+| Durable execution | Temporal, Restate, Inngest, Hatchet | Workflows are code, not configuration; each keeps its own state and is a server to run. Temporal's Rust SDK isn't stable. Restate is the lightest, with a Rust SDK: the first to look at if we need one. |
+| Business process (BPMN) | Camunda, Zeebe | Made for approval chains, which fits in spirit; heavy (a JVM, a database), and the format is far more than a list of stages. |
+| Data pipelines | Airflow, Dagster, Prefect, Argo | Scheduled task graphs, in Python or on Kubernetes. Our stages wait days for a human and react to messages. |
+| Automation | n8n, Windmill, GitHub Actions | Glue for webhooks and APIs. GitHub Actions would also run where we've chosen to have no CI with secrets. |
+
+Stages that run in parallel and join aren't a reason for an engine: each pass starts every stage
+whose `after` stages are done, as make or a Kubernetes controller does. What would be: steps that
+must be undone when a later one fails (rolling back a deploy), or many long timers, or many
+workflows at once. Then Restate, then Temporal. Workflows are declared as data, so they could be
+translated to an engine then.
+
+The engine isn't a machinesdancing tool of its own either: running the lifecycle is regisseur's
+job. It's a module, with a boundary, like the runner.
 
 ## Tickets
 
@@ -114,8 +127,8 @@ regisseur adds to the front matter as the work goes on:
 - `reason`: why the ticket is blocked.
 
 Some names are reserved for what comes later, so no ticket written now uses them for something
-else: `after` (tickets this one waits for), `priority`, and `origin` (where it came from: a
-schedule, a planner, a tracker).
+else: `workflow` and `stage`; `after` (tickets this one waits for); `parent` (the ticket this one
+is part of); `priority`; and `origin` (where it came from: a schedule, a planner, a tracker).
 
 It commits each change to `main` with its own App, one commit per change, rebasing and retrying if
 the human pushed in between.
@@ -162,7 +175,8 @@ the human makes to `state`: it reverts them and says why in the commit.
 
 ## The lifecycle
 
-Fixed in regisseur, the same for every instance (principle 13). The ticket's role is the one that
+The one workflow at step 7, built in and the same for every instance (principle 13). It's the
+default workflow later, when instances declare others. The ticket's role is the one that
 spawns first. At step 7 it's a worker, which delivers a pull request, so the rows below about
 `ready-for-review` and the pull request apply to it.
 
@@ -398,9 +412,33 @@ that would have to be undone.
   A rule spawns one on the same ticket when the worker sends `ready-for-review`. It sends `review`
   to the worker, over an agent-to-agent channel (mime's B2). It delivers messages, not a pull
   request. The human's merge is still what counts, since only the human can update `main`.
+- **Workflows.** The instance declares workflows, and a ticket names one (`workflow = "change"`).
+  Stages form a graph: each says what it waits for, and a join is a stage that waits on several.
+  The ticket records the stages it's at.
+
+  ```toml
+  [workflows.change]
+  stages = [
+    { name = "implement", role = "worker", done = "ready-for-review" },
+    { name = "review", role = "reviewer", after = ["implement"], done = "message:approved" },
+    { name = "security", role = "security", after = ["implement"], done = "message:approved" },
+    { name = "merge", after = ["review", "security"], done = "pr.merged" },
+  ]
+  ```
+
+  Rules stay, for reactions that aren't stages: updating branches, passing a review on. Work that
+  splits into separate deliverables, each worth reviewing or cancelling on its own, is separate
+  tickets chained with `after`, not stages.
+- **Parallel agents.** Agents in parallel on one ticket each get a branch, `ticket/<id>/<stage>`.
+  Combining them is a stage of its own, by an agent or the human: never two agents pushing to one
+  branch. Budgets are counted per ticket as well as per agent, so splitting a ticket doesn't
+  multiply its spend unseen, and a ticket can have its own cap on slots. Agents on one ticket talk
+  over agent-to-agent channels (mime's B2), with regisseur telling each one the others' VM ids.
 - **Planners.** A role that proposes tickets: `propose-ticket` to `system`, and a rule writes each
   one as a `draft`, so the human decides what's queued. It has no access to the work repo. It's
-  spawned on a planning ticket ("plan X"), so it lives and ends like any other agent.
+  spawned on a planning ticket ("plan X"), so it lives and ends like any other agent. Splitting a
+  feature into parts done at once is sub-tickets: each proposed part has `parent` set to the
+  feature, its own worker and pull request, and the feature waits on them with `after`.
 - **Production.** No agent holds production access, not even through barre: a credential barre
   sets lets the agent do anything it allows. Reading production (logs, metrics) can be a role with
   read-only credentials on named endpoints, like the code host today. A change is a request: the
