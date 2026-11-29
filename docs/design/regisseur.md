@@ -460,6 +460,19 @@ turns is spent"; the human then cancelled it, which removed the µVM. Every stat
 tickets is a commit in the work repo, by regisseur's App or the human, and every message is in
 mime's record.
 
+R2 is done: on hemlock, on 29 November 2026, on the ticket `guide-blocked` (pull request #57). A
+merge into `main` of another file (#58) was merged into the ticket's branch by regisseur, in the
+agent's clone, as the agent's commit ("Merge main into ticket/guide-blocked"), and pushed; the
+ticket stayed in `review`. A merge into `main` that conflicts with the branch (#59, a bullet where
+#57 adds its own) was caught: regisseur undid its merge, sent the agent a `conflict` naming
+`docs/guides/regisseur.md`, and moved the ticket back to `in-flight`; the agent merged `main`
+itself, resolved it, pushed and sent `ready-for-review`, which was checked, and the ticket went back
+to `review`. The human requested changes in a review; regisseur sent it to the agent as a `review`
+and moved the ticket to `in-flight`; the agent read it with `gh`, pushed the fix and sent
+`ready-for-review` again, and the ticket went back to `review`, nine seconds after the review
+reached it. The human merged #57, and within a minute the ticket was `done` and the µVM gone. It
+took three turns and about 26,000 tokens.
+
 ## Later, and how it fits
 
 None of this is at step 7. Each one is checked here against the design, so step 7 builds nothing
