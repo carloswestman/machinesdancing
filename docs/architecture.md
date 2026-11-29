@@ -9,7 +9,7 @@ jete and barre exist, and Claude Code runs in a VM behind them, working on a rep
 and delivering pull requests that the human merges, with barre setting its credentials so the VM
 holds none (steps 1 to 5 of the [build order](build-order.md), which says what comes next). mime,
 the message bus, is built (step 6), and the agent can ask the human a question through it.
-regisseur is a starting design, to evolve as we build it.
+regisseur, the control plane, is designed ([regisseur.md](design/regisseur.md)), for step 7.
 
 ## What we are building
 
@@ -36,7 +36,7 @@ flowchart LR
     subgraph host[Host: hemlock]
         view[Web app<br/>the human's view: agents, messages, connections]
         cp[regisseur<br/>control plane: workflows, roles, connectors]
-        runner[Runner<br/>runs agent programs, through harness adapters]
+        runner[Runner, part of regisseur<br/>runs agent programs, through harness adapters]
         bus[mime<br/>agent message bus: channels, schemas, record]
         gw[barre<br/>egress gateway: allowlist, credentials, log]
         jete[jete<br/>µVM manager]
@@ -70,8 +70,8 @@ flowchart LR
 
     classDef built fill:#d1fae5,stroke:#059669,color:#064e3b
     classDef planned fill:#f3f4f6,stroke:#9ca3af,stroke-dasharray:5 5,color:#6b7280
-    class jete,gw,a1,a2,j1,j2 built
-    class cp,bus,s1,s2,runner,view planned
+    class jete,gw,bus,a1,a2,s1,s2,j1,j2 built
+    class cp,runner,view planned
 ```
 
 Green: built. Grey, dashed: designed, not built yet.
@@ -90,8 +90,8 @@ Each tool does one job, is usable on its own and knows nothing about the layers 
 | **jete** | Runs VMs: images, isolation, disks (including extra read-only ones), a vsock channel per VM, and a network link that reaches only the addresses it's given. | Agents, messages, roles, workflows, GitHub. | M1 and M2 done, with the egress proxy: [jete.md](design/jete.md). |
 | **Egress gateway** (barre) | Every connection a VM makes to the outside world: checks the destination's name and port against the VM's allowlist, adds credentials to approved requests, logs every request. | VMs' internals, agents, messages. It sees connections and a policy per source. | G1 (by name) done: [barre.md](design/barre.md). |
 | **Agent message bus** (mime) | Every message between agents, and between agents and the system: delivers it only over a declared channel, checks it against its schema and rules, rejects it with a reason, records it. | VMs, networking, workflows. It sees authenticated senders and typed messages. | Built: [mime.md](design/mime.md). |
-| **Runner** | Runs an agent program in a VM, through the program's harness adapter: starts its session with its first message, continues it with the next, stops it. See [Harnesses](#harnesses-plug-and-play). | Tickets, roles, workflows. It's told which VM, which harness and when. | `claude-vm` does it by hand, for Claude Code. |
-| **Control plane** (regisseur) | Composes the others: roles, the work lifecycle, the workflow engine (events, rules, actions), connectors to external systems, spawning and destroying agents. See [How a ticket becomes an agent](#how-a-ticket-becomes-an-agent). | How VMs, connections or messages are implemented: it uses each tool through its interface. | Not designed. |
+| **Runner** | Runs an agent program in a VM, through the program's harness adapter: starts its session with its first message, continues it with the next, stops it. See [Harnesses](#harnesses-plug-and-play). | Tickets, roles, workflows. It's told which VM, which harness and when. | `claude-vm` does it by hand, for Claude Code. Designed as part of regisseur, with the same boundary: [regisseur.md](design/regisseur.md#the-runner). |
+| **Control plane** (regisseur) | Composes the others: roles, the work lifecycle, the workflow engine (events, rules, actions), connectors to external systems, spawning and destroying agents. See [How a ticket becomes an agent](#how-a-ticket-becomes-an-agent). | How VMs, connections or messages are implemented: it uses each tool through its interface. | Designed: [regisseur.md](design/regisseur.md). |
 | **Web app** | The human's view: the agents running, their messages as they happen, their connections and refusals, their pull requests. Answering an agent, as the human. See [The human's view](#the-humans-view). | Everything below it except their interfaces. Nothing depends on it. | Not designed. |
 
 The bus and the control plane are named from ballet, like jete and barre. The bus is mime (see
@@ -325,6 +325,9 @@ The hypervisor is the boundary (principle 3). Every path out of a VM ends at a h
 checks it.
 
 ## Open questions
+
+Questions 1, 3, 4, 7, 8 and 10 have proposed answers in [regisseur.md](design/regisseur.md), for
+review with it.
 
 1. **Events on hemlock.** Webhooks need a reachable endpoint; hemlock is on a home network.
    Options: polling, a relay, or GitHub Actions calling in over Tailscale.
