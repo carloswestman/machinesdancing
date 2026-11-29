@@ -27,7 +27,10 @@ PrivateTmp=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=no
-UMask=0077
+# The usual umask, not 0077: the commands it runs inherit it, and jete
+# writes a VM's jail with it, which the VM's own user must read. Its own
+# files are in a 0700 state directory, and its socket is 0600.
+UMask=0022
 
 [Install]
 WantedBy=multi-user.target

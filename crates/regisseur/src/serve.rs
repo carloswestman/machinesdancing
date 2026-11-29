@@ -800,7 +800,17 @@ impl Regisseur {
         let rules = r.allow.clone();
         let work_url = inst.settings().work.clone();
 
-        let vm = self.host.vm_run(&rules).await?;
+        // A VM that won't boot blocks the ticket, with why, rather than
+        // being tried again every pass.
+        let vm = match self.host.vm_run(&rules).await {
+            Ok(vm) => vm,
+            Err(e) => {
+                let reason = format!("its VM didn't start: {e}");
+                return self
+                    .set(t, State::Blocked, None, Some(reason.clone()), &reason)
+                    .await;
+            }
+        };
         let name = repo.split('/').nth(1).unwrap().to_string();
         let agent = Agent {
             vm: vm.clone(),
