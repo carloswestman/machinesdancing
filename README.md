@@ -5,8 +5,8 @@ tools.
 
 > **Status: experimental.** A work in progress, built in the open; not for production. What
 > works today and what comes next is tracked in [docs/build-order.md](docs/build-order.md). Built
-> and tested so far: jete (Firecracker µVMs), barre (egress by name), and Claude Code running in a
-> µVM behind barre.
+> and tested so far: jete (Firecracker µVMs), barre (egress by name), mime (the agent message bus),
+> and Claude Code running in a µVM behind barre.
 
 ## What you need
 
@@ -24,6 +24,7 @@ tools.
 | [docs/build-order.md](docs/build-order.md) | What we build next, in what order, and where each step stands. |
 | [docs/design/jete.md](docs/design/jete.md) | Design of jete, the first tool: a fast Firecracker VM manager. |
 | [docs/design/barre.md](docs/design/barre.md) | Design of barre, the egress gateway: what VMs may reach, by name. |
+| [docs/design/mime.md](docs/design/mime.md) | Design of mime, the message bus: every message between agents, the system and the human, over declared channels with schemas. |
 | [docs/design/instances.md](docs/design/instances.md) | Design of instances: one team's setup, kept outside this repo. |
 | [docs/design/repo-access.md](docs/design/repo-access.md) | Design of repo access: agents use git as developers, as a GitHub App per role. |
 | [docs/guides/development.md](docs/guides/development.md) | Setting up the Mac, and how building and testing work. |
