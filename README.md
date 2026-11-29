@@ -32,6 +32,7 @@ tools.
 | [docs/guides/development.md](docs/guides/development.md) | Setting up the Mac, and how building and testing work. |
 | [docs/guides/claude-code.md](docs/guides/claude-code.md) | Running Claude Code in a VM behind barre, on your Claude subscription. |
 | [docs/guides/regisseur.md](docs/guides/regisseur.md) | Running regisseur. |
+| [docs/guides/web-app.md](docs/guides/web-app.md) | Using the web app day to day. |
 | [ansible/](ansible/) | Configuration of the hosts that run everything (currently hemlock). |
 
 ## Try it

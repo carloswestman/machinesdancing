@@ -75,6 +75,9 @@ itself. Write `state: draft` for a ticket that shouldn't start yet.
 
 ## While it works
 
+The [web app](web-app.md) shows all of this in a browser, and lets you answer and stop from it. The
+shell does the same:
+
 ```bash
 ssh hemlock sudo regisseur ls          # tickets, their agents, questions waiting for you
 ssh hemlock sudo regisseur ls --finished 10   # and the 10 most recently finished, newest first
@@ -116,7 +119,8 @@ types = ["task", "not-ready", "review", "conflict"]
 
 ## Stopping one
 
-- `state: cancelled` in the ticket, or `ssh hemlock sudo regisseur stop ID`: its agent is removed.
+- `state: cancelled` in the ticket, `ssh hemlock sudo regisseur stop ID`, or **Stop this ticket**
+  in the [web app](web-app.md#stopping-a-ticket): its agent is removed.
 - A ticket regisseur `blocked` says why in `reason`: a budget spent, turns failing, a VM gone. The
   µVM is kept, so you can look (`sudo jete exec ID -- ...`). Set `state: queued` to start a fresh
   agent on the same branch, or `cancelled` to end it.

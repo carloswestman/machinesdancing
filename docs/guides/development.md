@@ -259,7 +259,7 @@ group `webapp`.
 
 ### Running the web app
 
-The web app's server, `webapp` ([web-app.md](../design/web-app.md)), is the human's view of the
+The web app's server, `webapp` ([design](../design/web-app.md); [using it](web-app.md)), is the human's view of the
 tools through their [viewer sockets](#the-viewer-sockets). It's a crate, `crates/webapp`, on hyper.
 It reads tickets, a ticket's messages, a merged event stream and each VM's egress, and it has the
 two writes: `answer` (an agent's question, as the human) and `stop` (a ticket). A write needs a
