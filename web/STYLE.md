@@ -20,6 +20,12 @@ Each accent has **one meaning**, and is never the only signal: it comes with a g
 | `active` (cyan) | An agent working; links and focus | `●` active |
 | `allowed` (green) | Allowed, a tool that's up | `✓` ok |
 
+Two feed kinds have no accent, so they never compete with the above (they are `muted`, with a
+glyph and a word): `fault` (`!` error), a fault on the way that regisseur usually retries, such as
+a GitHub 502; and `told` (`›` told), the system telling an agent something (regisseur's
+`not-ready` and `conflict`). `refused` is kept for what was refused: a message mime didn't accept,
+and barre's refused connections.
+
 The order of weight on a page: question, blocked, refused, active, the rest. Tickets are sorted
 that way, and only the first two glow.
 

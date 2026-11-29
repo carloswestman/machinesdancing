@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { attention, bodyText, feedItem, mergeMessages, openQuestions, safeUrl, sortTickets, splitTickets, type Message, type Ticket } from "./model.ts";
+import { attention, bodyText, feedItem, mergeMessages, openQuestions, related, safeUrl, sortTickets, splitTickets, type Message, type Ticket } from "./model.ts";
 
 const agent = (o: object = {}) => ({ role: "worker", vm: "vmA", status: "active", turns: 1, tokens: 10, in_turn: false, ...o });
 
@@ -45,6 +45,23 @@ test("feed lines: a refusal is marked", () => {
   assert.equal(f.kind, "refused");
   assert.match(f.text, /no source/);
   assert.equal(feedItem("regisseur", "2", { event: "ticket.state", ticket: "t", from: "queued", to: "blocked" }).kind, "blocked");
+});
+
+test("regisseur's errors and notices are not refusals", () => {
+  const kind = (event: string) => feedItem("regisseur", "1", { event, ticket: "t" }).kind;
+  assert.equal(kind("error"), "fault");
+  assert.equal(kind("not-ready"), "told");
+  assert.equal(kind("conflict"), "told");
+  assert.equal(kind("turn.ended"), "plain");
+});
+
+test("a ticket's messages are found by ROLE:VM endpoints", () => {
+  const t: Ticket = { ticket: "t1", agents: [agent({ vm: "c6171bbd" })] };
+  assert.ok(related(m("1", "worker:c6171bbd", "human", "question"), t));
+  assert.ok(related(m("2", "human", "worker:c6171bbd", "answer"), t));
+  assert.ok(related(m("3", "human", "worker:zzzz", "answer", { refs: ["t1"] }), t));
+  assert.ok(!related(m("4", "worker:other", "human", "question"), t));
+  assert.ok(!related(m("5", "reviewer:c6171bbd", "human", "finding"), t));
 });
 
 test("finished tickets are set apart, newest first, those with no time last", () => {

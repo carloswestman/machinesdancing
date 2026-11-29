@@ -146,8 +146,9 @@ export function mergeMessages(have: Message[], more: Message[]): Message[] {
 }
 
 export function related(m: Message, ticket: Ticket): boolean {
-  const vms = new Set((ticket.agents ?? []).map((a) => a.vm));
-  return !!m.refs?.includes(ticket.ticket) || vms.has(m.from) || (!!m.to && vms.has(m.to));
+  // mime names an agent's endpoint ROLE:VM.
+  const ends = new Set((ticket.agents ?? []).map((a) => `${a.role}:${a.vm}`));
+  return !!m.refs?.includes(ticket.ticket) || ends.has(m.from) || (!!m.to && ends.has(m.to));
 }
 
 export interface FeedItem {
@@ -155,7 +156,7 @@ export interface FeedItem {
   source: Source;
   at?: string;
   text: string;
-  kind: "refused" | "human" | "blocked" | "plain";
+  kind: "refused" | "human" | "blocked" | "fault" | "told" | "plain";
   ticket?: string;
 }
 
@@ -174,14 +175,13 @@ export function feedItem(source: Source, id: string | null, e: Record<string, un
   else if (name === "turn.ended") bits.push(`turn ${s(e.turn)}`, e.failed ? "failed" : "ok", `${s(e.tokens)} tokens`, `${s(e.seconds)}s`);
   else if (name === "turn.started") bits.push(`turn ${s(e.turn)}`);
   else for (const k of ["reason", "error", "review", "state", "role"]) if (e[k] != null) bits.push(s(e[k]));
-  const refusedLike = name === "not-ready" || name === "error" || name === "conflict";
   const blocked = name === "agent.blocked" || (name === "ticket.state" && e.to === "blocked");
   return {
     key,
     source,
     at: s(e.at) || undefined,
     text: [name, s(e.ticket), ...bits].filter(Boolean).join(" · "),
-    kind: refusedLike ? "refused" : blocked ? "blocked" : "plain",
+    kind: blocked ? "blocked" : name === "error" ? "fault" : name === "not-ready" || name === "conflict" ? "told" : "plain",
     ticket: s(e.ticket) || undefined,
   };
 }

@@ -191,10 +191,15 @@ pub fn valid_id(id: &str) -> bool {
 /// without an `after` goes through the whole record, and a stream that has
 /// no cursor means from now.
 pub fn ulid_now() -> String {
+    ulid_ago(Duration::ZERO)
+}
+
+/// A ULID for `ago` before now.
+pub fn ulid_ago(ago: Duration) -> String {
     let ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64);
-    ulid_at(ms)
+    ulid_at(ms.saturating_sub(ago.as_millis() as u64))
 }
 
 fn ulid_at(ms: u64) -> String {
@@ -222,5 +227,6 @@ mod tests {
         // Later times sort later.
         assert!(ulid_at(1_800_000_000_001) > ulid_at(1_800_000_000_000));
         assert_eq!(ulid_now().len(), 26);
+        assert!(ulid_ago(Duration::from_secs(3600)) < ulid_now());
     }
 }

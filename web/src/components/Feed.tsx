@@ -1,7 +1,7 @@
 import type { FeedItem } from "../model.ts";
 import { Scroll, MEANING, cn, time } from "./ui.tsx";
 
-const KIND = { refused: "refused", human: "question", blocked: "blocked", plain: "quiet" } as const;
+const KIND = { refused: "refused", human: "question", blocked: "blocked", fault: "fault", told: "told", plain: "quiet" } as const;
 
 export function Feed({ items, empty, className }: { items: FeedItem[]; empty?: string; className?: string }) {
   return (
