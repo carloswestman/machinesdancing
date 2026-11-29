@@ -16,6 +16,13 @@ failed = "/is_error"
 tokens = ["/usage/input_tokens", "/usage/output_tokens", "/usage/cache_creation_input_tokens"]
 # Kept whole in regisseur's event record, for the dashboard.
 usage = "/usage"
+# Each kind separately, in the event record's `tokens_in`, `tokens_out`,
+# `tokens_cache_write` and `tokens_cache_read`; a figure the harness doesn't
+# give is left out.
+tokens_in = "/usage/input_tokens"
+tokens_out = "/usage/output_tokens"
+tokens_cache_write = "/usage/cache_creation_input_tokens"
+tokens_cache_read = "/usage/cache_read_input_tokens"
 
 # The credentials barre sets on its requests, by name; the role's rules must
 # give each one (api.anthropic.com@claude).

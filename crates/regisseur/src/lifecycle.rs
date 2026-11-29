@@ -19,7 +19,7 @@ pub enum Do {
         reason: Option<String>,
     },
     /// Stop the agent, keeping its VM: the ticket is blocked.
-    Block(String),
+    Block(&'static str, String),
     /// Check what the agent's ready-for-review said against GitHub.
     CheckReady,
 }
@@ -74,7 +74,7 @@ pub fn decide(s: &Seen) -> Vec<Do> {
             reason: Some("its agent is gone".into()),
         }],
         (InFlight | Review, Some(a)) => {
-            if let Status::Blocked { reason } = &a.status {
+            if let Status::Blocked { reason, .. } = &a.status {
                 return vec![Do::Set {
                     state: Blocked,
                     pull_request: None,
@@ -94,7 +94,7 @@ pub fn decide(s: &Seen) -> Vec<Do> {
                 ];
             }
             if !s.vm_alive {
-                return vec![Do::Block("its VM is gone".into())];
+                return vec![Do::Block("vm-gone", "its VM is gone".into())];
             }
             if t.state == Review
                 && let Some(p) = s.pull
@@ -116,6 +116,7 @@ pub fn decide(s: &Seen) -> Vec<Do> {
         }
         (Blocked, Some(a)) if a.status == Status::Active => {
             vec![Do::Block(
+                "other",
                 t.reason.clone().unwrap_or_else(|| "blocked".into()),
             )]
         }
@@ -318,6 +319,7 @@ mod tests {
         let active = agent(Status::Active);
         let blocked = agent(Status::Blocked {
             reason: "budget".into(),
+            kind: "budget-turns".into(),
         });
 
         let t = ticket(Queued);
@@ -348,7 +350,10 @@ mod tests {
         assert_eq!(decide(&seen(&t, Some(&ready), None)), [Do::CheckReady]);
         let mut gone = seen(&t, Some(&active), None);
         gone.vm_alive = false;
-        assert_eq!(decide(&gone), [Do::Block("its VM is gone".into())]);
+        assert_eq!(
+            decide(&gone),
+            [Do::Block("vm-gone", "its VM is gone".into())]
+        );
         assert!(matches!(
             &decide(&seen(&t, Some(&blocked), None))[..],
             [Do::Set { state: Blocked, reason: Some(r), .. }] if r == "budget"

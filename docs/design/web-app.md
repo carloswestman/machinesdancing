@@ -276,13 +276,13 @@ through the viewer socket. A refused line has the sender's and recipient's names
 
 ### What is not there, in short
 
-1. A ticket's first appearance (the cycle time's start): `ticket.seen`.
-2. The budget limits with a ticket's events: add them to `agent.spawned`.
-3. `kind` on `agent.blocked` and on `not-ready`, so the charts needn't match sentences.
-4. `tokens_in`/`out`/`cache` in `turn.ended`, or a per-harness reading of `usage`; and tokens
-   of a failed turn.
-5. A `why` on the human's `ticket.state`, which has `by` instead; the same event, two shapes. Fix
-   the code to write `why` and `by` both, for every change.
+1. **Done.** A ticket's first appearance (the cycle time's start): `ticket.seen`.
+2. **Done.** The budget limits with a ticket's events: on `agent.spawned`.
+3. **Done.** `kind` on `agent.blocked`, on the `ticket.state` into `blocked` and on `not-ready`
+   (which now has an event for the nudge), so the charts needn't match sentences.
+4. **Done**, except for a failed turn's tokens, which the harness doesn't give. `tokens_in`,
+   `tokens_out`, `tokens_cache_write` and `tokens_cache_read` in `turn.ended`.
+5. **Done.** `why` and `by` on every `ticket.state`.
 6. mime's `log` takes only `after` and `limit`: the filters by endpoint, ticket ref and type that
    the [design](#mime-viewer-socket-with-follow-and-one-write) promises aren't there. (`follow`
    is: mime serves it to any caller that isn't a VM, the viewer included, and `/api/stream` has

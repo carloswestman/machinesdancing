@@ -10,6 +10,10 @@ use serde_json::Value;
 
 use crate::ticket::State;
 
+fn other() -> String {
+    "other".into()
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Status {
@@ -17,6 +21,10 @@ pub enum Status {
     /// Stopped, VM kept for the human to look at.
     Blocked {
         reason: String,
+        /// Why, in a word: `budget-turns`, `budget-tokens`, `turn-timeout`,
+        /// `turn-failed`, `no-progress`, `vm-gone`, `spawn-failed`, `other`.
+        #[serde(default = "other")]
+        kind: String,
     },
 }
 
@@ -142,5 +150,22 @@ impl Store {
 
     pub fn save_known(&self, k: &BTreeMap<String, Known>) -> io::Result<()> {
         write(&self.dir.join("tickets.json"), k)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_saved_block_without_a_kind_is_other() {
+        let s: Status = serde_json::from_str(r#"{"blocked":{"reason":"x"}}"#).unwrap();
+        assert_eq!(
+            s,
+            Status::Blocked {
+                reason: "x".into(),
+                kind: "other".into()
+            }
+        );
     }
 }

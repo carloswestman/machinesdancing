@@ -44,7 +44,11 @@ pub enum Report {
         seconds: u64,
     },
     /// It can't go on; the ticket is blocked, with why.
-    Blocked { vm: String, reason: String },
+    Blocked {
+        vm: String,
+        kind: &'static str,
+        reason: String,
+    },
 }
 
 pub struct Runner {
@@ -112,9 +116,10 @@ impl Runner {
             .send(Report::Progress(Box::new(self.agent.clone())));
     }
 
-    fn blocked(&self, reason: String) {
+    fn blocked(&self, kind: &'static str, reason: String) {
         let _ = self.reports.send(Report::Blocked {
             vm: self.agent.vm.clone(),
+            kind,
             reason,
         });
     }
@@ -144,13 +149,19 @@ impl Runner {
             }
             let budget = &self.budget;
             if self.agent.turns >= budget.turns {
-                return self.blocked(format!("its budget of {} turns is spent", budget.turns));
+                return self.blocked(
+                    "budget-turns",
+                    format!("its budget of {} turns is spent", budget.turns),
+                );
             }
             if self.agent.tokens >= budget.tokens {
-                return self.blocked(format!(
-                    "its budget of {} tokens is spent ({} used)",
-                    budget.tokens, self.agent.tokens
-                ));
+                return self.blocked(
+                    "budget-tokens",
+                    format!(
+                        "its budget of {} tokens is spent ({} used)",
+                        budget.tokens, self.agent.tokens
+                    ),
+                );
             }
             let mark = match self.host.last_id().await {
                 Ok(m) => m,
@@ -176,10 +187,13 @@ impl Runner {
                 }
                 Turn::TimedOut => {
                     self.progress();
-                    return self.blocked(format!(
-                        "a turn ran longer than {} minutes, and was stopped",
-                        self.budget.turn_minutes
-                    ));
+                    return self.blocked(
+                        "turn-timeout",
+                        format!(
+                            "a turn ran longer than {} minutes, and was stopped",
+                            self.budget.turn_minutes
+                        ),
+                    );
                 }
                 Turn::Ran(o) => o,
             };
@@ -234,7 +248,10 @@ impl Runner {
                     self.agent.failures += 1;
                     self.progress();
                     if self.agent.failures >= 2 {
-                        return self.blocked(format!("two turns in a row failed; the last: {why}"));
+                        return self.blocked(
+                            "turn-failed",
+                            format!("two turns in a row failed; the last: {why}"),
+                        );
                     }
                     redo = Some(format!(
                         "Your last turn ended with an error: {why}\n\nCarry on with your task."
