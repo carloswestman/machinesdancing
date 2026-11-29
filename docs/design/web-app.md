@@ -284,9 +284,10 @@ through the viewer socket. A refused line has the sender's and recipient's names
 5. A `why` on the human's `ticket.state`, which has `by` instead; the same event, two shapes. Fix
    the code to write `why` and `by` both, for every change.
 6. mime's `log` takes only `after` and `limit`: the filters by endpoint, ticket ref and type that
-   the [design](#mime-viewer-socket-with-follow-and-one-write) promises aren't there, nor is
-   `follow` on the viewer socket ("only the host can follow the record"). The dashboard works
-   without them, at the cost below, they are W0's, and W4's live graph depends on them.
+   the [design](#mime-viewer-socket-with-follow-and-one-write) promises aren't there. (`follow`
+   is: mime serves it to any caller that isn't a VM, the viewer included, and `/api/stream` has
+   used it since W1.) The dashboard works without the filters, at the cost below: it reads every
+   line and filters itself.
 7. barre's durable log, for refusals over days.
 
 None is an obstacle to starting W3: with 1 to 5 missing the charts can be drawn from today's
