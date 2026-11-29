@@ -25,6 +25,9 @@ enum Command {
         /// As JSON, one line
         #[arg(long)]
         json: bool,
+        /// Also the N most recently finished tickets, newest first
+        #[arg(long, value_name = "N")]
+        finished: Option<u64>,
     },
     /// One ticket, as JSON
     Show { ticket: String },
@@ -74,8 +77,12 @@ async fn run(cli: Cli) -> Result<(), String> {
     let s = socket();
     let ask = |req: Value| regisseur::control::request(&s, &req).map_err(|e| e.to_string());
     match cli.command {
-        Command::Ls { json } => {
-            let r = ask(json!({"op": "ls"}))?;
+        Command::Ls { json, finished } => {
+            let mut req = json!({"op": "ls"});
+            if let Some(n) = finished {
+                req["finished"] = json!(n);
+            }
+            let r = ask(req)?;
             if json {
                 println!("{}", r["tickets"]);
             } else {
@@ -168,7 +175,10 @@ fn print_ls(tickets: &Value) {
         let agents = t["agents"].as_array().cloned().unwrap_or_default();
         let a = agents.first();
         let field = |k: &str| a.map(|a| a[k].to_string()).unwrap_or_default();
-        let note = if let Some(q) = a.and_then(|a| a["waiting_for_answer"].as_str()) {
+        let note = if let Some(at) = t["finished"].as_str() {
+            let pr = t["pull_request"].as_str().unwrap_or("");
+            format!("finished {at} {pr}")
+        } else if let Some(q) = a.and_then(|a| a["waiting_for_answer"].as_str()) {
             format!("waiting for your answer to {q}")
         } else if a.is_some_and(|a| a["in_turn"] == true) {
             "working".to_string()
@@ -181,8 +191,16 @@ fn print_ls(tickets: &Value) {
             "{id:<28}  {:<9}  {:<8}  {:>5}  {:>9}  {note}",
             t["state"].as_str().unwrap_or(""),
             a.and_then(|a| a["vm"].as_str()).unwrap_or(""),
-            field("turns"),
-            field("tokens"),
+            if a.is_none() && t["finished"].is_string() {
+                t["turns"].to_string()
+            } else {
+                field("turns")
+            },
+            if a.is_none() && t["finished"].is_string() {
+                t["tokens"].to_string()
+            } else {
+                field("tokens")
+            },
         );
     }
 }

@@ -5,6 +5,7 @@
 //! state changes, checks. The work repo still holds the tickets; this holds
 //! what git doesn't.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -16,6 +17,15 @@ use serde_json::{Value, json};
 
 /// The version of an event's shape, in each line as `v`.
 pub const VERSION: u64 = 1;
+
+/// A ticket's history, from the record.
+#[derive(Default, Debug, PartialEq)]
+pub struct Spent {
+    /// When it last became done or cancelled, if it has and was seen to.
+    pub finished: Option<String>,
+    pub turns: u64,
+    pub tokens: u64,
+}
 
 pub struct Record {
     dir: PathBuf,
@@ -76,6 +86,32 @@ impl Record {
                         return Ok(out);
                     }
                 }
+            }
+        }
+        Ok(out)
+    }
+
+    /// What the record says of each ticket: when it last finished (done or
+    /// cancelled), and the turns and tokens its agents spent. Reads it all.
+    pub fn spent(&self) -> io::Result<BTreeMap<String, Spent>> {
+        let mut out: BTreeMap<String, Spent> = BTreeMap::new();
+        for e in self.read_after(None, usize::MAX)? {
+            let Some(ticket) = e["ticket"].as_str() else {
+                continue;
+            };
+            match e["event"].as_str() {
+                Some("turn.ended") => {
+                    let s = out.entry(ticket.to_string()).or_default();
+                    s.turns += 1;
+                    s.tokens += e["tokens"].as_u64().unwrap_or(0);
+                }
+                Some("ticket.state") => {
+                    let s = out.entry(ticket.to_string()).or_default();
+                    s.finished = matches!(e["to"].as_str(), Some("done" | "cancelled"))
+                        .then(|| e["at"].as_str().map(String::from))
+                        .flatten();
+                }
+                _ => {}
             }
         }
         Ok(out)
@@ -154,6 +190,43 @@ mod tests {
         assert_eq!(n(r.read_after(Some(&ids[1]), 100).unwrap()), [2, 3]);
         assert_eq!(n(r.read_after(None, 3).unwrap()), [0, 1, 2]);
         assert_eq!(ulid_day(&ids[0]).as_deref(), Some(&crate::now()[..10]));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn sums_what_a_ticket_spent() {
+        let dir = std::env::temp_dir().join(format!("regisseur-spent-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let r = Record::open(&dir).unwrap();
+        let at = "2026-01-02T03:04:05Z";
+        for mut e in [
+            json!({"at": at, "event": "turn.ended", "ticket": "a", "tokens": 10}),
+            json!({"at": at, "event": "turn.ended", "ticket": "a", "tokens": null}),
+            json!({"at": at, "event": "turn.ended", "ticket": "b", "tokens": 5}),
+            json!({"at": at, "event": "ticket.state", "ticket": "a", "to": "done"}),
+            json!({"at": "2026-01-03T00:00:00Z", "event": "ticket.state", "ticket": "b", "to": "cancelled"}),
+            json!({"at": "2026-01-04T00:00:00Z", "event": "ticket.state", "ticket": "b", "to": "queued"}),
+        ] {
+            r.append(&mut e).unwrap();
+        }
+        let s = r.spent().unwrap();
+        assert_eq!(
+            s["a"],
+            Spent {
+                finished: Some(at.into()),
+                turns: 2,
+                tokens: 10
+            }
+        );
+        // Reopened after finishing: not finished.
+        assert_eq!(
+            s["b"],
+            Spent {
+                finished: None,
+                turns: 1,
+                tokens: 5
+            }
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 }

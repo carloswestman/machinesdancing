@@ -406,7 +406,7 @@ async fn tickets_and_a_ticket() {
     fake(&s.sock("regisseur"), |req| {
         match req["op"].as_str().unwrap() {
             "ls" => Reply::Lines(vec![
-                json!({"ok": true, "tickets": [{"ticket": "t1"}], "slots": {"max": 2, "used": 0}, "queue": []}),
+                json!({"ok": true, "tickets": [{"ticket": "t1"}], "asked": req["finished"], "slots": {"max": 2, "used": 0}, "queue": []}),
             ]),
             "show" if req["ticket"] == "t1" => Reply::Lines(vec![
                 json!({"ok": true, "ticket": {"ticket": "t1", "state": "working"}}),
@@ -421,6 +421,16 @@ async fn tickets_and_a_ticket() {
     assert_eq!(r.json()["tickets"][0]["ticket"], "t1");
     assert_eq!(r.json()["slots"]["max"], 2);
     assert!(r.json().get("ok").is_none());
+    // Finished tickets: 20 by default, a number from 0 to 200 when asked.
+    assert_eq!(r.json()["asked"], 20);
+    let r = s.get("/api/tickets?finished=0", &[]).await;
+    assert_eq!(r.json()["asked"], 0);
+    let r = s.get("/api/tickets?finished=200", &[]).await;
+    assert_eq!(r.json()["asked"], 200);
+    for bad in ["201", "-1", "x", ""] {
+        let r = s.get(&format!("/api/tickets?finished={bad}"), &[]).await;
+        assert_eq!(r.status, 400, "{bad}");
+    }
     let r = s.get("/api/tickets/t1", &[]).await;
     assert_eq!(r.json()["ticket"]["state"], "working");
     assert_eq!(s.get("/api/tickets/nope", &[]).await.status, 404);

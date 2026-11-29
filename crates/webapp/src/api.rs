@@ -33,7 +33,7 @@ pub async fn route(app: &Arc<App>, method: &Method, uri: &Uri, headers: &HeaderM
     let query = query(uri);
     let segments: Vec<&str> = path.trim_start_matches("/api/").split('/').collect();
     let mut r = match segments.as_slice() {
-        ["tickets"] => tool(app.regisseur.call(&json!({"op": "ls"})), &app.regisseur).await,
+        ["tickets"] => tickets(app, &query).await,
         ["tickets", id] if valid_ticket(id) => ticket(app, id).await,
         ["tickets", id, "messages"] if valid_ticket(id) => messages(app, id).await,
         ["stream"] => stream(app, headers),
@@ -97,6 +97,32 @@ async fn tool(call: impl Future<Output = Result<Value, Error>>, up: &Upstream) -
         Ok(v) => json_response(StatusCode::OK, &strip_ok(v)),
         Err(e) => tool_error(up, e),
     }
+}
+
+const FINISHED_DEFAULT: u64 = 20;
+const FINISHED_MAX: u64 = 200;
+
+/// regisseur's `ls`, with the finished tickets too: `finished` is how many,
+/// 0 to 200, 20 by default.
+async fn tickets(app: &App, query: &[(String, String)]) -> Resp {
+    let finished = match param(query, "finished") {
+        None => FINISHED_DEFAULT,
+        Some(n) => match n.parse::<u64>() {
+            Ok(n) if n <= FINISHED_MAX => n,
+            _ => {
+                return error_response(
+                    StatusCode::BAD_REQUEST,
+                    "finished is a number from 0 to 200",
+                );
+            }
+        },
+    };
+    tool(
+        app.regisseur
+            .call(&json!({"op": "ls", "finished": finished})),
+        &app.regisseur,
+    )
+    .await
 }
 
 async fn ticket(app: &App, id: &str) -> Resp {

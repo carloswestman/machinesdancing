@@ -292,7 +292,7 @@ response line, `{"ok": true, ...}` or `{"ok": false, "error": ...}`.
 
 | Op | Gives |
 |---|---|
-| `ls` | The tickets not finished, each with its state, agents, turns and spend, and any question waiting for the human |
+| `ls` | The tickets not finished, each with its state, agents, turns and spend, and any question waiting for the human. With `"finished": N`, also the N most recently finished (done or cancelled), newest first, after the others: state, title, pull request, `finished` (when), `turns` and `tokens` |
 | `show` | One ticket: its front matter, its agents, its pull request, its last events |
 | `stop` | Stops a ticket's agents and sets it `cancelled`, as the human. The same as committing `cancelled` |
 | `follow` | Events as they happen, one JSON line each, until the client goes: state changes, turns starting and ending, budget, checks failed. With `after`, from there in the record |
@@ -309,6 +309,12 @@ as it happens; without `after`, from now. A client that falls behind is caught u
 for that group: `ls`, `show`, `follow`, `events` and `stop`, and nothing else
 ([web-app.md](web-app.md)). `ls` says, beside the tickets, the slots (`max_agents`, in use) and
 the queue in its order, and each agent's budget next to its spend.
+
+A finished ticket has no agents left, so what `ls` says of one with `finished` comes from the event
+record: it finished when its last `ticket.state` event to `done` or `cancelled` was recorded (not
+said if the record never saw it), and its turns and tokens are summed from its `turn.ended`
+events. `regisseur ls --finished N` is the same on the command line. Without `finished`, `ls`
+answers as before.
 
 `sudo regisseur ls` and the others are clients of it, as `mime ls` is of mime's socket. Until the
 web app (step 8), they're how the human sees what's going on. The web app's backend will be a
