@@ -216,6 +216,19 @@ the tools' records on start, so a restart of the app loses nothing.
    for when WebGL may take over the graph's drawing). Not part of the milestones; it changes
    nothing in the API.
 
+The dashboard as laid out (#87; what each chart reads as is in the
+[guide](../guides/web-app.md#reading-the-dashboard), not repeated here):
+
+- It has its own tab and route, `/dashboard`, beside Tickets, so it isn't buried under the
+  finished tickets. The finished list shows the last 5, with a way to show the rest.
+- Every time on the page is UTC, as the dashboard's days are.
+- The per-ticket budget charts' axes always reach 100%, so a small share looks small.
+- Tokens counts input, output and cache written; cache reads, far larger, are apart behind a
+  checkbox. The KPI and the chart agree.
+- A day's budget is a mark, left off when it is far above the usage.
+- The cycle-time axis is capped when one ticket would flatten the rest; the clipped ones are
+  marked ▸.
+
 Where the numbers come from:
 
 | Number | From |
@@ -489,16 +502,26 @@ its own user.
 | W0 | The tools can be watched | regisseur's event record and viewer socket, mime's viewer socket (with `follow` and `send` of `answer` as `human` only) and barre's viewer socket exist, each tested with a plain client as `webapp`: an allowed operation works, anything else is refused, and an answer arrives in the agent's inbox, recorded with `via: "viewer"` and from `human` whatever the request says. regisseur's record holds a real ticket's turns, tokens and state changes. |
 | W1 (done) | Read-only, live | `webapp` on hemlock, reached from the human's laptop over the tailnet, shows the tickets, a ticket's conversation and the live stream while a real ticket runs. A request with a wrong `Host` or `Origin` is refused. Run from a µVM, a connection to its address fails, with barre's refusal in the log. The libraries are checked: versions and licenses listed in the repo. |
 | W2 (done) | Answer and stop | On a real ticket the agent asks a question; the human sees it first on the dashboard, answers it in the ticket view, and the agent continues. The human stops another ticket from the app. A `POST` without the CSRF token, or from another origin, is refused. Both are in the records: the answer from `human` with `via: "viewer"`, the stop as a commit by regisseur's App saying "stopped by the human". |
-| W3 (built; the human checks it) | The dashboard | The dashboard shows the KPIs and time charts of [The views](#the-views), computed from the records, including the split of cycle time into the agent's and the human's, and they agree with `regisseur ls` and mime's log on a day of real tickets. |
+| W3 (done) | The dashboard | The dashboard shows the KPIs and time charts of [The views](#the-views), computed from the records, including the split of cycle time into the agent's and the human's, and they agree with `regisseur ls` and mime's log on a day of real tickets. |
 | W4 | The graph and the timeline | The live graph is the home page and shows a real ticket's messages travelling as they happen, a refusal included, stopping where it was refused; a question waiting, a blocked ticket and a refusal are each unmistakable at a glance, in that order of weight; each ticket has its timeline. It holds its frame budget on a laptop with a day's traffic replayed, reads with `prefers-reduced-motion` on, and the style guide is in the repo. |
 
-W3 is built, and waits for the human's check on hemlock. Two pull requests: the events in regisseur
+W3 is done: the human checked its done-when on hemlock. It was built in two pull requests: the events in regisseur
 (#84), then the dashboard. What was built: `GET /api/metrics` ([The API](#the-api)), the dashboard's
 **Now** (agents and slots, the queue, tickets in review, blocked tickets with their reasons, from
 `ls`) and **Over time** (throughput; cycle time per ticket split into agent time, waiting for the
 human and the rest; tokens and turns per day and per ticket against their budgets; blocked reasons
 by `kind`; failed `ready-for-review`, `check` and `nudge` apart; mime's refusals; barre's refusals
 for what barre still keeps, saying so), with Recharts, and the questions waiting still on top.
+
+What was checked, with the day of real tickets of 2026-11-29 (15 tickets, 28 turns): `/api/metrics`
+agreed with `regisseur ls` on every ticket's turns and tokens, and with regisseur's event record on
+agent time (2,709 s, the sum of `turn.ended` seconds), on each done ticket's cycle time (from its
+state changes; w3-dashboard's starts at its `ticket.seen`, the first ticket to have one), on
+throughput (14 done) and on failed ready-for-review (2 checks, 20 accepted). It agreed with mime's
+record on refusals (1 on 2026-11-28, 9 on 2026-11-29). The check found one miscount, fixed in #86:
+`accepted` counted every ready-for-review message, including the ones regisseur refused; it now
+counts a ticket's move from `in-flight` to `review`. The page was looked at, rendered, at 1440×900
+and at 400 wide, and its layout fixed in #87 (the choices of #87 are in [The views](#the-views)).
 
 How each number is made, as built (the page lists the gaps it has under "What these numbers can't
 say"):
