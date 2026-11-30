@@ -244,3 +244,97 @@ export function waiting(list: Ticket[], now: number): Waiting[] {
   }
   return out.sort((a, b) => (b.waited ?? -1) - (a.waited ?? -1) || a.ticket.localeCompare(b.ticket));
 }
+
+/** One event of a ticket's timeline, as `GET /api/tickets/:id/events` gives it; events from before #84 lack some fields. */
+export type TicketEvent = { id?: string; at?: string; event: string } & Record<string, unknown>;
+
+export interface TimelineRow {
+  key: string;
+  at?: string;
+  kind: "blocked" | "fault" | "told" | "plain";
+  /** What happened, in a few words. */
+  title: string;
+  /** Who and why, or the numbers. */
+  detail?: string;
+  /** A link, when the event has one (a review's pull request). */
+  url?: string;
+}
+
+const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+const str = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
+
+/** "2m 5s", "45s": how long a turn took. */
+export function formatSeconds(s: number): string {
+  const t = Math.max(0, Math.round(s));
+  return t < 60 ? `${t}s` : `${Math.floor(t / 60)}m ${t % 60}s`;
+}
+
+/** "1.2k", "950": a count of tokens. */
+export function formatTokens(n: number): string {
+  return n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
+}
+
+/** The words of a turn's tokens: the total, and the split when the event has it (it doesn't before #84). */
+export function turnTokens(e: Record<string, unknown>): string | undefined {
+  const total = num(e.tokens);
+  const split: [string, number][] = [];
+  for (const [label, k] of [["in", "tokens_in"], ["out", "tokens_out"], ["cache write", "tokens_cache_write"], ["cache read", "tokens_cache_read"]] as const) {
+    const n = num(e[k]);
+    if (n !== undefined) split.push([label, n]);
+  }
+  if (total === undefined && split.length === 0) return undefined;
+  const head = total === undefined ? "" : `${formatTokens(total)} tokens`;
+  const tail = split.length ? `${head ? " (" : ""}${split.map(([l, n]) => `${formatTokens(n)} ${l}`).join(", ")}${head ? ")" : ""}` : "";
+  return head + tail;
+}
+
+/** An event as a row of the timeline. Nothing is made up for a field the event lacks. */
+export function timelineRow(e: TicketEvent, index = 0): TimelineRow {
+  const key = e.id ?? `${e.at ?? ""}:${index}`;
+  const at = str(e.at);
+  const row = (kind: TimelineRow["kind"], title: string, detail?: string, url?: string): TimelineRow => ({ key, at, kind, title, detail: detail || undefined, url });
+  const vm = str(e.vm);
+  switch (e.event) {
+    case "ticket.seen":
+      return row("plain", "ticket seen");
+    case "ticket.state": {
+      const to = str(e.to) ?? "?";
+      const by = str(e.by);
+      const kind = str(e.kind);
+      const detail = [by && `by ${by}`, kind && `(${kind})`, str(e.why), str(e.via) && `via ${str(e.via)}`].filter(Boolean).join(" · ");
+      return row(to === "blocked" ? "blocked" : "plain", `${str(e.from) ?? "?"} → ${to}`, detail);
+    }
+    case "agent.spawned": {
+      const b = e.budget && typeof e.budget === "object" ? (e.budget as Record<string, unknown>) : undefined;
+      const budget = b
+        ? [num(b.turns) !== undefined && `${b.turns} turns`, num(b.tokens) !== undefined && `${formatTokens(b.tokens as number)} tokens`, num(b.turn_minutes) !== undefined && `${b.turn_minutes} min a turn`].filter(Boolean).join(", ")
+        : "";
+      return row("plain", `${str(e.role) ?? "agent"} started`, [vm, budget && `budget ${budget}`].filter(Boolean).join(" · "));
+    }
+    case "agent.removed":
+      return row("plain", "agent removed", vm);
+    case "turn.started":
+      return row("plain", `turn ${num(e.turn) ?? ""} started`.replace("  ", " "), vm);
+    case "turn.ended": {
+      const secs = num(e.seconds);
+      const failed = e.failed === true;
+      return row(failed ? "fault" : "plain", `turn ${num(e.turn) ?? ""} ${failed ? "failed" : "ended"}`.replace("  ", " "), [secs !== undefined && formatSeconds(secs), turnTokens(e)].filter(Boolean).join(" · "));
+    }
+    case "not-ready": {
+      const kind = str(e.kind);
+      return row("told", kind === "nudge" ? "told: not ready (nudge)" : kind === "check" ? "told: check failed" : "told: check failed (before kinds)", str(e.reason));
+    }
+    case "review":
+      return row("plain", `review${str(e.state) ? `: ${str(e.state)}` : ""}`, undefined, safeUrl(e.review));
+    case "conflict": {
+      const files = Array.isArray(e.files) ? e.files.filter((f): f is string => typeof f === "string") : [];
+      return row("told", "told: conflict with main", files.join(", "));
+    }
+    case "branch.updated":
+      return row("plain", "branch updated from main", str(e.main)?.slice(0, 12));
+    case "error":
+      return row("fault", "error", str(e.error));
+    default:
+      return row("plain", e.event);
+  }
+}

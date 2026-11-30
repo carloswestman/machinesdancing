@@ -60,6 +60,7 @@ pub async fn route(
         ["tickets"] => tickets(app, &query).await,
         ["tickets", id] if valid_ticket(id) => ticket(app, id).await,
         ["tickets", id, "messages"] if valid_ticket(id) => messages(app, id).await,
+        ["tickets", id, "events"] if valid_ticket(id) => events(app, id).await,
         ["metrics"] => metrics(app, &query).await,
         ["session"] => session(app),
         ["answer"] | ["stop"] => {
@@ -252,6 +253,31 @@ async fn messages(app: &App, id: &str) -> Resp {
         ),
         Err(r) => *r,
     }
+}
+
+/// `GET /api/tickets/:id/events`: the ticket's timeline, from what the app
+/// holds (see metrics.rs); no record is read for it. regisseur is asked
+/// whether it knows the ticket: a ticket without events (a new one) is `[]`.
+async fn events(app: &App, id: &str) -> Resp {
+    if let Err(e) = app
+        .regisseur
+        .call(&json!({"op": "show", "ticket": id}))
+        .await
+    {
+        return tool_error(&app.regisseur, e);
+    }
+    let (loaded, held) = app.metrics.with(|s| (s.regisseur.loaded, s.timeline(id)));
+    if !loaded {
+        return json_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            &json!({"error": "the event record is still being read", "tool": "regisseur", "available": false}),
+        );
+    }
+    let (events, cut) = held.unwrap_or_default();
+    json_response(
+        StatusCode::OK,
+        &json!({"ticket": id, "events": events, "truncated": cut}),
+    )
 }
 
 /// `GET /api/metrics?range=1d|7d|30d` (7d by default): the dashboard's numbers,

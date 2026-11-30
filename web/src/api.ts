@@ -1,4 +1,4 @@
-import { ApiError, type Message, type Ticket, type TicketList } from "./model.ts";
+import { ApiError, type Message, type TicketEvent, type Ticket, type TicketList } from "./model.ts";
 import type { Metrics, Range } from "./metrics.ts";
 
 async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
@@ -26,5 +26,7 @@ export const tickets = (s?: AbortSignal) => getJson<TicketList>("/api/tickets?fi
 export const ticket = (id: string, s?: AbortSignal) => getJson<{ ticket: Ticket }>(`/api/tickets/${encodeURIComponent(id)}`, s);
 export const messages = (id: string, s?: AbortSignal) =>
   getJson<{ messages: Message[]; complete: boolean }>(`/api/tickets/${encodeURIComponent(id)}/messages`, s);
+export const events = (id: string, s?: AbortSignal) =>
+  getJson<{ events: TicketEvent[]; truncated?: boolean }>(`/api/tickets/${encodeURIComponent(id)}/events`, s);
 
 export const metrics = (range: Range, s?: AbortSignal) => getJson<Metrics>(`/api/metrics?range=${range}`, s);

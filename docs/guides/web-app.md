@@ -93,6 +93,15 @@ Click a ticket's name. The page shows:
   your answers on the right, and reviews, conflicts and `not-ready` checks, each with who sent it
   to whom, its type, its time and its refs (links open on GitHub). It comes from mime's record, so
   it includes what mime *refused* (marked `✕ refused`, with why). Text is always shown as text.
+- **Timeline**, beside the conversation on a wide screen and under it on a narrow one: the ticket's
+  events from regisseur's record, oldest first, with times in UTC (and the date when the day
+  changes). Each state change says who made it and why (and, for `blocked`, its kind); each turn its
+  duration and tokens (the split, when the event has it); an agent starting, with its budget;
+  failed checks and `not-ready` nudges, conflicts, reviews and branch updates; and the pull request
+  is linked on top. A block is marked `■ blocked`, a failed check or conflict `› told`, an error
+  `! error`. It updates as events arrive. Events from before regisseur's #84 lack some fields
+  (who and why, the token split, the budget); the timeline leaves those out. Only the newest 2000
+  events of a ticket are kept, and the page says so if some were dropped.
 - **Agents**: each agent's turns, tokens and budget, as on the list.
 - **Events**: the feed for this ticket only, since you opened the page.
 - The ticket's state, reason and pull request on top.
