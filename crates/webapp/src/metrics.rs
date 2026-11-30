@@ -183,7 +183,28 @@ struct Ticket {
     /// Turns and tokens by day.
     by_day: BTreeMap<String, (u64, u64)>,
     last_event: i64,
+    /// The events of the timeline (`TIMELINE`), oldest first, as recorded.
+    events: Vec<Value>,
+    /// Whether the oldest were dropped for `TIMELINE_MAX`.
+    events_cut: bool,
 }
+
+/// The events `GET /api/tickets/:id/events` gives.
+const TIMELINE: &[&str] = &[
+    "ticket.seen",
+    "ticket.state",
+    "agent.spawned",
+    "agent.removed",
+    "turn.started",
+    "turn.ended",
+    "not-ready",
+    "review",
+    "conflict",
+    "branch.updated",
+    "error",
+];
+/// The most events held for one ticket; a ticket of 20 turns has about 80.
+const TIMELINE_MAX: usize = 2000;
 
 #[derive(Default, Debug)]
 struct Day {
@@ -272,6 +293,13 @@ impl State {
         if let Some(t) = &ticket {
             let t = self.tickets.entry(t.clone()).or_default();
             t.last_event = t.last_event.max(at);
+            if s(e, "event").is_some_and(|n| TIMELINE.contains(&n)) {
+                if t.events.len() >= TIMELINE_MAX {
+                    t.events.remove(0);
+                    t.events_cut = true;
+                }
+                t.events.push(e.clone());
+            }
         }
         match s(e, "event") {
             Some("ticket.seen") => {
@@ -510,6 +538,14 @@ impl State {
                 }
             }
         }
+    }
+
+    /// A ticket's timeline: its events as recorded, oldest first, and whether
+    /// the oldest were dropped. `None` for a ticket no event was folded for.
+    pub fn timeline(&self, id: &str) -> Option<(Vec<Value>, bool)> {
+        self.tickets
+            .get(id)
+            .map(|t| (t.events.clone(), t.events_cut))
     }
 
     fn source(&self, name: &str) -> &SourceState {

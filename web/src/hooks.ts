@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as api from "./api.ts";
-import { ApiError, feedItem, mergeMessages, type FeedItem, type Message, type Source, type Ticket, type TicketList, type ToolState } from "./model.ts";
+import { ApiError, feedItem, mergeMessages, type FeedItem, type Message, type Source, type Ticket, type TicketEvent, type TicketList, type ToolState } from "./model.ts";
 import { follow, type StreamHandlers } from "./sse.ts";
 import { parseReplay, playReplay, type ReplayConfig } from "./replay.ts";
 import type { Metrics, Range } from "./metrics.ts";
@@ -116,6 +116,11 @@ export function useMetrics(range: Range): Loaded<Metrics> {
 
 export function useTicket(id: string, tick: number): Loaded<{ ticket: Ticket }> {
   return useFetched((s) => api.ticket(id, s), tick, id);
+}
+
+/** The ticket's timeline; fetched again as regisseur's events arrive on the stream. */
+export function useEvents(id: string, tick: number): Loaded<{ events: TicketEvent[]; truncated?: boolean }> {
+  return useFetched((s) => api.events(id, s), tick, `events-${id}`);
 }
 
 export function useMessages(id: string, tick: number): Loaded<Message[]> & { complete?: boolean } {

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { formatWait, ulidTime, waiting, attention, bodyText, feedItem, endpoints, mergeMessages, openQuestions, related, safeUrl, sortTickets, splitTickets, type Message, type Ticket } from "./model.ts";
+import { timelineRow, formatSeconds, turnTokens, formatWait, ulidTime, waiting, attention, bodyText, feedItem, endpoints, mergeMessages, openQuestions, related, safeUrl, sortTickets, splitTickets, type Message, type Ticket } from "./model.ts";
 
 const agent = (o: object = {}) => ({ role: "worker", vm: "vmA", status: "active", turns: 1, tokens: 10, in_turn: false, ...o });
 
@@ -119,4 +119,28 @@ test("the questions waiting are the open tickets' agents' asks, longest wait fir
   assert.deepEqual(w.map((x) => [x.ticket, x.waited]), [["old", 120_000], ["new", 60_000]]);
   assert.equal(w[0].title, "Old one");
   assert.equal(waiting([{ ticket: "x", state: "in-flight", agents: [agent({ waiting_for_answer: "not-a-ulid" })] }], ms)[0].waited, undefined);
+});
+
+test("timeline rows say who and why, and don't invent fields an old event lacks", () => {
+  const nu = timelineRow({ event: "ticket.state", from: "in-flight", to: "blocked", by: "regisseur", why: "agent said so", kind: "question", via: "mime" });
+  assert.equal(nu.kind, "blocked");
+  assert.equal(nu.title, "in-flight → blocked");
+  assert.equal(nu.detail, "by regisseur · (question) · agent said so · via mime");
+  const old = timelineRow({ event: "ticket.state", from: "ready", to: "in-flight" });
+  assert.equal(old.detail, undefined);
+  assert.equal(timelineRow({ event: "turn.ended", turn: 2, seconds: 125, tokens: 1500, tokens_in: 100, tokens_out: 200 }).detail, "2m 5s · 1.5k tokens (100 in, 200 out)");
+  assert.equal(timelineRow({ event: "turn.ended", turn: 1, seconds: 30, tokens: 900 }).detail, "30s · 900 tokens");
+  assert.equal(timelineRow({ event: "agent.spawned", role: "worker", vm: "v1" }).detail, "v1");
+  assert.equal(timelineRow({ event: "agent.spawned", role: "worker", vm: "v1", budget: { turns: 10, tokens: 200000 } }).detail, "v1 · budget 10 turns, 200.0k tokens");
+});
+
+test("a failed check and a conflict are told, an error is a fault, a review links https only", () => {
+  assert.equal(timelineRow({ event: "not-ready", kind: "check", reason: "head moved" }).kind, "told");
+  assert.equal(timelineRow({ event: "not-ready", reason: "head moved" }).title, "told: check failed (before kinds)");
+  assert.equal(timelineRow({ event: "conflict", files: ["a", "b"] }).detail, "a, b");
+  assert.equal(timelineRow({ event: "error", error: "502" }).kind, "fault");
+  assert.equal(timelineRow({ event: "review", review: "https://github.com/x/y/pull/1", state: "approved" }).url, "https://github.com/x/y/pull/1");
+  assert.equal(timelineRow({ event: "review", review: "javascript:alert(1)" }).url, undefined);
+  assert.equal(formatSeconds(59.6), "1m 0s");
+  assert.equal(turnTokens({}), undefined);
 });

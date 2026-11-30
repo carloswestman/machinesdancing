@@ -57,6 +57,15 @@ changes nothing in them, and a refresh redraws in place. Amber and violet keep t
 the dashboard (waiting for the human, blocked); a number that is out of reach is written
 "unknown", never drawn as zero.
 
+## Timeline
+
+A ticket's timeline (`Timeline.tsx`) is a rail down the left with a row per event: the glyph on
+the rail, the time in UTC, a few words, and who, why or the numbers under in `muted` `xs`. A new UTC
+day is said above its first row. It uses the accents as above and adds none: a ticket going to
+`blocked` is `■ blocked`; a failed check, a nudge and a conflict are `› told`; an error is `!
+error` (and a failed turn the same). Everything else is quiet (`·`). Rows can't widen the column:
+long text breaks anywhere. Rows arrive with `.arrive`, as in the feed.
+
 ## Type
 
 System fonts only (nothing is fetched). A 1.2 scale from `xs` 0.75rem to `2xl` 1.73rem; body is

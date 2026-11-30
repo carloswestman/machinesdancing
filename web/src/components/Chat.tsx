@@ -17,7 +17,7 @@ export function Bubble({ m, open, answer }: { m: Message; open: boolean; answer?
   return (
     <li className={cn("arrive flex", side === "right" ? "justify-end" : "justify-start")}>
       <article
-        className={cn("glow max-w-[min(42rem,92%)] rounded-lg border border-line px-3 py-2", side === "right" ? "bg-raised" : "bg-panel")}
+        className={cn("glow min-w-0 max-w-[min(42rem,92%)] rounded-lg border border-line px-3 py-2", side === "right" ? "bg-raised" : "bg-panel")}
         style={{ ["--glow" as string]: glow }}
       >
         <header className="flex flex-wrap items-baseline gap-x-2 text-xs text-muted">
@@ -39,11 +39,11 @@ export function Bubble({ m, open, answer }: { m: Message; open: boolean; answer?
           <span className="ml-auto font-mono">{time(m.at)}</span>
         </header>
         {/* Agent text, as text: no markup, no style. */}
-        <p className="mt-1 whitespace-pre-wrap break-words text-sm">{bodyText(m)}</p>
+        <p className="mt-1 whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{bodyText(m)}</p>
         {m.refs && m.refs.length > 0 && (
           <ul className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs">
             {m.refs.map((r) => (
-              <li key={r} className="min-w-0">
+              <li key={r} className="min-w-0 [overflow-wrap:anywhere]">
                 <span className="text-muted">ref </span>
                 <Link href={r}>{r}</Link>
               </li>
