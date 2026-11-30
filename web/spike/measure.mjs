@@ -14,8 +14,15 @@ import { readFileSync } from "node:fs";
 import { extname, join } from "node:path";
 import { chromium } from "playwright-core";
 
+// Seeking on the time bar (W4's fifth part) is measured with
+//   CHROMIUM=/path/to/chromium node spike/measure.mjs --seek [--runs 3] [--tickets 140] [--throttle 4]
+// It serves web/dist, answers `/api/history?day=` with the generated day moved to that day (and the
+// streams with nothing), opens the page, and drags the bar back and forth across the last 24 hours
+// (a pointer move every 16 ms), then jumps with the keyboard, while counting frame intervals. It
+// prints the frames, the p95, the p99, the longest, the dropped (as W4's other numbers) and long tasks.
 const app = process.argv.includes("--app");
-const dist = new URL(app ? "../dist/" : "../dist-spike/", import.meta.url).pathname;
+const seek = process.argv.includes("--seek");
+const dist = new URL(app || seek ? "../dist/" : "../dist-spike/", import.meta.url).pathname;
 const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
 const server = createServer((req, res) => {
   const p = new URL(req.url, "http://x").pathname.replace(/^\/$/, "/index.html");
@@ -38,6 +45,66 @@ const scenarios = JSON.parse(process.env.SCENARIOS ?? "null") ?? [
   { speed: 720, from: 14, to: 15, tickets: 280, throttle: 4 },
   { speed: 1800, from: 13, to: 16, tickets: 140, throttle: 4 },
 ];
+if (seek) {
+  const { generateDay, DEFAULT_DAY } = await import("../scripts/generate-day.ts");
+  const [tickets, throttle] = [arg("--tickets", 140), arg("--throttle", 1)];
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, args: JSON.parse(process.env.CHROMIUM_ARGS ?? "[]"), headless: true });
+  for (let i = 0; i < runs; i++) {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    if (throttle > 1) await (await page.context().newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: throttle });
+    await page.route("**/api/history?*", (route) => {
+      const day = new URL(route.request().url()).searchParams.get("day");
+      const shift = Date.parse(`${day}T00:00:00Z`) - Date.parse(`${DEFAULT_DAY}T00:00:00Z`);
+      const lines = generateDay({ tickets }).map((l) => ({ ...l, event: { ...l.event, at: new Date(Date.parse(String(l.event.at)) + shift).toISOString() } }));
+      route.fulfill({ json: { day, truncated: false, cap: 50000, count: lines.length, lines: lines.filter((l) => l.source !== "barre"), barre: { available: true, since: null, lines: lines.filter((l) => l.source === "barre") } } });
+    });
+    await page.route("**/api/*stream", (route) => route.abort());
+    await page.goto(`http://127.0.0.1:${port}/`);
+    const bar = page.getByRole("slider");
+    await bar.waitFor();
+    await page.waitForTimeout(3000); // the marks' days are fetched after the first paint
+    await page.evaluate(() => {
+      window.__frames = [];
+      let last = 0;
+      const loop = (t) => {
+        if (last) window.__frames.push(t - last);
+        last = t;
+        requestAnimationFrame(loop);
+      };
+      requestAnimationFrame(loop);
+      window.__long = 0;
+      new PerformanceObserver((l) => (window.__long += l.getEntries().filter((e) => e.duration > 50).length)).observe({ entryTypes: ["longtask"] });
+    });
+    const box = await bar.boundingBox();
+    const y = box.y + box.height / 2;
+    const at = (f) => box.x + box.width * f;
+    for (let pass = 0; pass < 3; pass++) {
+      await page.mouse.move(at(0.9), y);
+      await page.mouse.down();
+      for (let k = 0; k <= 60; k++) {
+        await page.mouse.move(at(0.9 - (0.8 * k) / 60), y);
+        await page.waitForTimeout(16);
+      }
+      await page.mouse.up();
+      await page.waitForTimeout(500);
+      await bar.press("Home");
+      await page.waitForTimeout(500);
+      await bar.press("PageUp");
+      await bar.press("ArrowLeft");
+      await page.waitForTimeout(500);
+    }
+    const r = await page.evaluate(() => ({ frames: window.__frames, long: window.__long }));
+    const d = [...r.frames].sort((a, b) => a - b);
+    const pct = (p) => d[Math.min(d.length - 1, Math.floor(p * d.length))] ?? 0;
+    const frame = 1000 / 60;
+    const dropped = r.frames.reduce((n, x) => n + (x > 1.5 * frame ? Math.round(x / frame) - 1 : 0), 0);
+    console.log(JSON.stringify({ seek: true, tickets, throttle, frames: d.length, frameMsP95: +pct(0.95).toFixed(1), frameMsP99: +pct(0.99).toFixed(1), frameMsMax: +(d.at(-1) ?? 0).toFixed(1), dropped, droppedPct: +((100 * dropped) / Math.max(1, d.length + dropped)).toFixed(1), longTasks: r.long }));
+    await page.close();
+  }
+  await browser.close();
+  server.close();
+  process.exit(0);
+}
 if (app) {
   const [tickets, speed, seconds, throttle] = [arg("--tickets", 140), arg("--speed", 720), arg("--seconds", 60), arg("--throttle", 1)];
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, args: JSON.parse(process.env.CHROMIUM_ARGS ?? "[]"), headless: true });

@@ -9,6 +9,7 @@ import { Now, OverTime } from "./components/Dashboard.tsx";
 import { Waiting } from "./components/Actions.tsx";
 import { useNow } from "./hooks.ts";
 import { splitTickets, waiting } from "./model.ts";
+import { stamp } from "./timebar.ts";
 
 export function App() {
   const route = useRoute();
@@ -43,7 +44,7 @@ export function App() {
               </span>
             ),
           )}
-          {live.connected ? <Badge kind="active">{live.replay ? "replay" : "live"}</Badge> : <Badge kind="blocked">{live.why ? (live.replay ? live.why : `stream lost: ${live.why}`) : "connecting…"}</Badge>}
+          {live.connected ? <Badge kind="active">{live.replay ? "replay" : live.past ? "not live" : "live"}</Badge> : <Badge kind="blocked">{live.why ? (live.replay ? live.why : `stream lost: ${live.why}`) : "connecting…"}</Badge>}
         </div>
       </header>
       {live.replay && (
@@ -55,6 +56,15 @@ export function App() {
               <strong className="text-fg">A replay</strong>, not live: {live.replay.config.day === "generated" ? "a made-up day" : `the day ${live.replay.config.day} (UTC)`} at {live.replay.config.speed}× speed. The graph, its list, its panel and the Live feed are the replay's; the Tickets page, Now, Finished and the dashboard are the instance as it is now, and the live stream isn't open{live.replay.note ? `; ${live.replay.note}` : ""}.
             </>
           )}
+        </p>
+      )}
+      {live.time && live.past && (
+        <p className="mb-4 rounded border border-line px-3 py-2 text-muted" aria-live="off">
+          <strong className="text-fg">Not live</strong>: the graph is at {stamp(live.time.state.at)}
+          {live.time.state.playing ? `, playing at ${live.time.state.speed}×` : ", paused"}. The graph, its list, its panel and the feed on the graph page show that moment; the Tickets page, Now, Finished and the dashboard are the instance as it is now.{" "}
+          <button type="button" className="btn !py-0.5" onClick={live.time.goLive}>
+            Go live
+          </button>
         </p>
       )}
       <nav aria-label="Pages" className="mb-5 flex gap-1 border-b border-line">
@@ -93,7 +103,13 @@ export function App() {
                 <h2 id="live-h" className="text-lg font-semibold">
                   Live
                 </h2>
-                <Feed items={live.feed} className="h-72 lg:h-[calc(100vh-7rem)]" />
+                {live.time && live.past ? (
+                  <p className="panel p-3 text-sm text-muted">
+                    The live feed is paused while the graph shows a moment of the past. Go live to see it again.
+                  </p>
+                ) : (
+                  <Feed items={live.feed} className="h-72 lg:h-[calc(100vh-7rem)]" />
+                )}
               </section>
               <Finished tickets={splitTickets(list.data?.tickets ?? []).finished} />
             </div>

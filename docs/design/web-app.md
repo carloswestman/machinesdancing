@@ -211,7 +211,12 @@ the tools' records on start, so a restart of the app loses nothing.
    it, the pull request linked out. A stop button, with a confirmation.
 3. **Live graph**, the home page ([Look and feel](#look-and-feel)). React Flow: the human, `system` and the agents as nodes, messages as edges
    that pulse as they arrive and carry their counts; a refused message shown as such. Clicking an
-   edge shows its messages; clicking a node, its ticket.
+   edge shows its messages; clicking a node, its ticket. Under it, **the time bar** (W4, part 5):
+   the page is live, and the bar goes back to any moment of the last 24 hours (or a day picked, as
+   far back as the records hold) to watch from there, like a live video with a rewind. Its right
+   end is Live. The graph, its list, its panel and the Live feed follow the bar; the Tickets
+   page, Now, Finished and the dashboard stay live. How it works is under [Milestones](#milestones)
+   (*The time bar*).
 4. **Egress.** Per VM, barre's decisions as they happen: allowed and refused, with names, ports
    and reasons, and bytes.
 5. **Later:** a three.js view of the same graph, as a showcase (see [Look and feel](#look-and-feel)
@@ -505,11 +510,12 @@ its own user.
 | W1 (done) | Read-only, live | `webapp` on hemlock, reached from the human's laptop over the tailnet, shows the tickets, a ticket's conversation and the live stream while a real ticket runs. A request with a wrong `Host` or `Origin` is refused. Run from a µVM, a connection to its address fails, with barre's refusal in the log. The libraries are checked: versions and licenses listed in the repo. |
 | W2 (done) | Answer and stop | On a real ticket the agent asks a question; the human sees it first on the dashboard, answers it in the ticket view, and the agent continues. The human stops another ticket from the app. A `POST` without the CSRF token, or from another origin, is refused. Both are in the records: the answer from `human` with `via: "viewer"`, the stop as a commit by regisseur's App saying "stopped by the human". |
 | W3 (done) | The dashboard | The dashboard shows the KPIs and time charts of [The views](#the-views), computed from the records, including the split of cycle time into the agent's and the human's, and they agree with `regisseur ls` and mime's log on a day of real tickets. |
-| W4 (parts 1, 3 and 4 done) | The graph and the timeline | The live graph is the home page and shows a real ticket's messages travelling as they happen, a refusal included, stopping where it was refused; a question waiting, a blocked ticket and a refusal are each unmistakable at a glance, in that order of weight; each ticket has its timeline. It holds its frame budget on a laptop with a day's traffic replayed, reads with `prefers-reduced-motion` on, and the style guide is in the repo. |
+| W4 (parts 1, 3, 4 and 5 done) | The graph and the timeline | The live graph is the home page and shows a real ticket's messages travelling as they happen, a refusal included, stopping where it was refused; a question waiting, a blocked ticket and a refusal are each unmistakable at a glance, in that order of weight; each ticket has its timeline. It holds its frame budget on a laptop with a day's traffic replayed, reads with `prefers-reduced-motion` on, and the style guide is in the repo. |
 
 W4 is in progress. Part 1 is done: a replay of a day's traffic in the front end, a generated day,
 `GET /api/history`, and the choice of how the graph is drawn. Part 3 is done too: the live graph as
-the home page (below). Part 4 is done: the motion of the graph (below). What is left is checking the
+the home page (below). Part 4 is done: the motion of the graph (below). Part 5 is done: the time
+bar, which puts a control on the replay (below). What is left is checking the
 done-when on the real thing: the frame budget in Chrome on a Mac, and a real ticket's messages
 travelling as they happen.
 
@@ -547,6 +553,38 @@ travelling as they happen.
   phone width the list comes first and the drawing is behind a button. Measuring on the real page
   is `node spike/measure.mjs --app` (`?replay=generated&tickets=140&from=13&perf=SECONDS`).
 
+- **The time bar** (`web/src/timebar.ts`, `components/TimeBar.tsx`; replaces #90's "replay by URL
+  only, no control on the page"). **Decision:** the page is live by default and the human goes back
+  with a bar under the graph, not by an address; the URL parameters stay (for `web/spike/measure.mjs`
+  and for links) and a page opened with `?replay=` has no bar. The bar covers the last 24 hours, or
+  one UTC day picked (the date field has no lower bound: the page doesn't know how far the records
+  go, so a day with nothing recorded says so). Its right end is **Live**: the default, always 1×, with
+  no speed control. A click or a drag anywhere left of it goes to that moment and plays from there;
+  play, pause and the speed (1×, 10×, 60×, 600×) and **Go live** show only when not live; playback
+  that catches up with now goes live by itself. Keyboard: arrows step a minute (Shift ten), Page
+  Up/Down an hour, Home the start, End live. The moment watched is on the bar and in a banner, in
+  UTC, and the page says it isn't live. While playing, a stretch with nothing in it that would take
+  more than a minute at the chosen speed is skipped to the next line, and the feed says so.
+  Questions, blocks and refusals are ticks on the bar in their accents and glyphs, and a list of
+  buttons beside it reaches them by keyboard; a click goes to 10 seconds before it.
+  *What follows the bar*: the graph, its list, the panel and the Live feed (on the Tickets page the
+  feed says it is paused while the bar is in the past, since the live stream is closed then); the
+  rest stays live. *Seeking* is `Travel` (`timebar.ts`): going to a moment resets the graph and
+  applies that day's lines up to it at once, in tasks of at most 8 ms so the page can draw between
+  them (the feed gets only the last 300 of them), and a forward move within a day applies only the
+  lines in between; the newest seek abandons the one before. A day is fetched once from
+  `/api/history` and kept while the page is open, at most 3 days (the least recently used goes
+  first; today's is fetched again when it is older than 30 s and the moment is after it was
+  fetched). Going back across midnight fetches the day before; playing past midnight fetches the
+  next. Going live resets the graph, reopens `/api/stream` and `/api/egress/stream` and asks the
+  instance's list again. While the human drags, `graph.still` is on: nothing travels, states just
+  change; with `prefers-reduced-motion` the bar works the same (it has no motion of its own). The
+  bar's marks come from the same days (the last 24 hours' are fetched a moment after the page
+  opens, and again every 5 minutes while live, with live lines added as they arrive). Measured in
+  node on the generated day (applying a day's lines up to a moment from scratch, which is the worst
+  seek): 3 762 lines (70 tickets) 1 to 7 ms, 7 719 (140) up to 11 ms, 14 851 (280) up to 25 ms; a
+  50 000-line day would be about 85 ms over ten 8 ms tasks. The browser's frames while dragging
+  across a busy day are `node spike/measure.mjs --seek`.
 - **Replay.** `?replay=generated` or `?replay=YYYY-MM-DD`, with `&speed=N`: a second source of the
   lines `/api/stream` sends (`{source, id, event}`, the cursor as the SSE `id`), played with their
   original spacing divided by the speed, through the handlers the live stream has (`web/src/replay.ts`). No

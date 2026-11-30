@@ -14,6 +14,7 @@ import { Chat } from "./Chat.tsx";
 import { Timeline } from "./Timeline.tsx";
 import { Feed } from "./Feed.tsx";
 import { AgentLine } from "./Tickets.tsx";
+import { TimeBar } from "./TimeBar.tsx";
 import { Link, MEANING, Notice, Scroll, cn, time } from "./ui.tsx";
 
 function useWide(): boolean {
@@ -208,11 +209,12 @@ interface TicketData {
 }
 
 /**
- * A ticket's data: from the instance on a live page, from the replay's lines on a replay. Which one
- * is decided once, when the page opens, so the hooks below are the same on every render.
+ * A ticket's data: from the instance on a live page, from the replay's lines on a replay or at a
+ * moment of the past. Which one is decided when the panel is made (it is made again when the page
+ * goes live or to the past: see `key` in GraphPage), so the hooks below are the same on every render.
  */
 function useTicketData(id: string, live: Live): TicketData {
-  if (live.replay) {
+  if (live.past) {
     // eslint-disable-next-line react-hooks/rules-of-hooks
     return useReplayTicket(id, live.graph);
   }
@@ -344,7 +346,7 @@ export function EgressList({ lines, empty }: { lines: BarreLine[]; empty: string
 
 function EgressPanel({ vm, live }: { vm: string; live: Live }) {
   useGraphVersion(live.graph);
-  return live.replay ? <EgressBody vm={vm} fetched={undefined} g={live.graph} /> : <LiveEgress vm={vm} live={live} />;
+  return live.past ? <EgressBody vm={vm} fetched={undefined} g={live.graph} /> : <LiveEgress vm={vm} live={live} />;
 }
 
 function LiveEgress({ vm, live }: { vm: string; live: Live }) {
@@ -411,10 +413,10 @@ function HubPanel({ hub, live }: { hub: Hub; live: Live }) {
       </div>
     );
   }
-  const messages = live.replay ? g.hubMessagesOf(hub) : live.mime.filter((m) => m.from === hub || m.to === hub);
+  const messages = live.past ? g.hubMessagesOf(hub) : live.mime.filter((m) => m.from === hub || m.to === hub);
   return (
     <div className="space-y-2">
-      <p className="text-sm text-muted">{live.replay ? `The messages to and from ${hub} in the replay so far.` : `The messages to and from ${hub} since this page was opened.`}</p>
+      <p className="text-sm text-muted">{live.past ? `The messages to and from ${hub} up to the moment watched.` : `The messages to and from ${hub} since this page was opened.`}</p>
       <Chat messages={messages.slice(-100)} className="h-96" />
     </div>
   );
@@ -465,8 +467,9 @@ export const GraphPage = memo(function GraphPage({ live, list }: { live: Live; l
   const panel = useRef<HTMLDivElement>(null);
   const [now, setNow] = useState(g.now());
   useEffect(() => {
-    if (list.data && !live.replay) g.syncTickets(list.data.tickets);
-  }, [list.data, g, live.replay]);
+    // Kept by the graph for when the page goes live again; a page in the past ignores it.
+    if (list.data) g.syncTickets(list.data.tickets);
+  }, [list.data, g]);
   useEffect(() => {
     setNow(g.now());
     const t = setInterval(() => setNow(g.now()), 1000);
@@ -496,10 +499,15 @@ export const GraphPage = memo(function GraphPage({ live, list }: { live: Live; l
           } else if (node) select({ node: node.id, ticket: node.ticket });
         }}
       />
-      <div className="grid items-start gap-x-6 gap-y-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:[grid-template-areas:'graph_panel''list_panel''feed_panel']">
+      <div className="grid items-start gap-x-6 gap-y-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:[grid-template-areas:'graph_panel''bar_panel''list_panel''feed_panel']">
         <div className="min-w-0 lg:[grid-area:list]">
           <GraphList graph={g} selected={sel} onSelect={select} now={now} />
         </div>
+        {live.time && (
+          <div className="min-w-0 lg:[grid-area:bar]">
+            <TimeBar time={live.time} />
+          </div>
+        )}
         <div className="min-w-0 lg:[grid-area:graph]">
           {!wide && (
             <button type="button" className="btn mb-2" aria-expanded={showGraph} onClick={() => setShowGraph(!showGraph)}>
@@ -513,14 +521,14 @@ export const GraphPage = memo(function GraphPage({ live, list }: { live: Live; l
         </div>
         <div className="min-w-0 lg:[grid-area:panel] lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-auto" aria-live="off">
           {sel ? (
-            <Panel sel={sel} live={live} now={now} onClose={() => setSel(undefined)} innerRef={panel} />
+            <Panel key={live.past ? "past" : "live"} sel={sel} live={live} now={now} onClose={() => setSel(undefined)} innerRef={panel} />
           ) : (
             <p className="panel p-3 text-sm text-muted">Pick a node or a line in the graph, or an agent in the list: its ticket, its messages or its egress open here.</p>
           )}
         </div>
         <section aria-labelledby="live-h" className="min-w-0 space-y-3 lg:[grid-area:feed]">
           <h2 id="live-h" className="text-lg font-semibold">
-            Live
+            {live.past ? "The moment watched" : "Live"}
           </h2>
           <Feed items={live.feed} className="h-72" />
         </section>

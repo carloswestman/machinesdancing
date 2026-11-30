@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as api from "./api.ts";
 import { ApiError, feedItem, mergeMessages, type FeedItem, type Message, type Source, type Ticket, type TicketEvent, type TicketList, type ToolState } from "./model.ts";
 import { follow, type StreamHandlers } from "./sse.ts";
-import { parseReplay, playReplay, type ReplayConfig } from "./replay.ts";
+import { load, parseReplay, playReplay, type ReplayConfig, type ReplayLine } from "./replay.ts";
+import { Travel, type Mark, type Speed, type TravelState, type View } from "./timebar.ts";
 import { GraphStore, isBarreRefusal, type BarreLine } from "./graph.ts";
 import type { Metrics, Range } from "./metrics.ts";
 
@@ -13,6 +14,18 @@ export interface Loaded<T> {
 }
 
 const FEED_MAX = 300;
+
+export interface TimeApi {
+  state: TravelState;
+  marks: Mark[];
+  seek(at: number, play?: boolean): void;
+  scrub(at: number): void;
+  play(): void;
+  pause(): void;
+  setSpeed(s: Speed): void;
+  goLive(): void;
+  setView(v: View): void;
+}
 
 export interface Live {
   /** Whether this browser has the stream. */
@@ -26,6 +39,10 @@ export interface Live {
   mime: Message[];
   /** Set when the page is a replay: what it plays, and what to say about it. A live stream isn't opened then. */
   replay?: { config: ReplayConfig; note?: string } | { error: string };
+  /** The time bar: where the page is in time. Absent in a replay from the address, which has its own way. */
+  time?: TimeApi;
+  /** Whether the graph, its list, its panel and the feed show the past (a replay, or the bar's moment) and not the instance. */
+  past: boolean;
   /** What the graph draws and its list says: fed the same lines as the feed, from the stream or the replay. */
   graph: GraphStore;
 }
@@ -35,7 +52,10 @@ export function useLive(): Live {
   const [replay] = useState(() => parseReplay(location.search));
   const [graph] = useState(() => new GraphStore(replay !== null));
   const [note, setNote] = useState<string | undefined>();
-  const [live, setLive] = useState<Omit<Live, "graph">>({
+  const [travelState, setTravelState] = useState<TravelState | undefined>();
+  const [marks, setMarks] = useState<Mark[]>([]);
+  const travel = useRef<Travel | undefined>(undefined);
+  const [live, setLive] = useState<Omit<Live, "graph" | "time" | "past">>({
     connected: false,
     tools: { regisseur: { available: true }, mime: { available: true } },
     feed: [],
@@ -63,6 +83,20 @@ export function useLive(): Live {
     const schedule = () => {
       timer ??= setTimeout(flush, 250);
     };
+    // Whether the lines are the instance's (live) or a moment of the past: only live lines make views refetch.
+    let past = replay !== null;
+    const apply = (source: Source | "barre", id: string, event: Record<string, unknown>, feed = true) => {
+      graph.apply({ source, id, event });
+      if (source === "barre") {
+        // barre's lines: only its refusals are told; all of them are the graph's egress.
+        if (feed && isBarreRefusal(event as BarreLine)) pending.feed.push(feedItem("barre", id, event));
+      } else {
+        if (feed) pending.feed.push(feedItem(source, id, event));
+        if (!past) pending.ticks[source]++;
+        if (source === "mime" && feed) pending.mime.push(event as unknown as Message);
+      }
+      schedule();
+    };
     const handlers: StreamHandlers = {
       onConnection: (up, why) => setLive((l) => ({ ...l, connected: up, why: up ? undefined : why })),
       onEvent: (e) => {
@@ -76,28 +110,61 @@ export function useLive(): Live {
           const source = data.source;
           setLive((l) => ({ ...l, tools: { ...l.tools, [source]: { available: !!data.available, error: data.error } } }));
         } else if (e.event === "barre" && data.event) {
-          // barre's lines: only its refusals are told; all of them are the graph's egress.
-          graph.apply({ source: "barre", id: data.id ?? "", event: data.event });
-          if (isBarreRefusal(data.event as BarreLine)) pending.feed.push(feedItem("barre", data.id ?? null, data.event));
-          schedule();
+          apply("barre", data.id ?? "", data.event);
+          travel.current?.noteLive({ source: "barre", id: data.id ?? "", event: data.event });
         } else if ((e.event === "regisseur" || e.event === "mime") && data.event) {
-          const source = e.event;
-          graph.apply({ source, id: data.id ?? "", event: data.event });
-          pending.feed.push(feedItem(source, data.id ?? null, data.event));
-          pending.ticks[source]++;
-          if (source === "mime") pending.mime.push(data.event as unknown as Message);
-          schedule();
+          apply(e.event, data.id ?? "", data.event);
+          travel.current?.noteLive({ source: e.event, id: data.id ?? "", event: data.event });
         }
       },
     };
     const done = () => clearTimeout(timer);
     if (replay === null) {
-      // barre's refusals come on a stream of their own; only the graph and the feed read it.
-      const stopEgress = follow("/api/egress/stream", { onConnection() {}, onEvent: (e) => handlers.onEvent({ ...e, event: "barre", data: e.data }) });
-      const stop = follow("/api/stream", handlers);
+      const startLive = () => {
+        // barre's refusals come on a stream of their own; only the graph and the feed read it.
+        const stopEgress = follow("/api/egress/stream", { onConnection() {}, onEvent: (e) => handlers.onEvent({ ...e, event: "barre", data: e.data }) });
+        const stop = follow("/api/stream", handlers);
+        return () => {
+          stop();
+          stopEgress();
+        };
+      };
+      const t = new Travel({
+        loadDay: (day, signal) => load({ day, speed: 1 }, fetch, signal),
+        reset: (toPast) => {
+          past = toPast;
+          pending.feed = [];
+          pending.mime = [];
+          pending.ticks = { regisseur: 0, mime: 0 };
+          setLive((l) => ({ ...l, feed: [], mime: [], connected: toPast, why: undefined }));
+          graph.reset(toPast);
+        },
+        line: (l: ReplayLine, feed) => apply(l.source, l.id, l.event, feed),
+        startLive: () => {
+          past = false;
+          return startLive();
+        },
+        say: (text, at) => {
+          pending.feed.push({ key: `note:${at}:${Math.random()}`, source: "regisseur", at: new Date(at).toISOString(), text, kind: "plain" });
+          schedule();
+        },
+        still: (on) => (graph.still = on),
+        watch: (ms) => graph.setTime(ms),
+        onState: setTravelState,
+        onMarks: setMarks,
+        clock: { now: () => performance.now(), setTimeout: (f, ms) => setTimeout(f, ms), clearTimeout: (x) => clearTimeout(x as number) },
+        wall: () => Date.now(),
+      });
+      travel.current = t;
+      setTravelState(t.state);
+      // The marks of the last 24 hours, after the page has drawn; and again now and then, for today's.
+      const first = setTimeout(() => void t.cover(), 1500);
+      const again = setInterval(() => t.state.live && void t.cover(), 300_000);
       return () => {
-        stop();
-        stopEgress();
+        clearTimeout(first);
+        clearInterval(again);
+        t.close();
+        travel.current = undefined;
         done();
       };
     }
@@ -111,7 +178,22 @@ export function useLive(): Live {
       done();
     };
   }, [replay, graph]);
-  return { ...live, graph, replay: replay === null ? undefined : "error" in replay ? replay : { config: replay, note } };
+  const time = useMemo<TimeApi | undefined>(
+    () =>
+      travelState && {
+        state: travelState,
+        marks,
+        seek: (at, play) => travel.current?.seek(at, play),
+        scrub: (at) => travel.current?.scrub(at),
+        play: () => travel.current?.play(),
+        pause: () => travel.current?.pause(),
+        setSpeed: (x) => travel.current?.setSpeed(x),
+        goLive: () => travel.current?.goLive(),
+        setView: (v) => travel.current?.setView(v),
+      },
+    [travelState, marks],
+  );
+  return { ...live, graph, time, past: replay !== null || (travelState !== undefined && !travelState.live), replay: replay === null ? undefined : "error" in replay ? replay : { config: replay, note } };
 }
 
 /** Fetches again when `tick` changes (debounced) and on a slow timer, so a missed event heals. */

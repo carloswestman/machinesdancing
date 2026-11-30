@@ -201,6 +201,11 @@ export class GraphStore {
   }
   /** Whether motion is drawn: off for `prefers-reduced-motion` and in the flat fallback. Then lines only bump counts. */
   animate = true;
+  /** Set while the human drags the time bar, or lines are applied in bulk: nothing travels, states just change. */
+  still = false;
+  private get moves(): boolean {
+    return this.animate && !this.still;
+  }
   /** The clock of motion (ms): wall time, not the lines' (a replay runs faster than the wall). */
   clock: () => number = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
   private slots = new Set<number>();
@@ -211,10 +216,43 @@ export class GraphStore {
   private egress = new Map<string, BarreLine[]>();
   private hubMessages: Record<"human" | "system", Message[]> = { human: [], system: [] };
   private listeners = new Set<() => void>();
-  /** `replay`: keep what the panel shows, and tell time by the lines, not by the clock. */
-  readonly replay: boolean;
+  /** `replay`: keep what the panel shows, and tell time by the lines, not by the clock. Also on while the time bar shows a moment of the past. */
+  replay: boolean;
+  /** The moment the time bar is at (ms), while it shows the past: the time the page tells then. */
+  watched?: number;
+  private lastList?: Ticket[];
   constructor(replay = false) {
     this.replay = replay;
+  }
+
+  /** Forgets every line and starts again, as a live page (it asks the instance's list again) or as a watch of the past. */
+  reset(replay: boolean) {
+    this.nodes.clear();
+    this.edges.clear();
+    this.refusals = [];
+    this.lines = 0;
+    this.lastAt = 0;
+    this.flights = [];
+    this.leaving = [];
+    this.stirUntil = 0;
+    this.slots.clear();
+    this.removed.clear();
+    this.synced = false;
+    this.tickets.clear();
+    this.vmTicket.clear();
+    this.egress.clear();
+    this.hubMessages = { human: [], system: [] };
+    this.replay = replay;
+    this.watched = undefined;
+    this.resize();
+    this.changed(true);
+    if (!replay && this.lastList) this.syncTickets(this.lastList);
+  }
+
+  /** The time bar's moment (ms) while it shows the past. */
+  setTime(ms: number) {
+    this.watched = ms;
+    this.changed();
   }
 
   onChange = (f: () => void) => {
@@ -229,7 +267,7 @@ export class GraphStore {
 
   /** The time the page tells: the clock in a live page, the lines' own in a replay. */
   now(): number {
-    return this.replay ? this.lastAt : Date.now();
+    return this.replay ? this.watched ?? this.lastAt : Date.now();
   }
 
   /** The graph's height now: it follows the highest place in use (kept, because every edge asks). */
@@ -260,7 +298,7 @@ export class GraphStore {
     while (this.slots.has(slot)) slot++;
     this.slots.add(slot);
     const n: AgentNode = { id: nodeId(vm), vm, ticket, role, state: "waiting", turns: 0, tokens: 0, slot, ...slotPosition(slot, this.width), born: now };
-    if (this.animate) this.stirUntil = (n.appearedAt = this.clock()) + FADE_MS;
+    if (this.moves) this.stirUntil = (n.appearedAt = this.clock()) + FADE_MS;
     this.removed.delete(vm);
     this.nodes.set(vm, n);
     if (ticket) {
@@ -295,7 +333,7 @@ export class GraphStore {
   /** A change of state: it transitions (when motion is on) rather than jumps. */
   private to(n: AgentNode, state: AgentState) {
     if (n.state === state) return;
-    if (this.animate) {
+    if (this.moves) {
       n.prev = n.state;
       n.changedAt = this.clock();
       this.stirUntil = n.changedAt + TRANSITION_MS;
@@ -311,7 +349,7 @@ export class GraphStore {
   }
 
   private fly(e: Edge, dir: "out" | "in", stopAt?: number) {
-    if (!this.animate) return;
+    if (!this.moves) return;
     const t = this.clock();
     while (this.flights.length && (t - this.flights[0].start > FLIGHT_MS || this.flights.length >= MAX_FLIGHTS)) this.flights.shift();
     this.flights.push({ edge: e.id, vm: e.vm, hub: e.hub, dir, start: t, stopAt });
@@ -323,7 +361,7 @@ export class GraphStore {
     this.slots.delete(n.slot);
     this.nodes.delete(vm);
     this.removed.add(vm);
-    if (this.animate) {
+    if (this.moves) {
       const t = this.clock();
       this.leaving = this.leaving.filter((l) => t - l.at < FADE_MS);
       this.leaving.push({ node: n, at: t });
@@ -367,7 +405,7 @@ export class GraphStore {
   private traffic(vm: string, hub: Hub, at: number, refusal?: Refusal, fly?: "out" | "in") {
     if (!this.nodes.has(vm)) return;
     const e = this.edge(vm, hub);
-    if (this.animate) {
+    if (this.moves) {
       const t = this.clock();
       e.heat = Math.min(6, e.heat * 0.5 ** ((t - e.heatAt) / HEAT_HALF_MS) + 1);
       e.heatAt = t;
@@ -531,6 +569,7 @@ export class GraphStore {
    * and takes away what it listed before and no longer does. Never used by a replay.
    */
   syncTickets(list: Ticket[]) {
+    this.lastList = list;
     if (this.replay) return;
     const now = Date.now();
     const first = !this.synced;
