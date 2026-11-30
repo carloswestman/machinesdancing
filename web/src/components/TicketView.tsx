@@ -9,6 +9,7 @@ import { AgentLine } from "./Tickets.tsx";
 import { Chat } from "./Chat.tsx";
 import { Timeline } from "./Timeline.tsx";
 import { Feed } from "./Feed.tsx";
+import { prLabel } from "../metrics.ts";
 import { go } from "../route.ts";
 
 const tab = cn(
@@ -56,7 +57,7 @@ export function TicketView({ id, live }: { id: string; live: Live }) {
         </Notice>
       )}
       {ticket && (
-        <header className="panel p-4">
+        <header className="panel min-w-0 p-4">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="text-xl font-semibold">
               <span className="font-mono">{ticket.ticket}</span>
@@ -67,7 +68,7 @@ export function TicketView({ id, live }: { id: string; live: Live }) {
           {ticket.reason && <p className="mt-1 text-sm text-muted">{ticket.reason}</p>}
           {ticket.pull_request && (
             <p className="mt-1 text-sm">
-              pull request: <Link href={ticket.pull_request} />
+              pull request: <Link href={ticket.pull_request}>{prLabel(ticket.pull_request)}</Link>
             </p>
           )}
           {!isFinished(ticket) && !ticket.error && (
@@ -77,7 +78,7 @@ export function TicketView({ id, live }: { id: string; live: Live }) {
           )}
         </header>
       )}
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <section aria-labelledby="chat-h" className="space-y-2">
           <h3 id="chat-h" className="text-lg font-semibold">
             Conversation
@@ -104,7 +105,7 @@ export function TicketView({ id, live }: { id: string; live: Live }) {
             </Notice>
           )}
           {timeline.loading && !timeline.data && <p className="text-muted">Loading…</p>}
-          {timeline.data && <Timeline events={timeline.data.events} pullRequest={ticket?.pull_request} truncated={timeline.data.truncated} />}
+          {timeline.data && <Timeline events={timeline.data.events} pullRequest={ticket?.pull_request} finished={ticket ? isFinished(ticket) : false} truncated={timeline.data.truncated} />}
         </section>
         <Tabs.Root defaultValue="agents" className="space-y-2">
           <Tabs.List className="flex border-b border-line" aria-label="Ticket details">

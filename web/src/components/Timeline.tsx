@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { timelineRow, type TicketEvent } from "../model.ts";
+import { prLabel } from "../metrics.ts";
 import { MEANING, Link, cn, time } from "./ui.tsx";
 
 const KIND = { blocked: "blocked", fault: "fault", told: "told", plain: "quiet" } as const;
@@ -8,18 +9,18 @@ const KIND = { blocked: "blocked", fault: "fault", told: "told", plain: "quiet" 
 const day = (at?: string) => (at ? at.slice(0, 10) : "");
 
 /** A ticket's state changes, turns and checks, oldest first, as a rail with a row for each. */
-export function Timeline({ events, pullRequest, truncated }: { events: TicketEvent[]; pullRequest?: string | null; truncated?: boolean }) {
+export function Timeline({ events, pullRequest, truncated, finished }: { events: TicketEvent[]; pullRequest?: string | null; truncated?: boolean; finished?: boolean }) {
   const rows = useMemo(() => events.map((e, i) => timelineRow(e, i)), [events]);
   return (
     <div className="panel p-3">
       {truncated && <p className="mb-2 text-xs text-muted">Only the newest events are kept: the oldest of them are not shown.</p>}
       {pullRequest && (
         <p className="mb-2 text-sm [overflow-wrap:anywhere]">
-          pull request: <Link href={pullRequest} />
+          pull request: <Link href={pullRequest}>{prLabel(pullRequest)}</Link>
         </p>
       )}
       {rows.length === 0 ? (
-        <p className="text-sm text-muted">No events yet.</p>
+        <p className="text-sm text-muted">{finished ? "No events: this ticket finished before the 30 days the app keeps." : "No events yet."}</p>
       ) : (
         <ol className="relative min-w-0 border-l border-line pl-4" aria-label="Timeline">
           {rows.map((r, i) => {
@@ -37,7 +38,7 @@ export function Timeline({ events, pullRequest, truncated }: { events: TicketEve
                     {r.kind === "blocked" && <span className="sr-only">blocked: </span>}
                     {r.title}
                   </span>
-                  {r.url && <Link href={r.url}>link</Link>}
+                  {r.url && <Link href={r.url}>{prLabel(r.url)}</Link>}
                 </p>
                 {r.detail && <p className="min-w-0 text-xs text-muted [overflow-wrap:anywhere]">{r.detail}</p>}
               </li>

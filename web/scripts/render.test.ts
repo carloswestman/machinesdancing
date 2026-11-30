@@ -194,4 +194,14 @@ test("the timeline words blocks, failed checks and errors, links only https, and
   assert.doesNotMatch(html, /<img|<script/);
   assert.match(html, /overflow-wrap:anywhere/);
   assert.match(render("timeline", { events: [] }), /No events yet/);
+  assert.match(render("timeline", { events: [], finished: true }), /finished before the 30 days/);
+  assert.match(html, />#3</, "the pull request is #n, as in the list");
+  assert.doesNotMatch(html, />https:\/\/github.com\/o\/r\/pull\/3</);
+});
+
+test("a long URL in a message body or its refs wraps anywhere", () => {
+  const url = "https://example.com/" + "a".repeat(300);
+  const html = render("chat", [{ id: "1", from: "worker:v", to: "system", type: "progress", body: { text: url }, refs: [url] }]);
+  assert.match(html, /whitespace-pre-wrap text-sm \[overflow-wrap:anywhere\]/);
+  assert.match(html, /min-w-0 \[overflow-wrap:anywhere\]/);
 });
