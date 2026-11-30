@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as api from "./api.ts";
 import { ApiError, feedItem, mergeMessages, type FeedItem, type Message, type Source, type Ticket, type TicketList, type ToolState } from "./model.ts";
-import { follow } from "./sse.ts";
+import { follow, type StreamHandlers } from "./sse.ts";
+import { parseReplay, playReplay, type ReplayConfig } from "./replay.ts";
 import type { Metrics, Range } from "./metrics.ts";
 
 export interface Loaded<T> {
@@ -22,10 +23,14 @@ export interface Live {
   ticks: Record<Source, number>;
   /** mime lines as they arrive, for the open conversation. */
   mime: Message[];
+  /** Set when the page is a replay: what it plays, and what to say about it. A live stream isn't opened then. */
+  replay?: { config: ReplayConfig; note?: string } | { error: string };
 }
 
 /** The live stream: reconnects with Last-Event-ID, says which tool is down. */
 export function useLive(): Live {
+  const [replay] = useState(() => parseReplay(location.search));
+  const [note, setNote] = useState<string | undefined>();
   const [live, setLive] = useState<Live>({
     connected: false,
     tools: { regisseur: { available: true }, mime: { available: true } },
@@ -34,7 +39,7 @@ export function useLive(): Live {
     mime: [],
   });
   useEffect(() => {
-    return follow("/api/stream", {
+    const handlers: StreamHandlers = {
       onConnection: (up, why) => setLive((l) => ({ ...l, connected: up, why: up ? undefined : why })),
       onEvent: (e) => {
         let data: { source?: Source; available?: boolean; error?: string | null; id?: string | null; event?: Record<string, unknown> };
@@ -57,9 +62,15 @@ export function useLive(): Live {
           }));
         }
       },
-    });
-  }, []);
-  return live;
+    };
+    if (replay === null) return follow("/api/stream", handlers);
+    if ("error" in replay) {
+      handlers.onConnection(false, replay.error);
+      return;
+    }
+    return playReplay(replay, { ...handlers, onNote: setNote });
+  }, [replay]);
+  return { ...live, replay: replay === null ? undefined : "error" in replay ? replay : { config: replay, note } };
 }
 
 /** Fetches again when `tick` changes (debounced) and on a slow timer, so a missed event heals. */

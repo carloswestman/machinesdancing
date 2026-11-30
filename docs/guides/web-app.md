@@ -140,6 +140,30 @@ colour is never the only signal. In order of weight (from [web/STYLE.md](../../w
 
 The feed starts with the last hour on load and then follows live. Only the first two kinds glow.
 
+## Replaying a day
+
+To see what a busy day looks like (or to test the page against one) the page can play a day's
+lines again, instead of following the live stream. It is turned on by the address and nothing
+else; there is no button for it.
+
+| Address | Plays |
+|---|---|
+| `/?replay=generated` | A made-up busy day: 70 tickets, up to 35 agents at once, with questions, reviews, conflicts, blocks and refusals. The same each time. Nothing in it is from your instance |
+| `/?replay=2026-11-27` | That UTC day of regisseur's events and mime's record, as `GET /api/history?day=2026-11-27` gives them, with barre's refusals as far as barre still keeps them |
+| add `&speed=600` | Faster: the lines keep their spacing, divided by the speed (1 by default, up to 100000). At 600 a day takes 2 minutes 24 seconds |
+
+The page says it's a replay (a note under the header, and `replay` where `live` was) and doesn't
+open the live stream. It writes nothing: the replay only reads. The rest of the page (the ticket
+list, the dashboard) still shows the instance as it is now. A day that has more than 50 000 lines
+of regisseur's and mime's together is played up to that many and the note says so; barre's note
+says how far back it keeps lines. A bad day or speed, or a tool that doesn't answer for the day,
+is said in the note and nothing plays.
+
+To write the generated day to a file, for a test or a measurement: from `web/`,
+`node scripts/write-day.ts --seed 1 --tickets 70 day.jsonl` (a `{source, id, event}` per line).
+How the two ways of drawing the graph were measured with it is in
+[web/spike/](../../web/spike/measure.mjs).
+
 ## A tool shown as down
 
 The header shows `regisseur up` or `mime up` in green, and **`regisseur down`** or **`mime down`**

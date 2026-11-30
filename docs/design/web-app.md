@@ -183,6 +183,7 @@ JSON for reads, SSE for streams, the same origin as the app. Names are a sketch.
 | `GET /api/tickets`, `/api/tickets/:id` | regisseur's `ls` and `show`. `/api/tickets?finished=N` (0 to 200, 20 by default) also lists the N most recently finished tickets, newest first, after the others; the tickets view shows them below, quieter, each opening its ticket view |
 | `GET /api/tickets/:id/messages` | The ticket's conversation: mime's record, for the ticket's agents and `system`/`human` messages with its refs |
 | `GET /api/stream` | SSE: regisseur's events and mime's records, merged, each with its source and id |
+| `GET /api/history?day=YYYY-MM-DD` | One UTC day of regisseur's events and mime's record, for the replay of W4 (below): `lines`, each `{source, id, event}` as `/api/stream` sends them, merged by time (regisseur's first at a tie), and `barre`, which holds barre's refusals of that day as far as barre still keeps them (`available`, `since`, `kept_lines`, `lines`, and the same `note` as `/api/metrics`: barre has no record, so a day past its few thousand lines in memory is missing). Read-only, behind the same Host and Origin check. `400` for anything but a real date; `503`/`502` as the other reads when regisseur or mime can't answer (barre being down only says so in `barre`). At most 50 000 lines of regisseur's and mime's together (`cap`; `truncated` says the day had more, and what is returned is its first). Read as the dashboard reads the records: pages of 1000 from a start id made from the day's first millisecond, until a page is short or a line is past the day, so a day costs one call per 1000 lines per tool, and barre's lines come from the 30-second cache `/api/metrics` uses, not a call of their own |
 | `GET /api/egress?vm=ID`, `/api/egress/stream` | barre's `recent` and `follow`, per VM |
 | `GET /api/metrics?range=1d\|7d\|30d` | The dashboard's numbers ([below](#the-views)), 7 days by default (`400` for another range). Answered from aggregates held in memory, built on start from the last 30 days of regisseur's event record and mime's record and kept current from `follow`: a request reads no record. A range is the last N UTC days, today included. Each section (`throughput`, `cycle`, `usage`, `blocked`, `failed_ready`, `refusals.mime`, `refusals.barre`) says `available` and, if not, which tool (`unavailable`) it waits for; `sources` says whether each tool answers now; what a pre-#84 event can't give is counted (`gaps`, `post84_since`, `interrupted_turns`), not guessed |
 | `GET /api/session` | A fresh CSRF token (`{"token", "expires_in"}`; [Security](#security)) |
@@ -503,7 +504,39 @@ its own user.
 | W1 (done) | Read-only, live | `webapp` on hemlock, reached from the human's laptop over the tailnet, shows the tickets, a ticket's conversation and the live stream while a real ticket runs. A request with a wrong `Host` or `Origin` is refused. Run from a µVM, a connection to its address fails, with barre's refusal in the log. The libraries are checked: versions and licenses listed in the repo. |
 | W2 (done) | Answer and stop | On a real ticket the agent asks a question; the human sees it first on the dashboard, answers it in the ticket view, and the agent continues. The human stops another ticket from the app. A `POST` without the CSRF token, or from another origin, is refused. Both are in the records: the answer from `human` with `via: "viewer"`, the stop as a commit by regisseur's App saying "stopped by the human". |
 | W3 (done) | The dashboard | The dashboard shows the KPIs and time charts of [The views](#the-views), computed from the records, including the split of cycle time into the agent's and the human's, and they agree with `regisseur ls` and mime's log on a day of real tickets. |
-| W4 | The graph and the timeline | The live graph is the home page and shows a real ticket's messages travelling as they happen, a refusal included, stopping where it was refused; a question waiting, a blocked ticket and a refusal are each unmistakable at a glance, in that order of weight; each ticket has its timeline. It holds its frame budget on a laptop with a day's traffic replayed, reads with `prefers-reduced-motion` on, and the style guide is in the repo. |
+| W4 (part 1 done) | The graph and the timeline | The live graph is the home page and shows a real ticket's messages travelling as they happen, a refusal included, stopping where it was refused; a question waiting, a blocked ticket and a refusal are each unmistakable at a glance, in that order of weight; each ticket has its timeline. It holds its frame budget on a laptop with a day's traffic replayed, reads with `prefers-reduced-motion` on, and the style guide is in the repo. |
+
+W4 is in progress. Part 1 (this section) is done: a replay of a day's traffic in the front end, a
+generated day, `GET /api/history`, and the choice of how the graph is drawn. Part 2, the graph and the
+timeline themselves, is the next pull request.
+
+- **Replay.** `?replay=generated` or `?replay=YYYY-MM-DD`, with `&speed=N`: a second source of the
+  lines `/api/stream` sends (`{source, id, event}`, the cursor as the SSE `id`), played with their
+  original spacing divided by the speed, through the handlers the live stream has (`web/src/replay.ts`). No
+  control, nothing written, no live stream opened, and the page says it is a replay. A real day is
+  `GET /api/history`; the generated one is `web/scripts/generate-day.ts`, seeded and made up (no
+  instance's names or text), with up to 35 agents at once. Barre's refusals are played as `barre`
+  events, as `/api/egress/stream` sends them.
+- **The graph is drawn on a canvas** (open question 9, closed). Both drawings were built as spikes
+  (`web/spike/`) on the same model, fed the generated day through the replay, and measured in a
+  production build in headless Chromium with the main thread throttled 4× to stand for a laptop:
+
+  | Scale (tickets / agents at the end) | Window, speed | React Flow: fps, dropped | Canvas: fps, dropped |
+  |---|---|---|---|
+  | 70 / 32 | busiest hour, 720× | 55 to 56 fps, 7 to 8 % | 60 fps, 0 to 0.3 % |
+  | 140 / 67 | busiest hour, 720× | 43 to 53 fps, 12 to 28 % | 60 fps, 0 to 0.8 % |
+  | 140 / 51 | 13:00 to 16:00, 1800× | 49 to 53 fps, 11 to 18 % | 60 fps, 0 % |
+  | 280 / 139 | busiest hour, 720× | 23 to 46 fps, 23 to 61 % | 41 to 42 fps, 30 to 32 % |
+
+  Unthrottled, both held 60 fps at the first scale. Throttled, canvas held 60 fps (one long task, at the start) up to 67 agents at once on the slowed machine; React Flow dropped
+  frames from the first scale on, with long tasks (the numbers per run are in `web/spike/results.jsonl`).
+  React Flow already drops 7 to 8 % of frames at the generated day's own scale (32 agents at once,
+  16 times the instance's slots). The canvas drops frames only at four times that (139 agents), and
+  its spike redraws the whole scene every frame, which the graph can improve on (a static layer,
+  dirty rectangles) when it needs to. The decision is the canvas, drawn by
+  our own code, with the DOM for what must be text and be reached by keyboard (the question
+  waiting, the ticket's side panel): `@xyflow/react` is not shipped, and stays a build-only dev
+  dependency for the spike. The libraries are listed in `web/LICENSES.md`.
 
 W3 is done: the human checked its done-when on hemlock. It was built in two pull requests: the events in regisseur
 (#84), then the dashboard. What was built: `GET /api/metrics` ([The API](#the-api)), the dashboard's
@@ -645,8 +678,9 @@ view, the graph, Motion and Recharts.
    human's; the point is to have checked it.
 8. **What the stop button costs.** A stop of an agent in the middle of a turn loses that turn.
    Whether the confirmation says so, and whether stopping a `review` ticket should be harder.
-9. **The graph's drawing.** React Flow with custom nodes and edges, or a canvas or WebGL layer from
-   the start. Decide at W4 with a replayed day's traffic: the first that holds the frame budget
-   wins, and the data it is given is the same.
+9. **The graph's drawing.** Decided at W4: a canvas layer, drawn by our own code. React Flow with
+   custom nodes and edges dropped frames on the generated day's busiest hour at 4× slowed CPU from
+   32 agents; the canvas held 60 fps to 67 ([W4](#milestones) has the numbers). The graph's text that
+   must be reachable (a question waiting, a refusal) stays in the DOM beside the canvas.
 10. **Visual assets.** Which fonts and textures, and that each is open-licensed and embeddable;
     checked with the libraries at W1.

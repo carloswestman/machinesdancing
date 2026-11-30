@@ -1281,3 +1281,181 @@ async fn metrics_with_a_tool_down_say_so_and_the_rest_work() {
             .contains("mime")
     );
 }
+
+// ---- GET /api/history ----
+
+/// A line of a record at `at` (RFC 3339), with the ULID for that time and `n` for the rest.
+fn on(at: &str, n: u32, mut l: Value) -> Value {
+    let ms = webapp::metrics::parse_time(at).unwrap() as u64;
+    let mut id = webapp::sse::ulid_for(ms);
+    id.replace_range(16.., &format!("{n:010}"));
+    l["id"] = json!(id);
+    l["at"] = json!(at);
+    l
+}
+
+#[tokio::test]
+async fn history_is_one_utc_day_of_both_records_merged_in_pages() {
+    let s = start("history", &[]).await;
+    let ev = |at: &str, n: u32| {
+        on(
+            at,
+            n,
+            json!({"event": "turn.started", "ticket": "t", "turn": 1}),
+        )
+    };
+    let mut events = vec![ev("2026-11-26T23:59:59Z", 1)];
+    // 2300 events inside the day: three pages of 1000.
+    for i in 0..2300u32 {
+        events.push(ev(
+            &format!("2026-11-27T{:02}:{:02}:00Z", i / 120 % 24, i % 60),
+            i + 10,
+        ));
+    }
+    events.push(ev("2026-11-28T00:00:00Z", 1));
+    events.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+    let record = vec![
+        on(
+            "2026-11-26T23:00:00Z",
+            1,
+            json!({"from": "a", "to": "b", "type": "progress", "outcome": "accepted"}),
+        ),
+        on(
+            "2026-11-27T00:00:00Z",
+            900_000,
+            json!({"from": "a", "to": "b", "type": "progress", "outcome": "accepted"}),
+        ),
+        on(
+            "2026-11-27T05:30:00Z",
+            2,
+            json!({"from": "a", "to": "b", "type": "progress", "outcome": "refused", "reason": "no"}),
+        ),
+        on(
+            "2026-11-28T00:00:00Z",
+            1,
+            json!({"from": "a", "to": "b", "type": "progress", "outcome": "accepted"}),
+        ),
+    ];
+    let (asked_r, asked_m, asked_b) = (
+        Arc::new(Mutex::new(0)),
+        Arc::new(Mutex::new(0)),
+        Arc::new(Mutex::new(0)),
+    );
+    let (a1, a2, a3) = (asked_r.clone(), asked_m.clone(), asked_b.clone());
+    fake(&s.sock("regisseur"), move |req| {
+        *a1.lock().unwrap() += 1;
+        paged(&req, &events, "events")
+    });
+    fake(&s.sock("mime"), move |req| {
+        *a2.lock().unwrap() += 1;
+        paged(&req, &record, "lines")
+    });
+    fake(&s.sock("barre"), move |_| {
+        *a3.lock().unwrap() += 1;
+        Reply::Lines(vec![json!({"ok": true, "lines": [
+            {"id": "b1", "at": "2026-11-26T10:00:00Z", "decision": "refuse"},
+            {"id": "b2", "at": "2026-11-27T10:00:00Z", "decision": "allow"},
+            {"id": "b3", "at": "2026-11-27T11:00:00Z", "decision": "refuse"},
+        ]})])
+    });
+    let r = s.get("/api/history?day=2026-11-27", &[]).await;
+    assert_eq!(r.status, 200);
+    r.assert_security_headers();
+    assert_eq!(r.header("cache-control"), Some("no-store"));
+    let h = r.json();
+    let lines = h["lines"].as_array().unwrap();
+    assert_eq!(lines.len(), 2302, "the day's, none from the days around it");
+    assert_eq!(h["count"], 2302);
+    assert_eq!(h["truncated"], false);
+    assert_eq!(h["cap"], webapp::api::HISTORY_CAP);
+    // The shape /api/stream's data has, and time order.
+    assert_eq!(
+        lines[0]["source"], "regisseur",
+        "at a tie, regisseur is first"
+    );
+    assert_eq!(lines[0]["id"], lines[0]["event"]["id"]);
+    let times: Vec<&str> = lines
+        .iter()
+        .map(|l| l["event"]["at"].as_str().unwrap())
+        .collect();
+    assert!(times.windows(2).all(|w| w[0] <= w[1]), "ordered by time");
+    assert!(
+        lines
+            .iter()
+            .any(|l| l["source"] == "mime" && l["event"]["outcome"] == "refused")
+    );
+    // barre's refusals of the day, and what it keeps said.
+    let b = &h["barre"];
+    assert_eq!(b["available"], true);
+    assert_eq!(b["lines"].as_array().unwrap().len(), 1);
+    assert_eq!(b["lines"][0]["source"], "barre");
+    assert_eq!(b["lines"][0]["id"], "b3");
+    assert_eq!(b["since"], "2026-11-26T10:00:00Z");
+    assert!(b["note"].as_str().unwrap().contains("keeps no record"));
+    // Pages, not one call per line: 3 pages of the day, the last short.
+    assert_eq!(*asked_r.lock().unwrap(), 3);
+    assert_eq!(*asked_m.lock().unwrap(), 1);
+    assert_eq!(*asked_b.lock().unwrap(), 1);
+}
+
+#[tokio::test]
+async fn history_refuses_a_bad_day_and_says_when_a_tool_is_down() {
+    let s = start("history-bad", &[]).await;
+    for q in [
+        "",
+        "?day=",
+        "?day=2026-13-01",
+        "?day=2026-02-30",
+        "?day=20261127",
+        "?day=2026-11-27x",
+        "?day=yesterday",
+        "?day=2026-1-27",
+    ] {
+        let r = s.get(&format!("/api/history{q}"), &[]).await;
+        assert_eq!(r.status, 400, "{q}");
+        r.assert_security_headers();
+    }
+    // Wrong Host, as everywhere.
+    let r = s
+        .request("GET", "/api/history?day=2026-11-27", Some("evil.test"), &[])
+        .await;
+    assert_eq!(r.status, 403);
+    // No sockets: 503 naming the tool.
+    let r = s.get("/api/history?day=2026-11-27", &[]).await;
+    assert_eq!(
+        (r.status, r.json()["tool"].as_str()),
+        (503, Some("regisseur"))
+    );
+    // Only barre down: the day is still given.
+    fake(&s.sock("regisseur"), |req| paged(&req, &[], "events"));
+    fake(&s.sock("mime"), |req| paged(&req, &[], "lines"));
+    let r = s.get("/api/history?day=2026-11-27", &[]).await;
+    assert_eq!(r.status, 200);
+    assert_eq!(r.json()["barre"]["available"], false);
+    assert_eq!(r.json()["count"], 0);
+}
+
+#[tokio::test]
+async fn history_stops_at_its_cap_and_says_so() {
+    let s = start("history-cap", &[]).await;
+    let n = webapp::api::HISTORY_CAP as u32 + 5;
+    let events: Vec<Value> = (0..n)
+        .map(|i| {
+            on(
+                "2026-11-27T12:00:00Z",
+                i + 1,
+                json!({"event": "turn.started", "ticket": "t"}),
+            )
+        })
+        .collect();
+    fake(&s.sock("regisseur"), move |req| {
+        paged(&req, &events, "events")
+    });
+    fake(&s.sock("mime"), |req| paged(&req, &[], "lines"));
+    fake(&s.sock("barre"), |_| {
+        Reply::Lines(vec![json!({"ok": true, "lines": []})])
+    });
+    let h = s.get("/api/history?day=2026-11-27", &[]).await.json();
+    assert_eq!(h["truncated"], true);
+    assert_eq!(h["count"], webapp::api::HISTORY_CAP);
+}

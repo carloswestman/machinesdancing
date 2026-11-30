@@ -202,6 +202,22 @@ pub fn ulid_ago(ago: Duration) -> String {
     ulid_at(ms.saturating_sub(ago.as_millis() as u64))
 }
 
+/// The id of a ULID's time, in milliseconds, if it is one.
+pub fn ulid_ms(id: &str) -> Option<u64> {
+    const ALPHABET: &str = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    if id.len() != 26 {
+        return None;
+    }
+    id.get(..10)?.chars().try_fold(0u64, |n, c| {
+        Some(n * 32 + ALPHABET.find(c.to_ascii_uppercase())? as u64)
+    })
+}
+
+/// The smallest ULID for a time in milliseconds.
+pub fn ulid_for(ms: u64) -> String {
+    ulid_at(ms)
+}
+
 fn ulid_at(ms: u64) -> String {
     const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
     let mut s: String = (0..10)

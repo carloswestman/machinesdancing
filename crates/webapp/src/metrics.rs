@@ -21,7 +21,7 @@ use crate::upstream::Upstream;
 pub const WINDOW_DAYS: i64 = 30;
 /// Lines asked for per page.
 const PAGE: usize = 1000;
-const DAY_MS: i64 = 86_400_000;
+pub(crate) const DAY_MS: i64 = 86_400_000;
 /// How long barre's answer is kept.
 const BARRE_TTL: Duration = Duration::from_secs(30);
 
@@ -244,7 +244,7 @@ pub struct State {
     folded: u64,
 }
 
-fn s<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
+pub(crate) fn s<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
     v[k].as_str()
 }
 
@@ -859,7 +859,7 @@ impl Metrics {
     }
 
     /// barre's kept lines, asked for at most every 30 seconds.
-    async fn barre_lines(&self, up: &Upstream) -> Result<Vec<Value>, String> {
+    pub(crate) async fn barre_lines(&self, up: &Upstream) -> Result<Vec<Value>, String> {
         let cached = {
             let c = self.barre.lock().unwrap();
             c.as_ref()
