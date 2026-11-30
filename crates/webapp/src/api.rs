@@ -62,6 +62,7 @@ pub async fn route(
         ["tickets", id, "messages"] if valid_ticket(id) => messages(app, id).await,
         ["tickets", id, "events"] if valid_ticket(id) => events(app, id).await,
         ["metrics"] => metrics(app, &query).await,
+        ["history"] => history(app, &query).await,
         ["session"] => session(app),
         ["answer"] | ["stop"] => {
             let mut r = error_response(StatusCode::METHOD_NOT_ALLOWED, "this is a POST");
@@ -592,4 +593,136 @@ fn egress_stream(app: &Arc<App>, query: &[(String, String)], headers: &HeaderMap
         request: Box::new(move |after| after_request("follow", after, vm.as_deref())),
     };
     sse::response(app, vec![source], cursor, |c| c["barre"].clone())
+}
+
+/// The most lines `GET /api/history` returns for a day, regisseur's and mime's together.
+pub const HISTORY_CAP: usize = 50_000;
+/// Lines asked for per page of a day.
+const DAY_PAGE: usize = 1000;
+
+/// One UTC day as `[start, end)` in ms, for `YYYY-MM-DD` naming a real date.
+fn day_bounds(day: &str) -> Option<(i64, i64)> {
+    let b = day.as_bytes();
+    if b.len() != 10
+        || !b.iter().enumerate().all(|(i, c)| {
+            if i == 4 || i == 7 {
+                *c == b'-'
+            } else {
+                c.is_ascii_digit()
+            }
+        })
+    {
+        return None;
+    }
+    let start = crate::metrics::parse_time(&format!("{day}T00:00:00Z"))?;
+    (crate::metrics::day_of(start) == day).then_some((start, start + crate::metrics::DAY_MS))
+}
+
+/// One tool's lines of the day, in the tool's order, in pages from the
+/// day's start id, until a page is short, a line is past the day, or `room`
+/// lines are held. Says whether it stopped for room.
+async fn day_of_record(
+    up: &Upstream,
+    op: &str,
+    key: &str,
+    (start, end): (i64, i64),
+    room: usize,
+) -> Result<(Vec<Value>, bool), Error> {
+    let mut out = Vec::new();
+    let mut after = sse::ulid_for((start - 1).max(0) as u64);
+    loop {
+        let reply = up
+            .call(&json!({"op": op, "limit": DAY_PAGE, "after": after}))
+            .await?;
+        let lines = reply[key].as_array().map_or(&[][..], |l| l.as_slice());
+        for l in lines {
+            let ms = match l["id"].as_str().and_then(sse::ulid_ms) {
+                Some(ms) => ms as i64,
+                None => at_ms(l),
+            };
+            if ms >= end {
+                return Ok((out, false));
+            }
+            // `after` is the id just before the day, and an id in the millisecond
+            // before it still sorts after: not the day's.
+            if ms < start {
+                continue;
+            }
+            if out.len() >= room {
+                return Ok((out, true));
+            }
+            out.push(l.clone());
+        }
+        match lines.last().and_then(|l| l["id"].as_str()) {
+            Some(last) if lines.len() >= DAY_PAGE => after = last.to_string(),
+            _ => return Ok((out, false)),
+        }
+    }
+}
+
+fn at_ms(l: &Value) -> i64 {
+    l["at"]
+        .as_str()
+        .and_then(crate::metrics::parse_time)
+        .unwrap_or(0)
+}
+
+/// `GET /api/history?day=YYYY-MM-DD`: that UTC day of regisseur's events and
+/// mime's lines, as `/api/stream` sends them (`{source, id, event}`), merged
+/// by time (regisseur's first at a tie), at most [`HISTORY_CAP`] of them
+/// (`truncated` says if there were more); and barre's refusals of the day,
+/// as far as barre still keeps them. Read in pages, as the metrics are.
+async fn history(app: &App, query: &[(String, String)]) -> Resp {
+    let Some(bounds) = param(query, "day").and_then(day_bounds) else {
+        return error_response(StatusCode::BAD_REQUEST, "day is a date, YYYY-MM-DD");
+    };
+    let day = param(query, "day").unwrap_or_default();
+    let reg = day_of_record(&app.regisseur, "events", "events", bounds, HISTORY_CAP).await;
+    let (reg, reg_cut) = match reg {
+        Ok(r) => r,
+        Err(e) => return tool_error(&app.regisseur, e),
+    };
+    let mim = day_of_record(&app.mime, "log", "lines", bounds, HISTORY_CAP - reg.len()).await;
+    let (mim, mim_cut) = match mim {
+        Ok(r) => r,
+        Err(e) => return tool_error(&app.mime, e),
+    };
+    let item = |source: &str, l: Value| json!({"source": source, "id": l["id"], "event": l});
+    let mut lines = Vec::with_capacity(reg.len() + mim.len());
+    let (mut a, mut b) = (reg.into_iter().peekable(), mim.into_iter().peekable());
+    loop {
+        let take_reg = match (a.peek(), b.peek()) {
+            (Some(x), Some(y)) => at_ms(x) <= at_ms(y),
+            (Some(_), None) => true,
+            (None, Some(_)) => false,
+            (None, None) => break,
+        };
+        lines.push(if take_reg {
+            item("regisseur", a.next().unwrap_or_default())
+        } else {
+            item("mime", b.next().unwrap_or_default())
+        });
+    }
+    let note = "barre keeps no record yet: its viewer holds the last few thousand lines in memory, so this covers only the time since `since`, and a restart of barre empties it";
+    let barre = match app.metrics.barre_lines(&app.barre).await {
+        Ok(kept) => {
+            let refused: Vec<Value> = kept
+                .iter()
+                .filter(|l| l["decision"] == "refuse" && (bounds.0..bounds.1).contains(&at_ms(l)))
+                .map(|l| item("barre", l.clone()))
+                .collect();
+            json!({
+                "available": true, "since": kept.first().and_then(|l| l["at"].as_str()),
+                "kept_lines": kept.len(), "lines": refused, "note": note,
+            })
+        }
+        Err(e) => json!({"available": false, "error": e, "lines": [], "note": note}),
+    };
+    json_response(
+        StatusCode::OK,
+        &json!({
+            "day": day, "cap": HISTORY_CAP, "count": lines.len(),
+            "truncated": reg_cut || mim_cut, "lines": lines, "barre": barre,
+        }),
+    )
 }

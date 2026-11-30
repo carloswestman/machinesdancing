@@ -91,13 +91,17 @@ in the binary. Fonts: none, the page uses the system's.
 | @standard-schema/utils | 0.3.0 | MIT | shipped |
 | @types/d3-array | 3.2.2 | MIT | shipped |
 | @types/d3-color | 3.1.3 | MIT | shipped |
+| @types/d3-drag | 3.0.7 | MIT | build only |
 | @types/d3-ease | 3.0.2 | MIT | shipped |
 | @types/d3-interpolate | 3.0.4 | MIT | shipped |
 | @types/d3-path | 3.1.1 | MIT | shipped |
 | @types/d3-scale | 4.0.9 | MIT | shipped |
+| @types/d3-selection | 3.0.13 | MIT | build only |
 | @types/d3-shape | 3.2.0 | MIT | shipped |
 | @types/d3-time | 3.0.4 | MIT | shipped |
 | @types/d3-timer | 3.0.2 | MIT | shipped |
+| @types/d3-transition | 3.0.9 | MIT | build only |
+| @types/d3-zoom | 3.0.9 | MIT | build only |
 | @types/estree | 1.0.11 | MIT | build only |
 | @types/node | 26.6.11 | MIT | build only |
 | @types/react | 19.3.3 | MIT | shipped |
@@ -123,6 +127,8 @@ in the binary. Fonts: none, the page uses the system's.
 | @typescript/typescript-sunos-x64 | 7.0.2 | Apache-2.0 | build only, optional platform build |
 | @typescript/typescript-win32-arm64 | 7.0.2 | Apache-2.0 | build only, optional platform build |
 | @typescript/typescript-win32-x64 | 7.0.2 | Apache-2.0 | build only, optional platform build |
+| @xyflow/react | 13.0.3 | MIT | build only |
+| @xyflow/system | 1.0.1 | MIT | build only |
 | any-promise | 1.3.0 | MIT | build only |
 | anymatch | 3.1.3 | ISC | build only |
 | arg | 5.0.2 | MIT | build only |
@@ -130,19 +136,25 @@ in the binary. Fonts: none, the page uses the system's.
 | braces | 3.0.3 | MIT | build only |
 | camelcase-css | 2.0.1 | MIT | build only |
 | chokidar | 3.6.0 | MIT | build only |
+| classcat | 5.0.5 | MIT | build only |
 | commander | 4.1.1 | MIT | build only |
 | csstype | 3.2.4 | MIT | shipped |
 | d3-array | 3.2.5 | ISC | shipped |
 | d3-color | 3.1.1 | ISC | shipped |
+| d3-dispatch | 3.0.2 | ISC | build only |
+| d3-drag | 3.0.1 | ISC | build only |
 | d3-ease | 3.0.2 | BSD-3-Clause | shipped |
 | d3-format | 3.1.3 | ISC | shipped |
 | d3-interpolate | 3.0.2 | ISC | shipped |
 | d3-path | 3.1.1 | ISC | shipped |
 | d3-scale | 4.0.3 | ISC | shipped |
+| d3-selection | 3.0.1 | ISC | build only |
 | d3-shape | 3.2.1 | ISC | shipped |
 | d3-time | 3.1.1 | ISC | shipped |
 | d3-time-format | 4.1.1 | ISC | shipped |
 | d3-timer | 3.0.2 | ISC | shipped |
+| d3-transition | 3.0.2 | ISC | build only |
+| d3-zoom | 3.0.1 | ISC | build only |
 | decimal.js-light | 2.5.1 | MIT | shipped |
 | didyoumean | 1.2.2 | Apache-2.0 | build only |
 | dlv | 1.1.3 | MIT | build only |
@@ -193,6 +205,7 @@ in the binary. Fonts: none, the page uses the system's.
 | postcss-value-parser | 4.2.0 | MIT | build only |
 | queue-microtask | 1.2.3 | MIT | build only |
 | react | 19.3.1 | MIT | shipped |
+| react-compiler-runtime | 1.0.0 | MIT | build only |
 | react-dom | 19.3.1 | MIT | shipped |
 | react-is | 19.3.1 | MIT | shipped |
 | react-redux | 9.3.1 | MIT | shipped |
@@ -223,3 +236,4 @@ in the binary. Fonts: none, the page uses the system's.
 | util-deprecate | 1.0.2 | MIT | build only |
 | victory-vendor | 38.1.1 | MIT AND ISC AND BSD-3-Clause | shipped |
 | vite | 7.3.8 | MIT | build only |
+| zustand | 5.1.0 | MIT | build only |
