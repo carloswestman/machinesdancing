@@ -565,14 +565,17 @@ travelling as they happen.
   Up/Down an hour, Home the start, End live. The moment watched is on the bar and in a banner, in
   UTC, and the page says it isn't live. While playing, a stretch with nothing in it that would take
   more than a minute at the chosen speed is skipped to the next line, and the feed says so.
-  Questions, blocks and refusals are ticks on the bar in their accents and glyphs, and a list of
-  buttons beside it reaches them by keyboard; a click goes to 10 seconds before it.
+  Questions, blocks and refusals are ticks on the bar in their accents and glyphs (ticks within 14 px
+  are one tick with a count, in the heaviest kind), the hours are labelled every 3 h UTC, and a list of
+  buttons beside it reaches them by keyboard; a click goes to 10 seconds before it. "Live" is said
+  once, by the button at the right end.
   *What follows the bar*: the graph, its list, the panel and the Live feed (on the Tickets page the
   feed says it is paused while the bar is in the past, since the live stream is closed then); the
   rest stays live. *Seeking* is `Travel` (`timebar.ts`): going to a moment resets the graph and
   applies that day's lines up to it at once, in tasks of at most 8 ms so the page can draw between
   them (the feed gets only the last 300 of them), and a forward move within a day applies only the
-  lines in between; the newest seek abandons the one before. A day is fetched once from
+  lines in between; the newest seek abandons the one before. While the pointer drags, only the playhead moves; the lines
+  are applied when it has been still for 120 ms or lets go. A day is fetched once from
   `/api/history` and kept while the page is open, at most 3 days (the least recently used goes
   first; today's is fetched again when it is older than 30 s and the moment is after it was
   fetched). Going back across midnight fetches the day before; playing past midnight fetches the
@@ -583,7 +586,11 @@ travelling as they happen.
   opens, and again every 5 minutes while live, with live lines added as they arrive). Measured in
   node on the generated day (applying a day's lines up to a moment from scratch, which is the worst
   seek): 3 762 lines (70 tickets) 1 to 7 ms, 7 719 (140) up to 11 ms, 14 851 (280) up to 25 ms; a
-  50 000-line day would be about 85 ms over ten 8 ms tasks. The browser's frames while dragging
+  50 000-line day would be about 85 ms over ten 8 ms tasks. (The reviewer's run in Chrome, 140 tickets,
+  4× throttle, before the pause-to-apply change: 35 % dropped at 4×, 4 % at 1×; the numbers after it
+  are in the pull request.)
+  An agent known only from lines (no `agent.spawned` in the record, as on 2026-11-29) is dropped when
+  no line has named it for 30 minutes of the time watched, and comes back if one does. The browser's frames while dragging
   across a busy day are `node spike/measure.mjs --seek`.
 - **Replay.** `?replay=generated` or `?replay=YYYY-MM-DD`, with `&speed=N`: a second source of the
   lines `/api/stream` sends (`{source, id, event}`, the cursor as the SSE `id`), played with their

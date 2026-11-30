@@ -196,20 +196,21 @@ recorded says so), and "Last 24 hours" comes back.
 
 - Its right end is **Live**, which is where the page starts, always at 1×, with no speed control.
 - **Click or drag** anywhere to its left to go to that moment; it plays from there. While you drag,
-  nothing travels on the graph: the states just change to that moment.
+  the playhead moves, and the graph changes to that moment when you pause or let go; nothing
+  travels on it meanwhile.
 - Not live, there are **Play** and **Pause**, a speed (**1×, 10×, 60×, 600×**) and **Go live**.
   When playing catches up with now, the page goes live by itself.
 - The bar and a note under the header give the moment you're watching, in UTC, and say it isn't
   live. A stretch with nothing in it (more than a minute at the chosen speed) is skipped to the
   next line, and the Live feed says so.
 - **Marks**: a `?` for a question for you, a `■` for a block and a `✕` for a refusal, in their
-  colours. Click one to go to 10 seconds before it. "Marks on the bar" under it lists them as
+  colours (several close together are one, with a count). The hours are labelled along the bar. Click one to go to 10 seconds before it. "Marks on the bar" under it lists them as
   buttons, for the keyboard.
 - **Keyboard**: Tab to the bar; the arrows step a minute (Shift: ten), Page Up and Down an hour,
   Home goes to the start, End goes live.
 
 The graph, its list, its panel and the Live feed show the moment you're watching, and nothing
-from the instance as it is now. The Tickets page, Now, Finished and the dashboard stay live, and
+from the instance as it is now. An agent the record never started (known only from messages) leaves the graph after 30 minutes with no line naming it, and returns if one does. The Tickets page, Now, Finished and the dashboard stay live, and
 the live stream is closed while you're in the past (the Tickets page's feed says so); **Go live**
 reopens it. The page asks `GET /api/history` for a day once and keeps it while the page is open
 (at most three days), so going back and forth within them is quick. A day with more than 50 000

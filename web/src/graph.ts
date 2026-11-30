@@ -53,7 +53,14 @@ export interface AgentNode {
   changedAt?: number;
   /** When the node appeared (the motion clock), for its fade in. */
   appearedAt?: number;
+  /** Known only from lines that name it (the record never spawned it): it leaves after IDLE_MS with none (in the time of the lines). */
+  inferred?: boolean;
+  /** The time (ms, of the lines) of the latest line that named it. */
+  heardAt?: number;
 }
+
+/** An agent known only from lines, and not named by one for this long (the time watched), is dropped. */
+export const IDLE_MS = 30 * 60_000;
 
 /** A message on its way along an edge, for as long as it takes (the motion clock, ms). */
 export interface Flight {
@@ -244,6 +251,7 @@ export class GraphStore {
     this.hubMessages = { human: [], system: [] };
     this.replay = replay;
     this.watched = undefined;
+    this.lastIdleCheck = 0;
     this.resize();
     this.changed(true);
     if (!replay && this.lastList) this.syncTickets(this.lastList);
@@ -252,6 +260,7 @@ export class GraphStore {
   /** The time bar's moment (ms) while it shows the past. */
   setTime(ms: number) {
     this.watched = ms;
+    this.forgetIdle(ms);
     this.changed();
   }
 
@@ -319,7 +328,9 @@ export class GraphStore {
   private ensure(vm: string, at: number): AgentNode | undefined {
     const n = this.nodes.get(vm);
     if (n || this.removed.has(vm)) return n;
-    return this.spawn(vm, "", "worker", at);
+    const made = this.spawn(vm, "", "worker", at);
+    made.inferred = true;
+    return made;
   }
 
   /** A line (or the list) names the ticket an agent of unknown ticket works on. */
@@ -355,12 +366,13 @@ export class GraphStore {
     this.flights.push({ edge: e.id, vm: e.vm, hub: e.hub, dir, start: t, stopAt });
   }
 
-  private remove(vm: string) {
+  /** `forget`: the agent isn't barred from coming back (it went quiet; it wasn't removed). */
+  private remove(vm: string, forget = false) {
     const n = this.nodes.get(vm);
     if (!n) return;
     this.slots.delete(n.slot);
     this.nodes.delete(vm);
-    this.removed.add(vm);
+    if (!forget) this.removed.add(vm);
     if (this.moves) {
       const t = this.clock();
       this.leaving = this.leaving.filter((l) => t - l.at < FADE_MS);
@@ -426,7 +438,26 @@ export class GraphStore {
     if (l.source === "regisseur") this.regisseur(e, t);
     else if (l.source === "mime") this.mime(e as unknown as Message, t, l.id);
     else this.barre(e as BarreLine, t);
+    const named = l.source === "mime" ? vmOf(str(e.from)) ?? vmOf(str(e.to)) : str(e.vm);
+    const heard = named ? this.nodes.get(named) : undefined;
+    if (heard) heard.heardAt = t;
+    if (this.replay) this.forgetIdle(t);
     this.changed();
+  }
+
+  private lastIdleCheck = 0;
+  /** Agents known only from lines that no line has named for IDLE_MS go (and come back if a line names them again). */
+  private forgetIdle(now: number) {
+    if (now - this.lastIdleCheck < 60_000 && now >= this.lastIdleCheck) return;
+    this.lastIdleCheck = now;
+    let gone = false;
+    for (const n of [...this.nodes.values()]) {
+      if (n.inferred && (n.heardAt ?? n.born) < now - IDLE_MS) {
+        this.remove(n.vm, true);
+        gone = true;
+      }
+    }
+    if (gone) this.changed(true);
   }
 
   private regisseur(e: Record<string, unknown>, at: number) {
@@ -447,7 +478,10 @@ export class GraphStore {
         break;
       case "agent.spawned":
         if (vm && !n) this.spawn(vm, ticket, str(e.role) || "worker", at);
-        else if (n && str(e.role)) n.role = str(e.role);
+        else if (n) {
+          n.inferred = false;
+          if (str(e.role)) n.role = str(e.role);
+        }
         break;
       case "agent.removed":
         if (vm) this.remove(vm);

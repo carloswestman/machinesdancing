@@ -24,6 +24,8 @@ export const FEED_TAIL = 300;
 export const BUDGET_MS = 8;
 /** Today's day is fetched again when what is kept is older than this. */
 export const TODAY_FRESH_MS = 30_000;
+/** While dragging, the lines are applied once the pointer has been still this long. */
+export const SCRUB_PAUSE_MS = 120;
 const MAX_MARKS = 2000;
 
 export const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
@@ -84,6 +86,45 @@ export function countUpTo(ats: number[], t: number): number {
   }
   return lo;
 }
+
+/** Marks closer than this many pixels are one mark, with a count. */
+export const GROUP_PX = 14;
+const WEIGHT = { question: 0, blocked: 1, refused: 2 } as const;
+
+export interface Group {
+  at: number;
+  /** The first and the last time in it. */
+  first: number;
+  kind: Mark["kind"];
+  count: number;
+}
+
+/** The marks as drawn: those within `px` of the group before them become one (the heaviest kind, with a count). */
+export function group(marks: Mark[], start: number, span: number, width: number, px = GROUP_PX): Group[] {
+  const out: Group[] = [];
+  for (const m of marks) {
+    const x = ((m.at - start) / span) * width;
+    const g = out.at(-1);
+    if (g && x - ((g.first - start) / span) * width < px) {
+      g.count++;
+      if (WEIGHT[m.kind] < WEIGHT[g.kind]) g.kind = m.kind;
+    } else out.push({ at: m.at, first: m.at, kind: m.kind, count: 1 });
+  }
+  return out;
+}
+
+/** The hours to label along the bar: every 3 h UTC. */
+export function hourLabels(start: number, end: number): { at: number; text: string }[] {
+  const H3 = 3 * 3600_000;
+  const out: { at: number; text: string }[] = [];
+  for (let t = Math.ceil(start / H3) * H3; t <= end; t += H3) {
+    const iso = new Date(t).toISOString();
+    out.push({ at: t, text: iso.slice(11, 13) === "00" ? iso.slice(5, 10) : `${iso.slice(11, 13)}:00` });
+  }
+  return out;
+}
+
+
 
 export interface Day {
   lines: ReplayLine[];
@@ -161,6 +202,7 @@ export class Travel {
   private a0 = 0;
   private lastUi = 0;
   private want = false;
+  private scrubTimer: unknown;
 
   private d: TravelDeps;
   constructor(d: TravelDeps) {
@@ -187,6 +229,7 @@ export class Travel {
     this.gen++;
     this.abort.abort();
     this.d.clock.clearTimeout(this.timer);
+    this.d.clock.clearTimeout(this.scrubTimer);
     this.stopLive?.();
     this.stopLive = undefined;
   }
@@ -272,6 +315,7 @@ export class Travel {
     this.gen++;
     this.dragging = false;
     this.d.clock.clearTimeout(this.timer);
+    this.d.clock.clearTimeout(this.scrubTimer);
     this.d.still(false);
     if (this.s.live) return;
     this.cur = undefined;
@@ -283,13 +327,26 @@ export class Travel {
 
   /** The human is dragging: states change to the moment, nothing travels, nothing plays. */
   scrub(at: number) {
+    // Only the playhead moves while the pointer does; the lines are applied when it pauses or lets go.
     this.dragging = true;
-    this.go(at, false);
+    this.gen++;
+    this.d.clock.clearTimeout(this.timer);
+    this.d.clock.clearTimeout(this.scrubTimer);
+    at = Math.min(at, this.d.wall());
+    if (this.s.live) {
+      this.stopLive?.();
+      this.stopLive = undefined;
+      this.cur = undefined;
+    }
+    this.want = false;
+    this.set({ live: false, at, playing: false, error: undefined });
+    this.scrubTimer = this.d.clock.setTimeout(() => this.go(at, false), SCRUB_PAUSE_MS);
   }
 
   /** Let go at a moment (or a click, a key, a mark): play on from there. */
   seek(at: number, play = true) {
     this.dragging = false;
+    this.d.clock.clearTimeout(this.scrubTimer);
     this.go(at, play);
   }
 

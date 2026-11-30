@@ -357,3 +357,19 @@ test("an agent whose ticket isn't known is told apart by its VM", () => {
   g.apply(line("mime", "m2", { at: T(1), from: "worker:vm-bbbb", to: "system", type: "progress" }));
   assert.deepEqual([...g.nodes.values()].map((n) => [n.vm, n.ticket]), [["vm-aaaa", ""], ["vm-bbbb", ""]]);
 });
+
+test("an agent known only from lines leaves after 30 minutes with none naming it, and comes back when one does", () => {
+  const g = new GraphStore(true);
+  g.apply(line("mime", "m1", { at: T(0), from: "worker:vm-old", to: "system", type: "progress" }));
+  g.apply(spawn("kept", "t-k", 0));
+  g.apply(line("mime", "m2", { at: T(20), from: "worker:kept", to: "system", type: "progress" }));
+  assert.ok(g.nodes.has("vm-old"));
+  g.apply(line("mime", "m3", { at: T(45), from: "worker:kept", to: "system", type: "progress" }));
+  assert.ok(!g.nodes.has("vm-old"), "gone after a quiet stretch");
+  assert.ok(g.nodes.has("kept"), "an agent the record spawned stays");
+  g.apply(line("mime", "m4", { at: T(50), from: "worker:vm-old", to: "system", type: "progress" }));
+  assert.ok(g.nodes.has("vm-old"), "back when a line names it");
+  // With no line at all, the moment watched alone does it.
+  g.setTime(Date.parse(T(120)));
+  assert.ok(!g.nodes.has("vm-old"));
+});

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MAX_DAYS, Travel, countUpTo, dayOf, markOf, stamp, windowOf, type Mark, type TravelDeps, type TravelState } from "./timebar.ts";
+import { MAX_DAYS, group, hourLabels, Travel, countUpTo, dayOf, markOf, stamp, windowOf, type Mark, type TravelDeps, type TravelState } from "./timebar.ts";
 import type { Clock, ReplayLine } from "./replay.ts";
 
 const T0 = Date.parse("2026-11-29T12:00:00Z");
@@ -122,9 +122,11 @@ test("forward in the same day applies only what is between; backward starts agai
 test("a drag changes states and nothing plays until it is let go", async () => {
   const r = rig({ "2026-11-29": [mime("a", "2026-11-29T09:00:00"), mime("b", "2026-11-29T09:30:00")] });
   r.travel.scrub(at("2026-11-29T09:10:00"));
-  await r.advance(0);
+  await r.advance(50);
+  assert.ok(!r.log.includes("reset:past"), "nothing is applied while the pointer moves");
   r.travel.scrub(at("2026-11-29T11:59:30"));
   await r.advance(5_000);
+  assert.ok(r.log.includes("reset:past"), "applied once it pauses");
   assert.equal(r.state().playing, false);
   assert.ok(!r.log.includes("still:false"));
   r.travel.seek(at("2026-11-29T11:59:30"));
@@ -205,4 +207,14 @@ test("pausing stops the lines; a day that can't be loaded is said and the page s
   f.seek(at("2026-11-20T10:00:00"));
   await new Promise((x) => setImmediate(x));
   assert.match(f.state.error ?? "", /2026-11-20 couldn't be loaded: HTTP 503/);
+});
+
+test("marks close together are one mark with a count, the heaviest kind showing; hours are labelled every 3 h", () => {
+  const start = at("2026-11-29T00:00:00");
+  const span = 86_400_000;
+  const m = (min: number, kind: Mark["kind"]): Mark => ({ at: start + min * 60_000, kind, text: "" });
+  // 600 px for 24 h: 2.4 px a minute, so 14 px is under 6 minutes.
+  const g = group([m(100, "refused"), m(102, "refused"), m(104, "question"), m(300, "blocked")], start, span, 600);
+  assert.deepEqual(g.map((x) => [x.kind, x.count]), [["question", 3], ["blocked", 1]]);
+  assert.deepEqual(hourLabels(at("2026-11-28T22:30:00"), at("2026-11-29T07:00:00")).map((h) => h.text), ["00:00".replace("00:00", "11-29"), "03:00", "06:00"].map((x) => x));
 });

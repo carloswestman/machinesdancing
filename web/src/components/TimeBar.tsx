@@ -2,10 +2,10 @@
 // 24 hours (or a day picked) and plays from there. Its right end is Live. Everything it does is also
 // on the keyboard: arrows step, Home and End jump, and the marks are a list of buttons beside it.
 
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNow, type TimeApi } from "../hooks.ts";
-import { MARK_LEAD_MS, SPEEDS, dayOf, stamp, windowOf, type Mark } from "../timebar.ts";
 import { MEANING, Notice, cn } from "./ui.tsx";
+import { MARK_LEAD_MS, SPEEDS, dayOf, group, hourLabels, stamp, windowOf, type Group } from "../timebar.ts";
 
 const STEP_MS = 60_000;
 const BIG_STEP_MS = 10 * 60_000;
@@ -19,6 +19,16 @@ export function TimeBar({ time }: { time: TimeApi }) {
   const { start, end } = windowOf(s.view, wall);
   const span = Math.max(1, end - start);
   const track = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(600);
+  useEffect(() => {
+    const el = track.current;
+    if (!el) return;
+    const on = () => setWidth(el.clientWidth || 600);
+    on();
+    const ro = new ResizeObserver(on);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const drag = useRef<{ x: number; moved: boolean } | undefined>(undefined);
   const pos = (at: number) => `${Math.min(100, Math.max(0, ((at - start) / span) * 100))}%`;
   const viewingToday = !s.view.day;
@@ -27,12 +37,13 @@ export function TimeBar({ time }: { time: TimeApi }) {
     return start + Math.min(1, Math.max(0, (clientX - r.left) / Math.max(1, r.width))) * span;
   };
   /** The mark under a pointer, if one is within REACH pixels. */
-  const markAt = (clientX: number): Mark | undefined => {
+  const groups = group(marks, start, span, width);
+  const markAt = (clientX: number): Group | undefined => {
     const r = track.current!.getBoundingClientRect();
-    let best: Mark | undefined;
+    let best: Group | undefined;
     let bestD = REACH;
-    for (const m of marks) {
-      const d = Math.abs(r.left + ((m.at - start) / span) * r.width - clientX);
+    for (const m of groups) {
+      const d = Math.abs(r.left + ((m.first - start) / span) * r.width - clientX);
       if (d <= bestD) [best, bestD] = [m, d];
     }
     return best;
@@ -61,20 +72,12 @@ export function TimeBar({ time }: { time: TimeApi }) {
         <h2 id="bar-h" className="text-lg font-semibold">
           Time
         </h2>
-        <p className={cn("font-mono text-sm", s.live ? "text-active" : "text-human")} aria-live="off">
-          {s.live ? (
-            <>
-              <span aria-hidden className="pulse">
-                ●{" "}
-              </span>
-              Live
-            </>
-          ) : (
-            <>
-              <span aria-hidden>◷ </span>Not live: {stamp(s.at)}
-            </>
-          )}
-        </p>
+        {/* "Live" is said once: by the button at the bar's right end (the text only when the bar has none). */}
+        {(!s.live || !viewingToday) && (
+          <p className={cn("font-mono text-sm", s.live ? "text-active" : "text-human")} aria-live="off">
+            {s.live ? "Live" : <><span aria-hidden>◷ </span>Not live: {stamp(s.at)}</>}
+          </p>
+        )}
         <span role="status" className="sr-only">
           {s.live ? "Live" : "Not live"}
         </span>
@@ -111,7 +114,7 @@ export function TimeBar({ time }: { time: TimeApi }) {
             drag.current = undefined;
             if (!d) return;
             const m = d.moved ? undefined : markAt(e.clientX);
-            const to = m ? m.at - MARK_LEAD_MS : at(e.clientX);
+            const to = m ? m.first - MARK_LEAD_MS : at(e.clientX);
             // The right end is Live (in the 24 hours; a day picked ends where it ends).
             if (viewingToday && to >= end - span * 0.004) return time.goLive();
             time.seek(to);
@@ -119,29 +122,33 @@ export function TimeBar({ time }: { time: TimeApi }) {
           onPointerCancel={() => {
             drag.current = undefined;
           }}
-          className="relative h-10 min-w-0 flex-1 cursor-pointer touch-none select-none rounded border border-line bg-void outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-active"
+          className="relative h-12 min-w-0 flex-1 overflow-hidden cursor-pointer touch-none select-none rounded border border-line bg-void outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-active"
         >
           <div aria-hidden className="absolute inset-x-0 top-1/2 h-px bg-line" />
-          {marks.map((m, i) => {
+          {groups.map((m, i) => {
             const meaning = MEANING[m.kind];
             return (
-              <span key={i} aria-hidden className={cn("absolute top-0 -translate-x-1/2 text-xs font-bold leading-none", meaning.text)} style={{ left: pos(m.at) }}>
+              <span key={i} aria-hidden className={cn("absolute top-0.5 -translate-x-1/2 whitespace-nowrap text-xs font-bold leading-none", meaning.text)} style={{ left: pos(m.first) }}>
                 {meaning.glyph}
+                {m.count > 1 && <span className="ml-px text-[11px]">{m.count}</span>}
               </span>
             );
           })}
+          {hourLabels(start, end).map((h) => (
+            <span key={h.at} aria-hidden className="absolute bottom-0 -translate-x-1/2 text-[11px] leading-none text-muted" style={{ left: pos(h.at) }}>
+              <span className="absolute -top-1.5 left-1/2 h-1 w-px bg-line" />
+              {h.text}
+            </span>
+          ))}
           {!s.live && (
             <span aria-hidden className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-fg" style={{ left: pos(s.at) }}>
               <span className="absolute -left-1 bottom-0 h-2 w-2.5 rounded-full bg-fg" />
             </span>
           )}
-          <span aria-hidden className="absolute bottom-0.5 left-1 text-[11px] leading-none text-muted">
-            {stamp(start).slice(5, 16)}
-          </span>
         </div>
         {viewingToday ? (
           <button type="button" className={cn("btn shrink-0 font-semibold", s.live ? "text-active" : "")} aria-pressed={s.live} onClick={time.goLive}>
-            <span aria-hidden>●</span> Live
+            <span aria-hidden className={s.live ? "pulse" : undefined}>●</span> Live
           </button>
         ) : (
           <span className="shrink-0 self-end text-xs text-muted">{stamp(end).slice(5, 16)}</span>

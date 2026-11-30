@@ -148,7 +148,8 @@ it, and the `Live` button at its right end: `active` with a pulsing `●` when l
 is `human`-coloured text with a `◷` ("Not live: 2026-11-29 14:03:22 UTC") and the thumb is a `fg` line
 with a round head. Colour is never the only signal: the word is always there.
 
-- **Marks** are the glyph itself, in its accent, above the rule: `?` `human`, `■` `blocked`, `✕` `refused`
+- Along the bar, the hours every 3 h UTC (the date at midnight) in `muted`. "Live" is the button alone while live.
+- **Marks** within 14 px of each other are one, with a count, in the heaviest kind (question, blocked, refused). A mark is the glyph itself, in its accent, above the rule: `?` `human`, `■` `blocked`, `✕` `refused`
   (the same meanings as everywhere, from `MEANING`). They are `aria-hidden`; the list "Marks on the
   bar" (buttons: glyph, word, time, ticket, text) is what the keyboard and a screen reader use. A click
   within 7 px of one goes to 10 seconds before it.
