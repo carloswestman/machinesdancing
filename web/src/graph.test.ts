@@ -260,7 +260,7 @@ function recorder() {
   const ctx = new Proxy({}, { get: (_t, k: string) => (k === "measureText" ? () => ({ width: 40 }) : (...a: unknown[]) => void calls.push(`${k}${typeof a[0] === "string" ? ":" + a[0] : ""}`)), set: () => true });
   return { ctx: ctx as unknown as CanvasRenderingContext2D, calls };
 }
-(globalThis as { Path2D?: unknown }).Path2D ??= class { moveTo() {} arc() {} };
+(globalThis as { Path2D?: unknown }).Path2D ??= class { moveTo() {} lineTo() {} arc() {} };
 
 test("drawing: a message in flight is a dot only with motion; a refusal's mark shows either way", () => {
   for (const animate of [true, false]) {
@@ -323,12 +323,14 @@ test("a refused message's dot stops at its mark; the mark is drawn once it has s
   };
   // On its way: the dot is on the layer over the scene, and the scene has the count's mark (✕ 1) but no stopped ✕ yet.
   c.t += 100;
-  assert.deepEqual(drawMotion(recorder().ctx, g, c.t, 900, 600), { moving: true, landed: false });
+  assert.deepEqual(drawMotion(recorder().ctx, g, c.t, 900, 600), { moving: true, landed: false, pulsing: true });
   const before = mark();
   c.t += FLIGHT_MS * REFUSED_AT;
   assert.equal(drawMotion(recorder().ctx, g, c.t, 900, 600).landed, true);
   assert.equal(mark(), before + 1);
-  assert.equal(drawMotion(recorder().ctx, g, c.t, 900, 600).moving, false);
+  // Its trail stays where it stopped and fades; then nothing moves.
+  assert.equal(drawMotion(recorder().ctx, g, c.t + 50, 900, 600).moving, true);
+  assert.equal(drawMotion(recorder().ctx, g, c.t + FLIGHT_MS, 900, 600).moving, false);
 });
 
 test("the time bar's moment is the time the page tells; a reset forgets the lines and goes live again with the list", () => {

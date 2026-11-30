@@ -6,6 +6,7 @@
 
 import { isRefused, ulidTime, type Agent, type Message, type Ticket, type TicketEvent } from "./model.ts";
 import type { ReplayLine } from "./replay.ts";
+import { Camera, NAME_ZOOM } from "./camera.ts";
 
 export type Hub = "human" | "system" | "barre";
 export const HUBS: Hub[] = ["human", "system", "barre"];
@@ -102,7 +103,6 @@ export interface Edge {
   heatAt: number;
 }
 
-export const MIN_HEIGHT = 300;
 export const NODE_W = 132;
 export const NODE_H = 46;
 export const HUB_W = 84;
@@ -133,12 +133,6 @@ export function layout(width: number): { cols: number; x0: number; top: number }
 export function slotPosition(slot: number, width: number): { x: number; y: number } {
   const { cols, x0, top } = layout(width);
   return { x: x0 + (slot % cols) * PITCH_X, y: top + Math.floor(slot / cols) * PITCH_Y };
-}
-
-/** The graph's height: it grows when there are more rows of agents than fit. */
-export function heightFor(slotsUsed: number, width: number): number {
-  const { cols, top } = layout(width);
-  return Math.max(MIN_HEIGHT, top + Math.ceil((slotsUsed + 1) / cols) * PITCH_Y + 12);
 }
 
 export function hubPosition(h: Hub, width: number): { x: number; y: number } {
@@ -252,7 +246,7 @@ export class GraphStore {
     this.replay = replay;
     this.watched = undefined;
     this.lastIdleCheck = 0;
-    this.resize();
+    this.camera.reset();
     this.changed(true);
     if (!replay && this.lastList) this.syncTickets(this.lastList);
   }
@@ -279,21 +273,43 @@ export class GraphStore {
     return this.replay ? this.watched ?? this.lastAt : Date.now();
   }
 
-  /** The graph's height now: it follows the highest place in use (kept, because every edge asks). */
-  height = MIN_HEIGHT;
-  /** How wide the graph is drawn (CSS pixels); the places follow it. */
+  /** How wide the frame is (CSS pixels); the places follow it. The frame's size is the window's, never the agents'. */
   width = 900;
-  private resize() {
-    this.height = heightFor(this.slots.size ? Math.max(...this.slots) : 0, this.width);
-  }
-  /** The container's width changed: the places are laid out again (a node keeps its slot). */
-  setWidth(width: number) {
-    width = Math.max(200, Math.round(width));
-    if (width === this.width) return;
-    this.width = width;
-    for (const n of this.nodes.values()) Object.assign(n, slotPosition(n.slot, width));
-    this.resize();
+  /** The frame's size: what the camera looks through. */
+  view = { w: 900, h: 560 };
+  /** Where the camera is: kept with the store, so it is kept for as long as the page is. */
+  camera = new Camera();
+  /** The frame's size changed: the places are laid out again for its width (a node keeps its slot). */
+  setView(w: number, h: number) {
+    w = Math.max(200, Math.round(w));
+    h = Math.max(100, Math.round(h));
+    this.view = { w, h };
+    if (w === this.width) return;
+    this.width = w;
+    for (const n of this.nodes.values()) Object.assign(n, slotPosition(n.slot, w));
     this.changed(true);
+  }
+  nodeRect(n: AgentNode): Rect {
+    return agentRect(n);
+  }
+  hubRects(): Rect[] {
+    return HUBS.map((h) => hubRect(this, h));
+  }
+
+  private needsAt = { version: -1, at: 0, map: new Map<string, "question" | "blocked" | "refused">() };
+  /** The agents that need the human and why, by weight (kept for a second: every frame asks). */
+  needs(now = this.now()): Map<string, "question" | "blocked" | "refused"> {
+    const c = this.needsAt;
+    if (c.version === this.version && Math.abs(now - c.at) < 1000) return c.map;
+    const m = new Map<string, "question" | "blocked" | "refused">();
+    for (const f of this.refusals) if (this.marked(f, now) && this.nodes.has(f.vm)) m.set(f.vm, "refused");
+    for (const n of this.nodes.values()) {
+      if (n.state === "question" && n.question) m.set(n.vm, "question");
+      else if (n.state === "blocked") m.set(n.vm, "blocked");
+      else if (this.nodeRefusal(n, now)) m.set(n.vm, "refused");
+    }
+    this.needsAt = { version: this.version, at: now, map: m };
+    return m;
   }
 
   private rec(id: string): TicketRec {
@@ -314,7 +330,6 @@ export class GraphStore {
       this.vmTicket.set(vm, ticket);
       this.rec(ticket);
     }
-    this.resize();
     this.edge(vm, "system");
     this.changed(true);
     return n;
@@ -378,7 +393,6 @@ export class GraphStore {
       this.leaving = this.leaving.filter((l) => t - l.at < FADE_MS);
       this.leaving.push({ node: n, at: t });
     }
-    this.resize();
     for (const h of HUBS) this.edges.delete(edgeId(vm, h));
     this.changed(true);
   }
@@ -610,28 +624,30 @@ export class GraphStore {
     this.synced = true;
     const seen = new Set<string>();
     let structural = false;
-    for (const t of list) {
-      for (const a of t.agents ?? []) {
-        seen.add(a.vm);
-        let n = this.nodes.get(a.vm);
-        if (!n) {
-          n = this.spawn(a.vm, t.ticket, a.role, now);
-          if (first) n.appearedAt = undefined; // the page's first list isn't an arrival
-          structural = true;
-        } else this.learn(n, t.ticket);
-        const blocked = typeof a.status === "object" && a.status !== null && "blocked" in a.status;
-        const gone = a.status === "gone";
-        if (a.waiting_for_answer) {
-          if (n.question?.id !== a.waiting_for_answer) n.question = { id: a.waiting_for_answer, at: ulidTime(a.waiting_for_answer), text: "" };
-          this.to(n, "question");
-        } else {
-          if (n.question) n.question = undefined;
-          this.to(n, gone ? "gone" : blocked || t.state === "blocked" ? "blocked" : a.in_turn ? "turn" : "waiting");
-        }
-        if (blocked) n.reason = (a.status as { blocked?: { reason?: string } }).blocked?.reason;
-        n.turns = a.turns;
-        n.tokens = a.tokens;
+    // The page's first list places the agents that need the human first (they are what Fit shows first); a place is kept after.
+    const need = (a: { waiting_for_answer?: unknown; status?: unknown }, t: Ticket) => (a.waiting_for_answer ? 0 : (typeof a.status === "object" && a.status !== null && "blocked" in a.status) || t.state === "blocked" ? 1 : 2);
+    const agents = list.flatMap((t) => (t.agents ?? []).map((a) => ({ t, a })));
+    if (first) agents.sort((x, y) => need(x.a, x.t) - need(y.a, y.t));
+    for (const { t, a } of agents) {
+      seen.add(a.vm);
+      let n = this.nodes.get(a.vm);
+      if (!n) {
+        n = this.spawn(a.vm, t.ticket, a.role, now);
+        if (first) n.appearedAt = undefined; // the page's first list isn't an arrival
+        structural = true;
+      } else this.learn(n, t.ticket);
+      const blocked = typeof a.status === "object" && a.status !== null && "blocked" in a.status;
+      const gone = a.status === "gone";
+      if (a.waiting_for_answer) {
+        if (n.question?.id !== a.waiting_for_answer) n.question = { id: a.waiting_for_answer, at: ulidTime(a.waiting_for_answer), text: "" };
+        this.to(n, "question");
+      } else {
+        if (n.question) n.question = undefined;
+        this.to(n, gone ? "gone" : blocked || t.state === "blocked" ? "blocked" : a.in_turn ? "turn" : "waiting");
       }
+      if (blocked) n.reason = (a.status as { blocked?: { reason?: string } }).blocked?.reason;
+      n.turns = a.turns;
+      n.tokens = a.tokens;
     }
     for (const n of [...this.nodes.values()]) if (!seen.has(n.vm) && now - n.born > 30_000) this.remove(n.vm), (structural = true);
     this.changed(structural);
@@ -742,10 +758,21 @@ function segDist(px: number, py: number, a: { x: number; y: number }, b: { x: nu
 
 const inside = (r: Rect, x: number, y: number) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
 
-/** What is at a point of the graph: a node first (the hubs, then the agents), then the nearest edge within `reach`. */
-export function hit(g: GraphStore, x: number, y: number, reach = 6): Selection | undefined {
+/** What is at a point of the world: a node first (the hubs, then the agents), then the nearest edge within `reach` pixels of the frame (at zoom `k`). */
+export function hit(g: GraphStore, x: number, y: number, reach = 6, k = 1): Selection | undefined {
+  reach /= k;
   for (const h of HUBS) if (inside(hubRect(g, h), x, y)) return { node: h };
-  for (const n of g.nodes.values()) if (inside(agentRect(n), x, y)) return { node: n.id, ticket: n.ticket };
+  if (k < NAME_ZOOM) {
+    // A dot: the nearest one within a thumb's reach (10 pixels of the frame).
+    let near: AgentNode | undefined;
+    let nearD = 10 / k;
+    for (const n of g.nodes.values()) {
+      const c = centre(agentRect(n));
+      const d = Math.hypot(x - c.x, y - c.y);
+      if (d <= nearD) [near, nearD] = [n, d];
+    }
+    if (near) return { node: near.id, ticket: near.ticket };
+  } else for (const n of g.nodes.values()) if (inside(agentRect(n), x, y)) return { node: n.id, ticket: n.ticket };
   let best: Edge | undefined;
   let bestD = reach;
   for (const e of g.edges.values()) {
