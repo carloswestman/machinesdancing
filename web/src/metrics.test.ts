@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { budgetAxisMax, codeSpans, cycleAxisCap, plural, prLabel, topReasons, utc, blockedRows, budgetRows, compact, cycleBars, cycleShares, duration, fraction, gaps, unavailable, nowSummary, shortDay, type CycleRow, type Metrics, type Section } from "./metrics.ts";
+import { compactReason, dayAxisMax, budgetAxisMax, codeSpans, cycleAxisCap, plural, prLabel, topReasons, utc, blockedRows, budgetRows, compact, cycleBars, cycleShares, duration, fraction, gaps, unavailable, nowSummary, shortDay, type CycleRow, type Metrics, type Section } from "./metrics.ts";
 import type { TicketList } from "./model.ts";
 
 const ok: Section = { needs: [], available: true, unavailable: [] };
@@ -169,10 +169,22 @@ test("the most common refusals are short", () => {
   const long = "x".repeat(300);
   const out = topReasons([{ reason: long, count: 4 }, { reason: "a", count: 3 }, { reason: "b", count: 2 }, { reason: "c", count: 1 }]);
   assert.ok(out.length < 100);
+  const a = `body doesn't match the schema of ready-for-review: at /: "head" is a required property; at /: Additional properties are not allowed ('commit' was unexpected)`;
+  const b = `body doesn't match the schema of ready-for-review: at /: "summary" is a required property; at /: Additional properties are not allowed ('a', 'b' were unexpected)`;
+  assert.equal(compactReason(a), "ready-for-review: missing head; unexpected commit");
+  assert.equal(compactReason(b), "ready-for-review: missing summary; unexpected a, b");
+  assert.equal(compactReason("plain"), "plain");
   assert.ok(out.endsWith("b (2)"));
   assert.ok(!out.includes("c (1)"));
 });
 
 test("backticks become code spans", () => {
   assert.deepEqual(codeSpans("only `since` here"), [["only ", false], ["since", true], [" here", false]]);
+});
+
+test("a day axis follows the bars, not the limit", () => {
+  const rows = [{ a: 100_000, b: 50_000, budget: 10_000_000 }, { a: 20, b: 5, budget: 10_000_000 }];
+  const max = dayAxisMax(rows, ["a", "b"]);
+  assert.ok(max >= 150_000 && max < 200_000);
+  assert.equal(dayAxisMax([], ["a"]) >= 1, true);
 });

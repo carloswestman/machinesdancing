@@ -160,7 +160,7 @@ function TokensDay({ m }: { m: Metrics }) {
     <ChartFrame
       id="tokens-day"
       title="Tokens per day"
-      note="Input, output and cache written, as the Tokens figure above counts them (cache reads left out). The dashed line is the limit of the agents that worked that day, added up (where their budget is in the record)."
+      note={`Input, output and cache written, as the Tokens figure above counts them (cache reads left out). A dash marks the limit of the agents that worked that day, added up (where their budget is in the record); it is left off when it is far above the usage, and the largest is ${compact(Math.max(0, ...days.map((d) => d.budget_tokens)))} (every day is in the table).`}
       table={{ head: ["day", "tokens", "in", "out", "cache write", "cache read", "budget"], rows: days.map((d) => [d.day, d.tokens, d.tokens_in, d.tokens_out, d.tokens_cache_write, d.tokens_cache_read, d.budget_tokens || "unknown"]) }}
     >
       <DayBars
@@ -259,6 +259,7 @@ export function Charts({ m }: { m: Metrics }) {
                 data={bars}
                 format={hours}
                 max={cap}
+                width={Math.min(210, Math.max(110, Math.max(...bars.map((b) => b.name.length)) * 7 + 12))}
                 series={[
                   { key: "agent", label: "agent time", color: chart.agent },
                   { key: "human", label: "waiting for the human", color: chart.human },
@@ -275,7 +276,7 @@ export function Charts({ m }: { m: Metrics }) {
             <ChartFrame
               id="turns-day"
               title="Turns per day"
-              note="The dashed line is the turn limit of the agents that worked that day, added up."
+              note="A dash marks the turn limit of the agents that worked that day, added up; it is left off when it is far above the usage (every day is in the table)."
               table={{ head: ["day", "turns", "budget"], rows: (m.usage.per_day ?? []).map((d) => [d.day, d.turns, d.budget_turns || "unknown"]) }}
             >
               <DayBars data={(m.usage.per_day ?? []).map((d) => ({ ...d, budget: d.budget_turns || undefined }) as never)} limit="budget" series={[{ key: "turns", label: "turns", color: chart.turns }]} />

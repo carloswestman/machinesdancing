@@ -43,7 +43,7 @@ export function TicketCard({ t }: { t: Ticket }) {
   }
   return (
     <li
-      className={cn("panel glow arrive p-3", kind === "quiet" && "!shadow-none")}
+      className={cn("panel glow arrive min-w-0 p-3 [overflow-wrap:anywhere]", kind === "quiet" && "!shadow-none")}
       style={{ ["--glow" as string]: kind === "question" || kind === "blocked" ? m.glow : "transparent" }}
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -75,7 +75,7 @@ export function TicketCard({ t }: { t: Ticket }) {
       </div>
       {t.pull_request && (
         <p className="mt-2 text-sm">
-          pull request: <Link href={t.pull_request} />
+          pull request: <Link href={t.pull_request}>{prLabel(t.pull_request)}</Link>
         </p>
       )}
     </li>

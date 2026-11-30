@@ -15,7 +15,7 @@ export function App() {
   const list = useTickets(live.ticks.regisseur);
   const now = useNow(1000);
   return (
-    <div className="mx-auto max-w-7xl px-4 py-4">
+    <div className="mx-auto max-w-7xl overflow-x-clip px-4 py-4">
       <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold tracking-tight">
           <a

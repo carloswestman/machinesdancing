@@ -285,9 +285,34 @@ export function shorten(s: string, max = 60): string {
   return one.length <= max ? one : `${one.slice(0, max - 1).trimEnd()}…`;
 }
 
+/**
+ * A refusal reason by what differs. A schema error ("body doesn't match the schema of T: at /: "f" is a
+ * required property; at /: Additional properties are not allowed ('c' was unexpected)") becomes
+ * "T: missing f; unexpected c"; any other text is just cut short.
+ */
+export function compactReason(reason: string, max = 70): string {
+  const m = /^body doesn't match the schema of ([^:]+): ([\s\S]*)$/.exec(reason.trim());
+  if (!m) return shorten(reason, max);
+  const parts = m[2].split(/;\s*/).map((p) => p.replace(/^at \S+?:\s*/, "").trim()).filter(Boolean).map((p) => {
+    const req = /^"([^"]+)" is a required property/.exec(p);
+    if (req) return `missing ${req[1]}`;
+    const extra = /^Additional properties are not allowed \((.*?) (?:was|were) unexpected\)/.exec(p);
+    if (extra) return `unexpected ${extra[1].replace(/'/g, "").replace(/,\s*/g, ", ")}`;
+    return p;
+  });
+  return shorten(`${m[1]}: ${parts.join("; ")}`, max);
+}
+
 /** The top few reasons, short, with counts: "reason (3); other (1)". The full text is in the table. */
-export function topReasons(rows: { reason: string; count: number }[] | undefined, n = 3, max = 60): string {
-  return (rows ?? []).slice(0, n).map((r) => `${shorten(r.reason, max)} (${r.count})`).join("; ");
+export function topReasons(rows: { reason: string; count: number }[] | undefined, n = 3, max = 70): string {
+  return (rows ?? []).slice(0, n).map((r) => `${compactReason(r.reason, max)} (${r.count})`).join("; ");
+}
+
+/** The end of a per-day axis, from the bars alone (a limit line doesn't stretch it): the largest total, to two figures. */
+export function dayAxisMax(rows: Record<string, number | string | undefined>[], keys: string[]): number {
+  const top = Math.max(1, ...rows.map((r) => keys.reduce((n, k) => n + (typeof r[k] === "number" ? (r[k] as number) : 0), 0)));
+  const mag = 10 ** (Math.floor(Math.log10(top)) - 1);
+  return Math.ceil((top * 1.05) / mag) * mag;
 }
 
 /** The end of a per-ticket budget axis: the 100% line is always in it, and so is any bar past it. */
