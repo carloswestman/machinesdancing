@@ -6,7 +6,7 @@ regisseur record; it holds nothing of its own, so reloading the page or restarti
 nothing. This guide is for day to day use. Installing it is in
 [development.md](development.md#running-the-web-app).
 
-What it does today: the tickets list, a ticket's conversation, answering, stopping, and a live
+What it does today: two pages, **Tickets** and **Dashboard** (tabs under the header), with the tickets list, a ticket's conversation, answering, stopping, and a live
 feed. The graph, the dashboard's charts and the egress view in the design are not built yet.
 
 ## Opening it
@@ -19,7 +19,7 @@ anywhere else. From outside the network it doesn't answer at all.
 If the page says **403** or "reload the page" after you've left it open a long time, or after the
 app restarted, reload it: a write needs a fresh token, and the page fetches one on load.
 
-## The first page
+## The first page (Tickets)
 
 The header shows the **slots** (agents running, of the maximum, and how many tickets are queued)
 and the state of the connections (see [A tool shown as down](#a-tool-shown-as-down)).
@@ -37,14 +37,19 @@ Below it, top to bottom:
     of it), and why it's blocked, if it is;
   - the pull request, as a link to GitHub. Review and merge there: the web app doesn't.
 
-  Below them, quieter, the most recently **finished** tickets, each with its state, pull request,
-  when it finished, and the turns and tokens it used. A ticket regisseur can't read shows as
+  Below them, quieter, the last five **finished** tickets (a button shows the rest), each in the same
+  three lines: name and state; title; pull request (`#85`, linked), when it finished, and the turns
+  and tokens it used. A ticket regisseur can't read shows as
   `✕ invalid ticket`, with why; fix the file as in [regisseur.md](regisseur.md#when-somethings-wrong).
-- **Live**: the feed of what's happening ([what the kinds mean](#the-feed)).
+- **Live**: the feed of what's happening ([what the kinds mean](#the-feed)). On a wide screen it
+  is the right column, as tall as the window, and stays in view as you scroll; on a phone it comes
+  after the tickets that aren't finished and before the finished ones.
+
+Every time on the page is **UTC**, like the dashboard's days.
 
 ## Reading the dashboard
 
-Under **Waiting for you** (always first) the page has two parts.
+The **Dashboard** tab (`/dashboard`) has two parts: it is a page of its own so it isn't buried under the finished tickets.
 
 **Now** is regisseur's live state: how many agents there are and how many are in a turn, the slots
 used, the **queue**, the tickets **in review**, and the **blocked** tickets with the reason each
@@ -58,9 +63,9 @@ whole UTC days, today included, so "Today" is the day so far. Every chart has it
 | Chart | Reads as | Check it against |
 |---|---|---|
 | **Throughput** | Tickets done per day, counted at a ticket's last `done` | `regisseur ls` shows finished tickets with when they finished |
-| **Cycle time per ticket** | One bar per ticket finished in the range, from the ticket first being seen to done: *agent time* (cyan, the turns), *waiting for the human* (amber, a question to its answer, and time in review), and *queue and the rest* (grey: waiting for a slot, blocked, idle). The note above it gives the three as shares of all the time | The questions and answers in `mime log`; the turns' seconds in the `turn.ended` lines of `/var/lib/regisseur/events/DATE.jsonl` |
-| **Tokens per day**, **Turns per day** | What the agents spent each day; tokens are split into input, output and cache. The dashed line is the limit of the agents that worked that day, added up | The `turn.ended` lines of `/var/lib/regisseur/events/DATE.jsonl` (`tokens`, `tokens_in`, …); the limits in the ticket's role in the instance |
-| **Tokens / Turns per ticket** | The share of its budget a ticket used, over its life in the record; the dashed line is 100% | `regisseur ls` shows each agent's turns and tokens against the budget |
+| **Cycle time per ticket** | One bar per ticket finished in the range, from the ticket first being seen to done: *agent time* (cyan, the turns), *waiting for the human* (amber, a question to its answer, and time in review), and *queue and the rest* (grey: waiting for a slot, blocked, idle). The note above it gives the three as shares of all the time. The axis stops short of a ticket much longer than the rest (marked ▸, the full time in the tooltip and the table) so the others can be read | The questions and answers in `mime log`; the turns' seconds in the `turn.ended` lines of `/var/lib/regisseur/events/DATE.jsonl` |
+| **Tokens per day**, **Turns per day** | What the agents spent each day. Tokens are input, output and cache written, which add up to the **Tokens** figure above; cache reads are far larger, are not in that figure, and show apart under a checkbox, off by default. The dashed line is the limit of the agents that worked that day, added up | The `turn.ended` lines of `/var/lib/regisseur/events/DATE.jsonl` (`tokens`, `tokens_in`, …); the limits in the ticket's role in the instance |
+| **Tokens / Turns per ticket** | The share of its budget a ticket used, over its life in the record; the dashed line is 100%, and the axis always reaches it, so a small share looks small | `regisseur ls` shows each agent's turns and tokens against the budget |
 | **Why tickets blocked** | Blocks by kind: `budget-turns`, `budget-tokens`, `turn-timeout`, `turn-failed`, `no-progress`, `vm-gone`, `spawn-failed`, other | The `blocked` tickets' reasons in `regisseur ls`; the `ticket.state` lines with `"to": "blocked"` in `/var/lib/regisseur/events/DATE.jsonl` |
 | **Failed ready-for-review** | **check**: regisseur looked at the pull request and it wasn't ready (no pull request, tests not passing, …). **nudge**: the agent ended a turn with neither a question nor a ready-for-review, and regisseur told it so | The `not-ready` messages from `system` in mime's log |
 | **Messages mime refused** | Messages the bus didn't accept, by day, with the most common reasons | `mime log`: the lines with `outcome: refused` |

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { blockedRows, budgetRows, compact, cycleBars, cycleShares, duration, fraction, gaps, unavailable, nowSummary, shortDay, type CycleRow, type Metrics, type Section } from "./metrics.ts";
+import { budgetAxisMax, codeSpans, cycleAxisCap, plural, prLabel, topReasons, utc, blockedRows, budgetRows, compact, cycleBars, cycleShares, duration, fraction, gaps, unavailable, nowSummary, shortDay, type CycleRow, type Metrics, type Section } from "./metrics.ts";
 import type { TicketList } from "./model.ts";
 
 const ok: Section = { needs: [], available: true, unavailable: [] };
@@ -128,4 +128,51 @@ test("the live part: agents, queue, review and blocked with their reasons", () =
   assert.deepEqual(n.review.map((t) => t.ticket), ["b"]);
   assert.deepEqual(n.blocked.map((b) => [b.ticket, b.reason]), [["c", "budget: turns"], ["d", "no progress"]]);
   assert.equal(nowSummary(undefined).agents, 0);
+});
+
+test("one turn is not 1 turns", () => {
+  assert.equal(plural(1, "turn"), "1 turn");
+  assert.equal(plural(0, "turn"), "0 turns");
+  assert.equal(plural(12, "turn"), "12 turns");
+  assert.equal(plural(1234, "token"), "1,234 tokens");
+});
+
+test("a pull request is #n, and anything else stays as given", () => {
+  assert.equal(prLabel("https://github.com/o/r/pull/85"), "#85");
+  assert.equal(prLabel("https://github.com/o/r/pull/85/files"), "#85");
+  assert.equal(prLabel("https://example.com/x"), "https://example.com/x");
+});
+
+test("times are UTC", () => {
+  assert.equal(utc("2026-11-29T14:56:20-05:00"), "2026-11-29 19:56 UTC");
+  assert.equal(utc("2026-11-29T14:56:20Z", true), "2026-11-29 14:56:20 UTC");
+  assert.equal(utc("nope"), "");
+  assert.equal(utc(null), "");
+});
+
+test("the budget axis always holds the 100% line", () => {
+  assert.equal(budgetAxisMax([3, 8]), 100);
+  assert.equal(budgetAxisMax([]), 100);
+  assert.equal(budgetAxisMax([undefined, 42]), 100);
+  assert.equal(budgetAxisMax([97, 134]), 140);
+});
+
+test("the cycle axis is capped only when one ticket would flatten the rest", () => {
+  const b = (h: number) => ({ agent: h, human: 0, other: 0 });
+  assert.equal(cycleAxisCap([b(1), b(2)]), undefined);
+  assert.equal(cycleAxisCap([b(1), b(1.2), b(0.8), b(1.1), b(0.9)]), undefined);
+  const cap = cycleAxisCap([b(0.5), b(0.7), b(1), b(0.4), b(1.2), b(0.9), b(6.9)]);
+  assert.ok(cap !== undefined && cap >= 1 && cap < 6.9);
+});
+
+test("the most common refusals are short", () => {
+  const long = "x".repeat(300);
+  const out = topReasons([{ reason: long, count: 4 }, { reason: "a", count: 3 }, { reason: "b", count: 2 }, { reason: "c", count: 1 }]);
+  assert.ok(out.length < 100);
+  assert.ok(out.endsWith("b (2)"));
+  assert.ok(!out.includes("c (1)"));
+});
+
+test("backticks become code spans", () => {
+  assert.deepEqual(codeSpans("only `since` here"), [["only ", false], ["since", true], [" here", false]]);
 });

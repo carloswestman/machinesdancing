@@ -8,6 +8,11 @@ import {
   budgetRows,
   compact,
   cycleBars,
+  cycleAxisCap,
+  budgetAxisMax,
+  codeSpans,
+  topReasons,
+  utc,
   cycleShares,
   duration,
   gaps,
@@ -130,12 +135,66 @@ function RangePicker({ range, onChange }: { range: Range; onChange: (r: Range) =
   );
 }
 
+/** Text with `code` spans: the backticks don't reach the page. */
+function Code({ text }: { text: string }) {
+  return (
+    <>
+      {codeSpans(text).map(([t, code], i) =>
+        code ? (
+          <code key={i} className="font-mono text-fg">
+            {t}
+          </code>
+        ) : (
+          t
+        ),
+      )}
+    </>
+  );
+}
+
+/** Tokens per day: input, output and cache written add up to the Tokens tile; cache reads are apart, off until asked for. */
+function TokensDay({ m }: { m: Metrics }) {
+  const [reads, setReads] = useState(false);
+  const days = m.usage.per_day ?? [];
+  return (
+    <ChartFrame
+      id="tokens-day"
+      title="Tokens per day"
+      note="Input, output and cache written, as the Tokens figure above counts them (cache reads left out). The dashed line is the limit of the agents that worked that day, added up (where their budget is in the record)."
+      table={{ head: ["day", "tokens", "in", "out", "cache write", "cache read", "budget"], rows: days.map((d) => [d.day, d.tokens, d.tokens_in, d.tokens_out, d.tokens_cache_write, d.tokens_cache_read, d.budget_tokens || "unknown"]) }}
+    >
+      <DayBars
+        data={days.map((d) => ({ ...d, budget: d.budget_tokens || undefined }) as never)}
+        limit="budget"
+        format={compact}
+        series={[
+          { key: "tokens_in", label: "input", color: chart.tokensIn },
+          { key: "tokens_out", label: "output", color: chart.tokensOut },
+          { key: "tokens_cache_write", label: "cache written", color: chart.cacheWrite },
+        ]}
+      />
+      <label className="mt-2 flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={reads} onChange={(e) => setReads(e.target.checked)} />
+        Show cache reads apart ({compact(m.usage.totals?.tokens_cache_read)} in the range)
+      </label>
+      {reads && (
+        <div className="mt-2">
+          <DayBars data={days as never} format={compact} height={160} series={[{ key: "tokens_cache_read", label: "cache read (not in Tokens)", color: chart.cacheRead }]} />
+        </div>
+      )}
+    </ChartFrame>
+  );
+}
+
 const hours = (h: number) => duration(h * 3600);
 
 /** The charts over the range, from /api/metrics. */
 export function Charts({ m }: { m: Metrics }) {
   const shares = cycleShares(m.cycle.tickets);
-  const bars = cycleBars(m.cycle.tickets).map((b) => ({ ...b, name: b.ticket }));
+  const rawBars = cycleBars(m.cycle.tickets);
+  const cap = cycleAxisCap(rawBars);
+  const cut = cap === undefined ? [] : rawBars.filter((b) => b.agent + b.human + b.other > cap);
+  const bars = rawBars.map((b) => ({ ...b, name: cap !== undefined && b.agent + b.human + b.other > cap ? `${b.ticket} ▸` : b.ticket }));
   const budget = budgetRows(m.usage.per_ticket);
   const noBudget = budget.filter((b) => !b.known).length;
   const blocked = blockedRows(m.blocked.by_kind);
@@ -157,7 +216,7 @@ export function Charts({ m }: { m: Metrics }) {
         <Tile label="Tickets done" value={ready(m.throughput) ? m.throughput.total : "unknown"} />
         <Tile label="Median cycle time" value={ready(m.cycle) ? duration(m.cycle.median_cycle_s) : "unknown"} hint={ready(m.cycle) ? `of ${m.cycle.with_cycle ?? 0} tickets` : undefined} />
         <Tile label="Turns" value={ready(m.usage) ? compact(totals?.turns) : "unknown"} />
-        <Tile label="Tokens" value={ready(m.usage) ? compact(totals?.tokens) : "unknown"} />
+        <Tile label="Tokens" value={ready(m.usage) ? compact(totals?.tokens) : "unknown"} hint={ready(m.usage) ? "cache reads not counted" : undefined} />
         <Tile label="Messages refused by mime" value={ready(m.refusals.mime) ? m.refusals.mime.total : "unknown"} />
       </div>
 
@@ -172,7 +231,7 @@ export function Charts({ m }: { m: Metrics }) {
         </details>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid items-start gap-4 lg:grid-cols-2">
         {ready(m.throughput) && (
           <ChartFrame id="throughput" title="Throughput: tickets done per day" note="Counted at a ticket's last done." table={{ head: ["day", "done"], rows: (m.throughput.per_day ?? []).map((d) => [d.day, d.done]) }}>
             <DayBars data={m.throughput.per_day ?? []} series={[{ key: "done", label: "tickets done", color: chart.done }]} />
@@ -183,13 +242,23 @@ export function Charts({ m }: { m: Metrics }) {
           <ChartFrame
             id="cycle"
             title="Cycle time per ticket: agent time and waiting for the human"
-            note={shares ? `Of all the cycle time, the agent's turns are ${Math.round(shares.agent * 100)}%, waiting for the human (answers and review) ${Math.round(shares.human * 100)}%, the rest (queue, blocked, idle) ${Math.round(shares.other * 100)}%.` : "No finished ticket with a known start in this range."}
+            note={
+              shares ? (
+                <>
+                  Of all the cycle time, the agent's turns are {Math.round(shares.agent * 100)}%, waiting for the human (answers and review) {Math.round(shares.human * 100)}%, the rest (queue, blocked, idle) {Math.round(shares.other * 100)}%.
+                  {cut.length > 0 && ` The axis stops at ${cap} h so the others can be read; ${cut.length === 1 ? "a longer ticket runs" : `${cut.length} longer tickets run`} off it, marked ▸ (the full time is in the tooltip and the table).`}
+                </>
+              ) : (
+                "No finished ticket with a known start in this range."
+              )
+            }
             table={{ head: ["ticket", "cycle", "agent", "human", "other", "start"], rows: (m.cycle.tickets ?? []).map((r) => [r.ticket, duration(r.cycle_s), duration(r.agent_s), duration(r.human_s), duration(r.other_s), r.start_basis]) }}
           >
             {bars.length > 0 && (
               <NameBars
                 data={bars}
                 format={hours}
+                max={cap}
                 series={[
                   { key: "agent", label: "agent time", color: chart.agent },
                   { key: "human", label: "waiting for the human", color: chart.human },
@@ -202,24 +271,7 @@ export function Charts({ m }: { m: Metrics }) {
 
         {ready(m.usage) && (
           <>
-            <ChartFrame
-              id="tokens-day"
-              title="Tokens per day"
-              note="The dashed line is the limit of the agents that worked that day, added up (where their budget is in the record)."
-              table={{ head: ["day", "tokens", "in", "out", "cache write", "cache read", "budget"], rows: (m.usage.per_day ?? []).map((d) => [d.day, d.tokens, d.tokens_in, d.tokens_out, d.tokens_cache_write, d.tokens_cache_read, d.budget_tokens || "unknown"]) }}
-            >
-              <DayBars
-                data={(m.usage.per_day ?? []).map((d) => ({ ...d, budget: d.budget_tokens || undefined }) as never)}
-                limit="budget"
-                format={compact}
-                series={[
-                  { key: "tokens_in", label: "input", color: chart.tokensIn },
-                  { key: "tokens_out", label: "output", color: chart.tokensOut },
-                  { key: "tokens_cache_write", label: "cache written", color: chart.cacheWrite },
-                  { key: "tokens_cache_read", label: "cache read", color: chart.cacheRead },
-                ]}
-              />
-            </ChartFrame>
+            <TokensDay m={m} />
             <ChartFrame
               id="turns-day"
               title="Turns per day"
@@ -231,7 +283,7 @@ export function Charts({ m }: { m: Metrics }) {
             <ChartFrame
               id="tokens-ticket"
               title="Tokens per ticket, against its budget"
-              note={`Per cent of the budget, over the ticket's life in the record. The dashed line is the budget (100%).${noBudget ? ` ${noBudget} without a recorded budget are in the table only.` : ""}`}
+              note={`Per cent of the budget, over the ticket's life in the record. The dashed line is the budget (100%), and the axis always reaches it.${noBudget ? ` ${noBudget} without a recorded budget are in the table only.` : ""}`}
               table={{ head: ["ticket", "tokens in range", "tokens in all", "budget", "state"], rows: (m.usage.per_ticket ?? []).map((t) => [t.ticket, t.tokens, t.tokens_total, t.budget_tokens ?? "unknown", t.state ?? ""]) }}
             >
               <NameBars
@@ -239,13 +291,14 @@ export function Charts({ m }: { m: Metrics }) {
                 series={[{ key: "tokens", label: "% of token budget", color: chart.tokensIn }]}
                 format={(n) => `${n}%`}
                 refX={100}
+                max={budgetAxisMax(budget.map((b) => b.tokens))}
                 stacked={false}
               />
             </ChartFrame>
             <ChartFrame
               id="turns-ticket"
               title="Turns per ticket, against its budget"
-              note="Per cent of the turn budget. The dashed line is the budget (100%)."
+              note="Per cent of the turn budget. The dashed line is the budget (100%), and the axis always reaches it."
               table={{ head: ["ticket", "turns in range", "turns in all", "budget"], rows: (m.usage.per_ticket ?? []).map((t) => [t.ticket, t.turns, t.turns_total, t.budget_turns ?? "unknown"]) }}
             >
               <NameBars
@@ -253,6 +306,7 @@ export function Charts({ m }: { m: Metrics }) {
                 series={[{ key: "turns", label: "% of turn budget", color: chart.turns }]}
                 format={(n) => `${n}%`}
                 refX={100}
+                max={budgetAxisMax(budget.map((b) => b.turns))}
                 stacked={false}
               />
             </ChartFrame>
@@ -286,7 +340,7 @@ export function Charts({ m }: { m: Metrics }) {
           <ChartFrame
             id="mime-refusals"
             title="Messages mime refused, per day"
-            note={m.refusals.mime.by_reason?.length ? `Most often: ${m.refusals.mime.by_reason.slice(0, 3).map((r) => `${r.reason} (${r.count})`).join("; ")}.` : "None in this range."}
+            note={m.refusals.mime.by_reason?.length ? `Most often: ${topReasons(m.refusals.mime.by_reason)}. The full text of every reason is in the table.` : "None in this range."}
             table={{ head: ["reason", "count"], rows: (m.refusals.mime.by_reason ?? []).map((r) => [r.reason, r.count]) }}
           >
             <DayBars data={m.refusals.mime.per_day ?? []} series={[{ key: "refused", label: "refused", color: chart.refused }]} />
@@ -296,13 +350,13 @@ export function Charts({ m }: { m: Metrics }) {
         <ChartFrame
           id="barre-refusals"
           title="Connections barre refused"
-          note={m.refusals.barre.note ?? "barre keeps no record yet: this shows only what its viewer still holds."}
+          note={<Code text={m.refusals.barre.note ?? "barre keeps no record yet: this shows only what its viewer still holds."} />}
           table={m.refusals.barre.per_day ? { head: ["day", "refused"], rows: m.refusals.barre.per_day.map((d) => [d.day, d.refused]) } : undefined}
         >
           {m.refusals.barre.available && m.refusals.barre.per_day ? (
             <>
               <p className="mb-1 text-sm">
-                {m.refusals.barre.total ?? 0} refused since {m.refusals.barre.since ? m.refusals.barre.since.replace("T", " ").slice(0, 16) + " UTC" : "barre's earliest kept line"} (what it keeps, not the {m.range}).
+                {m.refusals.barre.total ?? 0} refused since {m.refusals.barre.since ? utc(m.refusals.barre.since) : "barre's earliest kept line"} (what it keeps, not the {m.range}).
               </p>
               <DayBars data={m.refusals.barre.per_day} series={[{ key: "refused", label: "refused", color: chart.refused }]} height={160} />
             </>

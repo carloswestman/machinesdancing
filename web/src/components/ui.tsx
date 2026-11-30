@@ -64,8 +64,9 @@ export function Notice({ kind, title, children }: { kind: "blocked" | "refused";
   );
 }
 
+/** The time of day, in UTC like every time on the page. */
 export function time(at?: string): string {
   if (!at) return "";
   const d = new Date(at);
-  return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  return Number.isNaN(d.getTime()) ? "" : d.toISOString().slice(11, 19);
 }

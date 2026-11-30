@@ -94,14 +94,14 @@ export function NameBars({ data, series, format = (n: number) => String(n), name
     <ResponsiveContainer width="100%" height={height}>
       <BarChart data={data} layout="vertical" margin={{ ...MARGIN, left: 8 }}>
         <CartesianGrid stroke={chart.grid} horizontal={false} />
-        <XAxis type="number" tick={AXIS} stroke={chart.grid} tickFormatter={(n: number) => format(n)} domain={max ? [0, max] : undefined} allowDecimals />
+        <XAxis type="number" tick={AXIS} stroke={chart.grid} tickFormatter={(n: number) => format(n)} domain={max ? [0, max] : undefined} allowDataOverflow={!!max} allowDecimals />
         <YAxis type="category" dataKey={nameKey} tick={AXIS} stroke={chart.grid} width={width} interval={0} />
         <Tooltip {...TIP} formatter={(v) => (typeof v === "number" ? format(v) : String(v))} />
         <Legend wrapperStyle={{ color: colors.fg, fontSize: 12 }} />
         {series.map((s) => (
           <Bar key={s.key} dataKey={s.key} name={s.label} stackId={stacked ? "a" : undefined} fill={s.color} isAnimationActive={false} />
         ))}
-        {refX !== undefined && <ReferenceLine x={refX} stroke={chart.budget} strokeDasharray="6 4" strokeWidth={2} />}
+        {refX !== undefined && <ReferenceLine x={refX} stroke={chart.budget} strokeDasharray="6 4" strokeWidth={2} ifOverflow="extendDomain" label={{ value: "100% budget", position: "insideTopRight", fill: colors.fg, fontSize: 11 }} />}
       </BarChart>
     </ResponsiveContainer>
   );
