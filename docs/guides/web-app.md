@@ -51,7 +51,7 @@ Every time on the page is **UTC**, like the dashboard's days.
 
 The home page, `/`, is the live graph. From the top:
 
-- **Needs you**: one line above the graph with the counts, `? 2 questions · ■ 1 blocked · ✕ 3 refusals` (or "Nothing needs you"). It is always one line and doesn't move. A count is a button: it opens the list at that kind. The list is in the **side panel** while nothing is selected (on a phone, in a box under the line that scrolls): what wants you, strongest first. `? question waiting, 12m` (the agent has waited
+- **Needs you**: one line above the graph with the counts, `? 2 questions · ■ 1 blocked · ✕ 3 refusals` (or "Nothing needs you"). It is always one line and doesn't move. A count is a button: it opens the list at that kind. The list (the first 12, then "Show the other N") is in the **side panel** while nothing is selected (on a phone, in a box under the line that scrolls): what wants you, strongest first. `? question waiting, 12m` (the agent has waited
   12 minutes; it stays until you answer), then `■ blocked` tickets, then `✕ refused` (a message mime
   didn't accept, a connection barre refused, a check that failed). Each is a button that opens it, and the graph moves to it. A selection shows its detail in the panel, with **← Needs you** to go back (Escape does the same).
 - **The graph**: you, `system`, barre (the egress) and an agent for each ticket running. An agent's
@@ -79,7 +79,7 @@ The home page, `/`, is the live graph. From the top:
   nothing else on the page moves when agents come and go. **Drag** to pan. **Zoom** with a pinch, or
   Ctrl (⌘ on a Mac) and the wheel, at the pointer; a plain wheel scrolls the page, as it always did.
   The zoom is shown (`100%`) at the frame's top right, with **−**, **+**, **Fit** and **Follow**.
-  **Fit** shows everything (not smaller than 50 %: when there are more agents than fit, it shows the
+  **Fit** shows everything, in a grid whose columns follow how many agents there are and the shape of the frame (not smaller than 50 %: when there are more agents than fit, it shows the
   top of them, where the ones that need you are, and a marker on the frame's edge says `+12 below`;
   click it to go there). **Follow** eases the camera toward where messages are landing, so a replay can be watched
   without touching it; it is on in a replay and off live, and a pan or zoom of yours turns it off

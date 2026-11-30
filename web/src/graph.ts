@@ -44,8 +44,14 @@ export interface AgentNode {
   turns: number;
   tokens: number;
   slot: number;
+  /** Its place (where it is going). */
   x: number;
   y: number;
+  /** Where it is drawn: its place, or on its way there when the columns changed. */
+  rx: number;
+  ry: number;
+  moveFrom?: { x: number; y: number };
+  movedAt?: number;
   /** Set when a check failed, until it is old. */
   checkFailedAt?: number;
   born: number;
@@ -113,30 +119,58 @@ export const EDGE_WINDOW_MS = 10 * 60_000;
 export const REFUSAL_WINDOW_MS = 15 * 60_000;
 const MAX_REFUSALS = 200;
 const MAX_KEPT = 400;
-/** Below this width the hubs go in a row along the top and the agents take the whole width. */
+/** Below this frame width the hubs go in a row along the top and the grid takes the whole width. */
 export const COMPACT = 640;
 const SIDE = HUB_W + 40;
 const TOP = 84;
+/** Plan for at least this many agents when choosing the first columns (a page that starts empty). */
+const PLANNED = 12;
+/** The columns change only when another count makes Fit this much bigger (so it doesn't flip back and forth). */
+const HYSTERESIS = 1.15;
+export const MOVE_MS = 600;
+/** More lines than this within 100 ms are a bulk (a seek): nothing eases then. */
+const BURST = 60;
 
 /**
- * Where a place is, for a graph `width` CSS pixels wide: the graph is laid out in pixels (never
- * scaled), so its text is the size it is drawn at. The places are a grid between the hubs.
+ * The world, for a grid of `cols` columns. It is as wide as the grid and the hubs around it
+ * (human on its left, system on its right, barre over it; in a row along the top when the frame is
+ * compact): the world is the grid's, not the frame's, and the camera fits it to the frame.
  */
-export function layout(width: number): { cols: number; x0: number; top: number } {
-  const margin = width < COMPACT ? 8 : SIDE;
-  const usable = Math.max(NODE_W, width - 2 * margin);
-  const cols = Math.max(1, Math.floor((usable + 16) / PITCH_X));
-  const x0 = margin + (usable - ((cols - 1) * PITCH_X + NODE_W)) / 2;
-  return { cols, x0: Math.max(4, x0), top: width < COMPACT ? TOP : TOP };
+export function layout(cols: number, compact: boolean): { x0: number; top: number; width: number } {
+  const margin = compact ? 8 : SIDE;
+  const grid = (cols - 1) * PITCH_X + NODE_W;
+  return { x0: margin, top: TOP, width: grid + 2 * margin };
 }
 
-export function slotPosition(slot: number, width: number): { x: number; y: number } {
-  const { cols, x0, top } = layout(width);
+export function slotPosition(slot: number, cols: number, compact: boolean): { x: number; y: number } {
+  const { x0, top } = layout(cols, compact);
   return { x: x0 + (slot % cols) * PITCH_X, y: top + Math.floor(slot / cols) * PITCH_Y };
 }
 
-export function hubPosition(h: Hub, width: number): { x: number; y: number } {
-  if (width < COMPACT) return { x: h === "human" ? 8 : h === "system" ? width - HUB_W - 8 : (width - HUB_W) / 2, y: 12 };
+/** The height of the world for `slots` places in `cols` columns. */
+export function worldHeight(slots: number, cols: number): number {
+  return TOP + Math.ceil(Math.max(1, slots) / cols) * PITCH_Y + 12;
+}
+
+/** How much of the frame the grid fills at Fit (the zoom, 1 at most): what the choice of columns is judged by. */
+export function fitZoom(cols: number, slots: number, view: { w: number; h: number }, compact: boolean): number {
+  return Math.min(1, view.w / layout(cols, compact).width, view.h / worldHeight(slots, cols));
+}
+
+/** The columns that make the grid fill the frame best for `slots` places (more columns on a tie: the shape of a window is wide). */
+export function bestCols(slots: number, view: { w: number; h: number }, compact: boolean): number {
+  let best = 1;
+  let bestK = -1;
+  for (let c = 1; c <= Math.max(1, slots); c++) {
+    const k = fitZoom(c, slots, view, compact);
+    if (k >= bestK - 1e-9) [best, bestK] = [c, k];
+  }
+  return best;
+}
+
+export function hubPosition(h: Hub, cols: number, compact: boolean): { x: number; y: number } {
+  const width = layout(cols, compact).width;
+  if (compact) return { x: h === "human" ? 8 : h === "system" ? width - HUB_W - 8 : (width - HUB_W) / 2, y: 12 };
   return h === "human" ? { x: 8, y: 150 } : h === "system" ? { x: width - HUB_W - 8, y: 150 } : { x: (width - HUB_W) / 2, y: 12 };
 }
 
@@ -202,6 +236,8 @@ export class GraphStore {
   }
   /** Whether motion is drawn: off for `prefers-reduced-motion` and in the flat fallback. Then lines only bump counts. */
   animate = true;
+  /** Set when frames come a little slow: the trails and the pulse (the dearest touches) are dropped, before the flat fallback drops the rest. */
+  lite = false;
   /** Set while the human drags the time bar, or lines are applied in bulk: nothing travels, states just change. */
   still = false;
   private get moves(): boolean {
@@ -247,6 +283,10 @@ export class GraphStore {
     this.watched = undefined;
     this.lastIdleCheck = 0;
     this.camera.reset();
+    this.cols = 0;
+    this.hubFrom = undefined;
+    this.hubT = 1;
+    this.relayout();
     this.changed(true);
     if (!replay && this.lastList) this.syncTickets(this.lastList);
   }
@@ -273,21 +313,100 @@ export class GraphStore {
     return this.replay ? this.watched ?? this.lastAt : Date.now();
   }
 
-  /** How wide the frame is (CSS pixels); the places follow it. The frame's size is the window's, never the agents'. */
-  width = 900;
-  /** The frame's size: what the camera looks through. */
+  /** The frame's size: what the camera looks through, the window's and never the agents'. */
   view = { w: 900, h: 560 };
+  /** The grid's columns (chosen by the number of agents and the shape of the frame) and whether the frame is compact. */
+  cols = 0;
+  compact = false;
   /** Where the camera is: kept with the store, so it is kept for as long as the page is. */
   camera = new Camera();
-  /** The frame's size changed: the places are laid out again for its width (a node keeps its slot). */
+  /** The hubs ease to their places when the columns change: from where they were, and how far on (0 to 1). */
+  private hubFrom?: Record<Hub, { x: number; y: number }>;
+  private hubAt = 0;
+  hubT = 1;
+  private burstAt = 0;
+  private burstN = 0;
+  private slotsUsed(): number {
+    return this.slots.size ? Math.max(...this.slots) + 1 : 0;
+  }
+  /**
+   * The columns follow the number of places in use and the frame's shape, so Fit fills the frame.
+   * They change only when another count is 15% better for it; agents keep their order (their place
+   * number) and ease to where it puts them.
+   */
+  private relayout() {
+    const slots = Math.max(PLANNED, this.slotsUsed());
+    const want = bestCols(slots, this.view, this.compact);
+    const first = this.cols === 0;
+    if (!first && want !== this.cols && fitZoom(want, slots, this.view, this.compact) < fitZoom(this.cols, slots, this.view, this.compact) * HYSTERESIS) return;
+    if (!first && want === this.cols) return;
+    const at = this.clock();
+    // Agents ease to their new places, but not when lines are being applied in bulk (a jump of the time bar, the page's first lines): then they are there.
+    const eases = this.animate && !this.still && this.burstN < BURST;
+    if (!first && eases) {
+      this.hubFrom = { human: this.hubShown("human"), system: this.hubShown("system"), barre: this.hubShown("barre") };
+      this.hubAt = at;
+      this.hubT = 0;
+    }
+    this.cols = want;
+    for (const n of this.nodes.values()) {
+      const to = slotPosition(n.slot, want, this.compact);
+      if (!first && eases && (to.x !== n.x || to.y !== n.y)) {
+        n.moveFrom = { x: n.rx, y: n.ry };
+        n.movedAt = at;
+      } else n.rx = to.x, (n.ry = to.y), (n.moveFrom = n.movedAt = undefined);
+      n.x = to.x;
+      n.y = to.y;
+    }
+    this.changed(true);
+  }
+  /** The frame's size changed: the columns are chosen again (a node keeps its slot). */
   setView(w: number, h: number) {
     w = Math.max(200, Math.round(w));
     h = Math.max(100, Math.round(h));
+    const compact = w < COMPACT;
+    if (w === this.view.w && h === this.view.h && compact === this.compact && this.cols) return;
     this.view = { w, h };
-    if (w === this.width) return;
-    this.width = w;
-    for (const n of this.nodes.values()) Object.assign(n, slotPosition(n.slot, w));
-    this.changed(true);
+    if (compact !== this.compact) {
+      this.compact = compact;
+      this.cols = 0; // the hubs' places and the margins differ: a fresh choice
+    }
+    this.relayout();
+  }
+  /** Advances the easing of agents and hubs to their places. Returns whether anything is still on its way. */
+  stepMoves(clock = this.clock()): boolean {
+    let moving = false;
+    for (const n of this.nodes.values()) {
+      if (n.movedAt === undefined || !n.moveFrom) continue;
+      const t = (clock - n.movedAt) / MOVE_MS;
+      if (t >= 1 || !this.animate) {
+        n.rx = n.x;
+        n.ry = n.y;
+        n.moveFrom = n.movedAt = undefined;
+      } else {
+        const e = t < 0 ? 0 : t * t * (3 - 2 * t);
+        n.rx = n.moveFrom.x + (n.x - n.moveFrom.x) * e;
+        n.ry = n.moveFrom.y + (n.y - n.moveFrom.y) * e;
+        moving = true;
+      }
+    }
+    if (this.hubFrom) {
+      const t = (clock - this.hubAt) / MOVE_MS;
+      if (t >= 1 || !this.animate) {
+        this.hubT = 1;
+        this.hubFrom = undefined;
+      } else {
+        this.hubT = t < 0 ? 0 : t * t * (3 - 2 * t);
+        moving = true;
+      }
+    }
+    return moving;
+  }
+  /** Where a hub is drawn now. */
+  hubShown(h: Hub): { x: number; y: number } {
+    const to = hubPosition(h, this.cols || 1, this.compact);
+    const from = this.hubFrom?.[h];
+    return from ? { x: from.x + (to.x - from.x) * this.hubT, y: from.y + (to.y - from.y) * this.hubT } : to;
   }
   nodeRect(n: AgentNode): Rect {
     return agentRect(n);
@@ -322,7 +441,9 @@ export class GraphStore {
     let slot = 0;
     while (this.slots.has(slot)) slot++;
     this.slots.add(slot);
-    const n: AgentNode = { id: nodeId(vm), vm, ticket, role, state: "waiting", turns: 0, tokens: 0, slot, ...slotPosition(slot, this.width), born: now };
+    if (!this.cols) this.relayout();
+    const at = slotPosition(slot, this.cols || 1, this.compact);
+    const n: AgentNode = { id: nodeId(vm), vm, ticket, role, state: "waiting", turns: 0, tokens: 0, slot, ...at, rx: at.x, ry: at.y, born: now };
     if (this.moves) this.stirUntil = (n.appearedAt = this.clock()) + FADE_MS;
     this.removed.delete(vm);
     this.nodes.set(vm, n);
@@ -331,6 +452,7 @@ export class GraphStore {
       this.rec(ticket);
     }
     this.edge(vm, "system");
+    this.relayout();
     this.changed(true);
     return n;
   }
@@ -387,6 +509,7 @@ export class GraphStore {
     if (!n) return;
     this.slots.delete(n.slot);
     this.nodes.delete(vm);
+    this.relayout();
     if (!forget) this.removed.add(vm);
     if (this.moves) {
       const t = this.clock();
@@ -445,6 +568,9 @@ export class GraphStore {
   /** One line, from the stream or a replay. */
   apply(l: ReplayLine) {
     this.lines++;
+    const c = this.clock();
+    if (c - this.burstAt > 100) [this.burstAt, this.burstN] = [c, 0];
+    this.burstN++;
     const e = l.event;
     const at = Date.parse(str(e.at));
     const t = Number.isNaN(at) ? this.lastAt || Date.now() : at;
@@ -733,11 +859,16 @@ export interface Rect {
   h: number;
 }
 
+/** Where a node is drawn (on its way to its place, when the columns changed). */
 export function agentRect(n: AgentNode): Rect {
+  return { x: n.rx, y: n.ry, w: NODE_W, h: NODE_H };
+}
+/** Where a node is going. */
+export function placeRect(n: AgentNode): Rect {
   return { x: n.x, y: n.y, w: NODE_W, h: NODE_H };
 }
 export function hubRect(g: GraphStore, h: Hub): Rect {
-  return { ...hubPosition(h, g.width), w: HUB_W, h: HUB_H };
+  return { ...g.hubShown(h), w: HUB_W, h: HUB_H };
 }
 export const centre = (r: Rect) => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
 

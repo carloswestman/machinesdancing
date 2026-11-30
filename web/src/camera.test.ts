@@ -2,15 +2,16 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { generateDay } from "../scripts/generate-day.ts";
 import { Camera, FIT_MIN, MAX_ZOOM, MIN_ZOOM, NAME_ZOOM, FULL_ZOOM, bounds, clampCam, detailAt, fitTarget, focusPoint, hidden, reveal, toScreen, toWorld, zoomAt } from "./camera.ts";
-import { GraphStore, hit, agentRect, centre } from "./graph.ts";
+import { GraphStore, MOVE_MS, bestCols, fitZoom, hit, agentRect, centre } from "./graph.ts";
 import { drawGraph, drawMotion, MIN_FONT, PULSE } from "./graphDraw.ts";
 import type { ReplayLine } from "./replay.ts";
 
 const line = (source: ReplayLine["source"], id: string, event: Record<string, unknown>): ReplayLine => ({ source, id, event });
 const T = (min: number) => new Date(Date.UTC(2026, 0, 15, 12, min)).toISOString();
 const spawn = (vm: string, ticket: string, min = 0) => line("regisseur", `r${vm}`, { event: "agent.spawned", at: T(min), vm, ticket, role: "worker" });
-const many = (n: number) => {
+const many = (n: number, view = { w: 760, h: 480 }) => {
   const g = new GraphStore(true);
+  g.setView(view.w, view.h);
   for (let i = 0; i < n; i++) g.apply(spawn(`vm${i}`, `t-${i}`));
   return g;
 };
@@ -215,4 +216,85 @@ test("the generated day at 140 tickets keeps the frame the same size throughout"
   g.setView(900, 520);
   for (const l of generateDay({ tickets: 140 }) as ReplayLine[]) g.apply(l);
   assert.deepEqual(g.view, { w: 900, h: 520 });
+});
+
+test("the columns follow the number of agents and the shape of the frame, so Fit fills it", () => {
+  const view = { w: 1100, h: 640 };
+  const g = many(140, view);
+  const t = fitTarget(g, view);
+  // 140 places in a wide frame: a wide grid, not a tower; what Fit shows is most of the frame.
+  assert.ok(g.cols >= 6, `columns ${g.cols}`);
+  const b = bounds(g);
+  assert.ok(b.w * t.k >= view.w * 0.6, "fills the width");
+  assert.ok(Math.min(b.h * t.k, view.h) >= view.h * 0.6, "fills the height");
+  // The hubs are around the grid: inside the world, left, right and over it.
+  const hubs = g.hubRects();
+  assert.ok(hubs[0].x < agentRect([...g.nodes.values()][0]).x && hubs[1].x > agentRect([...g.nodes.values()][0]).x + 300);
+  // The best columns are the best by the zoom they give.
+  const best = bestCols(140, view, false);
+  for (let c = 1; c <= 140; c++) assert.ok(fitZoom(c, 140, view, false) <= fitZoom(best, 140, view, false) + 1e-9);
+});
+
+test("the columns keep every agent's order, change only after a margin, and the agents ease to their new places", () => {
+  const g = many(0, { w: 1100, h: 640 });
+  const seen: number[] = [];
+  let order: string[] = [];
+  let at = 0;
+  g.clock = () => at;
+  for (let i = 0; i < 140; i++) {
+    g.apply(spawn(`vm${i}`, `t-${i}`, i % 50));
+    if (seen[seen.length - 1] !== g.cols) seen.push(g.cols);
+    const slots = [...g.nodes.values()].sort((a, b) => a.slot - b.slot).map((n) => n.vm);
+    // The order of places is the order of arrival, whatever the columns.
+    order = slots;
+  }
+  assert.deepEqual(order, Array.from({ length: 140 }, (_, i) => `vm${i}`));
+  assert.ok(seen.length >= 2 && seen.length < 12, `columns changed ${seen.length - 1} times: ${seen}`);
+  assert.deepEqual(seen, [...seen].sort((a, b) => a - b), "they only grow while agents are added");
+  // A change moves agents from where they were: on its way for MOVE_MS, then there.
+  const h = new GraphStore(true);
+  h.setView(1100, 640);
+  let t = 1000;
+  h.clock = () => t;
+  for (let i = 0; i < 60; i++) (t += 200, h.apply(spawn(`w${i}`, `t-${i}`)));
+  const before = h.cols;
+  const probe = h.nodes.get("w40")!;
+  const from = { x: probe.rx, y: probe.ry };
+  for (let i = 60; i < 400 && h.cols === before; i++) (t += 200, h.apply(spawn(`w${i}`, `t-${i}`)));
+  assert.notEqual(h.cols, before);
+  assert.deepEqual({ x: probe.rx, y: probe.ry }, from, "not there yet");
+  assert.ok(probe.x !== from.x || probe.y !== from.y);
+  t += 300;
+  assert.equal(h.stepMoves(), true);
+  assert.ok(probe.rx !== from.x || probe.ry !== from.y);
+  t += 400;
+  assert.equal(h.stepMoves(), false);
+  assert.deepEqual({ x: probe.rx, y: probe.ry }, { x: probe.x, y: probe.y });
+});
+
+test("the columns don't flip back and forth when the count hovers near a change", () => {
+  const g = many(0, { w: 1100, h: 640 });
+  for (let i = 0; i < 60; i++) g.apply(spawn(`vm${i}`, `t-${i}`));
+  const base = g.cols;
+  let changes = 0;
+  let last = g.cols;
+  for (let k = 0; k < 40; k++) {
+    // One agent leaves and one arrives, again and again.
+    g.apply(line("regisseur", `x${k}`, { event: "agent.removed", at: T(1), vm: `vm${59 - (k % 5)}`, ticket: "t" }));
+    g.apply(spawn(`n${k}`, `t-n${k}`, 2));
+    if (g.cols !== last) (changes++, (last = g.cols));
+  }
+  assert.ok(changes <= 1, `${changes} changes from ${base}`);
+});
+
+test("lines applied in bulk (a seek) don't ease: the agents are at their places", () => {
+  const h = new GraphStore(true);
+  h.setView(1100, 640);
+  h.clock = () => 1000;
+  for (let i = 0; i < 300; i++) h.apply(spawn(`b${i}`, `t-${i}`));
+  // Only what came before the burst was recognised could ease; once it is, nothing does.
+  const late = [...h.nodes.values()].filter((n) => n.slot >= 60);
+  for (const n of late) assert.deepEqual([n.rx, n.ry, n.movedAt], [n.x, n.y, undefined]);
+  h.clock = () => 1000 + MOVE_MS + 1;
+  assert.equal(h.stepMoves(), false);
 });

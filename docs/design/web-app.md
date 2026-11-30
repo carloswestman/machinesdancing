@@ -555,14 +555,14 @@ travelling as they happen.
   follows it. Detail follows zoom: below 50 % a dot (with its glyph if it needs the human), to 95 %
   its name, then the whole node. Fit never goes below 50 %: what doesn't fit is marked on the
   frame's edges (`+12 below`, which a click eases to), and the page's first list places the agents
-  that need the human first so Fit shows them first. **Follow** (on in a replay, off live) eases the
+  that need the human first so Fit shows them first. The grid's columns are chosen from the number of agents and the frame's shape (with a 15% margin before they change, and agents easing to their new places), so Fit fills the frame with the hubs around it. **Follow** (on in a replay, off live) eases the
   camera toward the agents the latest lines name; a pan or zoom of the human turns it off and Fit turns
   the default back on. The cinematic touches are on the canvas, in the accents: the camera eases,
   nodes have a shadow and (for what needs you) a light, the background grid moves at half the pace
   of the nodes, messages leave a fading trail (a refused one's stops where it stops), and what
   needs the human pulses slowly (a question more than blocked, more than a refusal). With
   `prefers-reduced-motion` the camera jumps and there is no pulse, no trail and no parallax, while
-  the glow and shadow stay; the flat fallback drops all of them with the rest. The rules are in
+  the glow and shadow stay; under about 54 fps the page drops the trails and the pulse first ("lite"), and the flat fallback below about 28 fps drops the rest. The rules are in
   [web/STYLE.md](../../web/STYLE.md#the-frame-and-the-camera).
 
 - **The live graph** (`web/src/graph.ts`, `graphDraw.ts`, `components/GraphPage.tsx`). The tickets

@@ -67,7 +67,15 @@ function Counts({ items, onOpen }: { items: Attention[]; onOpen: (k: Attention["
 }
 
 /** What needs the human, in the order of weight: the side panel's when nothing is selected, and a box of fixed height on a phone. */
-function NeedsList({ items, onSelect, graph }: { items: Attention[]; onSelect: (a: Attention) => void; graph: GraphStore }) {
+const NEEDS_SHOWN = 12;
+/**
+ * Drawn again only when what it says changed (`sig`): the page renders every 250 ms in a replay, and
+ * the list's glowing rows are dear to paint, so an unchanged list costs nothing.
+ */
+const NeedsList = memo(
+  function NeedsList({ items, onSelect, graph }: { items: Attention[]; onSelect: (a: Attention) => void; graph: GraphStore; sig: string }) {
+  const [more, setMore] = useState(false);
+  const shown = more ? items.slice(0, 100) : items.slice(0, NEEDS_SHOWN);
   return (
     <section aria-labelledby="needs-h" className="space-y-1.5">
       <h2 id="needs-h" className="text-lg font-semibold">
@@ -77,7 +85,7 @@ function NeedsList({ items, onSelect, graph }: { items: Attention[]; onSelect: (
         <p className="text-sm text-muted">Nothing is waiting for you, blocked or refused.</p>
       ) : (
         <ul className="space-y-1">
-          {items.slice(0, 100).map((a, i) => {
+          {shown.map((a, i) => {
             const m = KIND_MEANING[a.kind];
             return (
               <li key={`${a.kind}-${a.vm}-${a.at ?? i}-${i}`} data-kind={a.kind}>
@@ -99,10 +107,16 @@ function NeedsList({ items, onSelect, graph }: { items: Attention[]; onSelect: (
           })}
         </ul>
       )}
-      {items.length > 100 && <p className="text-xs text-muted">The other {items.length - 100} are in the list below.</p>}
+      {items.length > NEEDS_SHOWN && (
+        <button type="button" className="btn !py-1 text-xs" aria-expanded={more} onClick={() => setMore(!more)}>
+          {more ? `Show only the first ${NEEDS_SHOWN}` : `Show the other ${Math.min(items.length, 100) - NEEDS_SHOWN}`}
+        </button>
+      )}
     </section>
   );
-}
+  },
+  (a, b) => a.sig === b.sig && a.onSelect === b.onSelect,
+);
 
 interface RowData {
   ticket: string;
@@ -503,6 +517,8 @@ export const GraphPage = memo(function GraphPage({ live, list }: { live: Live; l
     }, 0);
   }, []);
   const items = g.attention(now);
+  // The list is made again once a second at most (a replay changes every wait many times a second), the counts at every render.
+  const listItems = useMemo(() => g.attention(now), [now, g]); // eslint-disable-line react-hooks/exhaustive-deps
   const showCanvas = wide || showGraph;
   const side = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -526,6 +542,9 @@ export const GraphPage = memo(function GraphPage({ live, list }: { live: Live; l
       if (scroller && first) scroller.scrollTop += first.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 4;
     }, 0);
   };
+  const pickRef = useRef<(a: Attention) => void>(() => {});
+  const pickStable = useCallback((a: Attention) => pickRef.current(a), []);
+  const sig = listItems.map((a) => `${a.kind}|${a.vm}|${a.ticket}|${a.waited === undefined ? "" : formatWait(a.waited)}|${a.kind === "question" ? g.title(a.ticket ?? "") ?? "" : ""}|${a.text}`).join("\n");
   const pick = (a: Attention) => {
     const target = a.target;
     if ("edge" in target) {
@@ -536,12 +555,13 @@ export const GraphPage = memo(function GraphPage({ live, list }: { live: Live; l
       if (node) select({ node: node.id, ticket: node.ticket });
     }
   };
+  pickRef.current = pick;
   return (
     <div className="space-y-3">
       <Counts items={items} onOpen={openKind} />
       {!wide && (
         <div ref={box} className="h-56 overflow-auto" tabIndex={-1}>
-          <NeedsList items={items} onSelect={pick} graph={g} />
+          <NeedsList items={listItems} onSelect={pickStable} graph={g} sig={sig} />
         </div>
       )}
       <div className="grid items-start gap-x-6 gap-y-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:[grid-template-areas:'graph_panel''list_panel''feed_panel']">
@@ -565,7 +585,7 @@ export const GraphPage = memo(function GraphPage({ live, list }: { live: Live; l
             <Panel key={live.past ? "past" : "live"} sel={sel} live={live} now={now} onClose={() => setSel(undefined)} back={wide ? "Needs you" : "Close"} innerRef={panel} />
           ) : wide ? (
             <div className="space-y-3">
-              <NeedsList items={items} onSelect={pick} graph={g} />
+              <NeedsList items={listItems} onSelect={pickStable} graph={g} sig={sig} />
               <p className="text-xs text-muted">Pick a node or a line in the graph, or an agent in the list: its ticket, its messages or its egress open here, and Escape comes back to this.</p>
             </div>
           ) : null}

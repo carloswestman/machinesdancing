@@ -542,7 +542,7 @@ export function drawMotion(ctx: Ctx, g: GraphStore, clock: number, w: number, h:
       grow(sx, sy, 6 * dot);
     }
     const tp = f.stopAt === undefined ? trailOk : trailNo;
-    for (let j = 0; j < TRAIL_STEPS; j++) {
+    for (let j = 0; j < (g.lite ? 0 : TRAIL_STEPS); j++) {
       const f1 = head - j * TRAIL_STEP;
       if (f1 <= 0) break;
       const a = along(ends.a, ends.b, f.dir === "out", f1);
@@ -599,7 +599,7 @@ export function drawMotion(ctx: Ctx, g: GraphStore, clock: number, w: number, h:
       grow(r.x + r.w / 2, r.y + r.h / 2, r.w / 2 + 24 * Math.max(0.5, k));
       moving = true;
     }
-    const why = need.get(n.vm);
+    const why = g.lite ? undefined : need.get(n.vm);
     if (why) {
       // The slow pulse of what needs the human: a ring that swells and fades, by weight.
       const { period, strength } = PULSE[why];

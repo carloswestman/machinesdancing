@@ -4,7 +4,7 @@
 // size with what is in it; the camera moves inside it. Everything is drawn at the zoomed scale
 // every frame (text included), never as a stretched picture.
 
-import type { AgentNode, GraphStore, Rect } from "./graph.ts";
+import { HUBS, HUB_H, HUB_W, hubPosition, placeRect, type AgentNode, type GraphStore, type Rect } from "./graph.ts";
 
 export interface Cam {
   x: number;
@@ -63,8 +63,8 @@ export function bounds(g: GraphStore): Rect {
     x1 = Math.max(x1, r.x + r.w);
     y1 = Math.max(y1, r.y + r.h);
   };
-  for (const r of g.hubRects()) add(r);
-  for (const n of g.nodes.values()) add(g.nodeRect(n));
+  for (const h of HUBS) add({ ...hubPosition(h, g.cols || 1, g.compact), w: HUB_W, h: HUB_H });
+  for (const n of g.nodes.values()) add(placeRect(n));
   return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 }
 
@@ -81,7 +81,7 @@ export function clampCam(c: Cam, b: Rect, v: View): Cam {
   };
 }
 
-const MARGIN = 10;
+const MARGIN = 16;
 
 /**
  * Where "Fit" puts the camera: everything in the frame at up to 100% and down to FIT_MIN, the top
@@ -99,7 +99,8 @@ export function fitTarget(g: GraphStore, v: View, focus?: { x: number; y: number
   return clampCam({ x, y, k }, b, v);
 }
 
-const same = (a: Cam, b: Cam) => Math.abs(a.x - b.x) * a.k < 0.5 && Math.abs(a.y - b.y) * a.k < 0.5 && Math.abs(a.k / b.k - 1) < 0.002;
+/** Whether two cameras are the same to within `px` pixels and `zr` of zoom. */
+const same = (a: Cam, b: Cam, px = 0.5, zr = 0.002) => Math.abs(a.x - b.x) * a.k < px && Math.abs(a.y - b.y) * a.k < px && Math.abs(a.k / b.k - 1) < zr;
 
 const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 
@@ -118,6 +119,8 @@ export class Camera {
   /** Set when the human chose Follow on or off; unset means the page's default (on in a replay). */
   userFollow?: boolean;
   private anim?: { from: Cam; to: Cam; t0: number; ms: number };
+  /** Whether the move under way is the human's (drawn at every frame) and not Fit's or Follow's (drawn at 30 a second). */
+  byHuman = false;
   /** Bumps on every change, so the canvas knows to redraw and the zoom label to say it. */
   version = 0;
 
@@ -140,9 +143,14 @@ export class Camera {
     this.version++;
   }
 
-  /** Moves to `to`: eased over `ms`, or at once when `animate` is off (reduced motion). */
-  ease(to: Cam, now: number, animate: boolean, ms = EASE_MS) {
-    if (same(to, this.target)) return;
+  /**
+   * Moves to `to`: eased over `ms`, or at once when `animate` is off (reduced motion). `loose`: a
+   * move of Fit or Follow, which is not worth starting for a few pixels (a row of agents more or
+   * less would keep the camera forever on its way).
+   */
+  ease(to: Cam, now: number, animate: boolean, ms = EASE_MS, loose = false) {
+    if (loose ? same(to, this.target, 16, 0.03) : same(to, this.target)) return;
+    this.byHuman = false;
     if (!animate || ms <= 0) {
       this.c = to;
       this.anim = undefined;
@@ -168,6 +176,7 @@ export class Camera {
     this.mode = "free";
     this.userFollow = false;
     this.anim = undefined;
+    this.byHuman = true;
     this.c = clampCam(c, b, v);
     this.version++;
   }

@@ -208,10 +208,17 @@ if (app) {
         await page.keyboard.press(i % 4 === 3 ? "0" : "+");
       }
     })();
+    // How long the drawing was at each quality (full, lite, flat), sampled twice a second.
+    const quality = {};
+    const sampler = setInterval(async () => {
+      const q = await page.getAttribute('[data-steady="frame"]', "data-quality").catch(() => null);
+      if (q) quality[q] = (quality[q] ?? 0) + 1;
+    }, 500);
     await page.waitForFunction(() => window.__perf, null, { timeout: (seconds + 120) * 1000, polling: 500 });
+    clearInterval(sampler);
     moving = false;
     await drive;
-    console.log(JSON.stringify({ app: true, camera: camera ? "moving" : "still", tickets, speed, throttle, ...(await page.evaluate(() => window.__perf)) }));
+    console.log(JSON.stringify({ app: true, camera: camera ? "moving" : "still", quality, tickets, speed, throttle, ...(await page.evaluate(() => window.__perf)) }));
     await page.close();
   }
   await browser.close();

@@ -10,6 +10,9 @@ const FLAT_MEAN_MS = 36;
 const RETRY_MS = 15_000;
 const RETRY_MAX_MS = 240_000;
 const ROOM_MS = 5;
+/** Between 57 and 28 fps the trails and the pulse are dropped (they come back after LITE_RETRY_MS); under 28 the graph draws flat. */
+const LITE_MEAN_MS = 17.5;
+const LITE_RETRY_MS = 30_000;
 
 // The graph on two canvases (open question 9 of the design), in a frame whose size is the
 // window's and never the agents': the scene, drawn when something changed (or the camera moves),
@@ -33,7 +36,7 @@ const SIDES: Side[] = ["above", "below", "left", "right"];
 const NONE = { above: 0, below: 0, left: 0, right: 0 };
 /** The least time between two updates of what the frame says about the camera, and between two frames of a pulse alone (ms). */
 const UI_MS = 120;
-const PULSE_MS = 32;
+const PULSE_MS = 50;
 const KEY_PAN = 80;
 const ZOOM_STEP = 1.25;
 
@@ -49,6 +52,7 @@ export function GraphCanvas({ graph, selected, onSelect, attached = false }: { g
   const dirty = useRef(true);
   const data = useRef(false);
   const [flat, setFlat] = useState(false);
+  const [lite, setLite] = useState(false);
   const [zoom, setZoom] = useState(100);
   const [following, setFollowing] = useState(false);
   const [more, setMore] = useState(NONE);
@@ -106,6 +110,8 @@ export function GraphCanvas({ graph, selected, onSelect, attached = false }: { g
     };
     const tryMotion = () => {
       isFlat = false;
+      graph.lite = false;
+      setLite(false);
       setFlat(false);
       frames = [];
       prevFrame = 0;
@@ -159,7 +165,7 @@ export function GraphCanvas({ graph, selected, onSelect, attached = false }: { g
         cam.ease(fitTarget(graph, v, stuck), t, animate, EASE_MS);
       } else if (f && !mid(f)) {
         const k = cam.target.k;
-        cam.ease(clampCam({ k, x: f.x - v.w / 2 / k, y: f.y - v.h / 2 / k }, bounds(graph), v), t, animate, EASE_MS);
+        cam.ease(clampCam({ k, x: f.x - v.w / 2 / k, y: f.y - v.h / 2 / k }, bounds(graph), v), t, animate, EASE_MS, true);
       }
       first = false;
     };
@@ -168,6 +174,7 @@ export function GraphCanvas({ graph, selected, onSelect, attached = false }: { g
       cam.mode = "free";
       cam.userFollow = false;
       cam.ease(clampCam(to, bounds(graph), graph.view), graph.clock(), graph.animate, ms);
+      cam.byHuman = true;
       dirty.current = true;
       kick();
     };
@@ -224,6 +231,8 @@ export function GraphCanvas({ graph, selected, onSelect, attached = false }: { g
       }
     };
     let lastPulse = 0;
+    let liteAt = 0;
+    let wasPlacing = false;
     const frame = () => {
       raf = 0;
       if (document.hidden) return; // nothing is drawn while the tab is hidden
@@ -238,7 +247,15 @@ export function GraphCanvas({ graph, selected, onSelect, attached = false }: { g
         retarget();
       }
       const camMoved = cam.step(graph.clock(), graph.view);
-      if (camMoved) dirty.current = true;
+      // Fit's and Follow's moves (and agents easing to new places) are drawn with the lines' changes, at 25 a second at most,
+      // and once more when they arrive; the human's at every frame.
+      const placing = graph.stepMoves(graph.clock());
+      if (camMoved || placing) {
+        if (cam.byHuman && !placing) dirty.current = true;
+        else if ((!cam.moving && !placing) || !graph.animate) dirty.current = true;
+        else data.current = true;
+      } else if (wasPlacing) dirty.current = true;
+      wasPlacing = placing;
       // The scene: a change of the lines can wait for the next frame but one; a
       // selection, the keyboard's focus, the camera or a resize is drawn at once.
       if (dirty.current || (data.current && t - lastDraw >= DATA_MS)) {
@@ -260,14 +277,14 @@ export function GraphCanvas({ graph, selected, onSelect, attached = false }: { g
       }
       // What moves.
       const wantsOverlay = graph.animate && !isFlat;
-      // A pulse alone is slow: it is drawn at 30 frames a second at most.
+      // A pulse alone is slow: it is drawn at 20 frames a second at most.
       const pulseOnly = pulsing && !flying && !camMoved && !graph.flights.length && !graph.leaving.length && !graph.stirring;
       if (pulseOnly && t - lastPulse < PULSE_MS) {
         if (!dirty.current) {
           raf = requestAnimationFrame(frame);
           return;
         }
-      } else if (wantsOverlay && (graph.flights.length || graph.leaving.length || flying || pulsing || graph.stirring || graph.needs().size || camMoved)) {
+      } else if (wantsOverlay && (graph.flights.length || graph.leaving.length || flying || pulsing || graph.stirring || (!graph.lite && graph.needs().size) || camMoved)) {
         lastPulse = t;
         const r = drawMotion(octx, graph, graph.clock(), graph.view.w, graph.view.h, dpr);
         flying = r.moving;
@@ -277,6 +294,7 @@ export function GraphCanvas({ graph, selected, onSelect, attached = false }: { g
         octx.clearRect(0, 0, graph.view.w, graph.view.h);
         flying = pulsing = false;
       }
+      if (graph.lite && t - liteAt > LITE_RETRY_MS) (graph.lite = false), setLite(false);
       // Watch the frames of a run of motion (a gap in it, when nothing moved, isn't a missed frame).
       // A camera that moves redraws the whole scene each frame, so it counts too; a pulse alone doesn't.
       const busy = flying || camMoved;
@@ -285,9 +303,19 @@ export function GraphCanvas({ graph, selected, onSelect, attached = false }: { g
         prevFrame = t;
         const from = t - FLAT_WINDOW_MS;
         while (frames.length && frames[0][0] < from) frames.shift();
-        if (!isFlat && frames.length >= 8 && frames[frames.length - 1][0] - frames[0][0] >= FLAT_WINDOW_MS * 0.8 && frames.reduce((a, f) => a + f[1], 0) / frames.length > FLAT_MEAN_MS) goFlat(t);
+        if (frames.length >= 8 && frames[frames.length - 1][0] - frames[0][0] >= FLAT_WINDOW_MS * 0.8) {
+          const mean = frames.reduce((a, f) => a + f[1], 0) / frames.length;
+          if (!isFlat && mean > FLAT_MEAN_MS) goFlat(t);
+          else if (!isFlat && !graph.lite && mean > LITE_MEAN_MS) {
+            graph.lite = true;
+            setLite(true);
+            liteAt = t;
+            frames = [];
+            dirty.current = true;
+          }
+        }
       } else prevFrame = 0;
-      if (flying || pulsing || cam.moving || dirty.current || data.current) raf = requestAnimationFrame(frame);
+      if (flying || pulsing || cam.moving || placing || dirty.current || data.current) raf = requestAnimationFrame(frame);
     };
     const kick = () => {
       if (!raf && !document.hidden) raf = requestAnimationFrame(frame);
@@ -351,6 +379,7 @@ export function GraphCanvas({ graph, selected, onSelect, attached = false }: { g
       cancelAnimationFrame(raf);
       reduce.removeEventListener("change", setMotion);
       graph.animate = true;
+      graph.lite = false;
       graph.stopMotion();
     };
   }, [graph]);
@@ -415,6 +444,7 @@ export function GraphCanvas({ graph, selected, onSelect, attached = false }: { g
       <div
         ref={frameEl}
         data-steady="frame"
+        data-quality={flat ? "flat" : lite ? "lite" : "full"}
         className={cn("relative w-full overflow-hidden rounded-lg border border-line bg-panel/60", attached && "rounded-b-none border-b-0")}
         style={{ height: FRAME_HEIGHT }}
       >
@@ -508,7 +538,7 @@ export function GraphCanvas({ graph, selected, onSelect, attached = false }: { g
           }}
         />
         <canvas ref={over} aria-hidden="true" className="pointer-events-none absolute left-0 top-0" />
-        <div className="absolute right-2 top-2 z-10 flex items-center gap-1 rounded-lg bg-void/70 p-1 text-xs backdrop-blur-sm">
+        <div className="absolute right-2 top-2 z-10 flex items-center gap-1 rounded-lg bg-void/70 p-1 text-xs">
           <button type="button" className="btn !px-2 !py-0.5" aria-label="Zoom out" onClick={() => act.current.zoomBy(1 / ZOOM_STEP)}>
             −
           </button>

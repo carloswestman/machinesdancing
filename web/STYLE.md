@@ -107,7 +107,7 @@ setting while it's open.
 dropped (the counts don't depend on dots). Nothing is drawn while the tab is hidden. The moving
 things are on a layer of their own over the scene, so a frame of motion doesn't redraw the scene
 (the scene is redrawn at most every 40 ms, when the lines changed). If frames are missed (under
-about 28 fps over 2.5 s: frames of the camera moving count, a pulse alone doesn't) the graph **draws flat**: no trails, no pulse (the first things the cinematic touches cost), and no glow, no dots, no fades, counts only, the camera jumps, and the
+about 28 fps over 2.5 s: frames of the camera moving count, a pulse alone doesn't) the graph **draws flat**. Before that, under about 54 fps (a mean frame over 18.5 ms) it goes **lite**: no trails and no pulse, the first things the cinematic touches cost; it tries them again after 30 s. Flat has no glow, no dots, no fades, counts only, the camera jumps, and the
 page says so above the drawing; it tries motion again after 15 s (then 30, 60, up to 4 min if it has
 to fall back again) once flat frames are cheap.
 
@@ -115,7 +115,7 @@ to fall back again) once flat frames are cheap.
 
 The home page (`/`), drawn on a canvas (`src/graphDraw.ts`) with the same accents and the same
 rule: colour is never the only signal. The state of an agent is its **shape**, its **light** and a
-**glyph with a word**; a node is `132 × 46` at 100% and says its ticket (in full when it fits, cut with … when not) and its state in two lines. The graph is laid out in CSS pixels, as wide as its frame, and drawn at the camera's zoom every frame (never a stretched bitmap), so **no text on the canvas is under 11 px at any zoom**: the places are a grid of as many columns as fit between the hubs (the hubs go in a row along the top under 640 px).
+**glyph with a word**; a node is `132 × 46` at 100% and says its ticket (in full when it fits, cut with … when not) and its state in two lines. The graph is laid out in CSS pixels, as wide as its frame, and drawn at the camera's zoom every frame (never a stretched bitmap), so **no text on the canvas is under 11 px at any zoom**: the places are a grid whose **columns are chosen from the number of agents and the shape of the frame**, so that Fit fills the frame (the zoom Fit gives is the best over the column counts); the hubs are around the grid's edges (human left, system right, barre over it; in a row along the top under 640 px). The columns change only when another count makes Fit 15% bigger (so they don't flip back and forth), every agent keeps its order (its place number), and agents and hubs ease to their new places over 0.6 s (they jump with reduced motion, and when lines are applied in bulk, as a seek does).
 
 **Detail follows zoom.** Below 50 % an agent is a **dot** (5 px, 7 px for a question) in its state's colour, with a soft halo and its glyph beside it (`?` `■` `✕`) when it needs the human; from 50 % to 95 % it is its shape with its **name** alone, 11 px, in a box that shrinks with the zoom; from 95 % the **whole node** as above. The thresholds are about readability: a name needs a box of about 66 px (50 %), and the node's text is 11 px from 95 % up. Count labels on the lines go with the dots (they are left off below 50 %, except a refusal's). The hubs never get smaller than 70 % of their size.
 
