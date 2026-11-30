@@ -165,6 +165,46 @@ export function warmSprites(res: number): () => void {
   };
 }
 
+/**
+ * A node's text (its name, and its state's word when the zoom shows the whole node). The scene draws it,
+ * and the motion layer draws it again over a state change's fading body, which would otherwise cover it.
+ */
+function label(ctx: Ctx, n: AgentNode, r: Box, detail: "name" | "full", k: number, now: number, c: string): void {
+  const tk = Math.max(1, k);
+  const NAME = `12px ${MONO}`;
+  const WORD = `600 ${MIN_FONT}px ${SANS}`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = text.fg;
+  if (detail === "name") {
+    ctx.fillText(fit(ctx, `${MIN_FONT}px ${MONO}`, n.ticket || n.vm, Math.max(10, r.w - 10)), r.x + r.w / 2, r.y + r.h / 2 + 0.5);
+    return;
+  }
+  // The whole node. Text keeps 11 px at least, so a node a little under 100% is still read; it is laid out in the node's own units.
+  const room = ((NODE_W - 24) * k) / tk;
+  const NAMEZ = `${12 * tk}px ${MONO}`;
+  const WORDZ = `600 ${MIN_FONT * tk}px ${SANS}`;
+  // A node whose ticket isn't known is named by its VM (so two can be told apart), with "ticket unknown" under it.
+  const unknown = !n.ticket;
+  ctx.fillText(fit(ctx, NAME, n.ticket || n.vm, room, NAMEZ), r.x + r.w / 2, r.y + (unknown ? 11 : 16) * k);
+  if (unknown) {
+    ctx.fillStyle = text.muted;
+    ctx.fillText(fit(ctx, WORD, "ticket unknown", room, WORDZ), r.x + r.w / 2, r.y + 24 * k);
+  }
+  const word = n.state === "question" && n.question?.at !== undefined ? `? ${formatWait(Math.max(0, now - n.question.at))}` : `${STATE_WORD[n.state].glyph} ${n.state === "turn" ? "turn" : STATE_WORD[n.state].word}`;
+  ctx.fillStyle = n.state === "waiting" || n.state === "gone" ? text.muted : c;
+  ctx.fillText(fit(ctx, WORD, word, room, WORDZ), r.x + r.w / 2, r.y + (unknown ? 37 : 32) * k);
+  if (n.checkFailedAt !== undefined && n.checkFailedAt > now - REFUSAL_WINDOW_MS) {
+    ctx.fillStyle = accents.refused;
+    ctx.beginPath();
+    ctx.arc(r.x + r.w - 4 * k, r.y + 4 * k, 9 * k, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = surfaces.void;
+    ctx.font = `700 ${MIN_FONT * tk}px ${SANS}`;
+    ctx.fillText("✕", r.x + r.w - 4 * k, r.y + 4.5 * k);
+  }
+}
+
 /** A node's body in one state at scale `s`: its light and shadow, its shape, its fill and its outline. `alpha` is for a transition. */
 function body(ctx: Ctx, state: AgentState, r: Box, res: number, flat: boolean, alpha: number, s = 1) {
   if (alpha <= 0) return;
@@ -378,9 +418,6 @@ export function drawGraph(ctx: Ctx, g: GraphStore, sel: Selection | undefined, f
   }
   // Agents, as much as the zoom lets be read: a dot, its name, or the whole node (shape, light and a glyph with a word).
   const need = g.needs(now);
-  const NAME = `12px ${MONO}`;
-  const WORD = `600 ${MIN_FONT}px ${SANS}`;
-  const tk = Math.max(1, k);
   for (const n of g.nodes.values()) {
     const r = onScreen(cam, n);
     if (r.x + r.w < -pad || r.y + r.h < -pad || r.x > view.w + pad || r.y > view.h + pad) continue;
@@ -426,35 +463,7 @@ export function drawGraph(ctx: Ctx, g: GraphStore, sel: Selection | undefined, f
       ctx.strokeStyle = text.fg;
       ctx.strokeRect(r.x - 4, r.y - 4, r.w + 8, r.h + 8);
     }
-    ctx.textAlign = "center";
-    ctx.fillStyle = text.fg;
-    if (detail === "name") {
-      ctx.fillText(fit(ctx, `${MIN_FONT}px ${MONO}`, n.ticket || n.vm, Math.max(10, r.w - 10)), r.x + r.w / 2, r.y + r.h / 2 + 0.5);
-      continue;
-    }
-    // The whole node. Text keeps 11 px at least, so a node a little under 100% is still read; it is laid out in the node's own units.
-    const room = ((NODE_W - 24) * k) / tk;
-    const NAMEZ = `${12 * tk}px ${MONO}`;
-    const WORDZ = `600 ${MIN_FONT * tk}px ${SANS}`;
-    // A node whose ticket isn't known is named by its VM (so two can be told apart), with "ticket unknown" under it.
-    const unknown = !n.ticket;
-    ctx.fillText(fit(ctx, NAME, n.ticket || n.vm, room, NAMEZ), r.x + r.w / 2, r.y + (unknown ? 11 : 16) * k);
-    if (unknown) {
-      ctx.fillStyle = text.muted;
-      ctx.fillText(fit(ctx, WORD, "ticket unknown", room, WORDZ), r.x + r.w / 2, r.y + 24 * k);
-    }
-    const word = n.state === "question" && n.question?.at !== undefined ? `? ${formatWait(Math.max(0, now - n.question.at))}` : `${STATE_WORD[n.state].glyph} ${n.state === "turn" ? "turn" : STATE_WORD[n.state].word}`;
-    ctx.fillStyle = n.state === "waiting" || n.state === "gone" ? text.muted : c;
-    ctx.fillText(fit(ctx, WORD, word, room, WORDZ), r.x + r.w / 2, r.y + (unknown ? 37 : 32) * k);
-    if (n.checkFailedAt !== undefined && n.checkFailedAt > now - REFUSAL_WINDOW_MS) {
-      ctx.fillStyle = accents.refused;
-      ctx.beginPath();
-      ctx.arc(r.x + r.w - 4 * k, r.y + 4 * k, 9 * k, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = surfaces.void;
-      ctx.font = `700 ${MIN_FONT * tk}px ${SANS}`;
-      ctx.fillText("✕", r.x + r.w - 4 * k, r.y + 4.5 * k);
-    }
+    label(ctx, n, r, detail, k, now, c);
   }
   // The keyboard's focus.
   if (focus && "node" in focus) {
@@ -583,6 +592,8 @@ export function drawMotion(ctx: Ctx, g: GraphStore, clock: number, w: number, h:
     if (r.x + r.w < -40 || r.y + r.h < -40 || r.x > w + 40 || r.y > h + 40) continue;
     if (detail !== "dot" && n.prev !== undefined && n.changedAt !== undefined && clock - n.changedAt < TRANSITION_MS) {
       body(ctx, n.prev, r, res, false, 1 - (clock - n.changedAt) / TRANSITION_MS, k);
+      // The old body covers the text under it on the scene: say it again.
+      label(ctx, n, r, detail, k, g.now(), stateColour[n.state]);
       grow(r.x + r.w / 2, r.y + r.h / 2, r.w / 2 + 40 * k);
       moving = true;
     }
