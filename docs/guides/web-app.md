@@ -51,9 +51,9 @@ Every time on the page is **UTC**, like the dashboard's days.
 
 The home page, `/`, is the live graph. From the top:
 
-- **Needs you**: what wants the human, strongest first: a count of each kind, the first four on one line each, and "Show the other N" for the rest. `? question waiting, 12m` (the agent has waited
+- **Needs you**: one line above the graph with the counts, `? 2 questions · ■ 1 blocked · ✕ 3 refusals` (or "Nothing needs you"). It is always one line and doesn't move. A count is a button: it opens the list at that kind. The list (the first 12, then "Show the other N") is in the **side panel** while nothing is selected (on a phone, in a box under the line that scrolls): what wants you, strongest first. `? question waiting, 12m` (the agent has waited
   12 minutes; it stays until you answer), then `■ blocked` tickets, then `✕ refused` (a message mime
-  didn't accept, a connection barre refused, a check that failed). Each is a button that opens it.
+  didn't accept, a connection barre refused, a check that failed). Each is a button that opens it, and the graph moves to it. A selection shows its detail in the panel, with **← Needs you** to go back (Escape does the same).
 - **The graph**: you, `system`, barre (the egress) and an agent for each ticket running. An agent's
   shape and light say what it's doing: a hexagon with the strongest light is a question waiting; a
   chamfered block is blocked; a pill is in a turn; a plain box is waiting; a dashed box is gone. Every
@@ -68,11 +68,26 @@ The home page, `/`, is the live graph. From the top:
   part way along its line and stays there as a red `✕`, as does barre's refusal on the dashed
   egress line; a failed check is the `✕` on the agent. An agent that changes state (a turn,
   waiting, a question, blocked) changes shape and light over a third of a second; a new agent gets a
-  ring and a removed one fades. Nothing else moves. With your system's "reduce motion" on nothing
-  travels, glows or fades: the number goes up, a refusal is its `✕`, and everything changes at
-  once. If the page can't keep up it draws **flat** and says so above the drawing (no glow, no
+  ring and a removed one fades. A message leaves a short fading trail (a refused one's stops where
+  it stopped), and what needs you pulses slowly (a question most, then a block, then a refusal).
+  Nothing else moves. With your system's "reduce motion" on nothing
+  travels, pulses, glows or fades: the number goes up, a refusal is its `✕`, the camera jumps, and everything changes at
+  once; the glow and shadow under the agents stay. If the page can't keep up it draws **flat** and says so above the drawing (no glow, no
   dots, only the numbers), and goes back to moving when there is room. The feed and the list say the
   same as the drawing, in text.
+- **Moving around the graph.** The drawing is a window of a fixed size; a camera moves inside it, so
+  nothing else on the page moves when agents come and go. **Drag** to pan. **Zoom** with a pinch, or
+  Ctrl (⌘ on a Mac) and the wheel, at the pointer; a plain wheel scrolls the page, as it always did.
+  The zoom is shown (`100%`) at the frame's top right, with **−**, **+**, **Fit** and **Follow**.
+  **Fit** shows everything, in a grid whose columns follow how many agents there are and the shape of the frame (not smaller than 50 %: when there are more agents than fit, it shows the
+  top of them, where the ones that need you are, and a marker on the frame's edge says `+12 below`;
+  click it to go there). **Follow** eases the camera toward where messages are landing, so a replay can be watched
+  without touching it; it is on in a replay and off live, and a pan or zoom of yours turns it off
+  (**Fit** turns it back to the page's default). Selecting something out of view brings it into view.
+  With the drawing focused: arrows move between nodes (Shift and the arrows pan), `+` and `-` zoom, `0`
+  fits. How much an agent shows follows the zoom: zoomed far out it is a dot (with `?`, `■` or `✕`
+  beside it if it needs you), then its name, then the whole node from about 95 %. The camera stays
+  where you put it while the page is open. On a phone, one finger on the drawing pans it and two zoom.
 - **The graph as a list**: the same, as text, for the keyboard and a screen reader. Each agent is a
   button, and so is each of its channels. On the drawing itself, Tab to it, the arrow keys move
   between nodes and Enter opens one.
@@ -80,7 +95,7 @@ The home page, `/`, is the live graph. From the top:
   answer, and its timeline), the messages on one channel, or an agent's egress. It doesn't leave the
   page; "Open the whole ticket" goes to the ticket page.
 
-On a phone the list comes first and the drawing is behind "Show the drawing of the graph".
+On a phone the list of what needs you is under the counts, then the drawing (behind "Show the drawing of the graph", with the time bar under it), what you picked, the list of agents and the feed.
 When you go back in time (below) the graph, the list and the panel all show that moment, and
 nothing from the instance as it is now. An agent whose ticket isn't known yet is named by its VM
 id, with "ticket unknown" under it.
@@ -189,7 +204,7 @@ The feed starts with the last hour on load and then follows live. Only the first
 
 ## Going back in time
 
-The page is live, and the **Time** bar under the graph (under the list on a phone) goes back to any
+The page is live, and the **Time** bar attached to the bottom of the graph (like a video player's controls; under the drawing on a phone) goes back to any
 moment and lets you watch it again, like a live video with a rewind. It covers the last 24 hours;
 the **Day** field picks an earlier UTC day (as far back as the records hold: a day with nothing
 recorded says so), and "Last 24 hours" comes back.

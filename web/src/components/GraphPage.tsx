@@ -31,25 +31,55 @@ function useWide(): boolean {
 
 const KIND_MEANING = { question: MEANING.question, blocked: MEANING.blocked, refused: MEANING.refused } as const;
 
-/** What needs the human, in the order of weight, small: the top few one line each, the rest on request and in the list. */
-const TOP_SHOWN = 4;
-function NeedsHuman({ items, onSelect, graph }: { items: Attention[]; onSelect: (a: Attention) => void; graph: GraphStore }) {
-  const [all, setAll] = useState(false);
-  const shown = all ? items.slice(0, 40) : items.slice(0, TOP_SHOWN);
-  const count = (k: Attention["kind"]) => items.filter((a) => a.kind === k).length;
-  const summary = [
-    [count("question"), "question waiting", "questions waiting"],
-    [count("blocked"), "blocked", "blocked"],
-    [count("refused"), "refusal", "refusals"],
-  ]
-    .filter(([n]) => n)
-    .map(([n, one, many]) => `${n} ${n === 1 ? one : many}`)
-    .join(" · ");
+/** The counts of what needs the human, as one line of fixed height above the graph; a count opens the list at that kind. */
+const KINDS: { kind: Attention["kind"]; one: string; many: string }[] = [
+  { kind: "question", one: "question", many: "questions" },
+  { kind: "blocked", one: "blocked", many: "blocked" },
+  { kind: "refused", one: "refusal", many: "refusals" },
+];
+function Counts({ items, onOpen }: { items: Attention[]; onOpen: (k: Attention["kind"]) => void }) {
+  const shown = KINDS.map((k) => ({ ...k, n: items.filter((a) => a.kind === k.kind).length })).filter((k) => k.n > 0);
+  return (
+    <div data-steady="counts" className="flex h-9 items-center overflow-hidden whitespace-nowrap text-sm" role="group" aria-label="What needs you">
+      <h2 className="sr-only">Needs you</h2>
+      {shown.length === 0 ? (
+        <span className="px-1 text-muted">Nothing needs you</span>
+      ) : (
+        shown.map((k, i) => {
+          const m = KIND_MEANING[k.kind];
+          return (
+            <span key={k.kind} className="flex items-center">
+              {i > 0 && (
+                <span aria-hidden className="px-1.5 text-muted">
+                  ·
+                </span>
+              )}
+              <button type="button" className={cn("rounded px-1 py-1 font-semibold hover:bg-line/40", m.text)} onClick={() => onOpen(k.kind)}>
+                <span aria-hidden>{m.glyph} </span>
+                {k.n} {k.n === 1 ? k.one : k.many}
+              </button>
+            </span>
+          );
+        })
+      )}
+    </div>
+  );
+}
+
+/** What needs the human, in the order of weight: the side panel's when nothing is selected, and a box of fixed height on a phone. */
+const NEEDS_SHOWN = 12;
+/**
+ * Drawn again only when what it says changed (`sig`): the page renders every 250 ms in a replay, and
+ * the list's glowing rows are dear to paint, so an unchanged list costs nothing.
+ */
+const NeedsList = memo(
+  function NeedsList({ items, onSelect, graph }: { items: Attention[]; onSelect: (a: Attention) => void; graph: GraphStore; sig: string }) {
+  const [more, setMore] = useState(false);
+  const shown = more ? items.slice(0, 100) : items.slice(0, NEEDS_SHOWN);
   return (
     <section aria-labelledby="needs-h" className="space-y-1.5">
-      <h2 id="needs-h" className="flex flex-wrap items-baseline gap-x-3 text-lg font-semibold">
+      <h2 id="needs-h" className="text-lg font-semibold">
         Needs you
-        {summary && <span className="text-sm font-normal text-muted">{summary}</span>}
       </h2>
       {items.length === 0 ? (
         <p className="text-sm text-muted">Nothing is waiting for you, blocked or refused.</p>
@@ -58,7 +88,7 @@ function NeedsHuman({ items, onSelect, graph }: { items: Attention[]; onSelect: 
           {shown.map((a, i) => {
             const m = KIND_MEANING[a.kind];
             return (
-              <li key={`${a.kind}-${a.vm}-${a.at ?? i}-${i}`}>
+              <li key={`${a.kind}-${a.vm}-${a.at ?? i}-${i}`} data-kind={a.kind}>
                 <button
                   type="button"
                   onClick={() => onSelect(a)}
@@ -77,14 +107,16 @@ function NeedsHuman({ items, onSelect, graph }: { items: Attention[]; onSelect: 
           })}
         </ul>
       )}
-      {items.length > TOP_SHOWN && (
-        <button type="button" className="btn !py-1 text-xs" aria-expanded={all} onClick={() => setAll(!all)}>
-          {all ? `Show only the first ${TOP_SHOWN}` : `Show the other ${items.length - TOP_SHOWN}`}
+      {items.length > NEEDS_SHOWN && (
+        <button type="button" className="btn !py-1 text-xs" aria-expanded={more} onClick={() => setMore(!more)}>
+          {more ? `Show only the first ${NEEDS_SHOWN}` : `Show the other ${Math.min(items.length, 100) - NEEDS_SHOWN}`}
         </button>
       )}
     </section>
   );
-}
+  },
+  (a, b) => a.sig === b.sig && a.onSelect === b.onSelect,
+);
 
 interface RowData {
   ticket: string;
@@ -175,7 +207,7 @@ function GraphList({ graph, selected, onSelect, now }: { graph: GraphStore; sele
           </button>
         ))}
       </div>
-      <Scroll className="panel max-h-[28rem]">
+      <Scroll className="panel h-[28rem]">
         {nodes.length === 0 ? (
           <p className="p-3 text-sm text-muted">No agent is running.</p>
         ) : (
@@ -422,7 +454,7 @@ function HubPanel({ hub, live }: { hub: Hub; live: Live }) {
   );
 }
 
-function Panel({ sel, live, now, onClose, innerRef }: { sel: Selection; live: Live; now: number; onClose: () => void; innerRef: React.RefObject<HTMLDivElement | null> }) {
+function Panel({ sel, live, now, onClose, back, innerRef }: { sel: Selection; live: Live; now: number; onClose: () => void; back: string; innerRef: React.RefObject<HTMLDivElement | null> }) {
   const g = live.graph;
   let title: string;
   let body: React.ReactNode;
@@ -449,8 +481,9 @@ function Panel({ sel, live, now, onClose, innerRef }: { sel: Selection; live: Li
         <h2 id="panel-h" className="min-w-0 text-lg font-semibold [overflow-wrap:anywhere]">
           <span className="font-mono">{title}</span>
         </h2>
-        <button type="button" className="btn shrink-0" onClick={onClose}>
-          Close
+        <button type="button" className="btn shrink-0" title="Escape does the same" onClick={onClose}>
+          <span aria-hidden>← </span>
+          {back}
         </button>
       </div>
       {body}
@@ -484,49 +517,80 @@ export const GraphPage = memo(function GraphPage({ live, list }: { live: Live; l
     }, 0);
   }, []);
   const items = g.attention(now);
+  // The list is made again once a second at most (a replay changes every wait many times a second), the counts at every render.
+  const listItems = useMemo(() => g.attention(now), [now, g]); // eslint-disable-line react-hooks/exhaustive-deps
   const showCanvas = wide || showGraph;
+  const side = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  // Escape goes back from a ticket's detail to what needs you (and not out of a field being typed in).
+  useEffect(() => {
+    if (!sel) return;
+    const on = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (e.key !== "Escape" || e.defaultPrevented || t?.closest("input, textarea, select, [contenteditable]")) return;
+      setSel(undefined);
+    };
+    document.addEventListener("keydown", on);
+    return () => document.removeEventListener("keydown", on);
+  }, [sel]);
+  /** A count was clicked: the list opens (the detail goes back) at that kind. */
+  const openKind = (kind: Attention["kind"]) => {
+    setSel(undefined);
+    setTimeout(() => {
+      const scroller = wide ? side.current : box.current;
+      const first = scroller?.querySelector(`[data-kind="${kind}"]`);
+      if (scroller && first) scroller.scrollTop += first.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 4;
+    }, 0);
+  };
+  const pickRef = useRef<(a: Attention) => void>(() => {});
+  const pickStable = useCallback((a: Attention) => pickRef.current(a), []);
+  const sig = listItems.map((a) => `${a.kind}|${a.vm}|${a.ticket}|${a.waited === undefined ? "" : formatWait(a.waited)}|${a.kind === "question" ? g.title(a.ticket ?? "") ?? "" : ""}|${a.text}`).join("\n");
+  const pick = (a: Attention) => {
+    const target = a.target;
+    if ("edge" in target) {
+      const e = g.edges.get(target.edge);
+      if (e) select({ edge: e.id, vm: e.vm, hub: e.hub, ticket: g.nodes.get(e.vm)?.ticket });
+    } else {
+      const node = [...g.nodes.values()].find((n) => n.id === target.node);
+      if (node) select({ node: node.id, ticket: node.ticket });
+    }
+  };
+  pickRef.current = pick;
   return (
-    <div className="space-y-6">
-      <NeedsHuman
-        items={items}
-        graph={g}
-        onSelect={(a) => {
-          const target = a.target;
-          const node = "node" in target ? [...g.nodes.values()].find((n) => n.id === target.node) : undefined;
-          if ("edge" in target) {
-            const e = g.edges.get(target.edge);
-            if (e) select({ edge: e.id, vm: e.vm, hub: e.hub, ticket: g.nodes.get(e.vm)?.ticket });
-          } else if (node) select({ node: node.id, ticket: node.ticket });
-        }}
-      />
-      <div className="grid items-start gap-x-6 gap-y-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:[grid-template-areas:'graph_panel''bar_panel''list_panel''feed_panel']">
-        <div className="min-w-0 lg:[grid-area:list]">
+    <div className="space-y-3">
+      <Counts items={items} onOpen={openKind} />
+      {!wide && (
+        <div ref={box} className="h-56 overflow-auto" tabIndex={-1}>
+          <NeedsList items={listItems} onSelect={pickStable} graph={g} sig={sig} />
+        </div>
+      )}
+      <div className="grid items-start gap-x-6 gap-y-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:[grid-template-areas:'graph_panel''list_panel''feed_panel']">
+        <div className="order-3 min-w-0 lg:order-none lg:[grid-area:list]">
           <GraphList graph={g} selected={sel} onSelect={select} now={now} />
         </div>
-        {live.time && (
-          <div className="min-w-0 lg:[grid-area:bar]">
-            <TimeBar time={live.time} />
-          </div>
-        )}
-        <div className="min-w-0 lg:[grid-area:graph]">
+        <div className="order-1 min-w-0 lg:order-none lg:[grid-area:graph]">
           {!wide && (
             <button type="button" className="btn mb-2" aria-expanded={showGraph} onClick={() => setShowGraph(!showGraph)}>
               {showGraph ? "Hide the drawing of the graph" : "Show the drawing of the graph"}
             </button>
           )}
-          {showCanvas && <GraphCanvas graph={g} selected={sel} onSelect={select} />}
+          {showCanvas && <GraphCanvas graph={g} selected={sel} onSelect={select} attached={!!live.time} />}
+          {live.time && <TimeBar time={live.time} attached={showCanvas} />}
           <p className="mt-1 text-xs text-muted">
-            <span aria-hidden>● </span>in a turn · <span aria-hidden>○ </span>waiting · <span aria-hidden>■ </span>blocked · <span aria-hidden>? </span>question waiting · <span aria-hidden>✕ </span>refused · <span aria-hidden>∅ </span>gone. A number on a line is the messages in the last 10 minutes.
+            <span aria-hidden>● </span>in a turn · <span aria-hidden>○ </span>waiting · <span aria-hidden>■ </span>blocked · <span aria-hidden>? </span>question waiting · <span aria-hidden>✕ </span>refused · <span aria-hidden>∅ </span>gone. A number on a line is the messages in the last 10 minutes. Drag to pan, Ctrl or ⌘ and the wheel (or a pinch) to zoom, Fit to see it all.
           </p>
         </div>
-        <div className="min-w-0 lg:[grid-area:panel] lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-auto" aria-live="off">
+        <div ref={side} data-steady="panel" className="order-2 min-w-0 lg:order-none lg:[grid-area:panel] lg:sticky lg:top-4 lg:h-[calc(100vh-2rem)] lg:overflow-auto" aria-live="off">
           {sel ? (
-            <Panel key={live.past ? "past" : "live"} sel={sel} live={live} now={now} onClose={() => setSel(undefined)} innerRef={panel} />
-          ) : (
-            <p className="panel p-3 text-sm text-muted">Pick a node or a line in the graph, or an agent in the list: its ticket, its messages or its egress open here.</p>
-          )}
+            <Panel key={live.past ? "past" : "live"} sel={sel} live={live} now={now} onClose={() => setSel(undefined)} back={wide ? "Needs you" : "Close"} innerRef={panel} />
+          ) : wide ? (
+            <div className="space-y-3">
+              <NeedsList items={listItems} onSelect={pickStable} graph={g} sig={sig} />
+              <p className="text-xs text-muted">Pick a node or a line in the graph, or an agent in the list: its ticket, its messages or its egress open here, and Escape comes back to this.</p>
+            </div>
+          ) : null}
         </div>
-        <section aria-labelledby="live-h" className="min-w-0 space-y-3 lg:[grid-area:feed]">
+        <section aria-labelledby="live-h" className="order-4 min-w-0 space-y-3 lg:order-none lg:[grid-area:feed]">
           <h2 id="live-h" className="text-lg font-semibold">
             {live.past ? "The moment watched" : "Live"}
           </h2>

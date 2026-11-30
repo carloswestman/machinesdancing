@@ -6,6 +6,7 @@
 
 import { isRefused, ulidTime, type Agent, type Message, type Ticket, type TicketEvent } from "./model.ts";
 import type { ReplayLine } from "./replay.ts";
+import { Camera, NAME_ZOOM } from "./camera.ts";
 
 export type Hub = "human" | "system" | "barre";
 export const HUBS: Hub[] = ["human", "system", "barre"];
@@ -43,8 +44,14 @@ export interface AgentNode {
   turns: number;
   tokens: number;
   slot: number;
+  /** Its place (where it is going). */
   x: number;
   y: number;
+  /** Where it is drawn: its place, or on its way there when the columns changed. */
+  rx: number;
+  ry: number;
+  moveFrom?: { x: number; y: number };
+  movedAt?: number;
   /** Set when a check failed, until it is old. */
   checkFailedAt?: number;
   born: number;
@@ -102,7 +109,6 @@ export interface Edge {
   heatAt: number;
 }
 
-export const MIN_HEIGHT = 300;
 export const NODE_W = 132;
 export const NODE_H = 46;
 export const HUB_W = 84;
@@ -113,36 +119,58 @@ export const EDGE_WINDOW_MS = 10 * 60_000;
 export const REFUSAL_WINDOW_MS = 15 * 60_000;
 const MAX_REFUSALS = 200;
 const MAX_KEPT = 400;
-/** Below this width the hubs go in a row along the top and the agents take the whole width. */
+/** Below this frame width the hubs go in a row along the top and the grid takes the whole width. */
 export const COMPACT = 640;
 const SIDE = HUB_W + 40;
 const TOP = 84;
+/** Plan for at least this many agents when choosing the first columns (a page that starts empty). */
+const PLANNED = 12;
+/** The columns change only when another count makes Fit this much bigger (so it doesn't flip back and forth). */
+const HYSTERESIS = 1.15;
+export const MOVE_MS = 600;
+/** More lines than this within 100 ms are a bulk (a seek): nothing eases then. */
+const BURST = 60;
 
 /**
- * Where a place is, for a graph `width` CSS pixels wide: the graph is laid out in pixels (never
- * scaled), so its text is the size it is drawn at. The places are a grid between the hubs.
+ * The world, for a grid of `cols` columns. It is as wide as the grid and the hubs around it
+ * (human on its left, system on its right, barre over it; in a row along the top when the frame is
+ * compact): the world is the grid's, not the frame's, and the camera fits it to the frame.
  */
-export function layout(width: number): { cols: number; x0: number; top: number } {
-  const margin = width < COMPACT ? 8 : SIDE;
-  const usable = Math.max(NODE_W, width - 2 * margin);
-  const cols = Math.max(1, Math.floor((usable + 16) / PITCH_X));
-  const x0 = margin + (usable - ((cols - 1) * PITCH_X + NODE_W)) / 2;
-  return { cols, x0: Math.max(4, x0), top: width < COMPACT ? TOP : TOP };
+export function layout(cols: number, compact: boolean): { x0: number; top: number; width: number } {
+  const margin = compact ? 8 : SIDE;
+  const grid = (cols - 1) * PITCH_X + NODE_W;
+  return { x0: margin, top: TOP, width: grid + 2 * margin };
 }
 
-export function slotPosition(slot: number, width: number): { x: number; y: number } {
-  const { cols, x0, top } = layout(width);
+export function slotPosition(slot: number, cols: number, compact: boolean): { x: number; y: number } {
+  const { x0, top } = layout(cols, compact);
   return { x: x0 + (slot % cols) * PITCH_X, y: top + Math.floor(slot / cols) * PITCH_Y };
 }
 
-/** The graph's height: it grows when there are more rows of agents than fit. */
-export function heightFor(slotsUsed: number, width: number): number {
-  const { cols, top } = layout(width);
-  return Math.max(MIN_HEIGHT, top + Math.ceil((slotsUsed + 1) / cols) * PITCH_Y + 12);
+/** The height of the world for `slots` places in `cols` columns. */
+export function worldHeight(slots: number, cols: number): number {
+  return TOP + Math.ceil(Math.max(1, slots) / cols) * PITCH_Y + 12;
 }
 
-export function hubPosition(h: Hub, width: number): { x: number; y: number } {
-  if (width < COMPACT) return { x: h === "human" ? 8 : h === "system" ? width - HUB_W - 8 : (width - HUB_W) / 2, y: 12 };
+/** How much of the frame the grid fills at Fit (the zoom, 1 at most): what the choice of columns is judged by. */
+export function fitZoom(cols: number, slots: number, view: { w: number; h: number }, compact: boolean): number {
+  return Math.min(1, view.w / layout(cols, compact).width, view.h / worldHeight(slots, cols));
+}
+
+/** The columns that make the grid fill the frame best for `slots` places (more columns on a tie: the shape of a window is wide). */
+export function bestCols(slots: number, view: { w: number; h: number }, compact: boolean): number {
+  let best = 1;
+  let bestK = -1;
+  for (let c = 1; c <= Math.max(1, slots); c++) {
+    const k = fitZoom(c, slots, view, compact);
+    if (k >= bestK - 1e-9) [best, bestK] = [c, k];
+  }
+  return best;
+}
+
+export function hubPosition(h: Hub, cols: number, compact: boolean): { x: number; y: number } {
+  const width = layout(cols, compact).width;
+  if (compact) return { x: h === "human" ? 8 : h === "system" ? width - HUB_W - 8 : (width - HUB_W) / 2, y: 12 };
   return h === "human" ? { x: 8, y: 150 } : h === "system" ? { x: width - HUB_W - 8, y: 150 } : { x: (width - HUB_W) / 2, y: 12 };
 }
 
@@ -208,6 +236,8 @@ export class GraphStore {
   }
   /** Whether motion is drawn: off for `prefers-reduced-motion` and in the flat fallback. Then lines only bump counts. */
   animate = true;
+  /** Set when frames come a little slow: the trails and the pulse (the dearest touches) are dropped, before the flat fallback drops the rest. */
+  lite = false;
   /** Set while the human drags the time bar, or lines are applied in bulk: nothing travels, states just change. */
   still = false;
   private get moves(): boolean {
@@ -252,7 +282,11 @@ export class GraphStore {
     this.replay = replay;
     this.watched = undefined;
     this.lastIdleCheck = 0;
-    this.resize();
+    this.camera.reset();
+    this.cols = 0;
+    this.hubFrom = undefined;
+    this.hubT = 1;
+    this.relayout();
     this.changed(true);
     if (!replay && this.lastList) this.syncTickets(this.lastList);
   }
@@ -279,21 +313,122 @@ export class GraphStore {
     return this.replay ? this.watched ?? this.lastAt : Date.now();
   }
 
-  /** The graph's height now: it follows the highest place in use (kept, because every edge asks). */
-  height = MIN_HEIGHT;
-  /** How wide the graph is drawn (CSS pixels); the places follow it. */
-  width = 900;
-  private resize() {
-    this.height = heightFor(this.slots.size ? Math.max(...this.slots) : 0, this.width);
+  /** The frame's size: what the camera looks through, the window's and never the agents'. */
+  view = { w: 900, h: 560 };
+  /** The grid's columns (chosen by the number of agents and the shape of the frame) and whether the frame is compact. */
+  cols = 0;
+  compact = false;
+  /** Where the camera is: kept with the store, so it is kept for as long as the page is. */
+  camera = new Camera();
+  /** The hubs ease to their places when the columns change: from where they were, and how far on (0 to 1). */
+  private hubFrom?: Record<Hub, { x: number; y: number }>;
+  private hubAt = 0;
+  hubT = 1;
+  private burstAt = 0;
+  private burstN = 0;
+  private slotsUsed(): number {
+    return this.slots.size ? Math.max(...this.slots) + 1 : 0;
   }
-  /** The container's width changed: the places are laid out again (a node keeps its slot). */
-  setWidth(width: number) {
-    width = Math.max(200, Math.round(width));
-    if (width === this.width) return;
-    this.width = width;
-    for (const n of this.nodes.values()) Object.assign(n, slotPosition(n.slot, width));
-    this.resize();
+  /**
+   * The columns follow the number of places in use and the frame's shape, so Fit fills the frame.
+   * They change only when another count is 15% better for it; agents keep their order (their place
+   * number) and ease to where it puts them.
+   */
+  private relayout() {
+    const slots = Math.max(PLANNED, this.slotsUsed());
+    const want = bestCols(slots, this.view, this.compact);
+    const first = this.cols === 0;
+    if (!first && want !== this.cols && fitZoom(want, slots, this.view, this.compact) < fitZoom(this.cols, slots, this.view, this.compact) * HYSTERESIS) return;
+    if (!first && want === this.cols) return;
+    const at = this.clock();
+    // Agents ease to their new places, but not when lines are being applied in bulk (a jump of the time bar, the page's first lines): then they are there.
+    const eases = this.animate && !this.still && this.burstN < BURST;
+    if (!first && eases) {
+      this.hubFrom = { human: this.hubShown("human"), system: this.hubShown("system"), barre: this.hubShown("barre") };
+      this.hubAt = at;
+      this.hubT = 0;
+    }
+    this.cols = want;
+    for (const n of this.nodes.values()) {
+      const to = slotPosition(n.slot, want, this.compact);
+      if (!first && eases && (to.x !== n.x || to.y !== n.y)) {
+        n.moveFrom = { x: n.rx, y: n.ry };
+        n.movedAt = at;
+      } else n.rx = to.x, (n.ry = to.y), (n.moveFrom = n.movedAt = undefined);
+      n.x = to.x;
+      n.y = to.y;
+    }
     this.changed(true);
+  }
+  /** The frame's size changed: the columns are chosen again (a node keeps its slot). */
+  setView(w: number, h: number) {
+    w = Math.max(200, Math.round(w));
+    h = Math.max(100, Math.round(h));
+    const compact = w < COMPACT;
+    if (w === this.view.w && h === this.view.h && compact === this.compact && this.cols) return;
+    this.view = { w, h };
+    if (compact !== this.compact) {
+      this.compact = compact;
+      this.cols = 0; // the hubs' places and the margins differ: a fresh choice
+    }
+    this.relayout();
+  }
+  /** Advances the easing of agents and hubs to their places. Returns whether anything is still on its way. */
+  stepMoves(clock = this.clock()): boolean {
+    let moving = false;
+    for (const n of this.nodes.values()) {
+      if (n.movedAt === undefined || !n.moveFrom) continue;
+      const t = (clock - n.movedAt) / MOVE_MS;
+      if (t >= 1 || !this.animate) {
+        n.rx = n.x;
+        n.ry = n.y;
+        n.moveFrom = n.movedAt = undefined;
+      } else {
+        const e = t < 0 ? 0 : t * t * (3 - 2 * t);
+        n.rx = n.moveFrom.x + (n.x - n.moveFrom.x) * e;
+        n.ry = n.moveFrom.y + (n.y - n.moveFrom.y) * e;
+        moving = true;
+      }
+    }
+    if (this.hubFrom) {
+      const t = (clock - this.hubAt) / MOVE_MS;
+      if (t >= 1 || !this.animate) {
+        this.hubT = 1;
+        this.hubFrom = undefined;
+      } else {
+        this.hubT = t < 0 ? 0 : t * t * (3 - 2 * t);
+        moving = true;
+      }
+    }
+    return moving;
+  }
+  /** Where a hub is drawn now. */
+  hubShown(h: Hub): { x: number; y: number } {
+    const to = hubPosition(h, this.cols || 1, this.compact);
+    const from = this.hubFrom?.[h];
+    return from ? { x: from.x + (to.x - from.x) * this.hubT, y: from.y + (to.y - from.y) * this.hubT } : to;
+  }
+  nodeRect(n: AgentNode): Rect {
+    return agentRect(n);
+  }
+  hubRects(): Rect[] {
+    return HUBS.map((h) => hubRect(this, h));
+  }
+
+  private needsAt = { version: -1, at: 0, map: new Map<string, "question" | "blocked" | "refused">() };
+  /** The agents that need the human and why, by weight (kept for a second: every frame asks). */
+  needs(now = this.now()): Map<string, "question" | "blocked" | "refused"> {
+    const c = this.needsAt;
+    if (c.version === this.version && Math.abs(now - c.at) < 1000) return c.map;
+    const m = new Map<string, "question" | "blocked" | "refused">();
+    for (const f of this.refusals) if (this.marked(f, now) && this.nodes.has(f.vm)) m.set(f.vm, "refused");
+    for (const n of this.nodes.values()) {
+      if (n.state === "question" && n.question) m.set(n.vm, "question");
+      else if (n.state === "blocked") m.set(n.vm, "blocked");
+      else if (this.nodeRefusal(n, now)) m.set(n.vm, "refused");
+    }
+    this.needsAt = { version: this.version, at: now, map: m };
+    return m;
   }
 
   private rec(id: string): TicketRec {
@@ -306,7 +441,9 @@ export class GraphStore {
     let slot = 0;
     while (this.slots.has(slot)) slot++;
     this.slots.add(slot);
-    const n: AgentNode = { id: nodeId(vm), vm, ticket, role, state: "waiting", turns: 0, tokens: 0, slot, ...slotPosition(slot, this.width), born: now };
+    if (!this.cols) this.relayout();
+    const at = slotPosition(slot, this.cols || 1, this.compact);
+    const n: AgentNode = { id: nodeId(vm), vm, ticket, role, state: "waiting", turns: 0, tokens: 0, slot, ...at, rx: at.x, ry: at.y, born: now };
     if (this.moves) this.stirUntil = (n.appearedAt = this.clock()) + FADE_MS;
     this.removed.delete(vm);
     this.nodes.set(vm, n);
@@ -314,8 +451,8 @@ export class GraphStore {
       this.vmTicket.set(vm, ticket);
       this.rec(ticket);
     }
-    this.resize();
     this.edge(vm, "system");
+    this.relayout();
     this.changed(true);
     return n;
   }
@@ -372,13 +509,13 @@ export class GraphStore {
     if (!n) return;
     this.slots.delete(n.slot);
     this.nodes.delete(vm);
+    this.relayout();
     if (!forget) this.removed.add(vm);
     if (this.moves) {
       const t = this.clock();
       this.leaving = this.leaving.filter((l) => t - l.at < FADE_MS);
       this.leaving.push({ node: n, at: t });
     }
-    this.resize();
     for (const h of HUBS) this.edges.delete(edgeId(vm, h));
     this.changed(true);
   }
@@ -431,6 +568,9 @@ export class GraphStore {
   /** One line, from the stream or a replay. */
   apply(l: ReplayLine) {
     this.lines++;
+    const c = this.clock();
+    if (c - this.burstAt > 100) [this.burstAt, this.burstN] = [c, 0];
+    this.burstN++;
     const e = l.event;
     const at = Date.parse(str(e.at));
     const t = Number.isNaN(at) ? this.lastAt || Date.now() : at;
@@ -610,28 +750,30 @@ export class GraphStore {
     this.synced = true;
     const seen = new Set<string>();
     let structural = false;
-    for (const t of list) {
-      for (const a of t.agents ?? []) {
-        seen.add(a.vm);
-        let n = this.nodes.get(a.vm);
-        if (!n) {
-          n = this.spawn(a.vm, t.ticket, a.role, now);
-          if (first) n.appearedAt = undefined; // the page's first list isn't an arrival
-          structural = true;
-        } else this.learn(n, t.ticket);
-        const blocked = typeof a.status === "object" && a.status !== null && "blocked" in a.status;
-        const gone = a.status === "gone";
-        if (a.waiting_for_answer) {
-          if (n.question?.id !== a.waiting_for_answer) n.question = { id: a.waiting_for_answer, at: ulidTime(a.waiting_for_answer), text: "" };
-          this.to(n, "question");
-        } else {
-          if (n.question) n.question = undefined;
-          this.to(n, gone ? "gone" : blocked || t.state === "blocked" ? "blocked" : a.in_turn ? "turn" : "waiting");
-        }
-        if (blocked) n.reason = (a.status as { blocked?: { reason?: string } }).blocked?.reason;
-        n.turns = a.turns;
-        n.tokens = a.tokens;
+    // The page's first list places the agents that need the human first (they are what Fit shows first); a place is kept after.
+    const need = (a: { waiting_for_answer?: unknown; status?: unknown }, t: Ticket) => (a.waiting_for_answer ? 0 : (typeof a.status === "object" && a.status !== null && "blocked" in a.status) || t.state === "blocked" ? 1 : 2);
+    const agents = list.flatMap((t) => (t.agents ?? []).map((a) => ({ t, a })));
+    if (first) agents.sort((x, y) => need(x.a, x.t) - need(y.a, y.t));
+    for (const { t, a } of agents) {
+      seen.add(a.vm);
+      let n = this.nodes.get(a.vm);
+      if (!n) {
+        n = this.spawn(a.vm, t.ticket, a.role, now);
+        if (first) n.appearedAt = undefined; // the page's first list isn't an arrival
+        structural = true;
+      } else this.learn(n, t.ticket);
+      const blocked = typeof a.status === "object" && a.status !== null && "blocked" in a.status;
+      const gone = a.status === "gone";
+      if (a.waiting_for_answer) {
+        if (n.question?.id !== a.waiting_for_answer) n.question = { id: a.waiting_for_answer, at: ulidTime(a.waiting_for_answer), text: "" };
+        this.to(n, "question");
+      } else {
+        if (n.question) n.question = undefined;
+        this.to(n, gone ? "gone" : blocked || t.state === "blocked" ? "blocked" : a.in_turn ? "turn" : "waiting");
       }
+      if (blocked) n.reason = (a.status as { blocked?: { reason?: string } }).blocked?.reason;
+      n.turns = a.turns;
+      n.tokens = a.tokens;
     }
     for (const n of [...this.nodes.values()]) if (!seen.has(n.vm) && now - n.born > 30_000) this.remove(n.vm), (structural = true);
     this.changed(structural);
@@ -717,11 +859,16 @@ export interface Rect {
   h: number;
 }
 
+/** Where a node is drawn (on its way to its place, when the columns changed). */
 export function agentRect(n: AgentNode): Rect {
+  return { x: n.rx, y: n.ry, w: NODE_W, h: NODE_H };
+}
+/** Where a node is going. */
+export function placeRect(n: AgentNode): Rect {
   return { x: n.x, y: n.y, w: NODE_W, h: NODE_H };
 }
 export function hubRect(g: GraphStore, h: Hub): Rect {
-  return { ...hubPosition(h, g.width), w: HUB_W, h: HUB_H };
+  return { ...g.hubShown(h), w: HUB_W, h: HUB_H };
 }
 export const centre = (r: Rect) => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
 
@@ -742,10 +889,21 @@ function segDist(px: number, py: number, a: { x: number; y: number }, b: { x: nu
 
 const inside = (r: Rect, x: number, y: number) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
 
-/** What is at a point of the graph: a node first (the hubs, then the agents), then the nearest edge within `reach`. */
-export function hit(g: GraphStore, x: number, y: number, reach = 6): Selection | undefined {
+/** What is at a point of the world: a node first (the hubs, then the agents), then the nearest edge within `reach` pixels of the frame (at zoom `k`). */
+export function hit(g: GraphStore, x: number, y: number, reach = 6, k = 1): Selection | undefined {
+  reach /= k;
   for (const h of HUBS) if (inside(hubRect(g, h), x, y)) return { node: h };
-  for (const n of g.nodes.values()) if (inside(agentRect(n), x, y)) return { node: n.id, ticket: n.ticket };
+  if (k < NAME_ZOOM) {
+    // A dot: the nearest one within a thumb's reach (10 pixels of the frame).
+    let near: AgentNode | undefined;
+    let nearD = 10 / k;
+    for (const n of g.nodes.values()) {
+      const c = centre(agentRect(n));
+      const d = Math.hypot(x - c.x, y - c.y);
+      if (d <= nearD) [near, nearD] = [n, d];
+    }
+    if (near) return { node: near.id, ticket: near.ticket };
+  } else for (const n of g.nodes.values()) if (inside(agentRect(n), x, y)) return { node: n.id, ticket: n.ticket };
   let best: Edge | undefined;
   let bestD = reach;
   for (const e of g.edges.values()) {

@@ -92,19 +92,22 @@ and for these times:
 | A node's change of state (a turn, waiting, a question, blocked) | the old shape and light fade out over the new | 0.3 s |
 | A new agent | a ring that grows from its box and fades, where the node is (its place) | 0.45 s |
 | A removed agent | its box fades | 0.45 s |
+| A message's trail | behind its dot, four short strokes of `active` (`refused` for a refused one) at 55, 38, 22 and 10 % opacity, about 0.2 s of the way; a refused message's trail stays where it stopped and fades | the message's, then 0.2 s |
+| What needs the human | a ring in its state's accent that swells 3 to 9 px and fades, on the layer over the scene: a question (period 2.4 s, strength 0.9), blocked (3.2 s, 0.55), a refusal (4.2 s, 0.3) | repeating, slowly |
+| The camera | eased in and out, over 0.65 s (0.22 s for a key) | see [The frame and the camera](#the-frame-and-the-camera) |
 
-Nothing else moves: not the layout (a node keeps its place), not the counts (they change at once), not the page's first list (the agents it finds on opening don't "arrive"), not a hover or a selection. A node's light, once it has changed, is still.
+Nothing else moves: not the page (see [The frame and the camera](#the-frame-and-the-camera)), not the layout (a node keeps its place), not the counts (they change at once), not the page's first list (the agents it finds on opening don't "arrive"), not a hover or a selection. A node's light, once it has changed, is still.
 
 **Reduced motion.** With `prefers-reduced-motion: reduce` every animation and transition is off, the
-graph's too: a message only raises its edge's count, a refusal appears as its `✕` mark, a state
-changes at once, a node appears and goes at once, and an edge has no glow. The page follows the
+graph's too: a message only raises its edge's count (**no trail**), a refusal appears as its `✕` mark, a state
+changes at once, a node appears and goes at once, and an edge has no glow; the **camera jumps** (no easing), **nothing pulses** and **the background grid doesn't move at its own pace** (it is fixed to the graph). What is still, stays: the glow and the shadow under a node, which are depth and not motion. The page follows the
 setting while it's open.
 
 **Light on the machine.** At most 80 messages are in flight at once; past that the oldest dot is
 dropped (the counts don't depend on dots). Nothing is drawn while the tab is hidden. The moving
 things are on a layer of their own over the scene, so a frame of motion doesn't redraw the scene
 (the scene is redrawn at most every 40 ms, when the lines changed). If frames are missed (under
-about 28 fps over 2.5 s) the graph **draws flat**: no glow, no dots, no fades, counts only, and the
+about 28 fps over 2.5 s: frames of the camera moving count, a pulse alone doesn't) the graph **draws flat**. Before that, under about 54 fps (a mean frame over 18.5 ms) it goes **lite**: no trails and no pulse, the first things the cinematic touches cost; it tries them again after 30 s. Flat has no glow, no dots, no fades, counts only, the camera jumps, and the
 page says so above the drawing; it tries motion again after 15 s (then 30, 60, up to 4 min if it has
 to fall back again) once flat frames are cheap.
 
@@ -112,7 +115,9 @@ to fall back again) once flat frames are cheap.
 
 The home page (`/`), drawn on a canvas (`src/graphDraw.ts`) with the same accents and the same
 rule: colour is never the only signal. The state of an agent is its **shape**, its **light** and a
-**glyph with a word**; a node is `132 × 46` and says its ticket (in full when it fits, cut with … when not) and its state in two lines. The graph is laid out in CSS pixels, as wide as its container, and never scaled, so **no text on the canvas is under 11 px**: the places are a grid of as many columns as fit between the hubs (the hubs go in a row along the top under 640 px).
+**glyph with a word**; a node is `132 × 46` at 100% and says its ticket (in full when it fits, cut with … when not) and its state in two lines. The graph is laid out in CSS pixels, as wide as its frame, and drawn at the camera's zoom every frame (never a stretched bitmap), so **no text on the canvas is under 11 px at any zoom**: the places are a grid whose **columns are chosen from the number of agents and the shape of the frame**, so that Fit fills the frame (the zoom Fit gives is the best over the column counts); the hubs are around the grid's edges (human left, system right, barre over it; in a row along the top under 640 px). The columns change only when another count makes Fit 15% bigger (so they don't flip back and forth), every agent keeps its order (its place number), and agents and hubs ease to their new places over 0.6 s (they jump with reduced motion, and when lines are applied in bulk, as a seek does).
+
+**Detail follows zoom.** Below 50 % an agent is a **dot** (5 px, 7 px for a question) in its state's colour, with a soft halo and its glyph beside it (`?` `■` `✕`) when it needs the human; from 50 % to 95 % it is its shape with its **name** alone, 11 px, in a box that shrinks with the zoom; from 95 % the **whole node** as above. The thresholds are about readability: a name needs a box of about 66 px (50 %), and the node's text is 11 px from 95 % up. Count labels on the lines go with the dots (they are left off below 50 %, except a refusal's). The hubs never get smaller than 70 % of their size.
 
 | State | Shape | Light | Glyph and word |
 |---|---|---|---|
@@ -134,26 +139,57 @@ weight is in this order, which is also the order of "Needs you" and of the list:
 a blocked ticket, a refusal. Each item there has its glyph and its word (`? question waiting`,
 `■ blocked`, `✕ refused`).
 
-The glows are drawn once as small sprites (ahead of the first frame) and copied under each node, not blurred per frame. The selected node or edge has a white outline; the keyboard's focus a dashed `active` outline. What moves is under [Motion](#motion).
+**Depth.** Every node has a soft dark shadow below it and the states that want you have their light as well, the strongest for a question (shadow 18, light 26), then blocked (14, 12), in a turn (11, 6), waiting (9) and gone (5). The background grid is a `line` grid at 35 % that moves at half the pace of the nodes when the camera pans (parallax), and has half the zoom's pull, so it reads as further away; with reduced motion it is fixed to the graph. The glows and shadows are drawn once as small sprites (ahead of the first frame, a size for each zoom band) and copied under each node, not blurred per frame; they are the one thing scaled, and they have no edge to blur. The selected node or edge has a white outline; the keyboard's focus a dashed `active` outline. What moves is under [Motion](#motion).
 
 An agent a line names that the graph hasn't been told about (a message from or to `worker:VM`, an
 event with a `vm`) is drawn all the same, named by its VM id with `ticket unknown` under it (so two can be told apart), until a
 line names the ticket. An agent that was removed isn't brought back by a late line.
 
+## The frame and the camera
+
+**The frame** is the graph's window: full width of its column, `clamp(420px, 62vh, 760px)` high, a
+`.panel` border, and it **never changes size with what is in it**: not with the agents, not with a
+refusal, not with the zoom. The page above it is one line of fixed height (the counts of what needs
+you: `? 2 questions · ■ 1 blocked · ✕ 3 refusals`, each a button that opens the list at that kind,
+or `Nothing needs you`), and under it, attached to its bottom edge like a video player's controls
+and the same height live or in a replay, the time bar. The side panel is `sticky` with its own
+scroll; with nothing selected it holds **Needs you** (the list, in its order and weights), and a
+selection's detail has a `← Needs you` button (Escape does the same). On a phone the list is
+under the counts line in a box `14 rem` high that scrolls. Nothing on the page moves while a day
+replays; `spike/measure.mjs --steady` records the rectangles to show it.
+
+**The camera** is `{x, y, zoom}` (`src/camera.ts`), kept for as long as the page is open. Zoom is
+8 % to 200 %: 8 % holds 140 tickets even in one narrow column (`MIN_ZOOM`, `MAX_ZOOM`).
+
+| | Does |
+|---|---|
+| Drag | pans, once the pointer has moved 4 px (before that it is a click, which selects) |
+| Pinch; Ctrl or ⌘ and the wheel | zoom at the pointer. A plain wheel scrolls the page: the graph never traps it |
+| `+` `-` | zoom in steps of 25 % at the middle of the frame |
+| `0`, the **Fit** button | everything in the frame, 100 % at most, 50 % at least: when more than that is there, the top of it (the agents that need the human are placed first), and the edge markers say what's beyond |
+| Shift and the arrows | pan 80 px. The arrows alone move the keyboard's focus between the nodes, as they did; a focused node that isn't in the frame is brought into it |
+| **Follow** | eases the camera toward the agents the latest lines name (or the one that needs you most), when they leave the middle of the frame. Off by default live, on by default in a replay. A pan or zoom of yours turns it off; **Fit** turns the page's default back on |
+| `+12 below` (also above, left, right) | a marker on the frame's edge for the agents beyond it, at the current zoom; a click eases the camera to the one that needs you most there, else the nearest |
+| Selecting something out of view (from Needs you, the list or the keys) | eases the camera to it |
+
+The zoom is shown (`100%`) between the buttons, top right of the frame, on a `void` plate at 70 %.
+The camera is drawn at its own scale on every frame: shapes, lines and text are vector, so they are
+crisp at every zoom, and hit testing follows the camera (a dot is a 10 px target). Everything that
+moves it eases in and out over 0.65 s and never cuts, except with reduced motion, when it jumps.
+
 ## The time bar
 
-Under the graph (under the list on a phone, full width), in a `.panel`. It is a slider (`role="slider"`,
-`aria-valuetext` the moment in UTC or "Live") on a `void` track `40 px` high, a thin `line` rule through
-it, and the `Live` button at its right end: `active` with a pulsing `●` when live. Not live, the moment
-is `human`-coloured text with a `◷` ("Not live: 2026-11-29 14:03:22 UTC") and the thumb is a `fg` line
-with a round head. Colour is never the only signal: the word is always there.
+Attached under the graph's frame (see above; under the list on a phone, full width), in a `.panel` with no top corners. It is a slider (`role="slider"`,
+`aria-valuetext` the moment in UTC or "Live") on a `void` track `48 px` high, a thin `line` rule through
+it, and under it a row, **always `36 px` high**, with Play, Pause and the speeds (not live only), the moment at its right (`◷ 2026-11-29 14:03:22` in `human` when not live, "Drag the bar to go back" when live) and the `Live` button: `active` with a pulsing `●` when live. Everything else the bar says (what the bar does, the day, errors, the marks' list) is under that row, and may grow.
+Not live, the playhead is a `fg` line with a round head. Colour is never the only signal: the word is always there.
 
 - Along the bar, the hours every 3 h UTC (the date at midnight) in `muted`. "Live" is the button alone while live.
 - **Marks** within 14 px of each other are one, with a count, in the heaviest kind (question, blocked, refused). A mark is the glyph itself, in its accent, above the rule: `?` `human`, `■` `blocked`, `✕` `refused`
   (the same meanings as everywhere, from `MEANING`). They are `aria-hidden`; the list "Marks on the
   bar" (buttons: glyph, word, time, ticket, text) is what the keyboard and a screen reader use. A click
   within 7 px of one goes to 10 seconds before it.
-- Play, Pause, the speeds (`aria-pressed`) and Go live are `.btn`s, and show only when not live; the
+- Play, Pause, the speeds (`aria-pressed`) and Go live are `.btn`s, and show only when not live (the row keeps its height); the
   speed is never shown when live.
 - Keyboard: arrows step a minute (Shift ten), Page Up and Down an hour, Home the start, End live.
   The focus is the `active` outline.

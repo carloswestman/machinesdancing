@@ -211,7 +211,10 @@ the tools' records on start, so a restart of the app loses nothing.
    it, the pull request linked out. A stop button, with a confirmation.
 3. **Live graph**, the home page ([Look and feel](#look-and-feel)). React Flow: the human, `system` and the agents as nodes, messages as edges
    that pulse as they arrive and carry their counts; a refused message shown as such. Clicking an
-   edge shows its messages; clicking a node, its ticket. Under it, **the time bar** (W4, part 5):
+   edge shows its messages; clicking a node, its ticket. It sits in a **frame of fixed size** (W4,
+   part 6: the window's, never the agents'), with a **camera** that pans and zooms inside it; what
+   needs the human is a line of counts above it and the list in the side panel (a phone has the list
+   in a box of its own). Attached to the frame's bottom edge, **the time bar** (W4, part 5):
    the page is live, and the bar goes back to any moment of the last 24 hours (or a day picked, as
    far back as the records hold) to watch from there, like a live video with a rewind. Its right
    end is Live. The graph, its list, its panel and the Live feed follow the bar; the Tickets
@@ -510,12 +513,13 @@ its own user.
 | W1 (done) | Read-only, live | `webapp` on hemlock, reached from the human's laptop over the tailnet, shows the tickets, a ticket's conversation and the live stream while a real ticket runs. A request with a wrong `Host` or `Origin` is refused. Run from a µVM, a connection to its address fails, with barre's refusal in the log. The libraries are checked: versions and licenses listed in the repo. |
 | W2 (done) | Answer and stop | On a real ticket the agent asks a question; the human sees it first on the dashboard, answers it in the ticket view, and the agent continues. The human stops another ticket from the app. A `POST` without the CSRF token, or from another origin, is refused. Both are in the records: the answer from `human` with `via: "viewer"`, the stop as a commit by regisseur's App saying "stopped by the human". |
 | W3 (done) | The dashboard | The dashboard shows the KPIs and time charts of [The views](#the-views), computed from the records, including the split of cycle time into the agent's and the human's, and they agree with `regisseur ls` and mime's log on a day of real tickets. |
-| W4 (parts 1, 3, 4 and 5 done) | The graph and the timeline | The live graph is the home page and shows a real ticket's messages travelling as they happen, a refusal included, stopping where it was refused; a question waiting, a blocked ticket and a refusal are each unmistakable at a glance, in that order of weight; each ticket has its timeline. It holds its frame budget on a laptop with a day's traffic replayed, reads with `prefers-reduced-motion` on, and the style guide is in the repo. |
+| W4 (parts 1, 3, 4, 5 and 6 done) | The graph and the timeline | The live graph is the home page and shows a real ticket's messages travelling as they happen, a refusal included, stopping where it was refused; a question waiting, a blocked ticket and a refusal are each unmistakable at a glance, in that order of weight; each ticket has its timeline. It holds its frame budget on a laptop with a day's traffic replayed, reads with `prefers-reduced-motion` on, and the style guide is in the repo. |
 
 W4 is in progress. Part 1 is done: a replay of a day's traffic in the front end, a generated day,
 `GET /api/history`, and the choice of how the graph is drawn. Part 3 is done too: the live graph as
 the home page (below). Part 4 is done: the motion of the graph (below). Part 5 is done: the time
-bar, which puts a control on the replay (below). What is left is checking the
+bar, which puts a control on the replay (below). Part 6 is done: a steady frame, a camera and some
+cinema (below). What is left is checking the
 done-when on the real thing: the frame budget in Chrome on a Mac, and a real ticket's messages
 travelling as they happen.
 
@@ -533,6 +537,33 @@ travelling as they happen.
   naming an agent the graph hasn't been told about adds its node, its ticket unknown until a line
   names it, so a day with only mime lines (2026-11-28) still draws its agents. The rules, with the
   durations, are in [web/STYLE.md](../../web/STYLE.md#motion).
+
+- **A steady frame, a camera and some cinema** (part 6: `camera.ts`, `graphDraw.ts`,
+  `components/GraphCanvas.tsx`, `GraphPage.tsx`, `TimeBar.tsx`; the numbers are in the pull request).
+  Two things made the page jump in a replay: "Needs you" above the graph grew and shrank, and the
+  graph's height followed its agents, so the time bar moved. Now nothing on the page depends on what
+  is in it. **Needs you** is the side panel's content when nothing is selected (a selection has a
+  way back, and Escape); above the graph stays one line of counts of a fixed height, each a button
+  that opens the list at its kind; a phone has the list in a scrolling box of fixed height under
+  it. **The frame** is `clamp(420px, 62vh, 760px)` high and as wide as its column, and **the time
+  bar** is attached to its bottom edge with a fixed-height row of controls. **The camera** is
+  `{x, y, zoom}` kept in the store for the life of the page: drag pans (after 4 px; before that it is
+  a click), a pinch or Ctrl/⌘ and the wheel zoom at the pointer (a plain wheel scrolls the page),
+  `+`, `-`, `0`, Shift and the arrows from the keyboard (the arrows alone keep moving the focus between
+  nodes), a Fit button and the zoom shown, bounded 8 % to 200 %. Everything is drawn at the camera's
+  scale on each draw (vector, so crisp; only the soft glow sprites are scaled), and hit testing
+  follows it. Detail follows zoom: below 50 % a dot (with its glyph if it needs the human), to 95 %
+  its name, then the whole node. Fit never goes below 50 %: what doesn't fit is marked on the
+  frame's edges (`+12 below`, which a click eases to), and the page's first list places the agents
+  that need the human first so Fit shows them first. The grid's columns are chosen from the number of agents and the frame's shape (with a 15% margin before they change, and agents easing to their new places), so Fit fills the frame with the hubs around it. **Follow** (on in a replay, off live) eases the
+  camera toward the agents the latest lines name; a pan or zoom of the human turns it off and Fit turns
+  the default back on. The cinematic touches are on the canvas, in the accents: the camera eases,
+  nodes have a shadow and (for what needs you) a light, the background grid moves at half the pace
+  of the nodes, messages leave a fading trail (a refused one's stops where it stops), and what
+  needs the human pulses slowly (a question more than blocked, more than a refusal). With
+  `prefers-reduced-motion` the camera jumps and there is no pulse, no trail and no parallax, while
+  the glow and shadow stay; under about 54 fps the page drops the trails and the pulse first ("lite"), and the flat fallback below about 28 fps drops the rest. The rules are in
+  [web/STYLE.md](../../web/STYLE.md#the-frame-and-the-camera).
 
 - **The live graph** (`web/src/graph.ts`, `graphDraw.ts`, `components/GraphPage.tsx`). The tickets
   page moved to `/tickets`; `/` is the graph. One store, `GraphStore`, is fed the same

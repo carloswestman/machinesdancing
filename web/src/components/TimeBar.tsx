@@ -13,7 +13,8 @@ const HOUR_STEP_MS = 3600_000;
 /** A click within this many pixels of a mark is on the mark. */
 const REACH = 7;
 
-export function TimeBar({ time }: { time: TimeApi }) {
+/** `attached`: it sits against the bottom edge of the graph's frame, like a video player's controls: the same place live and in a replay, and always the same height. */
+export function TimeBar({ time, attached = false }: { time: TimeApi; attached?: boolean }) {
   const { state: s, marks } = time;
   const wall = useNow(1000);
   const { start, end } = windowOf(s.view, wall);
@@ -67,21 +68,13 @@ export function TimeBar({ time }: { time: TimeApi }) {
   const byDay = s.view.day;
   const sorted = [...marks].reverse();
   return (
-    <section aria-labelledby="bar-h" className="panel min-w-0 space-y-2 p-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <h2 id="bar-h" className="text-lg font-semibold">
-          Time
-        </h2>
-        {/* "Live" is said once: by the button at the bar's right end (the text only when the bar has none). */}
-        {(!s.live || !viewingToday) && (
-          <p className={cn("font-mono text-sm", s.live ? "text-active" : "text-human")} aria-live="off">
-            {s.live ? "Live" : <><span aria-hidden>◷ </span>Not live: {stamp(s.at)}</>}
-          </p>
-        )}
-        <span role="status" className="sr-only">
-          {s.live ? "Live" : "Not live"}
-        </span>
-      </div>
+    <section data-steady="timebar" aria-labelledby="bar-h" className={cn("panel min-w-0 p-3", attached && "!rounded-t-none")}>
+      <h2 id="bar-h" className="sr-only">
+        Time
+      </h2>
+      <span role="status" className="sr-only">
+        {s.live ? "Live" : "Not live"}
+      </span>
       <div className="flex min-w-0 items-stretch gap-2">
         <div
           ref={track}
@@ -146,35 +139,43 @@ export function TimeBar({ time }: { time: TimeApi }) {
             </span>
           )}
         </div>
-        {viewingToday ? (
-          <button type="button" className={cn("btn shrink-0 font-semibold", s.live ? "text-active" : "")} aria-pressed={s.live} onClick={time.goLive}>
-            <span aria-hidden className={s.live ? "pulse" : undefined}>●</span> Live
-          </button>
-        ) : (
-          <span className="shrink-0 self-end text-xs text-muted">{stamp(end).slice(5, 16)}</span>
-        )}
       </div>
-      <p className="text-xs text-muted">
-        {byDay ? `The day ${byDay} (UTC).` : "The last 24 hours (UTC)."} Click or drag to go to a moment and watch from there; arrows step a minute (Shift: ten), Page Up and Down an hour, Home the start, End {viewingToday ? "live" : "the end"}.
-      </p>
-      <div className="flex flex-wrap items-center gap-2">
+      {/* Always this tall, live or not, so nothing moves when the bar changes what it offers. */}
+      <div className="mt-2 flex h-9 min-w-0 items-center gap-2 overflow-x-auto overflow-y-hidden">
         {!s.live && (
           <>
-            <button type="button" className="btn" onClick={s.playing ? time.pause : time.play} disabled={s.busy && !s.playing}>
+            <button type="button" className="btn shrink-0" onClick={s.playing ? time.pause : time.play} disabled={s.busy && !s.playing}>
               <span aria-hidden>{s.playing ? "❚❚" : "▶"}</span> {s.playing ? "Pause" : "Play"}
             </button>
-            <div role="group" aria-label="Speed" className="flex gap-1">
+            <div role="group" aria-label="Speed" className="flex shrink-0 gap-1">
               {SPEEDS.map((x) => (
                 <button key={x} type="button" className="btn" aria-pressed={s.speed === x} onClick={() => time.setSpeed(x)}>
                   {x}×
                 </button>
               ))}
             </div>
-            <button type="button" className="btn" onClick={time.goLive}>
-              Go live
-            </button>
           </>
         )}
+        <span className={cn("ml-auto shrink-0 whitespace-nowrap font-mono text-xs", s.live ? "text-muted" : "text-human")} aria-live="off">
+          {s.live ? (viewingToday ? "Drag the bar to go back" : stamp(end).slice(5, 16)) : <><span aria-hidden>◷ </span>{stamp(s.at)}</>}
+        </span>
+        {viewingToday ? (
+          <button type="button" className={cn("btn shrink-0 font-semibold", s.live ? "text-active" : "")} aria-pressed={s.live} onClick={time.goLive}>
+            <span aria-hidden className={s.live ? "pulse" : undefined}>●</span> Live
+          </button>
+        ) : (
+          !s.live && (
+            <button type="button" className="btn shrink-0" onClick={time.goLive}>
+              Go live
+            </button>
+          )
+        )}
+      </div>
+      <div className="mt-2 space-y-2">
+      <p className="text-xs text-muted">
+        {byDay ? `The day ${byDay} (UTC).` : "The last 24 hours (UTC)."} Click or drag to go to a moment and watch from there; arrows step a minute (Shift: ten), Page Up and Down an hour, Home the start, End {viewingToday ? "live" : "the end"}.
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
         <label className="ml-auto flex items-center gap-1 text-sm text-muted">
           Day
           <input
@@ -224,6 +225,7 @@ export function TimeBar({ time }: { time: TimeApi }) {
           </ul>
         )}
       </details>
+      </div>
     </section>
   );
 }
