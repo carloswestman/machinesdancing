@@ -1,0 +1,574 @@
+// The live graph's data: what the canvas draws and the list says. Pure (no DOM), fed one line at
+// a time, `{source, id, event}`, whether the line came from the live stream or from a replay, and
+// told nothing else; in a replay it also keeps what the panel shows (a ticket's messages and
+// events, a VM's egress), so a replay never reads the live instance. Positions are in the graph's
+// CSS pixels (the graph is as wide as its container), and a node keeps its place for as long as it exists.
+
+import { isRefused, ulidTime, type Agent, type Message, type Ticket, type TicketEvent } from "./model.ts";
+import type { ReplayLine } from "./replay.ts";
+
+export type Hub = "human" | "system" | "barre";
+export const HUBS: Hub[] = ["human", "system", "barre"];
+/** What an agent node shows. `turn`: in a turn. `waiting`: between turns, or its work in review. */
+export type AgentState = "turn" | "waiting" | "blocked" | "question" | "gone";
+
+export interface Question {
+  id: string;
+  /** When it was asked (ms), if known. */
+  at?: number;
+  text: string;
+}
+
+export interface Refusal {
+  /** Time (ms) in the clock of the lines. */
+  at: number;
+  kind: "mime" | "barre" | "check";
+  vm: string;
+  ticket?: string;
+  text: string;
+  /** The edge it happened on, or empty for a node (a failed check). */
+  edge?: string;
+}
+
+export interface AgentNode {
+  id: string;
+  vm: string;
+  ticket: string;
+  role: string;
+  state: AgentState;
+  reason?: string;
+  question?: Question;
+  turns: number;
+  tokens: number;
+  slot: number;
+  x: number;
+  y: number;
+  /** Set when a check failed, until it is old. */
+  checkFailedAt?: number;
+  born: number;
+}
+
+export interface Edge {
+  id: string;
+  vm: string;
+  hub: Hub;
+  /** Times (ms) of the messages in the recent window. */
+  times: number[];
+  lastRefusal?: Refusal;
+}
+
+export const MIN_HEIGHT = 300;
+export const NODE_W = 132;
+export const NODE_H = 46;
+export const HUB_W = 84;
+export const HUB_H = 46;
+const PITCH_X = 148;
+const PITCH_Y = 62;
+export const EDGE_WINDOW_MS = 10 * 60_000;
+export const REFUSAL_WINDOW_MS = 15 * 60_000;
+const MAX_REFUSALS = 200;
+const MAX_KEPT = 400;
+/** Below this width the hubs go in a row along the top and the agents take the whole width. */
+export const COMPACT = 640;
+const SIDE = HUB_W + 40;
+const TOP = 84;
+
+/**
+ * Where a place is, for a graph `width` CSS pixels wide: the graph is laid out in pixels (never
+ * scaled), so its text is the size it is drawn at. The places are a grid between the hubs.
+ */
+export function layout(width: number): { cols: number; x0: number; top: number } {
+  const margin = width < COMPACT ? 8 : SIDE;
+  const usable = Math.max(NODE_W, width - 2 * margin);
+  const cols = Math.max(1, Math.floor((usable + 16) / PITCH_X));
+  const x0 = margin + (usable - ((cols - 1) * PITCH_X + NODE_W)) / 2;
+  return { cols, x0: Math.max(4, x0), top: width < COMPACT ? TOP : TOP };
+}
+
+export function slotPosition(slot: number, width: number): { x: number; y: number } {
+  const { cols, x0, top } = layout(width);
+  return { x: x0 + (slot % cols) * PITCH_X, y: top + Math.floor(slot / cols) * PITCH_Y };
+}
+
+/** The graph's height: it grows when there are more rows of agents than fit. */
+export function heightFor(slotsUsed: number, width: number): number {
+  const { cols, top } = layout(width);
+  return Math.max(MIN_HEIGHT, top + Math.ceil((slotsUsed + 1) / cols) * PITCH_Y + 12);
+}
+
+export function hubPosition(h: Hub, width: number): { x: number; y: number } {
+  if (width < COMPACT) return { x: h === "human" ? 8 : h === "system" ? width - HUB_W - 8 : (width - HUB_W) / 2, y: 12 };
+  return h === "human" ? { x: 8, y: 150 } : h === "system" ? { x: width - HUB_W - 8, y: 150 } : { x: (width - HUB_W) / 2, y: 12 };
+}
+
+export const edgeId = (vm: string, hub: Hub) => `${vm}|${hub}`;
+export const nodeId = (vm: string) => `agent:${vm}`;
+
+interface TicketRec {
+  id: string;
+  title?: string;
+  state?: string;
+  reason?: string;
+  pull_request?: string;
+  messages: Message[];
+  events: TicketEvent[];
+}
+
+/** An item of "what needs the human", in the order of weight. */
+export interface Attention {
+  kind: "question" | "blocked" | "refused";
+  /** What it's on: an agent node or an edge. */
+  target: { node: string } | { edge: string };
+  ticket?: string;
+  vm?: string;
+  text: string;
+  /** For a question: how long it has waited (ms), if known. */
+  waited?: number;
+  at?: number;
+}
+
+export interface BarreLine {
+  id?: string;
+  vm?: string;
+  name?: string;
+  port?: number;
+  decision?: string;
+  reason?: string;
+  [k: string]: unknown;
+}
+
+export const isBarreRefusal = (e: BarreLine) => e.decision !== undefined && e.decision !== "allow";
+
+const str = (v: unknown): string => (typeof v === "string" ? v : v == null ? "" : String(v));
+const vmOf = (s: string) => (s.startsWith("worker:") ? s.slice(7) : undefined);
+
+export class GraphStore {
+  nodes = new Map<string, AgentNode>();
+  edges = new Map<string, Edge>();
+  refusals: Refusal[] = [];
+  /** Bumps on every change: the canvas redraws when it moves, the list when it's been still for a moment. */
+  version = 0;
+  /** Bumps when the set of nodes or edges changes. */
+  structure = 0;
+  lines = 0;
+  /** The time (ms) of the latest line. */
+  lastAt = 0;
+  private slots = new Set<number>();
+  private tickets = new Map<string, TicketRec>();
+  private vmTicket = new Map<string, string>();
+  private egress = new Map<string, BarreLine[]>();
+  private hubMessages: Record<"human" | "system", Message[]> = { human: [], system: [] };
+  private listeners = new Set<() => void>();
+  /** `replay`: keep what the panel shows, and tell time by the lines, not by the clock. */
+  readonly replay: boolean;
+  constructor(replay = false) {
+    this.replay = replay;
+  }
+
+  onChange = (f: () => void) => {
+    this.listeners.add(f);
+    return () => void this.listeners.delete(f);
+  };
+  private changed(structure = false) {
+    this.version++;
+    if (structure) this.structure++;
+    this.listeners.forEach((f) => f());
+  }
+
+  /** The time the page tells: the clock in a live page, the lines' own in a replay. */
+  now(): number {
+    return this.replay ? this.lastAt : Date.now();
+  }
+
+  /** The graph's height now: it follows the highest place in use (kept, because every edge asks). */
+  height = MIN_HEIGHT;
+  /** How wide the graph is drawn (CSS pixels); the places follow it. */
+  width = 900;
+  private resize() {
+    this.height = heightFor(this.slots.size ? Math.max(...this.slots) : 0, this.width);
+  }
+  /** The container's width changed: the places are laid out again (a node keeps its slot). */
+  setWidth(width: number) {
+    width = Math.max(200, Math.round(width));
+    if (width === this.width) return;
+    this.width = width;
+    for (const n of this.nodes.values()) Object.assign(n, slotPosition(n.slot, width));
+    this.resize();
+    this.changed(true);
+  }
+
+  private rec(id: string): TicketRec {
+    let r = this.tickets.get(id);
+    if (!r) this.tickets.set(id, (r = { id, messages: [], events: [] }));
+    return r;
+  }
+
+  private spawn(vm: string, ticket: string, role: string, now: number): AgentNode {
+    let slot = 0;
+    while (this.slots.has(slot)) slot++;
+    this.slots.add(slot);
+    const n: AgentNode = { id: nodeId(vm), vm, ticket, role, state: "waiting", turns: 0, tokens: 0, slot, ...slotPosition(slot, this.width), born: now };
+    this.nodes.set(vm, n);
+    this.vmTicket.set(vm, ticket);
+    this.resize();
+    this.rec(ticket);
+    this.edge(vm, "system");
+    this.changed(true);
+    return n;
+  }
+
+  private remove(vm: string) {
+    const n = this.nodes.get(vm);
+    if (!n) return;
+    this.slots.delete(n.slot);
+    this.nodes.delete(vm);
+    this.resize();
+    for (const h of HUBS) this.edges.delete(edgeId(vm, h));
+    this.changed(true);
+  }
+
+  private edge(vm: string, hub: Hub): Edge {
+    const k = edgeId(vm, hub);
+    let e = this.edges.get(k);
+    if (!e) {
+      this.edges.set(k, (e = { id: k, vm, hub, times: [] }));
+      this.structure++;
+    }
+    return e;
+  }
+
+  private refuse(r: Refusal) {
+    this.refusals.unshift(r);
+    if (this.refusals.length > MAX_REFUSALS) this.refusals.length = MAX_REFUSALS;
+  }
+
+  /** Recent messages on an edge, as of `now`. */
+  count(e: Edge, now = this.now()): number {
+    let n = 0;
+    for (const t of e.times) if (t > now - EDGE_WINDOW_MS) n++;
+    return n;
+  }
+
+  /** The refusal still worth marking on an edge or node: recent. */
+  marked(r: Refusal | undefined, now = this.now()): boolean {
+    return !!r && r.at > now - REFUSAL_WINDOW_MS;
+  }
+
+  nodeRefusal(n: AgentNode, now = this.now()): boolean {
+    return n.checkFailedAt !== undefined && n.checkFailedAt > now - REFUSAL_WINDOW_MS;
+  }
+
+  private traffic(vm: string, hub: Hub, at: number, refusal?: Refusal) {
+    if (!this.nodes.has(vm)) return;
+    const e = this.edge(vm, hub);
+    e.times.push(at);
+    while (e.times.length && e.times[0] <= at - EDGE_WINDOW_MS) e.times.shift();
+    if (refusal) e.lastRefusal = refusal;
+  }
+
+  /** One line, from the stream or a replay. */
+  apply(l: ReplayLine) {
+    this.lines++;
+    const e = l.event;
+    const at = Date.parse(str(e.at));
+    const t = Number.isNaN(at) ? this.lastAt || Date.now() : at;
+    if (t > this.lastAt) this.lastAt = t;
+    if (l.source === "regisseur") this.regisseur(e, t);
+    else if (l.source === "mime") this.mime(e as unknown as Message, t, l.id);
+    else this.barre(e as BarreLine, t);
+    this.changed();
+  }
+
+  private regisseur(e: Record<string, unknown>, at: number) {
+    const ticket = str(e.ticket);
+    const vm = str(e.vm);
+    const name = str(e.event);
+    if (ticket && this.replay) {
+      const r = this.rec(ticket);
+      r.events.push({ ...e, event: name } as TicketEvent);
+      if (r.events.length > MAX_KEPT) r.events.shift();
+    }
+    const n = vm ? this.nodes.get(vm) : undefined;
+    switch (name) {
+      case "ticket.seen":
+        if (ticket && e.state) this.rec(ticket).state = str(e.state);
+        break;
+      case "agent.spawned":
+        if (vm && !n) this.spawn(vm, ticket, str(e.role) || "worker", at);
+        break;
+      case "agent.removed":
+        if (vm) this.remove(vm);
+        break;
+      case "turn.started":
+        if (n) {
+          n.state = "turn";
+          n.question = undefined;
+          n.reason = undefined;
+        }
+        break;
+      case "turn.ended":
+        if (n) {
+          n.turns = typeof e.turn === "number" ? e.turn : n.turns + 1;
+          n.tokens += typeof e.tokens === "number" ? e.tokens : 0;
+          n.state = n.question ? "question" : "waiting";
+        }
+        break;
+      case "agent.blocked":
+        if (n) {
+          n.state = "blocked";
+          n.reason = str(e.reason) || undefined;
+        }
+        break;
+      case "ticket.state": {
+        const r = ticket ? this.rec(ticket) : undefined;
+        if (r) {
+          r.state = str(e.to);
+          r.reason = str(e.why) || undefined;
+        }
+        const on = [...this.nodes.values()].find((x) => x.ticket === ticket);
+        if (on) {
+          if (e.to === "blocked") {
+            on.state = "blocked";
+            on.reason = str(e.why) || on.reason;
+          } else if (on.state === "blocked") on.state = on.question ? "question" : "waiting";
+        }
+        break;
+      }
+      case "not-ready":
+        if (n && e.kind === "check") {
+          n.checkFailedAt = at;
+          this.refuse({ at, kind: "check", vm: n.vm, ticket: n.ticket, text: `check failed: ${str(e.reason)}` });
+        }
+        break;
+    }
+  }
+
+  private mime(m: Message, at: number, id: string) {
+    const from = str(m.from);
+    const to = str(m.to);
+    const fromVm = vmOf(from);
+    const toVm = vmOf(to);
+    const vm = fromVm ?? toVm;
+    const rec = vm ? this.vmTicket.get(vm) : undefined;
+    const msg: Message = { ...m, id: m.id ?? id, at: str(m.at) || undefined } as Message;
+    if (this.replay) {
+      if (rec) {
+        const r = this.rec(rec);
+        r.messages.push(msg);
+        if (r.messages.length > MAX_KEPT) r.messages.shift();
+        if (m.type === "ready-for-review" && !isRefused(m)) {
+          const pr = (m.body as { pull_request?: unknown } | undefined)?.pull_request;
+          if (typeof pr === "string") r.pull_request = pr;
+        }
+        if (m.type === "task" && !r.title) {
+          const title = (m.body as { title?: unknown } | undefined)?.title;
+          if (typeof title === "string") r.title = title;
+        }
+      }
+      for (const h of ["human", "system"] as const) {
+        if (from === h || to === h) {
+          this.hubMessages[h].push(msg);
+          if (this.hubMessages[h].length > MAX_KEPT) this.hubMessages[h].shift();
+        }
+      }
+    }
+    if (!vm) return;
+    const hub: Hub = (fromVm ? to : from) === "human" ? "human" : "system";
+    const refused = isRefused(m);
+    let refusal: Refusal | undefined;
+    if (refused) {
+      refusal = { at, kind: "mime", vm, ticket: rec, text: `${from} → ${to}: ${str(m.type)} refused${m.reason ? `: ${m.reason}` : ""}`, edge: edgeId(vm, hub) };
+      this.refuse(refusal);
+    }
+    this.traffic(vm, hub, at, refusal);
+    const n = this.nodes.get(vm);
+    if (!n || refused) return;
+    if (m.type === "question" && toVm === undefined && to === "human") {
+      n.question = { id: msg.id, at: ulidTime(msg.id) ?? at, text: str((m.body as { text?: unknown } | undefined)?.text) };
+      if (n.state !== "turn") n.state = "question";
+    } else if (m.type === "answer" && from === "human" && toVm) {
+      n.question = undefined;
+      if (n.state === "question") n.state = "waiting";
+    }
+  }
+
+  private barre(b: BarreLine, at: number) {
+    const vm = str(b.vm);
+    if (!vm) return;
+    const list = this.egress.get(vm) ?? [];
+    list.push(b);
+    if (list.length > MAX_KEPT) list.shift();
+    this.egress.set(vm, list);
+    let refusal: Refusal | undefined;
+    if (isBarreRefusal(b)) {
+      const n = this.nodes.get(vm);
+      refusal = { at, kind: "barre", vm, ticket: n?.ticket ?? this.vmTicket.get(vm), text: `barre refused ${str(b.name)}${b.port ? `:${b.port}` : ""}${b.reason ? `: ${b.reason}` : ""}`, edge: edgeId(vm, "barre") };
+      this.refuse(refusal);
+    }
+    this.traffic(vm, "barre", at, refusal);
+  }
+
+  /**
+   * The live page's start: the agents regisseur lists now. Adds what the stream hasn't told yet,
+   * and takes away what it listed before and no longer does. Never used by a replay.
+   */
+  syncTickets(list: Ticket[]) {
+    if (this.replay) return;
+    const now = Date.now();
+    const seen = new Set<string>();
+    let structural = false;
+    for (const t of list) {
+      for (const a of t.agents ?? []) {
+        seen.add(a.vm);
+        let n = this.nodes.get(a.vm);
+        if (!n) {
+          n = this.spawn(a.vm, t.ticket, a.role, now);
+          structural = true;
+        }
+        const blocked = typeof a.status === "object" && a.status !== null && "blocked" in a.status;
+        const gone = a.status === "gone";
+        if (a.waiting_for_answer) {
+          if (n.question?.id !== a.waiting_for_answer) n.question = { id: a.waiting_for_answer, at: ulidTime(a.waiting_for_answer), text: "" };
+          n.state = "question";
+        } else {
+          if (n.question) n.question = undefined;
+          n.state = gone ? "gone" : blocked || t.state === "blocked" ? "blocked" : a.in_turn ? "turn" : "waiting";
+        }
+        if (blocked) n.reason = (a.status as { blocked?: { reason?: string } }).blocked?.reason;
+        n.turns = a.turns;
+        n.tokens = a.tokens;
+      }
+    }
+    for (const n of [...this.nodes.values()]) if (!seen.has(n.vm) && now - n.born > 30_000) this.remove(n.vm), (structural = true);
+    this.changed(structural);
+  }
+
+  /** The ticket as the API gives it, made from the lines (a replay's panel, and the list's labels). */
+  ticket(id: string): Ticket | undefined {
+    const r = this.tickets.get(id);
+    if (!r) return undefined;
+    const agents: Agent[] = [...this.nodes.values()]
+      .filter((n) => n.ticket === id)
+      .map((n) => ({
+        role: n.role,
+        vm: n.vm,
+        status: n.state === "blocked" ? { blocked: { reason: n.reason } } : "active",
+        turns: n.turns,
+        tokens: n.tokens,
+        in_turn: n.state === "turn",
+        waiting_for_answer: n.question?.id ?? null,
+      }));
+    return { ticket: id, title: r.title, state: r.state, reason: r.reason, pull_request: r.pull_request, agents };
+  }
+  messages(ticket: string): Message[] {
+    return this.tickets.get(ticket)?.messages ?? [];
+  }
+  events(ticket: string): TicketEvent[] {
+    return this.tickets.get(ticket)?.events ?? [];
+  }
+  egressOf(vm: string): BarreLine[] {
+    return this.egress.get(vm) ?? [];
+  }
+  /** The messages that went to or from `human` or `system`, newest last. */
+  hubMessagesOf(h: "human" | "system"): Message[] {
+    return this.hubMessages[h];
+  }
+  title(ticket: string): string | undefined {
+    return this.tickets.get(ticket)?.title;
+  }
+
+  /** What needs the human, in the order of weight: questions (the longest wait first), blocked tickets, refusals (the newest first). */
+  attention(now = this.now()): Attention[] {
+    const q: Attention[] = [];
+    const b: Attention[] = [];
+    for (const n of this.nodes.values()) {
+      if (n.state === "question" && n.question) {
+        q.push({ kind: "question", target: { node: n.id }, ticket: n.ticket, vm: n.vm, text: n.question.text, waited: n.question.at === undefined ? undefined : Math.max(0, now - n.question.at), at: n.question.at });
+      } else if (n.state === "blocked") {
+        b.push({ kind: "blocked", target: { node: n.id }, ticket: n.ticket, vm: n.vm, text: n.reason ?? "blocked" });
+      }
+    }
+    q.sort((x, y) => (y.waited ?? -1) - (x.waited ?? -1) || (x.ticket ?? "").localeCompare(y.ticket ?? ""));
+    b.sort((x, y) => (x.ticket ?? "").localeCompare(y.ticket ?? ""));
+    const r: Attention[] = [];
+    for (const f of this.refusals) {
+      if (!this.marked(f, now)) continue;
+      if (!this.nodes.has(f.vm)) continue;
+      r.push({ kind: "refused", target: f.edge ? { edge: f.edge } : { node: nodeId(f.vm) }, ticket: f.ticket, vm: f.vm, text: f.text, at: f.at });
+    }
+    return [...q, ...b, ...r];
+  }
+
+  /** Agents in the order of weight: the same order as the list. */
+  ordered(now = this.now()): AgentNode[] {
+    const w = (n: AgentNode) => (n.state === "question" ? 0 : n.state === "blocked" ? 1 : this.nodeRefusal(n, now) ? 2 : n.state === "turn" ? 3 : 4);
+    return [...this.nodes.values()].sort((a, b) => w(a) - w(b) || a.ticket.localeCompare(b.ticket));
+  }
+}
+
+export const STATE_WORD: Record<AgentState, { glyph: string; word: string }> = {
+  question: { glyph: "?", word: "question waiting" },
+  blocked: { glyph: "■", word: "blocked" },
+  turn: { glyph: "●", word: "in a turn" },
+  waiting: { glyph: "○", word: "waiting" },
+  gone: { glyph: "∅", word: "gone" },
+};
+
+export type Selection = { node: string; ticket?: string } | { edge: string; vm: string; hub: Hub; ticket?: string };
+
+export interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export function agentRect(n: AgentNode): Rect {
+  return { x: n.x, y: n.y, w: NODE_W, h: NODE_H };
+}
+export function hubRect(g: GraphStore, h: Hub): Rect {
+  return { ...hubPosition(h, g.width), w: HUB_W, h: HUB_H };
+}
+export const centre = (r: Rect) => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
+
+/** The two ends of an edge, or undefined if its agent is gone. */
+export function edgeEnds(g: GraphStore, e: Edge): { a: { x: number; y: number }; b: { x: number; y: number } } | undefined {
+  const n = g.nodes.get(e.vm);
+  if (!n) return undefined;
+  return { a: centre(agentRect(n)), b: centre(hubRect(g, e.hub)) };
+}
+
+function segDist(px: number, py: number, a: { x: number; y: number }, b: { x: number; y: number }): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len = dx * dx + dy * dy;
+  const t = len === 0 ? 0 : Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / len));
+  return Math.hypot(px - (a.x + t * dx), py - (a.y + t * dy));
+}
+
+const inside = (r: Rect, x: number, y: number) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+
+/** What is at a point of the graph: a node first (the hubs, then the agents), then the nearest edge within `reach`. */
+export function hit(g: GraphStore, x: number, y: number, reach = 6): Selection | undefined {
+  for (const h of HUBS) if (inside(hubRect(g, h), x, y)) return { node: h };
+  for (const n of g.nodes.values()) if (inside(agentRect(n), x, y)) return { node: n.id, ticket: n.ticket };
+  let best: Edge | undefined;
+  let bestD = reach;
+  for (const e of g.edges.values()) {
+    const ends = edgeEnds(g, e);
+    if (!ends) continue;
+    const d = segDist(x, y, ends.a, ends.b);
+    if (d <= bestD) {
+      best = e;
+      bestD = d;
+    }
+  }
+  return best && { edge: best.id, vm: best.vm, hub: best.hub, ticket: g.nodes.get(best.vm)?.ticket };
+}
+
+/** The things the keyboard walks through on the canvas: the hubs, then the agents in the list's order. */
+export function walk(g: GraphStore): Selection[] {
+  return [...HUBS.map((h): Selection => ({ node: h })), ...g.ordered().map((n): Selection => ({ node: n.id, ticket: n.ticket }))];
+}
+
+export const same = (a: Selection | undefined, b: Selection | undefined) => !!a && !!b && ("node" in a ? "node" in b && a.node === b.node : "edge" in b && a.edge === b.edge);

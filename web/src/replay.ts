@@ -10,6 +10,10 @@ export interface ReplayConfig {
   /** `generated`, or the UTC day to read from the server. */
   day: string;
   speed: number;
+  /** For the generated day: how many tickets (to try the page at a scale). */
+  tickets?: number;
+  /** The UTC hour to start at: the lines before it are applied at once, and the rest played. */
+  from?: number;
 }
 
 export interface ReplayLine {
@@ -19,6 +23,7 @@ export interface ReplayLine {
 }
 
 export const MAX_SPEED = 100_000;
+export const MAX_TICKETS = 1000;
 
 /** `?replay=…&speed=…` as a config; null when it isn't a replay; `error` when it asks for one it can't have. */
 export function parseReplay(search: string): ReplayConfig | { error: string } | null {
@@ -32,7 +37,18 @@ export function parseReplay(search: string): ReplayConfig | { error: string } | 
   const raw = q.get("speed");
   const speed = raw === null ? 1 : /^\d+(\.\d+)?$/.test(raw) ? Number(raw) : NaN;
   if (!(speed > 0 && speed <= MAX_SPEED)) return { error: `speed is a number above 0 and up to ${MAX_SPEED}, not "${raw}"` };
-  return { day, speed };
+  const cfg: ReplayConfig = { day, speed };
+  const rawFrom = q.get("from");
+  if (rawFrom !== null) {
+    const from = /^\d+$/.test(rawFrom) ? Number(rawFrom) : NaN;
+    if (!(from >= 0 && from <= 23)) return { error: `from is an hour of the day, 0 to 23, not "${rawFrom}"` };
+    cfg.from = from;
+  }
+  const rawTickets = q.get("tickets");
+  if (rawTickets === null || day !== "generated") return cfg;
+  const tickets = /^\d+$/.test(rawTickets) ? Number(rawTickets) : NaN;
+  if (!(tickets >= 1 && tickets <= MAX_TICKETS)) return { error: `tickets is a number from 1 to ${MAX_TICKETS}, not "${rawTickets}"` };
+  return { ...cfg, tickets };
 }
 
 function atMs(l: ReplayLine): number | undefined {
@@ -100,7 +116,7 @@ export interface History {
 export async function load(cfg: ReplayConfig, fetchFn: typeof fetch = fetch, signal?: AbortSignal): Promise<{ lines: ReplayLine[]; note?: string }> {
   if (cfg.day === "generated") {
     const { generateDay } = await import("../scripts/generate-day.ts");
-    return { lines: generateDay() };
+    return { lines: generateDay({ tickets: cfg.tickets }) };
   }
   const r = await fetchFn(`/api/history?day=${cfg.day}`, { headers: { Accept: "application/json" }, cache: "no-store", signal });
   const body = (await r.json().catch(() => ({}))) as Partial<History> & { error?: string };
@@ -136,7 +152,15 @@ export function playReplay(cfg: ReplayConfig, h: ReplayHandlers, fetchFn: typeof
       h.onNote?.(note);
       h.onConnection(true);
       for (const source of ["regisseur", "mime"]) h.onEvent({ event: "status", data: JSON.stringify({ source, available: true, error: null }) });
-      stop = schedule(toSseEvents(lines), cfg.speed, h.onEvent, clock);
+      // From an hour: what came before is applied at once, as if the page had been open all day.
+      let events = toSseEvents(lines);
+      if (cfg.from !== undefined) {
+        const cut = Date.parse(`${cfg.day === "generated" ? "2026-01-15" : cfg.day}T00:00:00Z`) + cfg.from * 3600_000;
+        const early = events.filter((e) => e.at < cut);
+        events = events.filter((e) => e.at >= cut);
+        for (const e of early) h.onEvent(e.event);
+      }
+      stop = schedule(events, cfg.speed, h.onEvent, clock);
     },
     (e) => {
       if (!abort.signal.aborted) h.onConnection(false, `the day couldn't be loaded: ${e instanceof Error ? e.message : String(e)}`);

@@ -168,7 +168,7 @@ export function related(m: Message, ticket: Ticket, ends: Set<string> = endpoint
 
 export interface FeedItem {
   key: string;
-  source: Source;
+  source: Source | "barre";
   at?: string;
   text: string;
   kind: "refused" | "human" | "blocked" | "fault" | "told" | "plain";
@@ -176,9 +176,13 @@ export interface FeedItem {
 }
 
 /** One line of the live feed from a stream event. */
-export function feedItem(source: Source, id: string | null, e: Record<string, unknown>): FeedItem {
+export function feedItem(source: Source | "barre", id: string | null, e: Record<string, unknown>): FeedItem {
   const s = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : JSON.stringify(v));
   const key = `${source}:${id ?? Math.random()}`;
+  if (source === "barre") {
+    const text = `barre refused ${s(e.vm)} → ${s(e.name)}${e.port ? `:${s(e.port)}` : ""}${e.reason ? `: ${s(e.reason)}` : ""}`;
+    return { key, source, at: s(e.at) || undefined, text, kind: "refused" };
+  }
   if (source === "mime") {
     const refused = typeof e.outcome === "string" && e.outcome !== "accepted";
     const text = `${s(e.from)} → ${s(e.to)}: ${s(e.type)}${refused ? ` refused${e.reason ? `: ${s(e.reason)}` : ""}` : ""}`;
