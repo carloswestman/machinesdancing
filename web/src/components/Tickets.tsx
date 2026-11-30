@@ -129,7 +129,7 @@ export function Finished({ tickets, shown = FINISHED_SHOWN }: { tickets: Ticket[
   if (tickets.length === 0) return null;
   const rows = all ? tickets : tickets.slice(0, shown);
   return (
-    <section aria-labelledby="finished-h" className="space-y-1 opacity-80">
+    <section aria-labelledby="finished-h" className="min-w-0 space-y-1 opacity-80">
       <h3 id="finished-h" className="text-sm font-semibold text-muted">
         Finished <span className="font-normal">({tickets.length})</span>
       </h3>
@@ -154,7 +154,7 @@ export function Tickets({ state }: { state: Loaded<TicketList> }) {
   const { data, error, loading } = state;
   const { open } = splitTickets(data?.tickets ?? []);
   return (
-    <section aria-labelledby="tickets-h" className="space-y-3">
+    <section aria-labelledby="tickets-h" className="min-w-0 space-y-3">
       <h2 id="tickets-h" className="text-lg font-semibold">
         Tickets
       </h2>

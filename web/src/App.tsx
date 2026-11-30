@@ -75,7 +75,7 @@ export function App() {
             <Waiting items={waiting(list.data?.tickets ?? [], now)} />
             <div className="grid items-start gap-x-6 gap-y-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
               <Tickets state={list} />
-              <section aria-labelledby="live-h" className="space-y-3 lg:sticky lg:top-4 lg:col-start-2 lg:row-span-2 lg:row-start-1">
+              <section aria-labelledby="live-h" className="min-w-0 space-y-3 lg:sticky lg:top-4 lg:col-start-2 lg:row-span-2 lg:row-start-1">
                 <h2 id="live-h" className="text-lg font-semibold">
                   Live
                 </h2>

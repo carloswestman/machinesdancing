@@ -194,7 +194,7 @@ export function Charts({ m }: { m: Metrics }) {
   const rawBars = cycleBars(m.cycle.tickets);
   const cap = cycleAxisCap(rawBars);
   const cut = cap === undefined ? [] : rawBars.filter((b) => b.agent + b.human + b.other > cap);
-  const bars = rawBars.map((b) => ({ ...b, name: cap !== undefined && b.agent + b.human + b.other > cap ? `${b.ticket} ▸` : b.ticket }));
+  const bars = rawBars.map((b) => ({ ...b, name: cap !== undefined && b.agent + b.human + b.other > cap ? `${b.ticket}\u00a0▸` : b.ticket }));
   const budget = budgetRows(m.usage.per_ticket);
   const noBudget = budget.filter((b) => !b.known).length;
   const blocked = blockedRows(m.blocked.by_kind);
@@ -259,7 +259,7 @@ export function Charts({ m }: { m: Metrics }) {
                 data={bars}
                 format={hours}
                 max={cap}
-                width={Math.min(210, Math.max(110, Math.max(...bars.map((b) => b.name.length)) * 7 + 12))}
+                width={Math.min(210, Math.max(110, Math.max(...bars.map((b) => b.name.length)) * 7.5 + 28))}
                 series={[
                   { key: "agent", label: "agent time", color: chart.agent },
                   { key: "human", label: "waiting for the human", color: chart.human },

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Bar, BarChart, CartesianGrid, ComposedChart, Legend, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { chart, colors } from "../style/tokens.ts";
-import { compact, dayAxisMax, shortDay } from "../metrics.ts";
+import { compact, dayAxisTicks, shortDay } from "../metrics.ts";
 
 // Nothing here moves: `isAnimationActive` is off everywhere, so the charts are
 // the same whatever `prefers-reduced-motion` says, and a data refresh redraws in place.
@@ -80,19 +80,19 @@ function LimitMark(props: { cx?: number; cy?: number; payload?: unknown }) {
  */
 export function DayBars({ data, series, limit, limitLabel, height = 220, format = (n: number) => String(n) }: { data: Record<string, number | string>[]; series: Series[]; limit?: string; limitLabel?: string; height?: number; format?: (n: number) => string }) {
   const rows = data.map((d) => ({ ...d, label: shortDay(String(d.day)) }));
-  const top = dayAxisMax(rows, series.map((s) => s.key));
+  const ticks = dayAxisTicks(rows, series.map((s) => s.key));
   return (
     <ResponsiveContainer width="100%" height={height}>
       <ComposedChart data={rows} margin={MARGIN}>
         <CartesianGrid stroke={chart.grid} vertical={false} />
         <XAxis dataKey="label" tick={AXIS} stroke={chart.grid} />
-        <YAxis tick={AXIS} stroke={chart.grid} tickFormatter={(n: number) => format(n)} width={48} allowDecimals={false} domain={[0, top]} allowDataOverflow />
+        <YAxis tick={AXIS} stroke={chart.grid} tickFormatter={(n: number) => format(n)} width={48} allowDecimals={false} domain={[0, ticks[ticks.length - 1]]} ticks={ticks} allowDataOverflow />
         <Tooltip {...TIP} formatter={(v) => (typeof v === "number" ? format(v) : String(v))} />
         <Legend wrapperStyle={{ color: colors.fg, fontSize: 12 }} />
         {series.map((s) => (
           <Bar key={s.key} dataKey={s.key} name={s.label} stackId="a" fill={s.color} isAnimationActive={false} />
         ))}
-        {limit && <Line dataKey={limit} name={limitLabel ?? "budget"} stroke="none" legendType="plainline" dot={<LimitMark />} activeDot={false} isAnimationActive={false} />}
+        {limit && <Line dataKey={limit} name={limitLabel ?? "budget"} stroke={chart.budget} strokeWidth={0} legendType="plainline" dot={<LimitMark />} activeDot={false} isAnimationActive={false} />}
       </ComposedChart>
     </ResponsiveContainer>
   );

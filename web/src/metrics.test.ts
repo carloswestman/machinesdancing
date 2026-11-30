@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { compactReason, dayAxisMax, budgetAxisMax, codeSpans, cycleAxisCap, plural, prLabel, topReasons, utc, blockedRows, budgetRows, compact, cycleBars, cycleShares, duration, fraction, gaps, unavailable, nowSummary, shortDay, type CycleRow, type Metrics, type Section } from "./metrics.ts";
+import { compactReason, dayAxisTicks, niceTicks, budgetAxisMax, codeSpans, cycleAxisCap, plural, prLabel, topReasons, utc, blockedRows, budgetRows, compact, cycleBars, cycleShares, duration, fraction, gaps, unavailable, nowSummary, shortDay, type CycleRow, type Metrics, type Section } from "./metrics.ts";
 import type { TicketList } from "./model.ts";
 
 const ok: Section = { needs: [], available: true, unavailable: [] };
@@ -182,9 +182,9 @@ test("backticks become code spans", () => {
   assert.deepEqual(codeSpans("only `since` here"), [["only ", false], ["since", true], [" here", false]]);
 });
 
-test("a day axis follows the bars, not the limit", () => {
+test("a day axis follows the bars, not the limit, and ends on round ticks", () => {
   const rows = [{ a: 100_000, b: 50_000, budget: 10_000_000 }, { a: 20, b: 5, budget: 10_000_000 }];
-  const max = dayAxisMax(rows, ["a", "b"]);
-  assert.ok(max >= 150_000 && max < 200_000);
-  assert.equal(dayAxisMax([], ["a"]) >= 1, true);
+  assert.deepEqual(dayAxisTicks(rows, ["a", "b"]), [0, 50_000, 100_000, 150_000]);
+  assert.deepEqual(niceTicks(15), [0, 5, 10, 15]);
+  assert.deepEqual(niceTicks(7), [0, 2, 4, 6, 8]);
 });

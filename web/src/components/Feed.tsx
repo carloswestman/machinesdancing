@@ -13,13 +13,13 @@ export function Feed({ items, empty, className }: { items: FeedItem[]; empty?: s
           {items.map((i) => {
             const m = MEANING[KIND[i.kind]];
             return (
-              <li key={i.key} className="arrive flex gap-2 px-3 py-1.5 text-sm">
+              <li key={i.key} className="arrive flex min-w-0 gap-2 px-3 py-1.5 text-sm">
                 <span aria-hidden className={cn("w-4 shrink-0 text-center", m.text)}>
                   {i.kind === "plain" ? "·" : m.glyph}
                 </span>
-                <span className="min-w-0 flex-1">
+                <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
                   {i.kind !== "plain" && <span className={cn("mr-1 font-semibold", m.text)}>{m.label}</span>}
-                  <span className="break-words">{i.text}</span>
+                  <span>{i.text}</span>
                 </span>
                 <span className="shrink-0 font-mono text-xs text-muted">
                   {i.source} {time(i.at)}

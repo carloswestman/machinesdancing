@@ -164,3 +164,10 @@ test("every finished row has the same lines, says 1 turn, and shows a pull reque
   assert.match(html, /Show the other 2/);
   assert.equal((html.match(/<li/g) ?? []).length, 5);
 });
+
+test("a long unbroken URL in the feed can't widen its row", () => {
+  const url = "https://github.com/o/r/pull/87#pullrequestreview-" + "1".repeat(80);
+  const html = render("feed", [{ key: "k", kind: "plain", text: url, source: "mime", at: "2026-11-29T19:56:20Z" }]);
+  assert.match(html, /overflow-wrap:anywhere/);
+  assert.match(html, /min-w-0/);
+});

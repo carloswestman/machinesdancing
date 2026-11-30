@@ -308,11 +308,23 @@ export function topReasons(rows: { reason: string; count: number }[] | undefined
   return (rows ?? []).slice(0, n).map((r) => `${compactReason(r.reason, max)} (${r.count})`).join("; ");
 }
 
-/** The end of a per-day axis, from the bars alone (a limit line doesn't stretch it): the largest total, to two figures. */
-export function dayAxisMax(rows: Record<string, number | string | undefined>[], keys: string[]): number {
+/** Round axis ticks (1, 2, 5 times a power of ten) from 0 up to the first one past `top`. */
+export function niceTicks(top: number, count = 4): number[] {
+  const raw = Math.max(top, 1e-9) / count;
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 5, 10].map((f) => f * mag).find((s) => s >= raw) as number;
+  const out: number[] = [];
+  for (let i = 0; i * step < top + step * 0.999 && out.length < 12; i++) {
+    out.push(Math.round(i * step * 1e9) / 1e9);
+    if (i * step >= top) break;
+  }
+  return out;
+}
+
+/** The ticks of a per-day axis, from the bars alone (a limit mark doesn't stretch it): the largest total, rounded up. */
+export function dayAxisTicks(rows: Record<string, number | string | undefined>[], keys: string[]): number[] {
   const top = Math.max(1, ...rows.map((r) => keys.reduce((n, k) => n + (typeof r[k] === "number" ? (r[k] as number) : 0), 0)));
-  const mag = 10 ** (Math.floor(Math.log10(top)) - 1);
-  return Math.ceil((top * 1.05) / mag) * mag;
+  return niceTicks(top);
 }
 
 /** The end of a per-ticket budget axis: the 100% line is always in it, and so is any bar past it. */
