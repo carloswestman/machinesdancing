@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { prLabel, plural, utc } from "../metrics.ts";
 import { agentStatus, attention, splitTickets, type Agent, type Ticket, type TicketList } from "../model.ts";
 import type { Loaded } from "../hooks.ts";
 import { Badge, Link, MEANING, Notice, cn } from "./ui.tsx";
@@ -41,7 +43,7 @@ export function TicketCard({ t }: { t: Ticket }) {
   }
   return (
     <li
-      className={cn("panel glow arrive p-3", kind === "quiet" && "!shadow-none")}
+      className={cn("panel glow arrive min-w-0 p-3 [overflow-wrap:anywhere]", kind === "quiet" && "!shadow-none")}
       style={{ ["--glow" as string]: kind === "question" || kind === "blocked" ? m.glow : "transparent" }}
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -73,7 +75,7 @@ export function TicketCard({ t }: { t: Ticket }) {
       </div>
       {t.pull_request && (
         <p className="mt-2 text-sm">
-          pull request: <Link href={t.pull_request} />
+          pull request: <Link href={t.pull_request}>{prLabel(t.pull_request)}</Link>
         </p>
       )}
     </li>
@@ -88,24 +90,25 @@ function go_(id: string) {
   };
 }
 
-/** A finished ticket: one quiet row, no glow, opening its ticket view. */
+/** A finished ticket: one quiet row, no glow, opening its ticket view. Every row has the same three lines. */
 export function FinishedRow({ t }: { t: Ticket }) {
-  const when = t.finished ? new Date(t.finished) : undefined;
   return (
-    <li className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-line px-3 py-2 text-sm text-muted">
-      <div className="min-w-0">
-        <a href={`/tickets/${encodeURIComponent(t.ticket)}`} onClick={go_(t.ticket)} className="font-mono">
+    <li className="space-y-0.5 border-b border-line px-3 py-2 text-sm text-muted">
+      <div className="flex items-baseline justify-between gap-3">
+        <a href={`/tickets/${encodeURIComponent(t.ticket)}`} onClick={go_(t.ticket)} className="min-w-0 break-all font-mono">
           {t.ticket}
         </a>
-        {t.title && <span className="ml-2">{t.title}</span>}
+        <span className="chip shrink-0">{t.state}</span>
       </div>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-        <span className="chip">{t.state}</span>
-        {t.pull_request && <Link href={t.pull_request} />}
-        {when && !Number.isNaN(when.getTime()) && <time dateTime={t.finished ?? undefined}>{when.toLocaleString()}</time>}
-        {t.turns ? <span className="font-mono">{t.turns} turns</span> : null}
-        {t.tokens ? <span className="font-mono">{t.tokens.toLocaleString()} tokens</span> : null}
-      </div>
+      <p className="truncate" title={t.title ?? undefined}>
+        {t.title || "\u00a0"}
+      </p>
+      <p className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs">
+        <span className="font-mono">{t.pull_request ? <Link href={t.pull_request}>{prLabel(t.pull_request)}</Link> : "no pull request"}</span>
+        <time dateTime={t.finished ?? undefined}>{utc(t.finished) || "finish time unknown"}</time>
+        <span className="font-mono">{t.turns ? plural(t.turns, "turn") : "no turns"}</span>
+        <span className="font-mono">{t.tokens ? plural(t.tokens, "token") : "no tokens"}</span>
+      </p>
     </li>
   );
 }
@@ -120,11 +123,38 @@ export function Slots({ list }: { list?: TicketList }) {
   );
 }
 
+/** The finished tickets, the latest few, with a way to show the rest. */
+export function Finished({ tickets, shown = FINISHED_SHOWN }: { tickets: Ticket[]; shown?: number }) {
+  const [all, setAll] = useState(false);
+  if (tickets.length === 0) return null;
+  const rows = all ? tickets : tickets.slice(0, shown);
+  return (
+    <section aria-labelledby="finished-h" className="min-w-0 space-y-1 opacity-80">
+      <h3 id="finished-h" className="text-sm font-semibold text-muted">
+        Finished <span className="font-normal">({tickets.length})</span>
+      </h3>
+      <ul aria-labelledby="finished-h">
+        {rows.map((t) => (
+          <FinishedRow key={t.ticket} t={t} />
+        ))}
+      </ul>
+      {tickets.length > shown && (
+        <button type="button" className="btn" aria-expanded={all} onClick={() => setAll(!all)}>
+          {all ? `Show only the last ${shown}` : `Show the other ${tickets.length - shown}`}
+        </button>
+      )}
+    </section>
+  );
+}
+
+const FINISHED_SHOWN = 5;
+
+/** The tickets that aren't finished. */
 export function Tickets({ state }: { state: Loaded<TicketList> }) {
   const { data, error, loading } = state;
-  const { open, finished } = splitTickets(data?.tickets ?? []);
+  const { open } = splitTickets(data?.tickets ?? []);
   return (
-    <section aria-labelledby="tickets-h" className="space-y-3">
+    <section aria-labelledby="tickets-h" className="min-w-0 space-y-3">
       <h2 id="tickets-h" className="text-lg font-semibold">
         Tickets
       </h2>
@@ -136,18 +166,6 @@ export function Tickets({ state }: { state: Loaded<TicketList> }) {
       {loading && !data && <p className="text-muted">Loading…</p>}
       {data && open.length === 0 && <p className="text-muted">No tickets that aren't finished.</p>}
       <ul className="space-y-3">{open.map((t) => <TicketCard key={t.ticket} t={t} />)}</ul>
-      {finished.length > 0 && (
-        <div className="space-y-1 pt-4 opacity-80">
-          <h3 id="finished-h" className="text-sm font-semibold text-muted">
-            Finished
-          </h3>
-          <ul aria-labelledby="finished-h">
-            {finished.map((t) => (
-              <FinishedRow key={t.ticket} t={t} />
-            ))}
-          </ul>
-        </div>
-      )}
     </section>
   );
 }

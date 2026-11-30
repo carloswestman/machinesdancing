@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 
-export type Route = { page: "home" } | { page: "ticket"; id: string };
+export type Route = { page: "home" } | { page: "dashboard" } | { page: "ticket"; id: string };
 
 export function parse(path: string): Route {
+  if (/^\/dashboard\/?$/.test(path)) return { page: "dashboard" };
   const m = /^\/tickets\/([^/]+)\/?$/.exec(path);
   if (m) {
     try {

@@ -257,3 +257,96 @@ export function nowSummary(list: TicketList | undefined): NowSummary {
     blocked,
   };
 }
+
+// ---- Wording and scales ----
+
+/** "1 turn", "2 turns": a count with its noun, singular for exactly one. */
+export function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
+}
+
+/** A pull request URL as "#85"; anything else as it was given. */
+export function prLabel(url: string): string {
+  const m = /\/pull\/(\d+)(?:[/?#].*)?$/.exec(url);
+  return m ? `#${m[1]}` : url;
+}
+
+/** A time as the page shows every time: UTC, "2026-11-29 14:56 UTC" (with seconds if asked). */
+export function utc(iso: string | null | undefined, seconds = false): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return `${d.toISOString().slice(0, seconds ? 19 : 16).replace("T", " ")} UTC`;
+}
+
+/** The first `n` words' worth of a long text: cut at `max` characters with an ellipsis. */
+export function shorten(s: string, max = 60): string {
+  const one = s.replace(/\s+/g, " ").trim();
+  return one.length <= max ? one : `${one.slice(0, max - 1).trimEnd()}…`;
+}
+
+/**
+ * A refusal reason by what differs. A schema error ("body doesn't match the schema of T: at /: "f" is a
+ * required property; at /: Additional properties are not allowed ('c' was unexpected)") becomes
+ * "T: missing f; unexpected c"; any other text is just cut short.
+ */
+export function compactReason(reason: string, max = 70): string {
+  const m = /^body doesn't match the schema of ([^:]+): ([\s\S]*)$/.exec(reason.trim());
+  if (!m) return shorten(reason, max);
+  const parts = m[2].split(/;\s*/).map((p) => p.replace(/^at \S+?:\s*/, "").trim()).filter(Boolean).map((p) => {
+    const req = /^"([^"]+)" is a required property/.exec(p);
+    if (req) return `missing ${req[1]}`;
+    const extra = /^Additional properties are not allowed \((.*?) (?:was|were) unexpected\)/.exec(p);
+    if (extra) return `unexpected ${extra[1].replace(/'/g, "").replace(/,\s*/g, ", ")}`;
+    return p;
+  });
+  return shorten(`${m[1]}: ${parts.join("; ")}`, max);
+}
+
+/** The top few reasons, short, with counts: "reason (3); other (1)". The full text is in the table. */
+export function topReasons(rows: { reason: string; count: number }[] | undefined, n = 3, max = 70): string {
+  return (rows ?? []).slice(0, n).map((r) => `${compactReason(r.reason, max)} (${r.count})`).join("; ");
+}
+
+/** Round axis ticks (1, 2, 5 times a power of ten) from 0 up to the first one past `top`. */
+export function niceTicks(top: number, count = 4): number[] {
+  const raw = Math.max(top, 1e-9) / count;
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 5, 10].map((f) => f * mag).find((s) => s >= raw) as number;
+  const out: number[] = [];
+  for (let i = 0; i * step < top + step * 0.999 && out.length < 12; i++) {
+    out.push(Math.round(i * step * 1e9) / 1e9);
+    if (i * step >= top) break;
+  }
+  return out;
+}
+
+/** The ticks of a per-day axis, from the bars alone (a limit mark doesn't stretch it): the largest total, rounded up. */
+export function dayAxisTicks(rows: Record<string, number | string | undefined>[], keys: string[]): number[] {
+  const top = Math.max(1, ...rows.map((r) => keys.reduce((n, k) => n + (typeof r[k] === "number" ? (r[k] as number) : 0), 0)));
+  return niceTicks(top);
+}
+
+/** The end of a per-ticket budget axis: the 100% line is always in it, and so is any bar past it. */
+export function budgetAxisMax(values: (number | undefined)[], budget = 100): number {
+  const top = Math.max(budget, ...values.filter((v): v is number => v !== undefined));
+  return Math.ceil(top / 10) * 10;
+}
+
+/**
+ * The end of the cycle-time axis in hours, so one long ticket doesn't flatten the rest: 1.25 times
+ * the 80th percentile of the totals, rounded up to a whole hour (at least 1). Undefined when nothing
+ * is longer than that, so the axis fits its bars.
+ */
+export function cycleAxisCap(bars: { agent: number; human: number; other: number }[]): number | undefined {
+  const totals = bars.map((b) => b.agent + b.human + b.other).sort((a, b) => a - b);
+  if (totals.length < 4) return undefined;
+  const p80 = totals[Math.min(totals.length - 1, Math.floor(totals.length * 0.8))];
+  const cap = Math.max(1, Math.ceil(p80 * 1.25));
+  return totals[totals.length - 1] > cap ? cap : undefined;
+}
+
+/** Text with `code` spans, split into [text, isCode] parts (so no literal backticks reach the page). */
+export function codeSpans(s: string): [string, boolean][] {
+  return s.split("`").map((t, i): [string, boolean] => [t, i % 2 === 1]).filter(([t]) => t !== "");
+}

@@ -1,13 +1,13 @@
 import { useLive, useTickets } from "./hooks.ts";
 import { useRoute, go } from "./route.ts";
-import { Slots, Tickets } from "./components/Tickets.tsx";
+import { Finished, Slots, Tickets } from "./components/Tickets.tsx";
 import { TicketView } from "./components/TicketView.tsx";
 import { Feed } from "./components/Feed.tsx";
 import { Badge } from "./components/ui.tsx";
 import { Now, OverTime } from "./components/Dashboard.tsx";
 import { Waiting } from "./components/Actions.tsx";
 import { useNow } from "./hooks.ts";
-import { waiting } from "./model.ts";
+import { splitTickets, waiting } from "./model.ts";
 
 export function App() {
   const route = useRoute();
@@ -15,7 +15,7 @@ export function App() {
   const list = useTickets(live.ticks.regisseur);
   const now = useNow(1000);
   return (
-    <div className="mx-auto max-w-7xl px-4 py-4">
+    <div className="mx-auto max-w-7xl overflow-x-clip px-4 py-4">
       <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold tracking-tight">
           <a
@@ -45,23 +45,44 @@ export function App() {
           {live.connected ? <Badge kind="active">live</Badge> : <Badge kind="blocked">{live.why ? `stream lost: ${live.why}` : "connecting…"}</Badge>}
         </div>
       </header>
+      <nav aria-label="Pages" className="mb-5 flex gap-1 border-b border-line">
+        {([["/", "Tickets", route.page === "home"], ["/dashboard", "Dashboard", route.page === "dashboard"]] as const).map(([href, label, on]) => (
+          <a
+            key={href}
+            href={href}
+            aria-current={on ? "page" : undefined}
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+              e.preventDefault();
+              go(href);
+            }}
+            className={`-mb-px border-b-2 px-3 py-2 no-underline ${on ? "border-active text-fg" : "border-transparent text-muted"}`}
+          >
+            {label}
+          </a>
+        ))}
+      </nav>
       <main>
         {route.page === "ticket" ? (
           <TicketView id={route.id} live={live} />
+        ) : route.page === "dashboard" ? (
+          <div className="space-y-6">
+            <Now list={list.data} />
+            <OverTime />
+          </div>
         ) : (
           <div className="space-y-6">
-          <Waiting items={waiting(list.data?.tickets ?? [], now)} />
-          <Now list={list.data} />
-          <div className="grid gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-            <Tickets state={list} />
-            <section aria-labelledby="live-h" className="space-y-3">
-              <h2 id="live-h" className="text-lg font-semibold">
-                Live
-              </h2>
-              <Feed items={live.feed} className="h-[70vh]" />
-            </section>
-          </div>
-          <OverTime />
+            <Waiting items={waiting(list.data?.tickets ?? [], now)} />
+            <div className="grid items-start gap-x-6 gap-y-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+              <Tickets state={list} />
+              <section aria-labelledby="live-h" className="min-w-0 space-y-3 lg:sticky lg:top-4 lg:col-start-2 lg:row-span-2 lg:row-start-1">
+                <h2 id="live-h" className="text-lg font-semibold">
+                  Live
+                </h2>
+                <Feed items={live.feed} className="h-72 lg:h-[calc(100vh-7rem)]" />
+              </section>
+              <Finished tickets={splitTickets(list.data?.tickets ?? []).finished} />
+            </div>
           </div>
         )}
       </main>

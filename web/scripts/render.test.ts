@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "vite";
 
-type R = (which: "tickets" | "down" | "chat" | "answerable" | "stop" | "waiting" | "feed" | "now" | "charts", data?: unknown) => string;
+type R = (which: "tickets" | "down" | "chat" | "answerable" | "stop" | "waiting" | "feed" | "now" | "charts" | "finished", data?: unknown) => string;
 let render: R;
 
 before(async () => {
@@ -147,4 +147,27 @@ test("the live part says agents, queue, review and blocked with reasons", () => 
     ],
   });
   for (const w of ["Agents", "Queue", "In review", "Blocked", "next", "rev", "stuck", "budget: tokens", "blocked"]) assert.ok(html.includes(w), w);
+});
+
+test("every finished row has the same lines, says 1 turn, and shows a pull request as #n", () => {
+  const mk = (ticket: string, extra: object) => ({ ticket, state: "done", finished: "2026-11-29T19:56:20Z", ...extra });
+  const html = render("finished", [
+    mk("a", { title: "T", pull_request: "https://github.com/o/r/pull/85", turns: 1, tokens: 1234 }),
+    mk("r1-done", { pull_request: "https://github.com/o/r/pull/9" }),
+    ...[1, 2, 3, 4, 5].map((n) => mk(`t${n}`, { turns: 3, tokens: 5 })),
+  ]);
+  assert.match(html, />#85</);
+  assert.match(html, /1 turn</);
+  assert.doesNotMatch(html, /1 turns/);
+  assert.doesNotMatch(html, />https:\/\/github/);
+  assert.match(html, /2026-11-29 19:56 UTC/);
+  assert.match(html, /Show the other 2/);
+  assert.equal((html.match(/<li/g) ?? []).length, 5);
+});
+
+test("a long unbroken URL in the feed can't widen its row", () => {
+  const url = "https://github.com/o/r/pull/87#pullrequestreview-" + "1".repeat(80);
+  const html = render("feed", [{ key: "k", kind: "plain", text: url, source: "mime", at: "2026-11-29T19:56:20Z" }]);
+  assert.match(html, /overflow-wrap:anywhere/);
+  assert.match(html, /min-w-0/);
 });

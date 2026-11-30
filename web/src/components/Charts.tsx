@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Bar, BarChart, CartesianGrid, ComposedChart, Legend, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { chart, colors } from "../style/tokens.ts";
-import { compact, shortDay } from "../metrics.ts";
+import { compact, dayAxisTicks, shortDay } from "../metrics.ts";
 
 // Nothing here moves: `isAnimationActive` is off everywhere, so the charts are
 // the same whatever `prefers-reduced-motion` says, and a data refresh redraws in place.
@@ -67,21 +67,32 @@ export function ChartFrame({ id, title, note, children, table }: { id: string; t
 
 const MARGIN = { top: 8, right: 8, bottom: 0, left: 0 };
 
-/** Bars by day (stacked if there are several series), with an optional dashed limit line. */
+/** A limit on one day: a short horizontal mark at its value, nothing joining the days. Off the scale, it isn't drawn. */
+function LimitMark(props: { cx?: number; cy?: number; payload?: unknown }) {
+  const { cx, cy } = props;
+  if (cx === undefined || cy === undefined || !Number.isFinite(cy) || cy < MARGIN.top) return null;
+  return <line x1={cx - 14} x2={cx + 14} y1={cy} y2={cy} stroke={chart.budget} strokeWidth={3} strokeDasharray="5 3" />;
+}
+
+/**
+ * Bars by day (stacked if there are several series). The axis follows the bars; an optional per-day limit
+ * is a mark where it fits on that axis, and where it doesn't, the caption says it as a number.
+ */
 export function DayBars({ data, series, limit, limitLabel, height = 220, format = (n: number) => String(n) }: { data: Record<string, number | string>[]; series: Series[]; limit?: string; limitLabel?: string; height?: number; format?: (n: number) => string }) {
   const rows = data.map((d) => ({ ...d, label: shortDay(String(d.day)) }));
+  const ticks = dayAxisTicks(rows, series.map((s) => s.key));
   return (
     <ResponsiveContainer width="100%" height={height}>
       <ComposedChart data={rows} margin={MARGIN}>
         <CartesianGrid stroke={chart.grid} vertical={false} />
         <XAxis dataKey="label" tick={AXIS} stroke={chart.grid} />
-        <YAxis tick={AXIS} stroke={chart.grid} tickFormatter={(n: number) => format(n)} width={48} allowDecimals={false} />
+        <YAxis tick={AXIS} stroke={chart.grid} tickFormatter={(n: number) => format(n)} width={48} allowDecimals={false} domain={[0, ticks[ticks.length - 1]]} ticks={ticks} allowDataOverflow />
         <Tooltip {...TIP} formatter={(v) => (typeof v === "number" ? format(v) : String(v))} />
         <Legend wrapperStyle={{ color: colors.fg, fontSize: 12 }} />
         {series.map((s) => (
           <Bar key={s.key} dataKey={s.key} name={s.label} stackId="a" fill={s.color} isAnimationActive={false} />
         ))}
-        {limit && <Line dataKey={limit} name={limitLabel ?? "budget"} stroke={chart.budget} strokeDasharray="6 4" strokeWidth={2} dot={false} isAnimationActive={false} />}
+        {limit && <Line dataKey={limit} name={limitLabel ?? "budget"} stroke={chart.budget} strokeWidth={0} legendType="plainline" dot={<LimitMark />} activeDot={false} isAnimationActive={false} />}
       </ComposedChart>
     </ResponsiveContainer>
   );
@@ -94,14 +105,14 @@ export function NameBars({ data, series, format = (n: number) => String(n), name
     <ResponsiveContainer width="100%" height={height}>
       <BarChart data={data} layout="vertical" margin={{ ...MARGIN, left: 8 }}>
         <CartesianGrid stroke={chart.grid} horizontal={false} />
-        <XAxis type="number" tick={AXIS} stroke={chart.grid} tickFormatter={(n: number) => format(n)} domain={max ? [0, max] : undefined} allowDecimals />
+        <XAxis type="number" tick={AXIS} stroke={chart.grid} tickFormatter={(n: number) => format(n)} domain={max ? [0, max] : undefined} allowDataOverflow={!!max} allowDecimals />
         <YAxis type="category" dataKey={nameKey} tick={AXIS} stroke={chart.grid} width={width} interval={0} />
         <Tooltip {...TIP} formatter={(v) => (typeof v === "number" ? format(v) : String(v))} />
         <Legend wrapperStyle={{ color: colors.fg, fontSize: 12 }} />
         {series.map((s) => (
           <Bar key={s.key} dataKey={s.key} name={s.label} stackId={stacked ? "a" : undefined} fill={s.color} isAnimationActive={false} />
         ))}
-        {refX !== undefined && <ReferenceLine x={refX} stroke={chart.budget} strokeDasharray="6 4" strokeWidth={2} />}
+        {refX !== undefined && <ReferenceLine x={refX} stroke={chart.budget} strokeDasharray="6 4" strokeWidth={2} ifOverflow="extendDomain" label={{ value: "100% budget", position: "insideTopRight", fill: colors.fg, fontSize: 11 }} />}
       </BarChart>
     </ResponsiveContainer>
   );
