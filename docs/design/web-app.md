@@ -516,8 +516,8 @@ its own user.
 | W4 (done) | The graph and the timeline | The live graph is the home page and shows a real ticket's messages travelling as they happen, a refusal included, stopping where it was refused; a question waiting, a blocked ticket and a refusal are each unmistakable at a glance, in that order of weight; each ticket has its timeline. It holds its frame budget on a laptop with a day's traffic replayed, reads with `prefers-reduced-motion` on, and the style guide is in the repo. |
 
 W4 is done, on 30 November 2026. Its parts: a replay of a day's traffic in the front end, a
-generated day, `GET /api/history`, and the choice of how the graph is drawn (part 1); the live graph
-as the home page (part 3); the motion of the graph (part 4); the time bar, which puts a control on
+generated day, `GET /api/history`, and the choice of how the graph is drawn (part 1); each ticket's
+timeline, `GET /api/tickets/:id/events` (part 2); the live graph as the home page (part 3); the motion of the graph (part 4); the time bar, which puts a control on
 the replay (part 5); a steady frame, a camera and some cinema (part 6); each part is below. How each
 part of the done-when was met:
 
@@ -527,7 +527,7 @@ part of the done-when was met:
   The second, two seconds later, was accepted and the ticket went to review.
 - *A question, a block and a refusal, unmistakable in that order:* checked by the human on their
   laptop, live and in replay.
-- *Each ticket has its timeline:* `/tickets/:id`, from part 3's pull request (#89).
+- *Each ticket has its timeline:* `/tickets/:id`, from part 2 (#89).
 - *The frame budget with a day replayed, in Chrome on a Mac* (`measure.mjs`, 140 tickets, 720×, 30 s):
   60 fps at 1×, the camera still or moving, at full quality. At 4× CPU throttle 56.8–57.1 fps, 4.8–5.3 %
   of frames dropped, with the lite stage on about two thirds of the time. Seeking dropped 0.2–0.3 % at
