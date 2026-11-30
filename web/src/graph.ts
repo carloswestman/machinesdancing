@@ -53,7 +53,14 @@ export interface AgentNode {
   changedAt?: number;
   /** When the node appeared (the motion clock), for its fade in. */
   appearedAt?: number;
+  /** Known only from lines that name it (the record never spawned it): it leaves after IDLE_MS with none (in the time of the lines). */
+  inferred?: boolean;
+  /** The time (ms, of the lines) of the latest line that named it. */
+  heardAt?: number;
 }
+
+/** An agent known only from lines, and not named by one for this long (the time watched), is dropped. */
+export const IDLE_MS = 30 * 60_000;
 
 /** A message on its way along an edge, for as long as it takes (the motion clock, ms). */
 export interface Flight {
@@ -201,6 +208,11 @@ export class GraphStore {
   }
   /** Whether motion is drawn: off for `prefers-reduced-motion` and in the flat fallback. Then lines only bump counts. */
   animate = true;
+  /** Set while the human drags the time bar, or lines are applied in bulk: nothing travels, states just change. */
+  still = false;
+  private get moves(): boolean {
+    return this.animate && !this.still;
+  }
   /** The clock of motion (ms): wall time, not the lines' (a replay runs faster than the wall). */
   clock: () => number = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
   private slots = new Set<number>();
@@ -211,10 +223,45 @@ export class GraphStore {
   private egress = new Map<string, BarreLine[]>();
   private hubMessages: Record<"human" | "system", Message[]> = { human: [], system: [] };
   private listeners = new Set<() => void>();
-  /** `replay`: keep what the panel shows, and tell time by the lines, not by the clock. */
-  readonly replay: boolean;
+  /** `replay`: keep what the panel shows, and tell time by the lines, not by the clock. Also on while the time bar shows a moment of the past. */
+  replay: boolean;
+  /** The moment the time bar is at (ms), while it shows the past: the time the page tells then. */
+  watched?: number;
+  private lastList?: Ticket[];
   constructor(replay = false) {
     this.replay = replay;
+  }
+
+  /** Forgets every line and starts again, as a live page (it asks the instance's list again) or as a watch of the past. */
+  reset(replay: boolean) {
+    this.nodes.clear();
+    this.edges.clear();
+    this.refusals = [];
+    this.lines = 0;
+    this.lastAt = 0;
+    this.flights = [];
+    this.leaving = [];
+    this.stirUntil = 0;
+    this.slots.clear();
+    this.removed.clear();
+    this.synced = false;
+    this.tickets.clear();
+    this.vmTicket.clear();
+    this.egress.clear();
+    this.hubMessages = { human: [], system: [] };
+    this.replay = replay;
+    this.watched = undefined;
+    this.lastIdleCheck = 0;
+    this.resize();
+    this.changed(true);
+    if (!replay && this.lastList) this.syncTickets(this.lastList);
+  }
+
+  /** The time bar's moment (ms) while it shows the past. */
+  setTime(ms: number) {
+    this.watched = ms;
+    this.forgetIdle(ms);
+    this.changed();
   }
 
   onChange = (f: () => void) => {
@@ -229,7 +276,7 @@ export class GraphStore {
 
   /** The time the page tells: the clock in a live page, the lines' own in a replay. */
   now(): number {
-    return this.replay ? this.lastAt : Date.now();
+    return this.replay ? this.watched ?? this.lastAt : Date.now();
   }
 
   /** The graph's height now: it follows the highest place in use (kept, because every edge asks). */
@@ -260,7 +307,7 @@ export class GraphStore {
     while (this.slots.has(slot)) slot++;
     this.slots.add(slot);
     const n: AgentNode = { id: nodeId(vm), vm, ticket, role, state: "waiting", turns: 0, tokens: 0, slot, ...slotPosition(slot, this.width), born: now };
-    if (this.animate) this.stirUntil = (n.appearedAt = this.clock()) + FADE_MS;
+    if (this.moves) this.stirUntil = (n.appearedAt = this.clock()) + FADE_MS;
     this.removed.delete(vm);
     this.nodes.set(vm, n);
     if (ticket) {
@@ -281,7 +328,9 @@ export class GraphStore {
   private ensure(vm: string, at: number): AgentNode | undefined {
     const n = this.nodes.get(vm);
     if (n || this.removed.has(vm)) return n;
-    return this.spawn(vm, "", "worker", at);
+    const made = this.spawn(vm, "", "worker", at);
+    made.inferred = true;
+    return made;
   }
 
   /** A line (or the list) names the ticket an agent of unknown ticket works on. */
@@ -295,7 +344,7 @@ export class GraphStore {
   /** A change of state: it transitions (when motion is on) rather than jumps. */
   private to(n: AgentNode, state: AgentState) {
     if (n.state === state) return;
-    if (this.animate) {
+    if (this.moves) {
       n.prev = n.state;
       n.changedAt = this.clock();
       this.stirUntil = n.changedAt + TRANSITION_MS;
@@ -311,19 +360,20 @@ export class GraphStore {
   }
 
   private fly(e: Edge, dir: "out" | "in", stopAt?: number) {
-    if (!this.animate) return;
+    if (!this.moves) return;
     const t = this.clock();
     while (this.flights.length && (t - this.flights[0].start > FLIGHT_MS || this.flights.length >= MAX_FLIGHTS)) this.flights.shift();
     this.flights.push({ edge: e.id, vm: e.vm, hub: e.hub, dir, start: t, stopAt });
   }
 
-  private remove(vm: string) {
+  /** `forget`: the agent isn't barred from coming back (it went quiet; it wasn't removed). */
+  private remove(vm: string, forget = false) {
     const n = this.nodes.get(vm);
     if (!n) return;
     this.slots.delete(n.slot);
     this.nodes.delete(vm);
-    this.removed.add(vm);
-    if (this.animate) {
+    if (!forget) this.removed.add(vm);
+    if (this.moves) {
       const t = this.clock();
       this.leaving = this.leaving.filter((l) => t - l.at < FADE_MS);
       this.leaving.push({ node: n, at: t });
@@ -367,7 +417,7 @@ export class GraphStore {
   private traffic(vm: string, hub: Hub, at: number, refusal?: Refusal, fly?: "out" | "in") {
     if (!this.nodes.has(vm)) return;
     const e = this.edge(vm, hub);
-    if (this.animate) {
+    if (this.moves) {
       const t = this.clock();
       e.heat = Math.min(6, e.heat * 0.5 ** ((t - e.heatAt) / HEAT_HALF_MS) + 1);
       e.heatAt = t;
@@ -388,7 +438,26 @@ export class GraphStore {
     if (l.source === "regisseur") this.regisseur(e, t);
     else if (l.source === "mime") this.mime(e as unknown as Message, t, l.id);
     else this.barre(e as BarreLine, t);
+    const named = l.source === "mime" ? vmOf(str(e.from)) ?? vmOf(str(e.to)) : str(e.vm);
+    const heard = named ? this.nodes.get(named) : undefined;
+    if (heard) heard.heardAt = t;
+    if (this.replay) this.forgetIdle(t);
     this.changed();
+  }
+
+  private lastIdleCheck = 0;
+  /** Agents known only from lines that no line has named for IDLE_MS go (and come back if a line names them again). */
+  private forgetIdle(now: number) {
+    if (now - this.lastIdleCheck < 60_000 && now >= this.lastIdleCheck) return;
+    this.lastIdleCheck = now;
+    let gone = false;
+    for (const n of [...this.nodes.values()]) {
+      if (n.inferred && (n.heardAt ?? n.born) < now - IDLE_MS) {
+        this.remove(n.vm, true);
+        gone = true;
+      }
+    }
+    if (gone) this.changed(true);
   }
 
   private regisseur(e: Record<string, unknown>, at: number) {
@@ -409,7 +478,10 @@ export class GraphStore {
         break;
       case "agent.spawned":
         if (vm && !n) this.spawn(vm, ticket, str(e.role) || "worker", at);
-        else if (n && str(e.role)) n.role = str(e.role);
+        else if (n) {
+          n.inferred = false;
+          if (str(e.role)) n.role = str(e.role);
+        }
         break;
       case "agent.removed":
         if (vm) this.remove(vm);
@@ -531,6 +603,7 @@ export class GraphStore {
    * and takes away what it listed before and no longer does. Never used by a replay.
    */
   syncTickets(list: Ticket[]) {
+    this.lastList = list;
     if (this.replay) return;
     const now = Date.now();
     const first = !this.synced;

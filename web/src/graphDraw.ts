@@ -304,10 +304,16 @@ export function drawGraph(ctx: Ctx, g: GraphStore, sel: Selection | undefined, f
     ctx.textAlign = "center";
     ctx.fillStyle = text.fg;
     const room = NODE_W - 24;
-    ctx.fillText(fit(ctx, NAME, n.ticket || "ticket unknown", room), r.x + NODE_W / 2, r.y + 16);
+    // A node whose ticket isn't known is named by its VM (so two can be told apart), with "ticket unknown" under it.
+    const unknown = !n.ticket;
+    ctx.fillText(fit(ctx, NAME, n.ticket || n.vm, room), r.x + NODE_W / 2, r.y + (unknown ? 11 : 16));
+    if (unknown) {
+      ctx.fillStyle = text.muted;
+      ctx.fillText(fit(ctx, WORD, "ticket unknown", room), r.x + NODE_W / 2, r.y + 24);
+    }
     const word = n.state === "question" && n.question?.at !== undefined ? `? ${formatWait(Math.max(0, now - n.question.at))}` : `${STATE_WORD[n.state].glyph} ${n.state === "turn" ? "turn" : STATE_WORD[n.state].word}`;
     ctx.fillStyle = n.state === "waiting" || n.state === "gone" ? text.muted : c;
-    ctx.fillText(fit(ctx, WORD, word, room), r.x + NODE_W / 2, r.y + 32);
+    ctx.fillText(fit(ctx, WORD, word, room), r.x + NODE_W / 2, r.y + (unknown ? 37 : 32));
     if (n.checkFailedAt !== undefined && n.checkFailedAt > now - REFUSAL_WINDOW_MS) {
       ctx.fillStyle = accents.refused;
       ctx.beginPath();
@@ -414,7 +420,7 @@ export function drawMotion(ctx: Ctx, g: GraphStore, clock: number, w: number, h:
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillStyle = text.fg;
-    ctx.fillText(fit(ctx, NAME, l.node.ticket || "ticket unknown", NODE_W - 24), r.x + NODE_W / 2, r.y + 16);
+    ctx.fillText(fit(ctx, NAME, l.node.ticket || l.node.vm, NODE_W - 24), r.x + NODE_W / 2, r.y + (l.node.ticket ? 16 : 11));
     ctx.globalAlpha = 1;
     grow(r.x + r.w / 2, r.y + r.h / 2, r.w / 2 + 40);
     moving = true;

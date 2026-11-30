@@ -137,8 +137,31 @@ a blocked ticket, a refusal. Each item there has its glyph and its word (`? ques
 The glows are drawn once as small sprites (ahead of the first frame) and copied under each node, not blurred per frame. The selected node or edge has a white outline; the keyboard's focus a dashed `active` outline. What moves is under [Motion](#motion).
 
 An agent a line names that the graph hasn't been told about (a message from or to `worker:VM`, an
-event with a `vm`) is drawn all the same, with `ticket unknown` where its ticket would be, until a
+event with a `vm`) is drawn all the same, named by its VM id with `ticket unknown` under it (so two can be told apart), until a
 line names the ticket. An agent that was removed isn't brought back by a late line.
+
+## The time bar
+
+Under the graph (under the list on a phone, full width), in a `.panel`. It is a slider (`role="slider"`,
+`aria-valuetext` the moment in UTC or "Live") on a `void` track `40 px` high, a thin `line` rule through
+it, and the `Live` button at its right end: `active` with a pulsing `●` when live. Not live, the moment
+is `human`-coloured text with a `◷` ("Not live: 2026-11-29 14:03:22 UTC") and the thumb is a `fg` line
+with a round head. Colour is never the only signal: the word is always there.
+
+- Along the bar, the hours every 3 h UTC (the date at midnight) in `muted`. "Live" is the button alone while live.
+- **Marks** within 14 px of each other are one, with a count, in the heaviest kind (question, blocked, refused). A mark is the glyph itself, in its accent, above the rule: `?` `human`, `■` `blocked`, `✕` `refused`
+  (the same meanings as everywhere, from `MEANING`). They are `aria-hidden`; the list "Marks on the
+  bar" (buttons: glyph, word, time, ticket, text) is what the keyboard and a screen reader use. A click
+  within 7 px of one goes to 10 seconds before it.
+- Play, Pause, the speeds (`aria-pressed`) and Go live are `.btn`s, and show only when not live; the
+  speed is never shown when live.
+- Keyboard: arrows step a minute (Shift ten), Page Up and Down an hour, Home the start, End live.
+  The focus is the `active` outline.
+- **Motion.** The bar has none: nothing slides or fades (the thumb jumps), so `prefers-reduced-motion`
+  changes nothing in it. On the graph, nothing travels while the bar is dragged (`graph.still`):
+  states just change, and the motion of [Motion](#motion) resumes when playback does.
+- An agent whose ticket isn't known is drawn with its VM id as the name and `ticket unknown` under it
+  (`muted`), then its state word: three lines in the node.
 
 ## Text from agents
 

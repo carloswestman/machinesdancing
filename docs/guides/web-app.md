@@ -81,8 +81,9 @@ The home page, `/`, is the live graph. From the top:
   page; "Open the whole ticket" goes to the ticket page.
 
 On a phone the list comes first and the drawing is behind "Show the drawing of the graph".
-In a replay (`/?replay=generated`, below) the graph, the list and the panel all show the replay, and
-nothing from the instance as it is now.
+When you go back in time (below) the graph, the list and the panel all show that moment, and
+nothing from the instance as it is now. An agent whose ticket isn't known yet is named by its VM
+id, with "ticket unknown" under it.
 
 ## Reading the dashboard
 
@@ -186,11 +187,38 @@ colour is never the only signal. In order of weight (from [web/STYLE.md](../../w
 
 The feed starts with the last hour on load and then follows live. Only the first two kinds glow.
 
-## Replaying a day
+## Going back in time
 
-To see what a busy day looks like (or to test the page against one) the page can play a day's
-lines again, instead of following the live stream. It is turned on by the address and nothing
-else; there is no button for it.
+The page is live, and the **Time** bar under the graph (under the list on a phone) goes back to any
+moment and lets you watch it again, like a live video with a rewind. It covers the last 24 hours;
+the **Day** field picks an earlier UTC day (as far back as the records hold: a day with nothing
+recorded says so), and "Last 24 hours" comes back.
+
+- Its right end is **Live**, which is where the page starts, always at 1×, with no speed control.
+- **Click or drag** anywhere to its left to go to that moment; it plays from there. While you drag,
+  the playhead moves, and the graph changes to that moment when you pause or let go; nothing
+  travels on it meanwhile.
+- Not live, there are **Play** and **Pause**, a speed (**1×, 10×, 60×, 600×**) and **Go live**.
+  When playing catches up with now, the page goes live by itself.
+- The bar and a note under the header give the moment you're watching, in UTC, and say it isn't
+  live. A stretch with nothing in it (more than a minute at the chosen speed) is skipped to the
+  next line, and the Live feed says so.
+- **Marks**: a `?` for a question for you, a `■` for a block and a `✕` for a refusal, in their
+  colours (several close together are one, with a count). The hours are labelled along the bar. Click one to go to 10 seconds before it. "Marks on the bar" under it lists them as
+  buttons, for the keyboard.
+- **Keyboard**: Tab to the bar; the arrows step a minute (Shift: ten), Page Up and Down an hour,
+  Home goes to the start, End goes live.
+
+The graph, its list, its panel and the Live feed show the moment you're watching, and nothing
+from the instance as it is now. An agent the record never started (known only from messages) leaves the graph after 30 minutes with no line naming it, and returns if one does. The Tickets page, Now, Finished and the dashboard stay live, and
+the live stream is closed while you're in the past (the Tickets page's feed says so); **Go live**
+reopens it. The page asks `GET /api/history` for a day once and keeps it while the page is open
+(at most three days), so going back and forth within them is quick. A day with more than 50 000
+lines is shown up to that many and the bar says so; barre's note says how far back its refusals go.
+With `prefers-reduced-motion` the bar works the same, and the graph's messages don't travel.
+
+For links, tests and measuring there are still addresses that start a page in a replay (the bar
+isn't shown there, and the live stream isn't opened):
 
 | Address | Plays |
 |---|---|
@@ -198,18 +226,13 @@ else; there is no button for it.
 | `/?replay=2026-11-27` | That UTC day of regisseur's events and mime's record, as `GET /api/history?day=2026-11-27` gives them, with barre's refusals as far as barre still keeps them |
 | add `&tickets=140` | For the generated day: that many tickets (up to 1000), to try the page at a scale |
 | add `&from=13` | Start at that UTC hour: what came before is applied at once, then the rest is played |
-| add `&speed=600` | Faster: the lines keep their spacing, divided by the speed (1 by default, up to 100000). At 600 a day takes 2 minutes 24 seconds |
+| add `&speed=600` | Faster: the lines keep their spacing, divided by the speed (1 by default, up to 100000) |
 
-The page says it's a replay (a note under the header, and `replay` where `live` was) and doesn't
-open the live stream. It writes nothing: the replay only reads. The graph, its list and its panel are the replay's; the rest of the page (the Tickets page, the dashboard) still shows the instance as it is now. A day that has more than 50 000 lines
-of regisseur's and mime's together is played up to that many and the note says so; barre's note
-says how far back it keeps lines. A bad day or speed, or a tool that doesn't answer for the day,
-is said in the note and nothing plays.
+A bad day or speed, or a tool that doesn't answer for the day, is said in the note and nothing plays.
 
 To write the generated day to a file, for a test or a measurement: from `web/`,
 `node scripts/write-day.ts --seed 1 --tickets 70 day.jsonl` (a `{source, id, event}` per line).
-How the two ways of drawing the graph were measured with it is in
-[web/spike/](../../web/spike/measure.mjs).
+How the page and its bar are measured is in [web/spike/](../../web/spike/measure.mjs).
 
 ## A tool shown as down
 

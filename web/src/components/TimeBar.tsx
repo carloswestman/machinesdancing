@@ -1,0 +1,229 @@
+// The time bar under the graph: the page is live, and the bar goes back to any moment in the last
+// 24 hours (or a day picked) and plays from there. Its right end is Live. Everything it does is also
+// on the keyboard: arrows step, Home and End jump, and the marks are a list of buttons beside it.
+
+import { useEffect, useRef, useState } from "react";
+import { useNow, type TimeApi } from "../hooks.ts";
+import { MEANING, Notice, cn } from "./ui.tsx";
+import { MARK_LEAD_MS, SPEEDS, dayOf, group, hourLabels, stamp, windowOf, type Group } from "../timebar.ts";
+
+const STEP_MS = 60_000;
+const BIG_STEP_MS = 10 * 60_000;
+const HOUR_STEP_MS = 3600_000;
+/** A click within this many pixels of a mark is on the mark. */
+const REACH = 7;
+
+export function TimeBar({ time }: { time: TimeApi }) {
+  const { state: s, marks } = time;
+  const wall = useNow(1000);
+  const { start, end } = windowOf(s.view, wall);
+  const span = Math.max(1, end - start);
+  const track = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(600);
+  useEffect(() => {
+    const el = track.current;
+    if (!el) return;
+    const on = () => setWidth(el.clientWidth || 600);
+    on();
+    const ro = new ResizeObserver(on);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const drag = useRef<{ x: number; moved: boolean } | undefined>(undefined);
+  const pos = (at: number) => `${Math.min(100, Math.max(0, ((at - start) / span) * 100))}%`;
+  const viewingToday = !s.view.day;
+  const at = (clientX: number) => {
+    const r = track.current!.getBoundingClientRect();
+    return start + Math.min(1, Math.max(0, (clientX - r.left) / Math.max(1, r.width))) * span;
+  };
+  /** The mark under a pointer, if one is within REACH pixels. */
+  const groups = group(marks, start, span, width);
+  const markAt = (clientX: number): Group | undefined => {
+    const r = track.current!.getBoundingClientRect();
+    let best: Group | undefined;
+    let bestD = REACH;
+    for (const m of groups) {
+      const d = Math.abs(r.left + ((m.first - start) / span) * r.width - clientX);
+      if (d <= bestD) [best, bestD] = [m, d];
+    }
+    return best;
+  };
+  const here = s.live ? wall : s.at;
+  const key = (e: React.KeyboardEvent) => {
+    const step = e.shiftKey ? BIG_STEP_MS : STEP_MS;
+    let to: number | undefined;
+    if (e.key === "ArrowLeft" || e.key === "ArrowDown") to = here - step;
+    else if (e.key === "ArrowRight" || e.key === "ArrowUp") to = here + step;
+    else if (e.key === "PageDown") to = here - HOUR_STEP_MS;
+    else if (e.key === "PageUp") to = here + HOUR_STEP_MS;
+    else if (e.key === "Home") to = start;
+    else if (e.key === "End") to = end;
+    if (to === undefined) return;
+    e.preventDefault();
+    if (s.live && to >= wall - 1000) return;
+    // A step keeps playing if it was playing (and from live, plays on from there); paused, it stays paused.
+    time.seek(Math.max(start, Math.min(end, to)), s.live || s.playing);
+  };
+  const byDay = s.view.day;
+  const sorted = [...marks].reverse();
+  return (
+    <section aria-labelledby="bar-h" className="panel min-w-0 space-y-2 p-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <h2 id="bar-h" className="text-lg font-semibold">
+          Time
+        </h2>
+        {/* "Live" is said once: by the button at the bar's right end (the text only when the bar has none). */}
+        {(!s.live || !viewingToday) && (
+          <p className={cn("font-mono text-sm", s.live ? "text-active" : "text-human")} aria-live="off">
+            {s.live ? "Live" : <><span aria-hidden>◷ </span>Not live: {stamp(s.at)}</>}
+          </p>
+        )}
+        <span role="status" className="sr-only">
+          {s.live ? "Live" : "Not live"}
+        </span>
+      </div>
+      <div className="flex min-w-0 items-stretch gap-2">
+        <div
+          ref={track}
+          role="slider"
+          tabIndex={0}
+          aria-label={byDay ? `Time on ${byDay}` : "Time, the last 24 hours"}
+          aria-valuemin={start}
+          aria-valuemax={end}
+          aria-valuenow={Math.round(Math.min(end, Math.max(start, here)))}
+          aria-valuetext={s.live ? "Live" : `${stamp(s.at)}, not live`}
+          aria-orientation="horizontal"
+          onKeyDown={key}
+          onPointerDown={(e) => {
+            if (e.button !== 0) return;
+            e.currentTarget.setPointerCapture(e.pointerId);
+            drag.current = { x: e.clientX, moved: false };
+            e.currentTarget.focus();
+          }}
+          onPointerMove={(e) => {
+            const d = drag.current;
+            if (!d) return;
+            if (!d.moved && Math.abs(e.clientX - d.x) < 3) return;
+            d.moved = true;
+            const to = at(e.clientX);
+            if (to >= wall - 1000) return;
+            time.scrub(to);
+          }}
+          onPointerUp={(e) => {
+            const d = drag.current;
+            drag.current = undefined;
+            if (!d) return;
+            const m = d.moved ? undefined : markAt(e.clientX);
+            const to = m ? m.first - MARK_LEAD_MS : at(e.clientX);
+            // The right end is Live (in the 24 hours; a day picked ends where it ends).
+            if (viewingToday && to >= end - span * 0.004) return time.goLive();
+            time.seek(to);
+          }}
+          onPointerCancel={() => {
+            drag.current = undefined;
+          }}
+          className="relative h-12 min-w-0 flex-1 overflow-hidden cursor-pointer touch-none select-none rounded border border-line bg-void outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-active"
+        >
+          <div aria-hidden className="absolute inset-x-0 top-1/2 h-px bg-line" />
+          {groups.map((m, i) => {
+            const meaning = MEANING[m.kind];
+            return (
+              <span key={i} aria-hidden className={cn("absolute top-0.5 -translate-x-1/2 whitespace-nowrap text-xs font-bold leading-none", meaning.text)} style={{ left: pos(m.first) }}>
+                {meaning.glyph}
+                {m.count > 1 && <span className="ml-px text-[11px]">{m.count}</span>}
+              </span>
+            );
+          })}
+          {hourLabels(start, end).map((h) => (
+            <span key={h.at} aria-hidden className="absolute bottom-0 -translate-x-1/2 text-[11px] leading-none text-muted" style={{ left: pos(h.at) }}>
+              <span className="absolute -top-1.5 left-1/2 h-1 w-px bg-line" />
+              {h.text}
+            </span>
+          ))}
+          {!s.live && (
+            <span aria-hidden className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-fg" style={{ left: pos(s.at) }}>
+              <span className="absolute -left-1 bottom-0 h-2 w-2.5 rounded-full bg-fg" />
+            </span>
+          )}
+        </div>
+        {viewingToday ? (
+          <button type="button" className={cn("btn shrink-0 font-semibold", s.live ? "text-active" : "")} aria-pressed={s.live} onClick={time.goLive}>
+            <span aria-hidden className={s.live ? "pulse" : undefined}>●</span> Live
+          </button>
+        ) : (
+          <span className="shrink-0 self-end text-xs text-muted">{stamp(end).slice(5, 16)}</span>
+        )}
+      </div>
+      <p className="text-xs text-muted">
+        {byDay ? `The day ${byDay} (UTC).` : "The last 24 hours (UTC)."} Click or drag to go to a moment and watch from there; arrows step a minute (Shift: ten), Page Up and Down an hour, Home the start, End {viewingToday ? "live" : "the end"}.
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        {!s.live && (
+          <>
+            <button type="button" className="btn" onClick={s.playing ? time.pause : time.play} disabled={s.busy && !s.playing}>
+              <span aria-hidden>{s.playing ? "❚❚" : "▶"}</span> {s.playing ? "Pause" : "Play"}
+            </button>
+            <div role="group" aria-label="Speed" className="flex gap-1">
+              {SPEEDS.map((x) => (
+                <button key={x} type="button" className="btn" aria-pressed={s.speed === x} onClick={() => time.setSpeed(x)}>
+                  {x}×
+                </button>
+              ))}
+            </div>
+            <button type="button" className="btn" onClick={time.goLive}>
+              Go live
+            </button>
+          </>
+        )}
+        <label className="ml-auto flex items-center gap-1 text-sm text-muted">
+          Day
+          <input
+            type="date"
+            className="rounded border border-line bg-void px-1 py-0.5 text-fg"
+            value={byDay ?? ""}
+            max={dayOf(wall)}
+            onChange={(e) => time.setView({ day: e.target.value || undefined })}
+          />
+        </label>
+        {byDay && (
+          <button type="button" className="btn" onClick={() => time.setView({})}>
+            Last 24 hours
+          </button>
+        )}
+      </div>
+      {s.busy && <p className="text-xs text-muted">Going to the moment…</p>}
+      {s.error && (
+        <Notice kind="refused" title={s.error}>
+          The graph still shows what it showed. Pick another moment, or go live.
+        </Notice>
+      )}
+      {s.note && !s.live && <p className="text-xs text-muted">{s.note}.</p>}
+      {byDay && marks.length === 0 && <p className="text-xs text-muted">Nothing is marked on this day (no question, block or refusal), or nothing was recorded.</p>}
+      <details className="text-sm">
+        <summary className="cursor-pointer text-muted">Marks on the bar ({marks.length}): questions, blocks and refusals</summary>
+        {marks.length === 0 ? (
+          <p className="mt-1 text-xs text-muted">None in this stretch.</p>
+        ) : (
+          <ul className="mt-1 max-h-48 space-y-0.5 overflow-auto" aria-label="Marks">
+            {sorted.slice(0, 300).map((m, i) => {
+              const meaning = MEANING[m.kind];
+              return (
+                <li key={i}>
+                  <button type="button" className="flex w-full min-w-0 items-baseline gap-2 rounded px-1 py-0.5 text-left hover:bg-line/40" onClick={() => time.seek(m.at - MARK_LEAD_MS)}>
+                    <span className={cn("shrink-0 font-semibold", meaning.text)}>
+                      <span aria-hidden>{meaning.glyph} </span>
+                      {meaning.label}
+                    </span>
+                    <span className="shrink-0 font-mono text-xs text-muted">{stamp(m.at).slice(5, 19)}</span>
+                    {m.ticket && <span className="shrink-0 font-mono text-xs">{m.ticket}</span>}
+                    <span className="min-w-0 truncate text-xs text-muted">{m.text}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </details>
+    </section>
+  );
+}

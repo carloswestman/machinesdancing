@@ -330,3 +330,46 @@ test("a refused message's dot stops at its mark; the mark is drawn once it has s
   assert.equal(mark(), before + 1);
   assert.equal(drawMotion(recorder().ctx, g, c.t, 900, 600).moving, false);
 });
+
+test("the time bar's moment is the time the page tells; a reset forgets the lines and goes live again with the list", () => {
+  const g = new GraphStore(false);
+  g.syncTickets([{ ticket: "t-live", state: "in-flight", agents: [{ role: "worker", vm: "live-1", status: "active", turns: 0, tokens: 0, in_turn: false, waiting_for_answer: null }] } as never]);
+  assert.ok(g.nodes.has("live-1"));
+  g.reset(true);
+  assert.equal(g.nodes.size, 0);
+  g.animate = true;
+  g.still = true;
+  g.apply(spawn("a", "t-a"));
+  g.apply(line("mime", "m1", { at: T(1), from: "worker:a", to: "human", type: "question", id: "m1", body: { text: "?" } }));
+  assert.equal(g.flights.length, 0, "nothing travels while the bar is dragged");
+  g.still = false;
+  g.setTime(Date.parse(T(5)));
+  assert.equal(g.now(), Date.parse(T(5)));
+  g.reset(false);
+  assert.equal(g.messages("t-a").length, 0);
+  assert.ok(g.nodes.has("live-1") && !g.nodes.has("a"), "the live list comes back");
+  assert.ok(Math.abs(g.now() - Date.now()) < 1000);
+});
+
+test("an agent whose ticket isn't known is told apart by its VM", () => {
+  const g = new GraphStore(true);
+  g.apply(line("mime", "m1", { at: T(1), from: "worker:vm-aaaa", to: "system", type: "progress" }));
+  g.apply(line("mime", "m2", { at: T(1), from: "worker:vm-bbbb", to: "system", type: "progress" }));
+  assert.deepEqual([...g.nodes.values()].map((n) => [n.vm, n.ticket]), [["vm-aaaa", ""], ["vm-bbbb", ""]]);
+});
+
+test("an agent known only from lines leaves after 30 minutes with none naming it, and comes back when one does", () => {
+  const g = new GraphStore(true);
+  g.apply(line("mime", "m1", { at: T(0), from: "worker:vm-old", to: "system", type: "progress" }));
+  g.apply(spawn("kept", "t-k", 0));
+  g.apply(line("mime", "m2", { at: T(20), from: "worker:kept", to: "system", type: "progress" }));
+  assert.ok(g.nodes.has("vm-old"));
+  g.apply(line("mime", "m3", { at: T(45), from: "worker:kept", to: "system", type: "progress" }));
+  assert.ok(!g.nodes.has("vm-old"), "gone after a quiet stretch");
+  assert.ok(g.nodes.has("kept"), "an agent the record spawned stays");
+  g.apply(line("mime", "m4", { at: T(50), from: "worker:vm-old", to: "system", type: "progress" }));
+  assert.ok(g.nodes.has("vm-old"), "back when a line names it");
+  // With no line at all, the moment watched alone does it.
+  g.setTime(Date.parse(T(120)));
+  assert.ok(!g.nodes.has("vm-old"));
+});
