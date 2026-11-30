@@ -68,7 +68,7 @@ function NeedsHuman({ items, onSelect, graph }: { items: Attention[]; onSelect: 
                     <span aria-hidden>{m.glyph} </span>
                     {a.kind === "question" ? `${m.label}${a.waited === undefined ? "" : `, ${formatWait(a.waited)}`}` : m.label}
                   </span>
-                  <span className="shrink-0 font-mono">{a.ticket ?? a.vm}</span>
+                  <span className="shrink-0 font-mono">{a.ticket || a.vm}</span>
                   <span className="min-w-0 truncate text-muted">{a.kind === "question" ? graph.title(a.ticket ?? "") ?? a.text : a.text}</span>
                 </button>
               </li>
@@ -107,7 +107,7 @@ const AgentRow = memo(
       <li className="min-w-0 space-y-1 px-3 py-2 text-sm">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <button type="button" className="min-w-0 break-all text-left font-mono font-semibold text-active underline underline-offset-2" aria-pressed={row.selected === "node"} onClick={() => onSelect({ node: row.id, ticket: row.ticket })}>
-            {row.ticket}
+            {row.ticket || row.vm}
           </button>
           <span className={cn("font-semibold", m.text)}>
             <span aria-hidden>{w.glyph} </span>
@@ -432,8 +432,14 @@ function Panel({ sel, live, now, onClose, innerRef }: { sel: Selection; live: Li
     body = <HubPanel hub={sel.node} live={live} />;
   } else {
     const node = [...g.nodes.values()].find((n) => n.id === sel.node);
-    title = sel.ticket ?? sel.node;
-    body = sel.ticket ? <TicketPanel id={sel.ticket} node={node} live={live} now={now} /> : <p className="text-sm text-muted">This agent is gone.</p>;
+    title = sel.ticket || node?.vm || sel.node;
+    body = sel.ticket ? (
+      <TicketPanel id={sel.ticket} node={node} live={live} now={now} />
+    ) : node ? (
+      <p className="text-sm text-muted">The ticket of {node.vm} isn&apos;t known yet: no line has named it. Its channels are in the graph.</p>
+    ) : (
+      <p className="text-sm text-muted">This agent is gone.</p>
+    );
   }
   return (
     <section ref={innerRef} tabIndex={-1} aria-labelledby="panel-h" className="panel min-w-0 space-y-3 p-3 outline-none focus-visible:outline-active">

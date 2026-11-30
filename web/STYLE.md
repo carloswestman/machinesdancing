@@ -78,9 +78,35 @@ CSS only. An element with something to say glows in its accent (`.glow` with `--
 
 ## Motion
 
-Motion carries meaning: a new row arrives (`.arrive`), an active agent pulses (`.pulse`). Nothing
-else moves. With `prefers-reduced-motion: reduce` every animation and transition is off and state
-changes are plain. The graph's travelling messages (W4) follow the same rule.
+Motion carries meaning, and motion that means nothing isn't added. In the feed and lists: a new row
+arrives (`.arrive`), an active agent pulses (`.pulse`). On the graph's canvas, exactly these move,
+and for these times:
+
+| What | Moves how | Time |
+|---|---|---|
+| A message (mime) | a dot (4 px radius, `active`) along its edge, from its sender to its recipient, from the border of one box to the border of the other | 1 s |
+| A refused message | the same dot in `refused`, which stops at 80 % of the way from its sender and **stays** as a `✕` disc (the mark of the 15 minutes) | 0.8 s, then still |
+| A refusal of barre | the same, on the agent's egress edge (a connection barre allowed doesn't travel: it only counts) | 0.8 s, then still |
+| A failed check | nothing travels: the `✕` disc is on the node | none |
+| An edge's traffic | a soft `active` glow under the line, in three levels, that follows how much traffic it had just now and falls to nothing (half in 4 s); the line's weight follows the 10-minute count, as before | 4 s half-life |
+| A node's change of state (a turn, waiting, a question, blocked) | the old shape and light fade out over the new | 0.3 s |
+| A new agent | a ring that grows from its box and fades, where the node is (its place) | 0.45 s |
+| A removed agent | its box fades | 0.45 s |
+
+Nothing else moves: not the layout (a node keeps its place), not the counts (they change at once), not the page's first list (the agents it finds on opening don't "arrive"), not a hover or a selection. A node's light, once it has changed, is still.
+
+**Reduced motion.** With `prefers-reduced-motion: reduce` every animation and transition is off, the
+graph's too: a message only raises its edge's count, a refusal appears as its `✕` mark, a state
+changes at once, a node appears and goes at once, and an edge has no glow. The page follows the
+setting while it's open.
+
+**Light on the machine.** At most 80 messages are in flight at once; past that the oldest dot is
+dropped (the counts don't depend on dots). Nothing is drawn while the tab is hidden. The moving
+things are on a layer of their own over the scene, so a frame of motion doesn't redraw the scene
+(the scene is redrawn at most every 40 ms, when the lines changed). If frames are missed (under
+about 28 fps over 2.5 s) the graph **draws flat**: no glow, no dots, no fades, counts only, and the
+page says so above the drawing; it tries motion again after 15 s (then 30, 60, up to 4 min if it has
+to fall back again) once flat frames are cheap.
 
 ## The graph
 
@@ -108,8 +134,11 @@ weight is in this order, which is also the order of "Needs you" and of the list:
 a blocked ticket, a refusal. Each item there has its glyph and its word (`? question waiting`,
 `■ blocked`, `✕ refused`).
 
-The glows are drawn once as small sprites and copied under each node, not blurred per frame. The selected node or edge has a white outline; the keyboard's focus a dashed `active` outline. The
-canvas draws no motion in this part: a node changes shape and light at once.
+The glows are drawn once as small sprites (ahead of the first frame) and copied under each node, not blurred per frame. The selected node or edge has a white outline; the keyboard's focus a dashed `active` outline. What moves is under [Motion](#motion).
+
+An agent a line names that the graph hasn't been told about (a message from or to `worker:VM`, an
+event with a `vm`) is drawn all the same, with `ticket unknown` where its ticket would be, until a
+line names the ticket. An agent that was removed isn't brought back by a late line.
 
 ## Text from agents
 

@@ -158,7 +158,16 @@ export function playReplay(cfg: ReplayConfig, h: ReplayHandlers, fetchFn: typeof
         const cut = Date.parse(`${cfg.day === "generated" ? "2026-01-15" : cfg.day}T00:00:00Z`) + cfg.from * 3600_000;
         const early = events.filter((e) => e.at < cut);
         events = events.filter((e) => e.at >= cut);
-        for (const e of early) h.onEvent(e.event);
+        // In chunks, a task each, so the page can draw and answer in between.
+        const CHUNK = 500;
+        const go = (from: number) => {
+          if (abort.signal.aborted) return;
+          for (const e of early.slice(from, from + CHUNK)) h.onEvent(e.event);
+          if (from + CHUNK < early.length) clock.setTimeout(() => go(from + CHUNK), 0);
+          else stop = schedule(events, cfg.speed, h.onEvent, clock);
+        };
+        go(0);
+        return;
       }
       stop = schedule(events, cfg.speed, h.onEvent, clock);
     },
