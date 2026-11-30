@@ -1,3 +1,4 @@
+import { memo } from "react";
 import type { FeedItem } from "../model.ts";
 import { Scroll, MEANING, cn, time } from "./ui.tsx";
 
@@ -10,25 +11,30 @@ export function Feed({ items, empty, className }: { items: FeedItem[]; empty?: s
         <p className="p-3 text-sm text-muted">{empty ?? "Nothing yet. Events appear here as they happen."}</p>
       ) : (
         <ul className="divide-y divide-line/60" aria-live="off">
-          {items.map((i) => {
-            const m = MEANING[KIND[i.kind]];
-            return (
-              <li key={i.key} className="arrive flex min-w-0 gap-2 px-3 py-1.5 text-sm">
-                <span aria-hidden className={cn("w-4 shrink-0 text-center", m.text)}>
-                  {i.kind === "plain" ? "·" : m.glyph}
-                </span>
-                <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-                  {i.kind !== "plain" && <span className={cn("mr-1 font-semibold", m.text)}>{m.label}</span>}
-                  <span>{i.text}</span>
-                </span>
-                <span className="shrink-0 font-mono text-xs text-muted">
-                  {i.source} {time(i.at)}
-                </span>
-              </li>
-            );
-          })}
+          {items.map((i) => (
+            <FeedRow key={i.key} i={i} />
+          ))}
         </ul>
       )}
     </Scroll>
   );
 }
+
+/** One row. The items never change once made, so a row is drawn once, however many arrive after it. */
+const FeedRow = memo(function FeedRow({ i }: { i: FeedItem }) {
+  const m = MEANING[KIND[i.kind]];
+  return (
+    <li className="arrive flex min-w-0 gap-2 px-3 py-1.5 text-sm">
+      <span aria-hidden className={cn("w-4 shrink-0 text-center", m.text)}>
+        {i.kind === "plain" ? "·" : m.glyph}
+      </span>
+      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+        {i.kind !== "plain" && <span className={cn("mr-1 font-semibold", m.text)}>{m.label}</span>}
+        <span>{i.text}</span>
+      </span>
+      <span className="shrink-0 font-mono text-xs text-muted">
+        {i.source} {time(i.at)}
+      </span>
+    </li>
+  );
+});

@@ -43,6 +43,26 @@ export function useLive(): Live {
     mime: [],
   });
   useEffect(() => {
+    // Lines arrive far faster than a page can show them (a replay at 720×, or a busy hour on
+    // reconnecting): the graph takes each at once, and the React state is renewed a few times a second.
+    const pending = { feed: [] as FeedItem[], mime: [] as Message[], ticks: { regisseur: 0, mime: 0 } };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const flush = () => {
+      timer = undefined;
+      const { feed, mime, ticks } = { feed: pending.feed, mime: pending.mime, ticks: { ...pending.ticks } };
+      pending.feed = [];
+      pending.mime = [];
+      pending.ticks = { regisseur: 0, mime: 0 };
+      setLive((l) => ({
+        ...l,
+        feed: feed.length ? [...feed.reverse(), ...l.feed].slice(0, FEED_MAX) : l.feed,
+        ticks: { regisseur: l.ticks.regisseur + ticks.regisseur, mime: l.ticks.mime + ticks.mime },
+        mime: mime.length ? [...l.mime, ...mime].slice(-FEED_MAX) : l.mime,
+      }));
+    };
+    const schedule = () => {
+      timer ??= setTimeout(flush, 250);
+    };
     const handlers: StreamHandlers = {
       onConnection: (up, why) => setLive((l) => ({ ...l, connected: up, why: up ? undefined : why })),
       onEvent: (e) => {
@@ -58,23 +78,19 @@ export function useLive(): Live {
         } else if (e.event === "barre" && data.event) {
           // barre's lines: only its refusals are told; all of them are the graph's egress.
           graph.apply({ source: "barre", id: data.id ?? "", event: data.event });
-          if (isBarreRefusal(data.event as BarreLine)) {
-            const item = feedItem("barre", data.id ?? null, data.event);
-            setLive((l) => ({ ...l, feed: [item, ...l.feed].slice(0, FEED_MAX) }));
-          }
+          if (isBarreRefusal(data.event as BarreLine)) pending.feed.push(feedItem("barre", data.id ?? null, data.event));
+          schedule();
         } else if ((e.event === "regisseur" || e.event === "mime") && data.event) {
           const source = e.event;
           graph.apply({ source, id: data.id ?? "", event: data.event });
-          const item = feedItem(source, data.id ?? null, data.event);
-          setLive((l) => ({
-            ...l,
-            feed: [item, ...l.feed].slice(0, FEED_MAX),
-            ticks: { ...l.ticks, [source]: l.ticks[source] + 1 },
-            mime: source === "mime" ? [...l.mime, data.event as unknown as Message].slice(-FEED_MAX) : l.mime,
-          }));
+          pending.feed.push(feedItem(source, data.id ?? null, data.event));
+          pending.ticks[source]++;
+          if (source === "mime") pending.mime.push(data.event as unknown as Message);
+          schedule();
         }
       },
     };
+    const done = () => clearTimeout(timer);
     if (replay === null) {
       // barre's refusals come on a stream of their own; only the graph and the feed read it.
       const stopEgress = follow("/api/egress/stream", { onConnection() {}, onEvent: (e) => handlers.onEvent({ ...e, event: "barre", data: e.data }) });
@@ -82,13 +98,18 @@ export function useLive(): Live {
       return () => {
         stop();
         stopEgress();
+        done();
       };
     }
     if ("error" in replay) {
       handlers.onConnection(false, replay.error);
       return;
     }
-    return playReplay(replay, { ...handlers, onNote: setNote });
+    const stop = playReplay(replay, { ...handlers, onNote: setNote });
+    return () => {
+      stop();
+      done();
+    };
   }, [replay, graph]);
   return { ...live, graph, replay: replay === null ? undefined : "error" in replay ? replay : { config: replay, note } };
 }

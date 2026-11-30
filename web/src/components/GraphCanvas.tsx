@@ -1,9 +1,12 @@
+/** The least time between two draws caused by new lines. */
+const DATA_MS = 40;
+
 // The graph on one canvas (open question 9 of the design). The scene is drawn when something
 // changed, in a requestAnimationFrame, and not at all while the tab is hidden. The same content is
 // in the list beside it, which is what a keyboard or a screen reader uses.
 
 import { useEffect, useRef, useState } from "react";
-import { WIDTH, hit, walk, same, type GraphStore, type Selection } from "../graph.ts";
+import { hit, walk, same, type GraphStore, type Selection } from "../graph.ts";
 import { describe, drawGraph } from "../graphDraw.ts";
 import { noteDraw, notePerf, perfOn } from "../perf.ts";
 
@@ -15,6 +18,7 @@ export function GraphCanvas({ graph, selected, onSelect }: { graph: GraphStore; 
   const live = useRef({ selected, focus });
   live.current = { selected, focus };
   const dirty = useRef(true);
+  const data = useRef(false);
 
   useEffect(() => {
     dirty.current = true;
@@ -24,48 +28,53 @@ export function GraphCanvas({ graph, selected, onSelect }: { graph: GraphStore; 
     const el = canvas.current!;
     const ctx = el.getContext("2d")!;
     let raf = 0;
-    let scale = 1;
+    let lastDraw = 0;
+    let dpr = 1;
     const size = () => {
       const w = el.parentElement!.clientWidth;
-      const dpr = window.devicePixelRatio || 1;
-      scale = w / WIDTH;
+      dpr = window.devicePixelRatio || 1;
+      graph.setWidth(w);
       const h = graph.height;
       el.style.width = `${w}px`;
-      el.style.height = `${h * scale}px`;
+      el.style.height = `${h}px`;
       el.width = Math.round(w * dpr);
-      el.height = Math.round(h * scale * dpr);
-      ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0);
+      el.height = Math.round(h * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       dirty.current = true;
     };
     const frame = () => {
       raf = 0;
       if (document.hidden) return; // nothing is drawn while the tab is hidden
-      if (dirty.current) {
+      const t = performance.now();
+      // A change of the lines can wait for the next frame but one (there's no motion to keep up with);
+      // a selection, the keyboard's focus or a resize is drawn at once.
+      if (dirty.current || (data.current && t - lastDraw >= DATA_MS)) {
         dirty.current = false;
-        const h = graph.height;
-        if (Math.abs(el.height - Math.round(h * scale * (window.devicePixelRatio || 1))) > 1) {
-          size();
-        }
-        ctx.clearRect(0, 0, WIDTH, h + 1);
-        const t = perfOn ? performance.now() : 0;
-        drawGraph(ctx, graph, live.current.selected, live.current.focus, graph.now());
+        data.current = false;
+        lastDraw = t;
+        if (Math.round(graph.height * dpr) !== el.height) size();
+        ctx.clearRect(0, 0, graph.width, graph.height);
+        drawGraph(ctx, graph, live.current.selected, live.current.focus, graph.now(), dpr);
         if (perfOn) noteDraw(performance.now() - t);
       }
       raf = requestAnimationFrame(frame);
     };
     const kick = () => {
-      dirty.current = true;
       if (!raf && !document.hidden) raf = requestAnimationFrame(frame);
     };
     const off = graph.onChange(() => {
       notePerf(() => graph.lines, () => graph.nodes.size);
+      data.current = true;
       kick();
     });
     const onVis = () => {
       if (document.hidden) {
         cancelAnimationFrame(raf);
         raf = 0;
-      } else kick();
+      } else {
+        dirty.current = true;
+        kick();
+      }
     };
     document.addEventListener("visibilitychange", onVis);
     const ro = new ResizeObserver(() => {
@@ -74,7 +83,10 @@ export function GraphCanvas({ graph, selected, onSelect }: { graph: GraphStore; 
     });
     ro.observe(el.parentElement!);
     // Windows of time slide: a count falls and a wait grows without any line arriving.
-    const tick = setInterval(kick, 5000);
+    const tick = setInterval(() => {
+      data.current = true;
+      kick();
+    }, 5000);
     size();
     kick();
     return () => {
@@ -88,7 +100,7 @@ export function GraphCanvas({ graph, selected, onSelect }: { graph: GraphStore; 
 
   const at = (e: { clientX: number; clientY: number }) => {
     const r = canvas.current!.getBoundingClientRect();
-    return hit(graph, ((e.clientX - r.left) / r.width) * WIDTH, ((e.clientY - r.top) / r.height) * graph.height);
+    return hit(graph, e.clientX - r.left, e.clientY - r.top);
   };
 
   const move = (d: number) => {

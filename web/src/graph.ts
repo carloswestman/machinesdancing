@@ -2,7 +2,7 @@
 // a time, `{source, id, event}`, whether the line came from the live stream or from a replay, and
 // told nothing else; in a replay it also keeps what the panel shows (a ticket's messages and
 // events, a VM's egress), so a replay never reads the live instance. Positions are in the graph's
-// own units (WIDTH × height), and a node keeps its place for as long as it exists.
+// CSS pixels (the graph is as wide as its container), and a node keeps its place for as long as it exists.
 
 import { isRefused, ulidTime, type Agent, type Message, type Ticket, type TicketEvent } from "./model.ts";
 import type { ReplayLine } from "./replay.ts";
@@ -57,30 +57,48 @@ export interface Edge {
   lastRefusal?: Refusal;
 }
 
-export const WIDTH = 1100;
-export const MIN_HEIGHT = 560;
-export const NODE_W = 88;
-export const NODE_H = 44;
-export const HUB_W = 76;
-export const HUB_H = 44;
-const COLS = 8;
+export const MIN_HEIGHT = 300;
+export const NODE_W = 132;
+export const NODE_H = 46;
+export const HUB_W = 84;
+export const HUB_H = 46;
+const PITCH_X = 148;
+const PITCH_Y = 62;
 export const EDGE_WINDOW_MS = 10 * 60_000;
 export const REFUSAL_WINDOW_MS = 15 * 60_000;
 const MAX_REFUSALS = 200;
 const MAX_KEPT = 400;
+/** Below this width the hubs go in a row along the top and the agents take the whole width. */
+export const COMPACT = 640;
+const SIDE = HUB_W + 40;
+const TOP = 84;
 
-export function slotPosition(slot: number): { x: number; y: number } {
-  return { x: 150 + (slot % COLS) * 100, y: 80 + Math.floor(slot / COLS) * 70 };
+/**
+ * Where a place is, for a graph `width` CSS pixels wide: the graph is laid out in pixels (never
+ * scaled), so its text is the size it is drawn at. The places are a grid between the hubs.
+ */
+export function layout(width: number): { cols: number; x0: number; top: number } {
+  const margin = width < COMPACT ? 8 : SIDE;
+  const usable = Math.max(NODE_W, width - 2 * margin);
+  const cols = Math.max(1, Math.floor((usable + 16) / PITCH_X));
+  const x0 = margin + (usable - ((cols - 1) * PITCH_X + NODE_W)) / 2;
+  return { cols, x0: Math.max(4, x0), top: width < COMPACT ? TOP : TOP };
+}
+
+export function slotPosition(slot: number, width: number): { x: number; y: number } {
+  const { cols, x0, top } = layout(width);
+  return { x: x0 + (slot % cols) * PITCH_X, y: top + Math.floor(slot / cols) * PITCH_Y };
 }
 
 /** The graph's height: it grows when there are more rows of agents than fit. */
-export function heightFor(slotsUsed: number): number {
-  return Math.max(MIN_HEIGHT, 80 + Math.ceil((slotsUsed + 1) / COLS) * 70 + 40);
+export function heightFor(slotsUsed: number, width: number): number {
+  const { cols, top } = layout(width);
+  return Math.max(MIN_HEIGHT, top + Math.ceil((slotsUsed + 1) / cols) * PITCH_Y + 12);
 }
 
-export function hubPosition(h: Hub, height: number): { x: number; y: number } {
-  const mid = Math.min(height / 2, 300);
-  return h === "human" ? { x: 16, y: mid } : h === "system" ? { x: WIDTH - HUB_W - 16, y: mid } : { x: (WIDTH - HUB_W) / 2, y: 12 };
+export function hubPosition(h: Hub, width: number): { x: number; y: number } {
+  if (width < COMPACT) return { x: h === "human" ? 8 : h === "system" ? width - HUB_W - 8 : (width - HUB_W) / 2, y: 12 };
+  return h === "human" ? { x: 8, y: 150 } : h === "system" ? { x: width - HUB_W - 8, y: 150 } : { x: (width - HUB_W) / 2, y: 12 };
 }
 
 export const edgeId = (vm: string, hub: Hub) => `${vm}|${hub}`;
@@ -164,8 +182,19 @@ export class GraphStore {
 
   /** The graph's height now: it follows the highest place in use (kept, because every edge asks). */
   height = MIN_HEIGHT;
+  /** How wide the graph is drawn (CSS pixels); the places follow it. */
+  width = 900;
   private resize() {
-    this.height = heightFor(this.slots.size ? Math.max(...this.slots) : 0);
+    this.height = heightFor(this.slots.size ? Math.max(...this.slots) : 0, this.width);
+  }
+  /** The container's width changed: the places are laid out again (a node keeps its slot). */
+  setWidth(width: number) {
+    width = Math.max(200, Math.round(width));
+    if (width === this.width) return;
+    this.width = width;
+    for (const n of this.nodes.values()) Object.assign(n, slotPosition(n.slot, width));
+    this.resize();
+    this.changed(true);
   }
 
   private rec(id: string): TicketRec {
@@ -178,7 +207,7 @@ export class GraphStore {
     let slot = 0;
     while (this.slots.has(slot)) slot++;
     this.slots.add(slot);
-    const n: AgentNode = { id: nodeId(vm), vm, ticket, role, state: "waiting", turns: 0, tokens: 0, slot, ...slotPosition(slot), born: now };
+    const n: AgentNode = { id: nodeId(vm), vm, ticket, role, state: "waiting", turns: 0, tokens: 0, slot, ...slotPosition(slot, this.width), born: now };
     this.nodes.set(vm, n);
     this.vmTicket.set(vm, ticket);
     this.resize();
@@ -497,8 +526,8 @@ export interface Rect {
 export function agentRect(n: AgentNode): Rect {
   return { x: n.x, y: n.y, w: NODE_W, h: NODE_H };
 }
-export function hubRect(h: Hub, height: number): Rect {
-  return { ...hubPosition(h, height), w: HUB_W, h: HUB_H };
+export function hubRect(g: GraphStore, h: Hub): Rect {
+  return { ...hubPosition(h, g.width), w: HUB_W, h: HUB_H };
 }
 export const centre = (r: Rect) => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
 
@@ -506,7 +535,7 @@ export const centre = (r: Rect) => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
 export function edgeEnds(g: GraphStore, e: Edge): { a: { x: number; y: number }; b: { x: number; y: number } } | undefined {
   const n = g.nodes.get(e.vm);
   if (!n) return undefined;
-  return { a: centre(agentRect(n)), b: centre(hubRect(e.hub, g.height)) };
+  return { a: centre(agentRect(n)), b: centre(hubRect(g, e.hub)) };
 }
 
 function segDist(px: number, py: number, a: { x: number; y: number }, b: { x: number; y: number }): number {
@@ -521,7 +550,7 @@ const inside = (r: Rect, x: number, y: number) => x >= r.x && x <= r.x + r.w && 
 
 /** What is at a point of the graph: a node first (the hubs, then the agents), then the nearest edge within `reach`. */
 export function hit(g: GraphStore, x: number, y: number, reach = 6): Selection | undefined {
-  for (const h of HUBS) if (inside(hubRect(h, g.height), x, y)) return { node: h };
+  for (const h of HUBS) if (inside(hubRect(g, h), x, y)) return { node: h };
   for (const n of g.nodes.values()) if (inside(agentRect(n), x, y)) return { node: n.id, ticket: n.ticket };
   let best: Edge | undefined;
   let bestD = reach;

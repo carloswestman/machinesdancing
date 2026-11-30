@@ -86,7 +86,7 @@ changes are plain. The graph's travelling messages (W4) follow the same rule.
 
 The home page (`/`), drawn on a canvas (`src/graphDraw.ts`) with the same accents and the same
 rule: colour is never the only signal. The state of an agent is its **shape**, its **light** and a
-**glyph with a word**; a node is `88 × 44` and says its ticket and its state in two lines.
+**glyph with a word**; a node is `132 × 46` and says its ticket (in full when it fits, cut with … when not) and its state in two lines. The graph is laid out in CSS pixels, as wide as its container, and never scaled, so **no text on the canvas is under 11 px**: the places are a grid of as many columns as fit between the hubs (the hubs go in a row along the top under 640 px).
 
 | State | Shape | Light | Glyph and word |
 |---|---|---|---|
@@ -108,7 +108,7 @@ weight is in this order, which is also the order of "Needs you" and of the list:
 a blocked ticket, a refusal. Each item there has its glyph and its word (`? question waiting`,
 `■ blocked`, `✕ refused`).
 
-The selected node or edge has a white outline; the keyboard's focus a dashed `active` outline. The
+The glows are drawn once as small sprites and copied under each node, not blurred per frame. The selected node or edge has a white outline; the keyboard's focus a dashed `active` outline. The
 canvas draws no motion in this part: a node changes shape and light at once.
 
 ## Text from agents

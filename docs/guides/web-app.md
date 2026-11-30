@@ -51,7 +51,7 @@ Every time on the page is **UTC**, like the dashboard's days.
 
 The home page, `/`, is the live graph. From the top:
 
-- **Needs you**: what wants the human, strongest first. `? question waiting, 12m` (the agent has waited
+- **Needs you**: what wants the human, strongest first: a count of each kind, the first four on one line each, and "Show the other N" for the rest. `? question waiting, 12m` (the agent has waited
   12 minutes; it stays until you answer), then `■ blocked` tickets, then `✕ refused` (a message mime
   didn't accept, a connection barre refused, a check that failed). Each is a button that opens it.
 - **The graph**: you, `system`, barre (the egress) and an agent for each ticket running. An agent's

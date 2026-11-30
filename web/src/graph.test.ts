@@ -109,11 +109,11 @@ test("hit-testing finds a node, then an edge; the keyboard walks hubs then agent
   g.apply(spawn("a", "t-a"));
   const n = g.nodes.get("a")!;
   assert.deepEqual(hit(g, n.x + 5, n.y + 5), { node: nodeId("a"), ticket: "t-a" });
-  const h = hubRect("system", g.height);
+  const h = hubRect(g, "system");
   assert.deepEqual(hit(g, h.x + 2, h.y + 2), { node: "system" });
-  const e = hit(g, (n.x + 44 + h.x + 38) / 2, (n.y + 22 + h.y + 22) / 2);
+  const e = hit(g, (n.x + 66 + h.x + 42) / 2, (n.y + 23 + h.y + 23) / 2);
   assert.ok(e && "edge" in e && e.edge === "a|system");
-  assert.equal(hit(g, 5, 500), undefined);
+  assert.equal(hit(g, 5, 290), undefined);
   assert.deepEqual(walk(g).map((s: Selection) => ("node" in s ? s.node : s.edge)), ["human", "system", "barre", "agent:a"]);
 });
 

@@ -2,10 +2,10 @@
 // for what was selected. In a replay the panel reads the replay's lines (the graph's own store),
 // never the live instance, so the page doesn't mix the two.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useEgress, useEvents, useGraphVersion, useMessages, useTicket, type Live, type Loaded } from "../hooks.ts";
 import { endpoints, formatWait, isFinished, mergeMessages, related, type Message, type TicketEvent, type TicketList } from "../model.ts";
-import { STATE_WORD, isBarreRefusal, same, type AgentNode, type Attention, type BarreLine, type GraphStore, type Hub, type Selection } from "../graph.ts";
+import { STATE_WORD, isBarreRefusal, same, type AgentNode, type AgentState, type Attention, type BarreLine, type Edge, type GraphStore, type Hub, type Selection } from "../graph.ts";
 import { prLabel } from "../metrics.ts";
 import * as write from "../write.ts";
 import { go } from "../route.ts";
@@ -30,47 +30,114 @@ function useWide(): boolean {
 
 const KIND_MEANING = { question: MEANING.question, blocked: MEANING.blocked, refused: MEANING.refused } as const;
 
-/** What needs the human, in the order of weight: each item has its glyph and its word. */
+/** What needs the human, in the order of weight, small: the top few one line each, the rest on request and in the list. */
+const TOP_SHOWN = 4;
 function NeedsHuman({ items, onSelect, graph }: { items: Attention[]; onSelect: (a: Attention) => void; graph: GraphStore }) {
-  const shown = items.slice(0, 12);
+  const [all, setAll] = useState(false);
+  const shown = all ? items.slice(0, 40) : items.slice(0, TOP_SHOWN);
+  const count = (k: Attention["kind"]) => items.filter((a) => a.kind === k).length;
+  const summary = [
+    [count("question"), "question waiting", "questions waiting"],
+    [count("blocked"), "blocked", "blocked"],
+    [count("refused"), "refusal", "refusals"],
+  ]
+    .filter(([n]) => n)
+    .map(([n, one, many]) => `${n} ${n === 1 ? one : many}`)
+    .join(" · ");
   return (
-    <section aria-labelledby="needs-h" className="space-y-2">
-      <h2 id="needs-h" className="text-lg font-semibold">
+    <section aria-labelledby="needs-h" className="space-y-1.5">
+      <h2 id="needs-h" className="flex flex-wrap items-baseline gap-x-3 text-lg font-semibold">
         Needs you
+        {summary && <span className="text-sm font-normal text-muted">{summary}</span>}
       </h2>
       {items.length === 0 ? (
         <p className="text-sm text-muted">Nothing is waiting for you, blocked or refused.</p>
       ) : (
-        <ul className="space-y-2">
+        <ul className="space-y-1">
           {shown.map((a, i) => {
             const m = KIND_MEANING[a.kind];
-            const strong = a.kind === "question";
             return (
               <li key={`${a.kind}-${a.vm}-${a.at ?? i}-${i}`}>
                 <button
                   type="button"
                   onClick={() => onSelect(a)}
-                  className={cn("panel glow block w-full min-w-0 px-3 text-left [overflow-wrap:anywhere]", strong ? "py-3" : "py-2")}
+                  className={cn("panel glow flex w-full min-w-0 items-baseline gap-2 px-3 text-left text-sm", a.kind === "question" ? "py-2" : "py-1")}
                   style={{ ["--glow" as string]: a.kind === "refused" ? "transparent" : m.glow }}
                 >
-                  <span className={cn("font-semibold", m.text)}>
+                  <span className={cn("shrink-0 font-semibold", m.text)}>
                     <span aria-hidden>{m.glyph} </span>
                     {a.kind === "question" ? `${m.label}${a.waited === undefined ? "" : `, ${formatWait(a.waited)}`}` : m.label}
                   </span>
-                  <span className="ml-2 font-mono text-sm">{a.ticket ?? a.vm}</span>
-                  <span className="ml-2 text-sm text-muted">
-                    {a.kind === "question" ? graph.title(a.ticket ?? "") ?? a.text : a.text}
-                  </span>
+                  <span className="shrink-0 font-mono">{a.ticket ?? a.vm}</span>
+                  <span className="min-w-0 truncate text-muted">{a.kind === "question" ? graph.title(a.ticket ?? "") ?? a.text : a.text}</span>
                 </button>
               </li>
             );
           })}
         </ul>
       )}
-      {items.length > shown.length && <p className="text-xs text-muted">and {items.length - shown.length} more, in the list below.</p>}
+      {items.length > TOP_SHOWN && (
+        <button type="button" className="btn !py-1 text-xs" aria-expanded={all} onClick={() => setAll(!all)}>
+          {all ? `Show only the first ${TOP_SHOWN}` : `Show the other ${items.length - TOP_SHOWN}`}
+        </button>
+      )}
     </section>
   );
 }
+
+interface RowData {
+  ticket: string;
+  vm: string;
+  id: string;
+  state: AgentState;
+  waited?: string;
+  reason?: string;
+  checked: boolean;
+  edges: { id: string; vm: string; hub: Hub; count: number; refused: boolean }[];
+  /** "node", or the id of the selected edge of this row. */
+  selected?: string;
+}
+
+/** A row of the list: made of plain values, so it is drawn again only when what it says changed. */
+const AgentRow = memo(
+  function AgentRow({ row, onSelect }: { row: RowData; onSelect: (s: Selection) => void }) {
+    const w = STATE_WORD[row.state];
+    const m = row.state === "question" ? MEANING.question : row.state === "blocked" ? MEANING.blocked : row.state === "turn" ? MEANING.active : MEANING.quiet;
+    return (
+      <li className="min-w-0 space-y-1 px-3 py-2 text-sm">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <button type="button" className="min-w-0 break-all text-left font-mono font-semibold text-active underline underline-offset-2" aria-pressed={row.selected === "node"} onClick={() => onSelect({ node: row.id, ticket: row.ticket })}>
+            {row.ticket}
+          </button>
+          <span className={cn("font-semibold", m.text)}>
+            <span aria-hidden>{w.glyph} </span>
+            {w.word}
+            {row.waited ? `, ${row.waited}` : ""}
+          </span>
+          {row.checked && (
+            <span className="font-semibold text-refused">
+              <span aria-hidden>✕ </span>refused: check failed
+            </span>
+          )}
+          <span className="font-mono text-xs text-muted">{row.vm}</span>
+        </div>
+        {row.state === "blocked" && row.reason && <p className="text-xs text-muted [overflow-wrap:anywhere]">{row.reason}</p>}
+        {row.edges.length > 0 && (
+          <div className="flex flex-wrap gap-2 text-xs">
+            {row.edges.map((e) => (
+              <button key={e.id} type="button" className={cn("chip", e.refused && "text-refused")} aria-pressed={row.selected === e.id} onClick={() => onSelect({ edge: e.id, vm: e.vm, hub: e.hub, ticket: row.ticket })}>
+                {e.refused && <span aria-hidden>✕</span>}
+                {e.hub === "barre" ? "egress" : `with ${e.hub}`} {e.count}
+                {e.refused && <span className="font-semibold"> refused</span>}
+              </button>
+            ))}
+          </div>
+        )}
+      </li>
+    );
+  },
+  (a, b) => a.onSelect === b.onSelect && JSON.stringify(a.row) === JSON.stringify(b.row),
+);
 
 function StateWord({ n, now }: { n: AgentNode; now: number }) {
   const w = STATE_WORD[n.state];
@@ -114,41 +181,13 @@ function GraphList({ graph, selected, onSelect, now }: { graph: GraphStore; sele
           <ul className="divide-y divide-line/60">
             {nodes.map((n) => {
               const sel: Selection = { node: n.id, ticket: n.ticket };
-              const edges = (["human", "system", "barre"] as Hub[]).map((h) => graph.edges.get(`${n.vm}|${h}`)).filter((e) => e && (graph.count(e, now) > 0 || graph.marked(e.lastRefusal, now)));
-              const checked = graph.nodeRefusal(n, now);
-              return (
-                <li key={n.id} className="min-w-0 space-y-1 px-3 py-2 text-sm">
-                  <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                    <button type="button" className="min-w-0 break-all text-left font-mono font-semibold text-active underline underline-offset-2" aria-pressed={same(selected, sel)} onClick={() => onSelect(sel)}>
-                      {n.ticket}
-                    </button>
-                    <StateWord n={n} now={now} />
-                    {checked && (
-                      <span className="font-semibold text-refused">
-                        <span aria-hidden>✕ </span>refused: check failed
-                      </span>
-                    )}
-                    <span className="font-mono text-xs text-muted">{n.vm}</span>
-                  </div>
-                  {n.state === "blocked" && n.reason && <p className="text-xs text-muted [overflow-wrap:anywhere]">{n.reason}</p>}
-                  {edges.length > 0 && (
-                    <div className="flex flex-wrap gap-2 text-xs">
-                      {edges.map((e) => {
-                        if (!e) return null;
-                        const s: Selection = { edge: e.id, vm: e.vm, hub: e.hub, ticket: n.ticket };
-                        const refused = graph.marked(e.lastRefusal, now);
-                        return (
-                          <button key={e.id} type="button" className={cn("chip", refused && "text-refused")} aria-pressed={same(selected, s)} onClick={() => onSelect(s)}>
-                            {refused && <span aria-hidden>✕</span>}
-                            {e.hub === "barre" ? "egress" : `with ${e.hub}`} {graph.count(e, now)}
-                            {refused && <span className="font-semibold"> refused</span>}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </li>
-              );
+              const edges = (["human", "system", "barre"] as Hub[])
+                .map((h) => graph.edges.get(`${n.vm}|${h}`))
+                .filter((e): e is Edge => !!e && (graph.count(e, now) > 0 || graph.marked(e.lastRefusal, now)))
+                .map((e) => ({ id: e.id, vm: e.vm, hub: e.hub, count: graph.count(e, now), refused: graph.marked(e.lastRefusal, now) }));
+              const waited = n.state === "question" && n.question?.at !== undefined ? Math.max(0, now - n.question.at) : undefined;
+              const row: RowData = { ticket: n.ticket, vm: n.vm, id: n.id, state: n.state, waited: waited === undefined ? undefined : formatWait(waited), reason: n.reason, checked: graph.nodeRefusal(n, now), edges, selected: same(selected, sel) ? "node" : edges.find((e) => same(selected, { edge: e.id, vm: e.vm, hub: e.hub }))?.id };
+              return <AgentRow key={n.id} row={row} onSelect={onSelect} />;
             })}
           </ul>
         )}
@@ -411,7 +450,7 @@ function Panel({ sel, live, now, onClose, innerRef }: { sel: Selection; live: Li
   );
 }
 
-export function GraphPage({ live, list }: { live: Live; list: Loaded<TicketList> }) {
+export const GraphPage = memo(function GraphPage({ live, list }: { live: Live; list: Loaded<TicketList> }) {
   const g = live.graph;
   const version = useGraphVersion(g);
   const wide = useWide();
@@ -482,4 +521,4 @@ export function GraphPage({ live, list }: { live: Live; list: Loaded<TicketList>
       </div>
     </div>
   );
-}
+});
