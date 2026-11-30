@@ -518,8 +518,9 @@ its own user.
 W4 is done, on 30 November 2026. Its parts: a replay of a day's traffic in the front end, a
 generated day, `GET /api/history`, and the choice of how the graph is drawn (part 1); each ticket's
 timeline, `GET /api/tickets/:id/events` (part 2); the live graph as the home page (part 3); the
-motion of the graph (part 4); the time bar, which puts a control on the replay (part 5); a steady frame, a camera and some cinema (part 6); each part is below. How each
-part of the done-when was met:
+motion of the graph (part 4); the time bar, which puts a control on the replay (part 5); a steady
+frame, a camera and some cinema (part 6); each part is below. How each part of the done-when was
+met:
 
 - *Messages travelling, a refusal stopping where it was refused:* on the real ticket `w4-steady`, on
   2026-11-30, the agent's first `ready-for-review` (18:17:40Z) was refused by mime (`head` missing,
