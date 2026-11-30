@@ -1281,3 +1281,140 @@ async fn metrics_with_a_tool_down_say_so_and_the_rest_work() {
             .contains("mime")
     );
 }
+
+#[tokio::test]
+async fn a_tickets_events_come_from_what_the_app_holds() {
+    let s = start_with_metrics("timeline").await;
+    let m = Duration::from_secs(60);
+    let events = vec![
+        // From before #84: no `by`, `why`, `kind`, budget or token split.
+        event_ago(
+            "7000000000000000000000001",
+            m * 50,
+            json!({"event": "ticket.state", "ticket": "t1", "from": "ready", "to": "in-flight"}),
+        ),
+        event_ago(
+            "7000000000000000000000002",
+            m * 49,
+            json!({"event": "agent.spawned", "ticket": "t1", "vm": "v1", "role": "worker"}),
+        ),
+        event_ago(
+            "7000000000000000000000003",
+            m * 48,
+            json!({"event": "turn.ended", "ticket": "t1", "vm": "v1", "turn": 1, "seconds": 30, "tokens": 900}),
+        ),
+        event_ago(
+            "7000000000000000000000004",
+            m * 47,
+            json!({"event": "not-ready", "ticket": "t1", "vm": "v1", "reason": "head"}),
+        ),
+        // After it, and another ticket's, and one that isn't the timeline's.
+        event_ago(
+            "7000000000000000000000005",
+            m * 46,
+            json!({"event": "ticket.seen", "ticket": "t1"}),
+        ),
+        event_ago(
+            "7000000000000000000000006",
+            m * 45,
+            json!({"event": "turn.ended", "ticket": "t1", "vm": "v1", "turn": 2, "seconds": 12, "tokens": 100, "tokens_in": 10, "tokens_out": 20, "tokens_cache_write": 30, "tokens_cache_read": 40}),
+        ),
+        event_ago(
+            "7000000000000000000000007",
+            m * 44,
+            json!({"event": "ticket.state", "ticket": "t2", "from": "ready", "to": "in-flight", "by": "regisseur", "why": "slot"}),
+        ),
+        event_ago(
+            "7000000000000000000000008",
+            m * 43,
+            json!({"event": "message", "ticket": "t1", "type": "x"}),
+        ),
+        event_ago(
+            "7000000000000000000000009",
+            m * 42,
+            json!({"event": "error", "ticket": "t1", "error": "GitHub 502"}),
+        ),
+    ];
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let asked2 = asked.clone();
+    fake(&s.sock("regisseur"), move |req| {
+        asked2
+            .lock()
+            .unwrap()
+            .push(req["op"].as_str().unwrap().to_string());
+        match req["op"].as_str().unwrap() {
+            "show" if req["ticket"] == "nope" => {
+                Reply::Lines(vec![json!({"ok": false, "error": "no ticket nope"})])
+            }
+            "show" => Reply::Lines(vec![
+                json!({"ok": true, "ticket": {"ticket": req["ticket"]}}),
+            ]),
+            _ => paged(&req, &events, "events"),
+        }
+    });
+    fake(&s.sock("mime"), |req| paged(&req, &[], "lines"));
+    let mut body = Value::Null;
+    for _ in 0..100 {
+        let r = s.get("/api/tickets/t1/events", &[]).await;
+        if r.status == 200 && r.json()["events"].as_array().unwrap().len() == 7 {
+            body = r.json();
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let list = body["events"].as_array().expect("the events were held");
+    let names: Vec<&str> = list.iter().map(|e| e["event"].as_str().unwrap()).collect();
+    assert_eq!(
+        names,
+        [
+            "ticket.state",
+            "agent.spawned",
+            "turn.ended",
+            "not-ready",
+            "ticket.seen",
+            "turn.ended",
+            "error"
+        ],
+        "the timeline's events only, in order"
+    );
+    assert_eq!(body["ticket"], "t1");
+    assert_eq!(body["truncated"], false);
+    // An event from before #84 is given as recorded: what it lacks is absent, not made up.
+    assert!(list[0].get("by").is_none() && list[0].get("why").is_none());
+    assert_eq!(list[0]["to"], "in-flight");
+    assert!(list[1].get("budget").is_none());
+    assert!(list[2].get("tokens_in").is_none());
+    assert_eq!(list[5]["tokens_cache_read"], 40);
+    // Oldest first.
+    let ids: Vec<&str> = list.iter().map(|e| e["id"].as_str().unwrap()).collect();
+    assert!(ids.windows(2).all(|w| w[0] < w[1]));
+    // The other ticket's, and a ticket with no events.
+    let r = s.get("/api/tickets/t2/events", &[]).await;
+    assert_eq!(r.json()["events"].as_array().unwrap().len(), 1);
+    let r = s.get("/api/tickets/quiet/events", &[]).await;
+    assert_eq!(r.status, 200);
+    assert_eq!(r.json()["events"], json!([]));
+    // regisseur doesn't know it.
+    let r = s.get("/api/tickets/nope/events", &[]).await;
+    assert_eq!(r.status, 404);
+    r.assert_security_headers();
+    // A request reads no record: only `show`.
+    let before = asked
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|o| *o != "show")
+        .count();
+    for _ in 0..5 {
+        s.get("/api/tickets/t1/events", &[]).await;
+    }
+    assert_eq!(
+        asked
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|o| *o != "show")
+            .count(),
+        before
+    );
+}

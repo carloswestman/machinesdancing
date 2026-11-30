@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "vite";
 
-type R = (which: "tickets" | "down" | "chat" | "answerable" | "stop" | "waiting" | "feed" | "now" | "charts" | "finished", data?: unknown) => string;
+type R = (which: "tickets" | "down" | "chat" | "answerable" | "stop" | "waiting" | "feed" | "now" | "charts" | "finished" | "timeline", data?: unknown) => string;
 let render: R;
 
 before(async () => {
@@ -170,4 +170,28 @@ test("a long unbroken URL in the feed can't widen its row", () => {
   const html = render("feed", [{ key: "k", kind: "plain", text: url, source: "mime", at: "2026-11-29T19:56:20Z" }]);
   assert.match(html, /overflow-wrap:anywhere/);
   assert.match(html, /min-w-0/);
+});
+
+test("the timeline words blocks, failed checks and errors, links only https, and can't be widened", () => {
+  const long = "x".repeat(300);
+  const html = render("timeline", {
+    pullRequest: "https://github.com/o/r/pull/3",
+    events: [
+      { id: "1", at: "2026-11-29T19:56:20Z", event: "ticket.state", from: "ready", to: "in-flight" },
+      { id: "2", at: "2026-11-29T19:57:00Z", event: "ticket.state", from: "in-flight", to: "blocked", by: "regisseur", why: hostile },
+      { id: "3", at: "2026-11-30T00:01:00Z", event: "not-ready", kind: "check", reason: long },
+      { id: "4", at: "2026-11-30T00:02:00Z", event: "error", error: "GitHub 502" },
+      { id: "5", at: "2026-11-30T00:03:00Z", event: "review", review: "javascript:alert(1)" },
+    ],
+  });
+  assert.match(html, /blocked/);
+  assert.match(html, /told: check failed/);
+  assert.match(html, /error/);
+  assert.match(html, /19:56:20/);
+  assert.match(html, /2026-11-30(<!-- -->)? UTC/, "a new day is said");
+  assert.match(html, /href="https:\/\/github.com\/o\/r\/pull\/3"/);
+  assert.doesNotMatch(html, /javascript:/);
+  assert.doesNotMatch(html, /<img|<script/);
+  assert.match(html, /overflow-wrap:anywhere/);
+  assert.match(render("timeline", { events: [] }), /No events yet/);
 });

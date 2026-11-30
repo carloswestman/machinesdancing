@@ -1,12 +1,13 @@
 import * as Tabs from "@radix-ui/react-tabs";
 import { useCallback, useMemo, useState } from "react";
-import { useMessages, useTicket, type Live } from "../hooks.ts";
+import { useEvents, useMessages, useTicket, type Live } from "../hooks.ts";
 import { endpoints, isFinished, mergeMessages, related, type Message } from "../model.ts";
 import * as write from "../write.ts";
 import { StopButton } from "./Actions.tsx";
 import { Badge, Link, Notice, cn } from "./ui.tsx";
 import { AgentLine } from "./Tickets.tsx";
 import { Chat } from "./Chat.tsx";
+import { Timeline } from "./Timeline.tsx";
 import { Feed } from "./Feed.tsx";
 import { go } from "../route.ts";
 
@@ -18,6 +19,7 @@ const tab = cn(
 export function TicketView({ id, live }: { id: string; live: Live }) {
   const t = useTicket(id, live.ticks.regisseur);
   const msgs = useMessages(id, live.ticks.mime);
+  const timeline = useEvents(id, live.ticks.regisseur);
   const ticket = t.data?.ticket;
   // What this page sent, shown at once as the human's; the record's own line replaces it (same id).
   const [sent, setSent] = useState<Message[]>([]);
@@ -91,6 +93,19 @@ export function TicketView({ id, live }: { id: string; live: Live }) {
           )}
           {msgs.data && <Chat messages={all} answer={ticket && !isFinished(ticket) ? answer : undefined} />}
         </section>
+        <div className="min-w-0 space-y-4">
+        <section aria-labelledby="timeline-h" className="space-y-2">
+          <h3 id="timeline-h" className="text-lg font-semibold">
+            Timeline
+          </h3>
+          {timeline.error && (
+            <Notice kind={timeline.error.available ? "refused" : "blocked"} title={`${timeline.error.tool ?? "timeline"} is ${timeline.error.available ? "failing" : "down"}`}>
+              {timeline.error.message}. The rest of the page keeps working.
+            </Notice>
+          )}
+          {timeline.loading && !timeline.data && <p className="text-muted">Loading…</p>}
+          {timeline.data && <Timeline events={timeline.data.events} pullRequest={ticket?.pull_request} truncated={timeline.data.truncated} />}
+        </section>
         <Tabs.Root defaultValue="agents" className="space-y-2">
           <Tabs.List className="flex border-b border-line" aria-label="Ticket details">
             <Tabs.Trigger value="agents" className={tab}>
@@ -111,6 +126,7 @@ export function TicketView({ id, live }: { id: string; live: Live }) {
             <Feed items={events} empty="No events for this ticket since this page was opened." className="h-72" />
           </Tabs.Content>
         </Tabs.Root>
+        </div>
       </div>
     </div>
   );
