@@ -1305,6 +1305,14 @@ async fn history_is_one_utc_day_of_both_records_merged_in_pages() {
         )
     };
     let mut events = vec![ev("2026-11-26T23:59:59Z", 1)];
+    // The day's millisecond before its first, with a random part: sorts after `after`.
+    let before_ms = {
+        let start = webapp::metrics::parse_time("2026-11-27T00:00:00Z").unwrap() as u64;
+        let mut id = webapp::sse::ulid_for(start - 1);
+        id.replace_range(16.., "0000000007");
+        json!({"id": id, "at": "2026-11-26T23:59:59Z", "event": "turn.started", "ticket": "t"})
+    };
+    events.push(before_ms);
     // 2300 events inside the day: three pages of 1000.
     for i in 0..2300u32 {
         events.push(ev(

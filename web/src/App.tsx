@@ -42,7 +42,7 @@ export function App() {
               </span>
             ),
           )}
-          {live.connected ? <Badge kind="active">{live.replay ? "replay" : "live"}</Badge> : <Badge kind="blocked">{live.why ? `stream lost: ${live.why}` : "connecting…"}</Badge>}
+          {live.connected ? <Badge kind="active">{live.replay ? "replay" : "live"}</Badge> : <Badge kind="blocked">{live.why ? (live.replay ? live.why : `stream lost: ${live.why}`) : "connecting…"}</Badge>}
         </div>
       </header>
       {live.replay && (
@@ -51,7 +51,7 @@ export function App() {
             <>This is a replay, and it can't start: {live.replay.error}.</>
           ) : (
             <>
-              <strong className="text-fg">A replay</strong>, not live: {live.replay.config.day === "generated" ? "a made-up day" : `the day ${live.replay.config.day} (UTC)`} at {live.replay.config.speed}× speed. The live stream isn't open{live.replay.note ? `; ${live.replay.note}` : ""}.
+              <strong className="text-fg">A replay</strong>, not live: {live.replay.config.day === "generated" ? "a made-up day" : `the day ${live.replay.config.day} (UTC)`} at {live.replay.config.speed}× speed. Only the Live feed is replayed: the ticket list, Now, Finished and the dashboard are the instance as it is now, and the live stream isn't open{live.replay.note ? `; ${live.replay.note}` : ""}.
             </>
           )}
         </p>

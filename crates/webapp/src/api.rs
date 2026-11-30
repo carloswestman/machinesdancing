@@ -636,12 +636,17 @@ async fn day_of_record(
             .await?;
         let lines = reply[key].as_array().map_or(&[][..], |l| l.as_slice());
         for l in lines {
-            let past = match l["id"].as_str().and_then(sse::ulid_ms) {
-                Some(ms) => ms as i64 >= end,
-                None => at_ms(l) >= end,
+            let ms = match l["id"].as_str().and_then(sse::ulid_ms) {
+                Some(ms) => ms as i64,
+                None => at_ms(l),
             };
-            if past {
+            if ms >= end {
                 return Ok((out, false));
+            }
+            // `after` is the id just before the day, and an id in the millisecond
+            // before it still sorts after: not the day's.
+            if ms < start {
+                continue;
             }
             if out.len() >= room {
                 return Ok((out, true));

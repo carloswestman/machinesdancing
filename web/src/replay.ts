@@ -100,7 +100,7 @@ export interface History {
 export async function load(cfg: ReplayConfig, fetchFn: typeof fetch = fetch, signal?: AbortSignal): Promise<{ lines: ReplayLine[]; note?: string }> {
   if (cfg.day === "generated") {
     const { generateDay } = await import("../scripts/generate-day.ts");
-    return { lines: generateDay(), note: "a made-up day" };
+    return { lines: generateDay() };
   }
   const r = await fetchFn(`/api/history?day=${cfg.day}`, { headers: { Accept: "application/json" }, cache: "no-store", signal });
   const body = (await r.json().catch(() => ({}))) as Partial<History> & { error?: string };
@@ -139,7 +139,7 @@ export function playReplay(cfg: ReplayConfig, h: ReplayHandlers, fetchFn: typeof
       stop = schedule(toSseEvents(lines), cfg.speed, h.onEvent, clock);
     },
     (e) => {
-      if (!abort.signal.aborted) h.onConnection(false, e instanceof Error ? e.message : String(e));
+      if (!abort.signal.aborted) h.onConnection(false, `the day couldn't be loaded: ${e instanceof Error ? e.message : String(e)}`);
     },
   );
   return () => {

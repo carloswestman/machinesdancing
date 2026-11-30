@@ -119,7 +119,7 @@ test("a day the server refuses is said, not played", async () => {
   const why: string[] = [];
   playReplay({ day: "2026-11-27", speed: 1 }, { onEvent: () => {}, onConnection: (up, w) => !up && why.push(w ?? "") }, f);
   await new Promise((r) => setTimeout(r, 10));
-  assert.deepEqual(why, ["regisseur's viewer socket is down"]);
+  assert.deepEqual(why, ["the day couldn't be loaded: regisseur's viewer socket is down"]);
 });
 
 test("the generated day is made once and the same each time", async () => {
