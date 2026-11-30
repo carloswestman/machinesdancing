@@ -202,6 +202,7 @@ struct Day {
     nudge: u64,
     /// `not-ready` events from before `kind` existed: only the check wrote them.
     check_unkinded: u64,
+    /// Ready-for-reviews regisseur accepted: `ticket.state` from `in-flight` to `review`.
     ready_ok: u64,
     refused: u64,
     reasons: BTreeMap<String, u64>,
@@ -287,6 +288,15 @@ impl State {
                 if e.get("by").is_some() && e.get("why").is_some() {
                     self.post84(at);
                 }
+                // An accepted ready-for-review is the one that moved its ticket from
+                // `in-flight` to `review` (regisseur's own change, not a human's edit):
+                // a refused one leaves the ticket in `in-flight`.
+                if to == "review"
+                    && s(e, "from") == Some("in-flight")
+                    && s(e, "by") != Some("human")
+                {
+                    self.day(at).ready_ok += 1;
+                }
                 if to == "blocked" {
                     let k = s(e, "kind").unwrap_or("unknown").to_string();
                     *self.day(at).blocked.entry(k).or_default() += 1;
@@ -352,9 +362,6 @@ impl State {
                         d.check_unkinded += 1;
                     }
                 }
-            }
-            Some("message") if s(e, "type") == Some("ready-for-review") => {
-                self.day(at).ready_ok += 1;
             }
             _ => {}
         }
@@ -992,5 +999,27 @@ mod tests {
         assert_eq!(iso(t + 3_661_000), "2026-03-01T01:01:01Z");
         assert_eq!(parse_time("garbage"), None);
         assert_eq!(parse_time("2026-13-01T00:00:00Z"), None);
+    }
+
+    #[test]
+    fn accepted_counts_state_changes() {
+        let mut st = State::default();
+        let d = "2026-11-29T";
+        let ev = [
+            json!({"at": format!("{d}19:00:00Z"), "event": "message", "type": "ready-for-review", "ticket": "a"}),
+            json!({"at": format!("{d}19:00:01Z"), "event": "ticket.state", "ticket": "a", "from": "in-flight", "to": "review", "by": "regisseur"}),
+            json!({"at": format!("{d}19:30:10Z"), "event": "message", "type": "ready-for-review", "ticket": "b"}),
+            json!({"at": format!("{d}19:30:11Z"), "event": "not-ready", "ticket": "b", "kind": "check", "reason": "head"}),
+            json!({"at": format!("{d}20:15:04Z"), "event": "message", "type": "ready-for-review", "ticket": "c"}),
+            json!({"at": format!("{d}20:15:05Z"), "event": "not-ready", "ticket": "c", "reason": "head"}),
+            json!({"at": format!("{d}21:00:00Z"), "event": "not-ready", "ticket": "d", "kind": "nudge"}),
+            json!({"at": format!("{d}22:00:00Z"), "event": "ticket.state", "ticket": "e", "from": "in-flight", "to": "review", "by": "human"}),
+            json!({"at": format!("{d}22:00:01Z"), "event": "ticket.state", "ticket": "a", "from": "review", "to": "in-flight", "by": "regisseur"}),
+        ];
+        for e in &ev {
+            st.fold_regisseur(e);
+        }
+        let day = st.days.get("2026-11-29").expect("day");
+        assert_eq!((day.check, day.nudge, day.ready_ok), (2, 1, 1));
     }
 }
