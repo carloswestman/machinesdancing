@@ -82,6 +82,35 @@ Motion carries meaning: a new row arrives (`.arrive`), an active agent pulses (`
 else moves. With `prefers-reduced-motion: reduce` every animation and transition is off and state
 changes are plain. The graph's travelling messages (W4) follow the same rule.
 
+## The graph
+
+The home page (`/`), drawn on a canvas (`src/graphDraw.ts`) with the same accents and the same
+rule: colour is never the only signal. The state of an agent is its **shape**, its **light** and a
+**glyph with a word**; a node is `88 × 44` and says its ticket and its state in two lines.
+
+| State | Shape | Light | Glyph and word |
+|---|---|---|---|
+| question waiting | hexagon, pointing at the human | `human`, the strongest: a wide glow, a thick outline, a warm fill; stays until answered | `? 12m` (how long it has waited) |
+| blocked | chamfered block | `blocked`, a glow, a thick outline | `■ blocked` |
+| in a turn | pill | `active`, a soft glow, a cyan fill | `● turn` |
+| waiting (between turns, or in review) | plain box | none: a `muted` outline | `○ waiting` |
+| gone | plain box, dashed outline | none | `∅ gone` |
+
+The humans and `system` are plain boxes with a `muted` outline; **barre** (the egress) is a box
+with rounded lower corners, labelled `egress`. They have no state.
+
+An **edge** is a mime channel (agent to `human`, agent to `system`) as a solid line, and an agent's
+egress (to barre) as a dashed one. It is faint when quiet and heavier with its recent traffic. A
+small label on it counts the messages of the last 10 minutes. A **refusal** (a mime message that
+wasn't accepted, a connection barre refused) is `refused` on its edge: the line is red and the label
+reads `✕ 3`; a **failed check** is a red `✕` disc on the node. A mark stays for 15 minutes. The
+weight is in this order, which is also the order of "Needs you" and of the list: a question waiting,
+a blocked ticket, a refusal. Each item there has its glyph and its word (`? question waiting`,
+`■ blocked`, `✕ refused`).
+
+The selected node or edge has a white outline; the keyboard's focus a dashed `active` outline. The
+canvas draws no motion in this part: a node changes shape and light at once.
+
 ## Text from agents
 
-Always text: no markup, no style from agent content, links only for `https:` URLs.
+Always text: no markup, no style from agent content, links only for `https:` URLs. On the graph's canvas a ticket or VM id is drawn with `fillText`, which has no markup, and the list beside the canvas is the same content as DOM text.

@@ -56,7 +56,7 @@ export function Bubble({ m, open, answer }: { m: Message; open: boolean; answer?
   );
 }
 
-export function Chat({ messages, answer }: { messages: Message[]; answer?: Answer }) {
+export function Chat({ messages, answer, className }: { messages: Message[]; answer?: Answer; className?: string }) {
   const open = openQuestions(messages);
   const end = useRef<HTMLLIElement>(null);
   const n = messages.length;
@@ -65,7 +65,7 @@ export function Chat({ messages, answer }: { messages: Message[]; answer?: Answe
   }, [n]);
   if (n === 0) return <p className="p-4 text-sm text-muted">No messages for this ticket yet.</p>;
   return (
-    <Scroll className="h-[60vh] min-h-72">
+    <Scroll className={className ?? "h-[60vh] min-h-72"}>
       <ol className="space-y-3 p-3" aria-label="Conversation">
         {messages.map((m) => (
           <Bubble key={m.id} m={m} open={open.has(m.id)} answer={answer} />

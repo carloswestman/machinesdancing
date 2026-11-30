@@ -505,11 +505,31 @@ its own user.
 | W1 (done) | Read-only, live | `webapp` on hemlock, reached from the human's laptop over the tailnet, shows the tickets, a ticket's conversation and the live stream while a real ticket runs. A request with a wrong `Host` or `Origin` is refused. Run from a µVM, a connection to its address fails, with barre's refusal in the log. The libraries are checked: versions and licenses listed in the repo. |
 | W2 (done) | Answer and stop | On a real ticket the agent asks a question; the human sees it first on the dashboard, answers it in the ticket view, and the agent continues. The human stops another ticket from the app. A `POST` without the CSRF token, or from another origin, is refused. Both are in the records: the answer from `human` with `via: "viewer"`, the stop as a commit by regisseur's App saying "stopped by the human". |
 | W3 (done) | The dashboard | The dashboard shows the KPIs and time charts of [The views](#the-views), computed from the records, including the split of cycle time into the agent's and the human's, and they agree with `regisseur ls` and mime's log on a day of real tickets. |
-| W4 (part 1 done) | The graph and the timeline | The live graph is the home page and shows a real ticket's messages travelling as they happen, a refusal included, stopping where it was refused; a question waiting, a blocked ticket and a refusal are each unmistakable at a glance, in that order of weight; each ticket has its timeline. It holds its frame budget on a laptop with a day's traffic replayed, reads with `prefers-reduced-motion` on, and the style guide is in the repo. |
+| W4 (parts 1 and 3 done) | The graph and the timeline | The live graph is the home page and shows a real ticket's messages travelling as they happen, a refusal included, stopping where it was refused; a question waiting, a blocked ticket and a refusal are each unmistakable at a glance, in that order of weight; each ticket has its timeline. It holds its frame budget on a laptop with a day's traffic replayed, reads with `prefers-reduced-motion` on, and the style guide is in the repo. |
 
-W4 is in progress. Part 1 (this section) is done: a replay of a day's traffic in the front end, a
-generated day, `GET /api/history`, and the choice of how the graph is drawn. Part 2, the graph and the
-timeline themselves, is the next pull request.
+W4 is in progress. Part 1 is done: a replay of a day's traffic in the front end, a generated day,
+`GET /api/history`, and the choice of how the graph is drawn. Part 3 is done too: the live graph as
+the home page (below). What is left is the motion of messages (particles travelling along the edges,
+a refusal stopping on its edge, `prefers-reduced-motion`), the next pull request.
+
+- **The live graph** (`web/src/graph.ts`, `graphDraw.ts`, `components/GraphPage.tsx`). The tickets
+  page moved to `/tickets`; `/` is the graph. One store, `GraphStore`, is fed the same
+  `{source, id, event}` lines whether they come from `/api/stream` (and `/api/egress/stream`) or
+  from `?replay=`; it keeps the agents, the edges' recent counts, what's waiting and what was
+  refused. Nodes are the human, `system`, barre (the egress end of the edges) and one per agent,
+  which carries its ticket's id; edges are the agent's channels to the human and to `system`, and
+  its egress. An agent has a place for as long as it exists (the lowest free one when it
+  appears), so the layout doesn't move between updates. The state is shape and light and a glyph
+  with a word ([the style guide](../../web/STYLE.md#the-graph)); what needs the human is
+  listed first and in order (a question waiting, with how long it has waited; a blocked ticket; a
+  refusal, marked on its edge or node and in the feed). Selecting a node or edge, by pointer or by
+  keyboard (arrows and Enter on the canvas, or the buttons of the list), opens its ticket, its
+  messages or its egress in a panel beside it. The same content is an accessible list in the DOM;
+  the canvas draws ids as text only. In a replay the panel's ticket, messages, timeline and egress
+  come from the replay's lines, never from the instance, and the live stream isn't opened. The
+  canvas redraws when something changed, not on every frame, and not while the tab is hidden; at
+  phone width the list comes first and the drawing is behind a button. Measuring on the real page
+  is `node spike/measure.mjs --app` (`?replay=generated&tickets=140&from=13&perf=SECONDS`).
 
 - **Replay.** `?replay=generated` or `?replay=YYYY-MM-DD`, with `&speed=N`: a second source of the
   lines `/api/stream` sends (`{source, id, event}`, the cursor as the SSE `id`), played with their

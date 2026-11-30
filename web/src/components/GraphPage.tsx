@@ -1,0 +1,485 @@
+// The home page: what needs the human, the graph, the same graph as a list, and a panel beside it
+// for what was selected. In a replay the panel reads the replay's lines (the graph's own store),
+// never the live instance, so the page doesn't mix the two.
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEgress, useEvents, useGraphVersion, useMessages, useTicket, type Live, type Loaded } from "../hooks.ts";
+import { endpoints, formatWait, isFinished, mergeMessages, related, type Message, type TicketEvent, type TicketList } from "../model.ts";
+import { STATE_WORD, isBarreRefusal, same, type AgentNode, type Attention, type BarreLine, type GraphStore, type Hub, type Selection } from "../graph.ts";
+import { prLabel } from "../metrics.ts";
+import * as write from "../write.ts";
+import { go } from "../route.ts";
+import { GraphCanvas } from "./GraphCanvas.tsx";
+import { Chat } from "./Chat.tsx";
+import { Timeline } from "./Timeline.tsx";
+import { Feed } from "./Feed.tsx";
+import { AgentLine } from "./Tickets.tsx";
+import { Link, MEANING, Notice, Scroll, cn, time } from "./ui.tsx";
+
+function useWide(): boolean {
+  const q = "(min-width: 1024px)";
+  const [wide, setWide] = useState(() => window.matchMedia(q).matches);
+  useEffect(() => {
+    const m = window.matchMedia(q);
+    const on = () => setWide(m.matches);
+    m.addEventListener("change", on);
+    return () => m.removeEventListener("change", on);
+  }, []);
+  return wide;
+}
+
+const KIND_MEANING = { question: MEANING.question, blocked: MEANING.blocked, refused: MEANING.refused } as const;
+
+/** What needs the human, in the order of weight: each item has its glyph and its word. */
+function NeedsHuman({ items, onSelect, graph }: { items: Attention[]; onSelect: (a: Attention) => void; graph: GraphStore }) {
+  const shown = items.slice(0, 12);
+  return (
+    <section aria-labelledby="needs-h" className="space-y-2">
+      <h2 id="needs-h" className="text-lg font-semibold">
+        Needs you
+      </h2>
+      {items.length === 0 ? (
+        <p className="text-sm text-muted">Nothing is waiting for you, blocked or refused.</p>
+      ) : (
+        <ul className="space-y-2">
+          {shown.map((a, i) => {
+            const m = KIND_MEANING[a.kind];
+            const strong = a.kind === "question";
+            return (
+              <li key={`${a.kind}-${a.vm}-${a.at ?? i}-${i}`}>
+                <button
+                  type="button"
+                  onClick={() => onSelect(a)}
+                  className={cn("panel glow block w-full min-w-0 px-3 text-left [overflow-wrap:anywhere]", strong ? "py-3" : "py-2")}
+                  style={{ ["--glow" as string]: a.kind === "refused" ? "transparent" : m.glow }}
+                >
+                  <span className={cn("font-semibold", m.text)}>
+                    <span aria-hidden>{m.glyph} </span>
+                    {a.kind === "question" ? `${m.label}${a.waited === undefined ? "" : `, ${formatWait(a.waited)}`}` : m.label}
+                  </span>
+                  <span className="ml-2 font-mono text-sm">{a.ticket ?? a.vm}</span>
+                  <span className="ml-2 text-sm text-muted">
+                    {a.kind === "question" ? graph.title(a.ticket ?? "") ?? a.text : a.text}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {items.length > shown.length && <p className="text-xs text-muted">and {items.length - shown.length} more, in the list below.</p>}
+    </section>
+  );
+}
+
+function StateWord({ n, now }: { n: AgentNode; now: number }) {
+  const w = STATE_WORD[n.state];
+  const m = n.state === "question" ? MEANING.question : n.state === "blocked" ? MEANING.blocked : n.state === "turn" ? MEANING.active : MEANING.quiet;
+  return (
+    <span className={cn("font-semibold", m.text)}>
+      <span aria-hidden>{w.glyph} </span>
+      {w.word}
+      {n.state === "question" && n.question?.at !== undefined ? `, ${formatWait(Math.max(0, now - n.question.at))}` : ""}
+    </span>
+  );
+}
+
+/** The graph as a list: DOM, in the order of weight, with every node and edge reachable by Tab and Enter. */
+function GraphList({ graph, selected, onSelect, now }: { graph: GraphStore; selected?: Selection; onSelect: (s: Selection) => void; now: number }) {
+  const nodes = graph.ordered(now);
+  const hubs: { h: Hub; label: string }[] = [
+    { h: "human", label: "human" },
+    { h: "system", label: "system" },
+    { h: "barre", label: "barre (egress)" },
+  ];
+  return (
+    <section aria-labelledby="list-h" className="min-w-0 space-y-2">
+      <h2 id="list-h" className="text-lg font-semibold">
+        The graph as a list
+      </h2>
+      <p className="text-xs text-muted">
+        {nodes.length} agent{nodes.length === 1 ? "" : "s"}, the ones that need you first. A count is the messages on that channel in the last 10 minutes.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        {hubs.map(({ h, label }) => (
+          <button key={h} type="button" className="btn" aria-pressed={same(selected, { node: h })} onClick={() => onSelect({ node: h })}>
+            {label}
+          </button>
+        ))}
+      </div>
+      <Scroll className="panel max-h-[28rem]">
+        {nodes.length === 0 ? (
+          <p className="p-3 text-sm text-muted">No agent is running.</p>
+        ) : (
+          <ul className="divide-y divide-line/60">
+            {nodes.map((n) => {
+              const sel: Selection = { node: n.id, ticket: n.ticket };
+              const edges = (["human", "system", "barre"] as Hub[]).map((h) => graph.edges.get(`${n.vm}|${h}`)).filter((e) => e && (graph.count(e, now) > 0 || graph.marked(e.lastRefusal, now)));
+              const checked = graph.nodeRefusal(n, now);
+              return (
+                <li key={n.id} className="min-w-0 space-y-1 px-3 py-2 text-sm">
+                  <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                    <button type="button" className="min-w-0 break-all text-left font-mono font-semibold text-active underline underline-offset-2" aria-pressed={same(selected, sel)} onClick={() => onSelect(sel)}>
+                      {n.ticket}
+                    </button>
+                    <StateWord n={n} now={now} />
+                    {checked && (
+                      <span className="font-semibold text-refused">
+                        <span aria-hidden>✕ </span>refused: check failed
+                      </span>
+                    )}
+                    <span className="font-mono text-xs text-muted">{n.vm}</span>
+                  </div>
+                  {n.state === "blocked" && n.reason && <p className="text-xs text-muted [overflow-wrap:anywhere]">{n.reason}</p>}
+                  {edges.length > 0 && (
+                    <div className="flex flex-wrap gap-2 text-xs">
+                      {edges.map((e) => {
+                        if (!e) return null;
+                        const s: Selection = { edge: e.id, vm: e.vm, hub: e.hub, ticket: n.ticket };
+                        const refused = graph.marked(e.lastRefusal, now);
+                        return (
+                          <button key={e.id} type="button" className={cn("chip", refused && "text-refused")} aria-pressed={same(selected, s)} onClick={() => onSelect(s)}>
+                            {refused && <span aria-hidden>✕</span>}
+                            {e.hub === "barre" ? "egress" : `with ${e.hub}`} {graph.count(e, now)}
+                            {refused && <span className="font-semibold"> refused</span>}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Scroll>
+    </section>
+  );
+}
+
+interface TicketData {
+  ticket?: ReturnType<GraphStore["ticket"]>;
+  messages?: Message[];
+  events?: TicketEvent[];
+  errors: string[];
+  answer?: (q: Message, text: string) => Promise<void>;
+  /** Where the full ticket is; a replay has none (the instance isn't what it plays). */
+  openable: boolean;
+  complete?: boolean;
+}
+
+/**
+ * A ticket's data: from the instance on a live page, from the replay's lines on a replay. Which one
+ * is decided once, when the page opens, so the hooks below are the same on every render.
+ */
+function useTicketData(id: string, live: Live): TicketData {
+  if (live.replay) {
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    return useReplayTicket(id, live.graph);
+  }
+  // eslint-disable-next-line react-hooks/rules-of-hooks
+  return useLiveTicket(id, live);
+}
+
+function useReplayTicket(id: string, g: GraphStore): TicketData {
+  useGraphVersion(g);
+  return { ticket: g.ticket(id), messages: g.messages(id), events: g.events(id), errors: [], openable: false };
+}
+
+function useLiveTicket(id: string, live: Live): TicketData {
+  const t = useTicket(id, live.ticks.regisseur);
+  const msgs = useMessages(id, live.ticks.mime);
+  const timeline = useEvents(id, live.ticks.regisseur);
+  const ticket = t.data?.ticket;
+  const [sent, setSent] = useState<Message[]>([]);
+  const answer = useCallback(
+    async (q: Message, text: string) => {
+      const r = await write.answer(id, q.id, text);
+      setSent((s) => [...s, { id: r.id, at: new Date().toISOString(), from: "human", to: q.from, type: "answer", refs: [q.id], body: { text } }]);
+    },
+    [id],
+  );
+  const all = useMemo<Message[]>(() => {
+    const fetched = mergeMessages(msgs.data ?? [], sent);
+    const ends = ticket ? endpoints(ticket, fetched, live.mime) : new Set<string>();
+    return mergeMessages(fetched, ticket ? live.mime.filter((m) => related(m, ticket, ends)) : []);
+  }, [msgs.data, sent, live.mime, ticket]);
+  const errors = [t.error && `${t.error.tool ?? "tickets"}: ${t.error.message}`, msgs.error && `messages: ${msgs.error.message}`, timeline.error && `timeline: ${timeline.error.message}`].filter((x): x is string => !!x);
+  return { ticket, messages: msgs.data || sent.length ? all : undefined, events: timeline.data?.events, errors, answer: ticket && !isFinished(ticket) ? answer : undefined, openable: true, complete: msgs.complete };
+}
+
+function Errors({ errors }: { errors: string[] }) {
+  return (
+    <>
+      {errors.map((e) => (
+        <Notice key={e} kind="refused" title={e}>
+          Showing what was last seen. The rest of the page keeps working.
+        </Notice>
+      ))}
+    </>
+  );
+}
+
+function TicketPanel({ id, node, live, now }: { id: string; node?: AgentNode; live: Live; now: number }) {
+  const d = useTicketData(id, live);
+  const t = d.ticket;
+  return (
+    <div className="space-y-3">
+      <Errors errors={d.errors} />
+      <header className="min-w-0">
+        <h3 className="text-lg font-semibold [overflow-wrap:anywhere]">
+          <span className="font-mono">{id}</span>
+          {t?.title && <span className="ml-2 font-normal">{t.title}</span>}
+        </h3>
+        <p className="mt-1 flex flex-wrap items-center gap-2 text-sm">
+          {t?.state && <span className="chip">{t.state}</span>}
+          {node ? <StateWord n={node} now={now} /> : <span className="text-muted">no agent is running for it</span>}
+        </p>
+        {t?.reason && <p className="mt-1 text-sm text-muted [overflow-wrap:anywhere]">{t.reason}</p>}
+        {t?.pull_request && (
+          <p className="mt-1 text-sm [overflow-wrap:anywhere]">
+            pull request: <Link href={t.pull_request}>{prLabel(t.pull_request)}</Link>
+          </p>
+        )}
+        {d.openable && (
+          <p className="mt-1 text-sm">
+            <a
+              href={`/tickets/${encodeURIComponent(id)}`}
+              onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                e.preventDefault();
+                go(`/tickets/${encodeURIComponent(id)}`);
+              }}
+            >
+              Open the whole ticket, to stop it or read more
+            </a>
+          </p>
+        )}
+      </header>
+      {t?.agents?.map((a) => (
+        <AgentLine key={a.vm} a={a} />
+      ))}
+      <section aria-label="Conversation" className="space-y-1">
+        <h4 className="font-semibold">Conversation</h4>
+        {d.complete === false && <p className="text-xs text-muted">The record is long: only the oldest part of it was searched.</p>}
+        {d.messages ? <Chat messages={d.messages} answer={d.answer} className="h-72" /> : <p className="text-sm text-muted">Loading…</p>}
+      </section>
+      <section aria-label="Timeline" className="space-y-1">
+        <h4 className="font-semibold">Timeline</h4>
+        {d.events ? <Timeline events={d.events} pullRequest={t?.pull_request} finished={t ? isFinished(t) : false} /> : <p className="text-sm text-muted">Loading…</p>}
+      </section>
+    </div>
+  );
+}
+
+/** The lines of barre's log, as text: nothing a VM wrote is anything but text here. */
+export function EgressList({ lines, empty }: { lines: BarreLine[]; empty: string }) {
+  if (lines.length === 0) return <p className="text-sm text-muted">{empty}</p>;
+  return (
+    <Scroll className="panel h-72">
+      <ul className="divide-y divide-line/60" aria-label="Egress">
+        {lines.map((l, i) => {
+          const refused = isBarreRefusal(l);
+          const m = refused ? MEANING.refused : MEANING.allowed;
+          return (
+            <li key={`${l.id ?? i}`} className="flex min-w-0 gap-2 px-3 py-1.5 text-sm">
+              <span aria-hidden className={cn("w-4 shrink-0 text-center", m.text)}>
+                {m.glyph}
+              </span>
+              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                <span className={cn("mr-1 font-semibold", m.text)}>{refused ? "refused" : "ok"}</span>
+                <span className="font-mono">
+                  {String(l.name ?? "")}
+                  {l.port ? `:${String(l.port)}` : ""}
+                </span>
+                {l.reason ? <span className="text-muted"> · {String(l.reason)}</span> : null}
+              </span>
+              <span className="shrink-0 font-mono text-xs text-muted">{time(typeof l.at === "string" ? l.at : undefined)}</span>
+            </li>
+          );
+        })}
+      </ul>
+    </Scroll>
+  );
+}
+
+function EgressPanel({ vm, live }: { vm: string; live: Live }) {
+  useGraphVersion(live.graph);
+  return live.replay ? <EgressBody vm={vm} fetched={undefined} g={live.graph} /> : <LiveEgress vm={vm} live={live} />;
+}
+
+function LiveEgress({ vm, live }: { vm: string; live: Live }) {
+  const r = useEgress(vm, live.ticks.mime);
+  return <EgressBody vm={vm} fetched={r} g={live.graph} />;
+}
+
+function EgressBody({ vm, fetched, g }: { vm: string; fetched?: Loaded<{ lines: BarreLine[] }>; g: GraphStore }) {
+  const lines = useMemo(() => {
+    const byId = new Map<string, BarreLine>();
+    for (const l of [...(fetched?.data?.lines ?? []), ...g.egressOf(vm)]) byId.set(String(l.id ?? `${l.at}-${l.name}-${byId.size}`), l);
+    return [...byId.values()].reverse();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fetched?.data, vm, g.version]);
+  return (
+    <div className="space-y-2">
+      {fetched?.error && <Notice kind="refused" title={`barre: ${fetched.error.message}`}>Showing the lines this page has seen.</Notice>}
+      <EgressList lines={lines} empty="barre has logged nothing for this VM." />
+    </div>
+  );
+}
+
+function MessagesBetween({ vm, hub, live }: { vm: string; hub: Hub; live: Live }) {
+  useGraphVersion(live.graph);
+  const id = live.graph.nodes.get(vm)?.ticket;
+  if (!id) return <p className="text-sm text-muted">This agent is gone.</p>;
+  return <BetweenBody id={id} vm={vm} hub={hub} live={live} />;
+}
+
+function BetweenBody({ id, vm, hub, live }: { id: string; vm: string; hub: Hub; live: Live }) {
+  const d = useTicketData(id, live);
+  const who = (s?: string) => s === `worker:${vm}` || (s?.endsWith(`:${vm}`) ?? false);
+  const messages = (d.messages ?? []).filter((m) => (who(m.from) && m.to === hub) || (who(m.to) && m.from === hub));
+  return (
+    <div className="space-y-2">
+      <Errors errors={d.errors} />
+      {d.messages ? <Chat messages={messages} className="h-72" /> : <p className="text-sm text-muted">Loading…</p>}
+    </div>
+  );
+}
+
+function HubPanel({ hub, live }: { hub: Hub; live: Live }) {
+  useGraphVersion(live.graph);
+  const g = live.graph;
+  if (hub === "barre") {
+    const items = g.refusals.filter((r) => r.kind === "barre" && g.nodes.has(r.vm));
+    return (
+      <div className="space-y-2">
+        <p className="text-sm text-muted">barre is the egress: every connection a VM makes goes through it. Refused ones, the newest first. Pick an agent's egress for its whole log.</p>
+        {items.length === 0 ? (
+          <p className="text-sm text-muted">No refused connection from the agents here.</p>
+        ) : (
+          <ul className="panel max-h-72 divide-y divide-line/60 overflow-auto">
+            {items.slice(0, 50).map((r, i) => (
+              <li key={i} className="px-3 py-1.5 text-sm [overflow-wrap:anywhere]">
+                <span className="font-semibold text-refused">
+                  <span aria-hidden>✕ </span>refused
+                </span>{" "}
+                <span className="font-mono">{r.vm}</span> <span className="text-muted">{r.text}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    );
+  }
+  const messages = live.replay ? g.hubMessagesOf(hub) : live.mime.filter((m) => m.from === hub || m.to === hub);
+  return (
+    <div className="space-y-2">
+      <p className="text-sm text-muted">{live.replay ? `The messages to and from ${hub} in the replay so far.` : `The messages to and from ${hub} since this page was opened.`}</p>
+      <Chat messages={messages.slice(-100)} className="h-96" />
+    </div>
+  );
+}
+
+function Panel({ sel, live, now, onClose, innerRef }: { sel: Selection; live: Live; now: number; onClose: () => void; innerRef: React.RefObject<HTMLDivElement | null> }) {
+  const g = live.graph;
+  let title: string;
+  let body: React.ReactNode;
+  if ("edge" in sel) {
+    title = sel.hub === "barre" ? `Egress of ${sel.vm}` : `Messages between ${sel.vm} and ${sel.hub}`;
+    body = sel.hub === "barre" ? <EgressPanel vm={sel.vm} live={live} /> : <MessagesBetween vm={sel.vm} hub={sel.hub} live={live} />;
+  } else if (sel.node === "human" || sel.node === "system" || sel.node === "barre") {
+    title = sel.node;
+    body = <HubPanel hub={sel.node} live={live} />;
+  } else {
+    const node = [...g.nodes.values()].find((n) => n.id === sel.node);
+    title = sel.ticket ?? sel.node;
+    body = sel.ticket ? <TicketPanel id={sel.ticket} node={node} live={live} now={now} /> : <p className="text-sm text-muted">This agent is gone.</p>;
+  }
+  return (
+    <section ref={innerRef} tabIndex={-1} aria-labelledby="panel-h" className="panel min-w-0 space-y-3 p-3 outline-none focus-visible:outline-active">
+      <div className="flex items-baseline justify-between gap-2">
+        <h2 id="panel-h" className="min-w-0 text-lg font-semibold [overflow-wrap:anywhere]">
+          <span className="font-mono">{title}</span>
+        </h2>
+        <button type="button" className="btn shrink-0" onClick={onClose}>
+          Close
+        </button>
+      </div>
+      {body}
+    </section>
+  );
+}
+
+export function GraphPage({ live, list }: { live: Live; list: Loaded<TicketList> }) {
+  const g = live.graph;
+  const version = useGraphVersion(g);
+  const wide = useWide();
+  const [showGraph, setShowGraph] = useState(false);
+  const [sel, setSel] = useState<Selection | undefined>();
+  const panel = useRef<HTMLDivElement>(null);
+  const [now, setNow] = useState(g.now());
+  useEffect(() => {
+    if (list.data && !live.replay) g.syncTickets(list.data.tickets);
+  }, [list.data, g, live.replay]);
+  useEffect(() => {
+    setNow(g.now());
+    const t = setInterval(() => setNow(g.now()), 1000);
+    return () => clearInterval(t);
+  }, [g, version]);
+  const select = useCallback((s: Selection) => {
+    setSel(s);
+    // The panel is where the eye and the keyboard go next.
+    setTimeout(() => {
+      panel.current?.focus();
+      panel.current?.scrollIntoView({ block: "nearest" });
+    }, 0);
+  }, []);
+  const items = g.attention(now);
+  const showCanvas = wide || showGraph;
+  return (
+    <div className="space-y-6">
+      <NeedsHuman
+        items={items}
+        graph={g}
+        onSelect={(a) => {
+          const target = a.target;
+          const node = "node" in target ? [...g.nodes.values()].find((n) => n.id === target.node) : undefined;
+          if ("edge" in target) {
+            const e = g.edges.get(target.edge);
+            if (e) select({ edge: e.id, vm: e.vm, hub: e.hub, ticket: g.nodes.get(e.vm)?.ticket });
+          } else if (node) select({ node: node.id, ticket: node.ticket });
+        }}
+      />
+      <div className="grid items-start gap-x-6 gap-y-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:[grid-template-areas:'graph_panel''list_panel''feed_panel']">
+        <div className="min-w-0 lg:[grid-area:list]">
+          <GraphList graph={g} selected={sel} onSelect={select} now={now} />
+        </div>
+        <div className="min-w-0 lg:[grid-area:graph]">
+          {!wide && (
+            <button type="button" className="btn mb-2" aria-expanded={showGraph} onClick={() => setShowGraph(!showGraph)}>
+              {showGraph ? "Hide the drawing of the graph" : "Show the drawing of the graph"}
+            </button>
+          )}
+          {showCanvas && <GraphCanvas graph={g} selected={sel} onSelect={select} />}
+          <p className="mt-1 text-xs text-muted">
+            <span aria-hidden>● </span>in a turn · <span aria-hidden>○ </span>waiting · <span aria-hidden>■ </span>blocked · <span aria-hidden>? </span>question waiting · <span aria-hidden>✕ </span>refused · <span aria-hidden>∅ </span>gone. A number on a line is the messages in the last 10 minutes.
+          </p>
+        </div>
+        <div className="min-w-0 lg:[grid-area:panel] lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-auto" aria-live="off">
+          {sel ? (
+            <Panel sel={sel} live={live} now={now} onClose={() => setSel(undefined)} innerRef={panel} />
+          ) : (
+            <p className="panel p-3 text-sm text-muted">Pick a node or a line in the graph, or an agent in the list: its ticket, its messages or its egress open here.</p>
+          )}
+        </div>
+        <section aria-labelledby="live-h" className="min-w-0 space-y-3 lg:[grid-area:feed]">
+          <h2 id="live-h" className="text-lg font-semibold">
+            Live
+          </h2>
+          <Feed items={live.feed} className="h-72" />
+        </section>
+      </div>
+    </div>
+  );
+}

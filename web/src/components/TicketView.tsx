@@ -42,10 +42,10 @@ export function TicketView({ id, live }: { id: string; live: Live }) {
   return (
     <div className="space-y-4">
       <a
-        href="/"
+        href="/tickets"
         onClick={(e) => {
           e.preventDefault();
-          go("/");
+          go("/tickets");
         }}
         className="text-sm"
       >

@@ -1,0 +1,167 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { generateDay } from "../scripts/generate-day.ts";
+import { GraphStore, hit, hubRect, nodeId, walk, edgeId, type Selection } from "./graph.ts";
+import type { ReplayLine } from "./replay.ts";
+import { parseReplay } from "./replay.ts";
+import { parse } from "./route.ts";
+
+const line = (source: ReplayLine["source"], id: string, event: Record<string, unknown>): ReplayLine => ({ source, id, event });
+const T = (min: number) => new Date(Date.UTC(2026, 0, 15, 12, min)).toISOString();
+const spawn = (vm: string, ticket: string, min = 0) => line("regisseur", `r${vm}`, { event: "agent.spawned", at: T(min), vm, ticket, role: "worker" });
+
+test("agents appear when spawned and go when removed; a node keeps its place", () => {
+  const g = new GraphStore(true);
+  g.apply(spawn("a", "t-a"));
+  g.apply(spawn("b", "t-b"));
+  const b = { ...g.nodes.get("b")! };
+  g.apply(line("regisseur", "x", { event: "agent.removed", at: T(1), vm: "a", ticket: "t-a" }));
+  assert.equal(g.nodes.size, 1);
+  assert.deepEqual([g.nodes.get("b")!.x, g.nodes.get("b")!.y], [b.x, b.y]);
+  assert.equal(g.edges.has(edgeId("a", "system")), false);
+  // The freed place is the next agent's.
+  g.apply(spawn("c", "t-c", 2));
+  assert.equal(g.nodes.get("c")!.slot, 0);
+});
+
+test("states: turn, waiting, blocked", () => {
+  const g = new GraphStore(true);
+  g.apply(spawn("a", "t-a"));
+  assert.equal(g.nodes.get("a")!.state, "waiting");
+  g.apply(line("regisseur", "1", { event: "turn.started", at: T(1), vm: "a", ticket: "t-a", turn: 1 }));
+  assert.equal(g.nodes.get("a")!.state, "turn");
+  g.apply(line("regisseur", "2", { event: "agent.blocked", at: T(2), vm: "a", ticket: "t-a", reason: "budget-turns" }));
+  assert.equal(g.nodes.get("a")!.state, "blocked");
+  assert.equal(g.attention()[0].kind, "blocked");
+});
+
+test("a question stays until it is answered, and says how long it has waited; order: question, blocked, refusal", () => {
+  const g = new GraphStore(true);
+  g.apply(spawn("a", "t-a"));
+  g.apply(spawn("b", "t-b"));
+  g.apply(spawn("c", "t-c"));
+  g.apply(line("regisseur", "k", { event: "agent.blocked", at: T(1), vm: "b", ticket: "t-b", reason: "other" }));
+  g.apply(line("mime", "01ARZ3NDEKTSV4RRFFQ69G5FAV", { at: T(2), from: "worker:c", to: "nobody", type: "progress", outcome: "refused", reason: "no such recipient", body: {} }));
+  const q = "01ARZ3NDEKTSV4RRFFQ69G5FAW";
+  g.apply(line("mime", q, { id: q, at: T(3), from: "worker:a", to: "human", type: "question", outcome: "accepted", body: { text: "which?" } }));
+  g.apply(line("regisseur", "e", { event: "turn.ended", at: T(10), vm: "a", ticket: "t-a", turn: 1, asked: q }));
+  assert.equal(g.nodes.get("a")!.state, "question");
+  g.apply(line("regisseur", "late", { event: "ticket.seen", at: T(12), ticket: "t-z" }));
+  const items = g.attention();
+  assert.deepEqual(items.map((i) => i.kind), ["question", "blocked", "refused"]);
+  assert.ok(items[0].waited === undefined || items[0].waited >= 0);
+  // An answer from the human closes it.
+  g.apply(line("mime", "01ARZ3NDEKTSV4RRFFQ69G5FAX", { at: T(13), from: "human", to: "worker:a", type: "answer", outcome: "accepted", refs: [q], body: { text: "this" } }));
+  assert.equal(g.nodes.get("a")!.question, undefined);
+  assert.deepEqual(g.attention().map((i) => i.kind), ["blocked", "refused"]);
+});
+
+test("a message's refusal is marked on its edge, a barre refusal on the egress edge, a failed check on the node", () => {
+  const g = new GraphStore(true);
+  g.apply(spawn("a", "t-a"));
+  g.apply(line("mime", "m1", { at: T(1), from: "worker:a", to: "system", type: "progress", outcome: "accepted", body: {} }));
+  g.apply(line("mime", "m2", { at: T(2), from: "worker:a", to: "human", type: "progress", outcome: "refused", reason: "x", body: {} }));
+  g.apply(line("barre", "b1", { at: T(3), vm: "a", name: "evil.example", port: 443, decision: "refuse", reason: "not in the list" }));
+  g.apply(line("regisseur", "c", { event: "not-ready", at: T(4), vm: "a", ticket: "t-a", kind: "check", reason: "tests" }));
+  assert.equal(g.count(g.edges.get("a|system")!), 1);
+  assert.ok(g.marked(g.edges.get("a|human")!.lastRefusal));
+  assert.ok(g.marked(g.edges.get("a|barre")!.lastRefusal));
+  assert.ok(g.nodeRefusal(g.nodes.get("a")!));
+  assert.equal(g.attention().filter((i) => i.kind === "refused").length, 3);
+  assert.equal(g.egressOf("a").length, 1);
+  // Old refusals stop being marked, and counts fall out of the window.
+  g.apply(line("regisseur", "late", { event: "ticket.seen", at: T(59), ticket: "t-z" }));
+  g.apply(line("regisseur", "later", { event: "ticket.seen", at: new Date(Date.UTC(2026, 0, 15, 14)).toISOString(), ticket: "t-y" }));
+  assert.equal(g.attention().length, 0);
+  assert.equal(g.count(g.edges.get("a|system")!), 0);
+});
+
+test("a replay keeps the ticket's details; a live store does not and never reads a replay's", () => {
+  const g = new GraphStore(true);
+  g.apply(spawn("a", "t-a"));
+  g.apply(line("mime", "m0", { at: T(1), from: "system", to: "worker:a", type: "task", refs: ["/tickets/t-a.md"], outcome: "accepted", body: { title: "The title", text: "x" } }));
+  g.apply(line("regisseur", "s", { event: "ticket.state", at: T(2), ticket: "t-a", from: "queued", to: "in-flight", why: "slot free" }));
+  const t = g.ticket("t-a")!;
+  assert.equal(t.title, "The title");
+  assert.equal(t.state, "in-flight");
+  assert.equal(g.messages("t-a").length, 1);
+  assert.equal(g.events("t-a").length, 2);
+  const live = new GraphStore(false);
+  live.apply(spawn("a", "t-a"));
+  live.apply(line("mime", "m0", { at: T(1), from: "system", to: "worker:a", type: "task", outcome: "accepted", body: {} }));
+  assert.equal(live.messages("t-a").length, 0);
+  // syncTickets brings in what the stream hasn't said, and does nothing in a replay.
+  live.syncTickets([{ ticket: "t-b", state: "in-flight", agents: [{ role: "worker", vm: "b", status: "active", turns: 1, tokens: 2, in_turn: true, waiting_for_answer: "01ARZ3NDEKTSV4RRFFQ69G5FAW" }] }]);
+  assert.equal(live.nodes.get("b")!.state, "question");
+  g.syncTickets([{ ticket: "t-b", agents: [{ role: "worker", vm: "b", status: "active", turns: 0, tokens: 0, in_turn: false }] }]);
+  assert.equal(g.nodes.has("b"), false);
+});
+
+test("text from agents is only ever text: nothing in the store is markup", () => {
+  const g = new GraphStore(true);
+  g.apply(spawn("<img src=x onerror=alert(1)>", "<b>t</b>"));
+  const n = [...g.nodes.values()][0];
+  assert.equal(n.ticket, "<b>t</b>");
+});
+
+test("hit-testing finds a node, then an edge; the keyboard walks hubs then agents", () => {
+  const g = new GraphStore(true);
+  g.apply(spawn("a", "t-a"));
+  const n = g.nodes.get("a")!;
+  assert.deepEqual(hit(g, n.x + 5, n.y + 5), { node: nodeId("a"), ticket: "t-a" });
+  const h = hubRect("system", g.height);
+  assert.deepEqual(hit(g, h.x + 2, h.y + 2), { node: "system" });
+  const e = hit(g, (n.x + 44 + h.x + 38) / 2, (n.y + 22 + h.y + 22) / 2);
+  assert.ok(e && "edge" in e && e.edge === "a|system");
+  assert.equal(hit(g, 5, 500), undefined);
+  assert.deepEqual(walk(g).map((s: Selection) => ("node" in s ? s.node : s.edge)), ["human", "system", "barre", "agent:a"]);
+});
+
+test("the generated day at 140 tickets runs through the store", () => {
+  const g = new GraphStore(true);
+  let max = 0;
+  for (const l of generateDay({ tickets: 140 }) as ReplayLine[]) {
+    g.apply(l);
+    max = Math.max(max, g.nodes.size);
+  }
+  assert.ok(max > 30);
+  assert.ok(g.refusals.length > 0);
+});
+
+test("the routes: the graph is /, the tickets are /tickets, a ticket is /tickets/ID", () => {
+  assert.deepEqual(parse("/"), { page: "home" });
+  assert.deepEqual(parse("/tickets"), { page: "tickets" });
+  assert.deepEqual(parse("/tickets/"), { page: "tickets" });
+  assert.deepEqual(parse("/tickets/w4-graph"), { page: "ticket", id: "w4-graph" });
+  assert.deepEqual(parse("/dashboard"), { page: "dashboard" });
+});
+
+test("a replay of the generated day at a scale", () => {
+  assert.deepEqual(parseReplay("?replay=generated&tickets=140&speed=720"), { day: "generated", speed: 720, tickets: 140 });
+  assert.ok("error" in (parseReplay("?replay=generated&tickets=0") ?? {}));
+  assert.ok("error" in (parseReplay("?replay=generated&tickets=99999") ?? {}));
+  assert.deepEqual(parseReplay("?replay=2026-01-15&tickets=5"), { day: "2026-01-15", speed: 1 });
+  assert.deepEqual(parseReplay("?replay=generated&from=13&tickets=140"), { day: "generated", speed: 1, from: 13, tickets: 140 });
+  assert.ok("error" in (parseReplay("?replay=generated&from=25") ?? {}));
+});
+
+test("the drawing runs on a context that records, for every state, without markup", async () => {
+  const { drawGraph, describe } = await import("./graphDraw.ts");
+  const calls: string[] = [];
+  const ctx = new Proxy({}, {
+    get: (_t, k: string) => (k === "measureText" ? (s: string) => ({ width: s.length * 6 }) : (...a: unknown[]) => void (k === "fillText" && calls.push(String(a[0])))),
+    set: () => true,
+  }) as unknown as CanvasRenderingContext2D;
+  const g = new GraphStore(true);
+  for (const v of ["a", "b", "c", "d", "e"]) g.apply(spawn(v, `t-${v}`));
+  g.apply(line("regisseur", "1", { event: "turn.started", at: T(1), vm: "a", ticket: "t-a", turn: 1 }));
+  g.apply(line("regisseur", "2", { event: "agent.blocked", at: T(1), vm: "b", ticket: "t-b", reason: "x" }));
+  const q = "01ARZ3NDEKTSV4RRFFQ69G5FAW";
+  g.apply(line("mime", q, { id: q, at: T(2), from: "worker:c", to: "human", type: "question", outcome: "accepted", body: { text: "?" } }));
+  g.apply(line("mime", "m", { at: T(2), from: "worker:d", to: "human", type: "progress", outcome: "refused", reason: "r", body: {} }));
+  g.apply(line("regisseur", "3", { event: "not-ready", at: T(3), vm: "e", ticket: "t-e", kind: "check", reason: "r" }));
+  g.nodes.get("e")!.state = "gone";
+  drawGraph(ctx, g, { node: "agent:a" }, { node: "human" }, g.now());
+  assert.ok(calls.includes("t-a") && calls.some((c) => c.startsWith("?")) && calls.some((c) => c.includes("blocked")) && calls.some((c) => c.includes("✕")));
+  assert.match(describe(g, { node: "agent:c", ticket: "t-c" }), /^t-c, question waiting, /);
+});

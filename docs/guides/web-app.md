@@ -6,8 +6,8 @@ regisseur record; it holds nothing of its own, so reloading the page or restarti
 nothing. This guide is for day to day use. Installing it is in
 [development.md](development.md#running-the-web-app).
 
-What it does today: two pages, **Tickets** and **Dashboard** (tabs under the header), with the tickets list, a ticket's conversation, answering, stopping, and a live
-feed. The graph, the dashboard's charts and the egress view in the design are not built yet.
+What it does today: three pages, **Graph** (the home page, `/`), **Tickets** (`/tickets`) and **Dashboard** (tabs under the header), with the graph, the tickets list, a ticket's conversation, answering, stopping, and a live
+feed. The graph's travelling messages and a page for the egress alone are not built yet.
 
 ## Opening it
 
@@ -19,7 +19,7 @@ anywhere else. From outside the network it doesn't answer at all.
 If the page says **403** or "reload the page" after you've left it open a long time, or after the
 app restarted, reload it: a write needs a fresh token, and the page fetches one on load.
 
-## The first page (Tickets)
+## The Tickets page (`/tickets`)
 
 The header shows the **slots** (agents running, of the maximum, and how many tickets are queued)
 and the state of the connections (see [A tool shown as down](#a-tool-shown-as-down)).
@@ -46,6 +46,30 @@ Below it, top to bottom:
   after the tickets that aren't finished and before the finished ones.
 
 Every time on the page is **UTC**, like the dashboard's days.
+
+## Reading the graph
+
+The home page, `/`, is the live graph. From the top:
+
+- **Needs you**: what wants the human, strongest first. `? question waiting, 12m` (the agent has waited
+  12 minutes; it stays until you answer), then `■ blocked` tickets, then `✕ refused` (a message mime
+  didn't accept, a connection barre refused, a check that failed). Each is a button that opens it.
+- **The graph**: you, `system`, barre (the egress) and an agent for each ticket running. An agent's
+  shape and light say what it's doing: a hexagon with the strongest light is a question waiting; a
+  chamfered block is blocked; a pill is in a turn; a plain box is waiting; a dashed box is gone. Every
+  one also says it in words. A line is a channel (a dashed one is egress); the number on it is the
+  messages of the last 10 minutes, and a red `✕` marks where something was refused (for 15 minutes).
+  Agents appear when they start and go when they're removed, and stay where they are.
+- **The graph as a list**: the same, as text, for the keyboard and a screen reader. Each agent is a
+  button, and so is each of its channels. On the drawing itself, Tab to it, the arrow keys move
+  between nodes and Enter opens one.
+- **The panel** beside it shows what you picked: a ticket (with its conversation, where you can
+  answer, and its timeline), the messages on one channel, or an agent's egress. It doesn't leave the
+  page; "Open the whole ticket" goes to the ticket page.
+
+On a phone the list comes first and the drawing is behind "Show the drawing of the graph".
+In a replay (`/?replay=generated`, below) the graph, the list and the panel all show the replay, and
+nothing from the instance as it is now.
 
 ## Reading the dashboard
 
@@ -159,11 +183,12 @@ else; there is no button for it.
 |---|---|
 | `/?replay=generated` | A made-up busy day: 70 tickets, up to 35 agents at once, with questions, reviews, conflicts, blocks and refusals. The same each time. Nothing in it is from your instance |
 | `/?replay=2026-11-27` | That UTC day of regisseur's events and mime's record, as `GET /api/history?day=2026-11-27` gives them, with barre's refusals as far as barre still keeps them |
+| add `&tickets=140` | For the generated day: that many tickets (up to 1000), to try the page at a scale |
+| add `&from=13` | Start at that UTC hour: what came before is applied at once, then the rest is played |
 | add `&speed=600` | Faster: the lines keep their spacing, divided by the speed (1 by default, up to 100000). At 600 a day takes 2 minutes 24 seconds |
 
 The page says it's a replay (a note under the header, and `replay` where `live` was) and doesn't
-open the live stream. It writes nothing: the replay only reads. The rest of the page (the ticket
-list, the dashboard) still shows the instance as it is now. A day that has more than 50 000 lines
+open the live stream. It writes nothing: the replay only reads. The graph, its list and its panel are the replay's; the rest of the page (the Tickets page, the dashboard) still shows the instance as it is now. A day that has more than 50 000 lines
 of regisseur's and mime's together is played up to that many and the note says so; barre's note
 says how far back it keeps lines. A bad day or speed, or a tool that doesn't answer for the day,
 is said in the note and nothing plays.

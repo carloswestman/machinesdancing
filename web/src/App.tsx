@@ -1,4 +1,5 @@
 import { useLive, useTickets } from "./hooks.ts";
+import { GraphPage } from "./components/GraphPage.tsx";
 import { useRoute, go } from "./route.ts";
 import { Finished, Slots, Tickets } from "./components/Tickets.tsx";
 import { TicketView } from "./components/TicketView.tsx";
@@ -51,13 +52,13 @@ export function App() {
             <>This is a replay, and it can't start: {live.replay.error}.</>
           ) : (
             <>
-              <strong className="text-fg">A replay</strong>, not live: {live.replay.config.day === "generated" ? "a made-up day" : `the day ${live.replay.config.day} (UTC)`} at {live.replay.config.speed}× speed. Only the Live feed is replayed: the ticket list, Now, Finished and the dashboard are the instance as it is now, and the live stream isn't open{live.replay.note ? `; ${live.replay.note}` : ""}.
+              <strong className="text-fg">A replay</strong>, not live: {live.replay.config.day === "generated" ? "a made-up day" : `the day ${live.replay.config.day} (UTC)`} at {live.replay.config.speed}× speed. The graph, its list, its panel and the Live feed are the replay's; the Tickets page, Now, Finished and the dashboard are the instance as it is now, and the live stream isn't open{live.replay.note ? `; ${live.replay.note}` : ""}.
             </>
           )}
         </p>
       )}
       <nav aria-label="Pages" className="mb-5 flex gap-1 border-b border-line">
-        {([["/", "Tickets", route.page === "home"], ["/dashboard", "Dashboard", route.page === "dashboard"]] as const).map(([href, label, on]) => (
+        {([["/", "Graph", route.page === "home"], ["/tickets", "Tickets", route.page === "tickets"], ["/dashboard", "Dashboard", route.page === "dashboard"]] as const).map(([href, label, on]) => (
           <a
             key={href}
             href={href}
@@ -81,6 +82,8 @@ export function App() {
             <Now list={list.data} />
             <OverTime />
           </div>
+        ) : route.page === "home" ? (
+          <GraphPage live={live} list={list} />
         ) : (
           <div className="space-y-6">
             <Waiting items={waiting(list.data?.tickets ?? [], now)} />

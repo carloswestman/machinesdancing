@@ -3,6 +3,7 @@ import * as api from "./api.ts";
 import { ApiError, feedItem, mergeMessages, type FeedItem, type Message, type Source, type Ticket, type TicketEvent, type TicketList, type ToolState } from "./model.ts";
 import { follow, type StreamHandlers } from "./sse.ts";
 import { parseReplay, playReplay, type ReplayConfig } from "./replay.ts";
+import { GraphStore, isBarreRefusal, type BarreLine } from "./graph.ts";
 import type { Metrics, Range } from "./metrics.ts";
 
 export interface Loaded<T> {
@@ -25,13 +26,16 @@ export interface Live {
   mime: Message[];
   /** Set when the page is a replay: what it plays, and what to say about it. A live stream isn't opened then. */
   replay?: { config: ReplayConfig; note?: string } | { error: string };
+  /** What the graph draws and its list says: fed the same lines as the feed, from the stream or the replay. */
+  graph: GraphStore;
 }
 
 /** The live stream: reconnects with Last-Event-ID, says which tool is down. */
 export function useLive(): Live {
   const [replay] = useState(() => parseReplay(location.search));
+  const [graph] = useState(() => new GraphStore(replay !== null));
   const [note, setNote] = useState<string | undefined>();
-  const [live, setLive] = useState<Live>({
+  const [live, setLive] = useState<Omit<Live, "graph">>({
     connected: false,
     tools: { regisseur: { available: true }, mime: { available: true } },
     feed: [],
@@ -51,8 +55,16 @@ export function useLive(): Live {
         if (e.event === "status" && (data.source === "regisseur" || data.source === "mime")) {
           const source = data.source;
           setLive((l) => ({ ...l, tools: { ...l.tools, [source]: { available: !!data.available, error: data.error } } }));
+        } else if (e.event === "barre" && data.event) {
+          // barre's lines: only its refusals are told; all of them are the graph's egress.
+          graph.apply({ source: "barre", id: data.id ?? "", event: data.event });
+          if (isBarreRefusal(data.event as BarreLine)) {
+            const item = feedItem("barre", data.id ?? null, data.event);
+            setLive((l) => ({ ...l, feed: [item, ...l.feed].slice(0, FEED_MAX) }));
+          }
         } else if ((e.event === "regisseur" || e.event === "mime") && data.event) {
           const source = e.event;
+          graph.apply({ source, id: data.id ?? "", event: data.event });
           const item = feedItem(source, data.id ?? null, data.event);
           setLive((l) => ({
             ...l,
@@ -63,14 +75,22 @@ export function useLive(): Live {
         }
       },
     };
-    if (replay === null) return follow("/api/stream", handlers);
+    if (replay === null) {
+      // barre's refusals come on a stream of their own; only the graph and the feed read it.
+      const stopEgress = follow("/api/egress/stream", { onConnection() {}, onEvent: (e) => handlers.onEvent({ ...e, event: "barre", data: e.data }) });
+      const stop = follow("/api/stream", handlers);
+      return () => {
+        stop();
+        stopEgress();
+      };
+    }
     if ("error" in replay) {
       handlers.onConnection(false, replay.error);
       return;
     }
     return playReplay(replay, { ...handlers, onNote: setNote });
-  }, [replay]);
-  return { ...live, replay: replay === null ? undefined : "error" in replay ? replay : { config: replay, note } };
+  }, [replay, graph]);
+  return { ...live, graph, replay: replay === null ? undefined : "error" in replay ? replay : { config: replay, note } };
 }
 
 /** Fetches again when `tick` changes (debounced) and on a slow timer, so a missed event heals. */
@@ -142,4 +162,30 @@ export function useNow(every: number): number {
     return () => clearInterval(t);
   }, [every]);
   return now;
+}
+
+/** A number that changes (at most every `every` ms) when the graph does: what a list re-renders on. */
+export function useGraphVersion(g: GraphStore, every = 250): number {
+  const [v, setV] = useState(g.version);
+  useEffect(() => {
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const on = () => {
+      if (t === undefined)
+        t = setTimeout(() => {
+          t = undefined;
+          setV(g.version);
+        }, every);
+    };
+    const off = g.onChange(on);
+    return () => {
+      off();
+      clearTimeout(t);
+    };
+  }, [g, every]);
+  return v;
+}
+
+/** barre's recent lines for one VM (its egress), fetched again when the page hears from barre. */
+export function useEgress(vm: string, tick: number): Loaded<{ lines: BarreLine[] }> {
+  return useFetched((s) => api.egress(vm, s), tick, `egress-${vm}`);
 }
