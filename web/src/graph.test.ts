@@ -165,3 +165,168 @@ test("the drawing runs on a context that records, for every state, without marku
   assert.ok(calls.includes("t-a") && calls.some((c) => c.startsWith("?")) && calls.some((c) => c.includes("blocked")) && calls.some((c) => c.includes("✕")));
   assert.match(describe(g, { node: "agent:c", ticket: "t-c" }), /^t-c, question waiting, /);
 });
+
+// --- Motion ---
+import { FLIGHT_MS, MAX_FLIGHTS, REFUSED_AT, TRANSITION_MS } from "./graph.ts";
+import { drawMotion, drawGraph } from "./graphDraw.ts";
+
+const mime = (id: string, m: Record<string, unknown>) => line("mime", id, { at: T(1), outcome: "accepted", body: {}, ...m });
+const clocked = (replay = true) => {
+  const g = new GraphStore(replay);
+  const c = { t: 1000 };
+  g.clock = () => c.t;
+  return { g, c };
+};
+
+test("each message is a flight from its sender to its recipient; counts follow the same lines", () => {
+  const { g } = clocked();
+  g.apply(spawn("a", "t-a"));
+  g.apply(mime("m1", { from: "worker:a", to: "system", type: "progress" }));
+  g.apply(mime("m2", { from: "human", to: "worker:a", type: "answer" }));
+  assert.deepEqual(g.flights.map((f) => [f.edge, f.dir, f.stopAt]), [[edgeId("a", "system"), "out", undefined], [edgeId("a", "human"), "in", undefined]]);
+  assert.equal(g.count(g.edges.get(edgeId("a", "system"))!), 1);
+  assert.equal(g.count(g.edges.get(edgeId("a", "human"))!), 1);
+  assert.ok(g.edges.get(edgeId("a", "system"))!.heat > 0);
+});
+
+test("a refused message stops part way on its edge, and its mark stays; barre's refusal on the egress edge; a failed check on the node", () => {
+  const { g } = clocked();
+  g.apply(spawn("a", "t-a"));
+  g.apply(mime("m1", { from: "worker:a", to: "human", type: "progress", outcome: "refused", reason: "no" }));
+  g.apply(line("barre", "b1", { at: T(2), vm: "a", name: "evil.example", port: 443, decision: "deny" }));
+  g.apply(line("barre", "b2", { at: T(2), vm: "a", name: "ok.example", port: 443, decision: "allow" }));
+  g.apply(line("regisseur", "n", { event: "not-ready", at: T(3), vm: "a", ticket: "t-a", kind: "check", reason: "tests" }));
+  assert.deepEqual(g.flights.map((f) => [f.hub, f.dir, f.stopAt]), [["human", "out", REFUSED_AT], ["barre", "out", REFUSED_AT]]);
+  assert.equal(g.edges.get(edgeId("a", "human"))!.lastRefusal!.dir, "out");
+  assert.equal(g.edges.get(edgeId("a", "barre"))!.lastRefusal!.kind, "barre");
+  assert.equal(g.count(g.edges.get(edgeId("a", "barre"))!), 2); // the allowed one counts, and doesn't travel
+  assert.equal(g.nodeRefusal(g.nodes.get("a")!), true);
+  assert.equal(g.refusals.length, 3);
+});
+
+test("past the cap the oldest flights are dropped and the counts stay right", () => {
+  const { g } = clocked();
+  g.apply(spawn("a", "t-a"));
+  for (let i = 0; i < MAX_FLIGHTS + 50; i++) g.apply(mime(`m${i}`, { at: T(1), from: "worker:a", to: "system", type: "progress" }));
+  assert.equal(g.flights.length, MAX_FLIGHTS);
+  assert.equal(g.count(g.edges.get(edgeId("a", "system"))!), MAX_FLIGHTS + 50);
+});
+
+test("arrived flights are dropped when the next one starts", () => {
+  const { g, c } = clocked();
+  g.apply(spawn("a", "t-a"));
+  g.apply(mime("m1", { from: "worker:a", to: "system", type: "progress" }));
+  c.t += FLIGHT_MS + 1;
+  g.apply(mime("m2", { from: "worker:a", to: "system", type: "progress" }));
+  assert.equal(g.flights.length, 1);
+});
+
+test("a state change transitions, a new agent appears and a removed one fades", () => {
+  const { g, c } = clocked();
+  g.apply(spawn("a", "t-a"));
+  assert.equal(g.nodes.get("a")!.appearedAt, 1000);
+  c.t = 5000;
+  g.apply(line("regisseur", "1", { event: "turn.started", at: T(1), vm: "a", ticket: "t-a", turn: 1 }));
+  const n = g.nodes.get("a")!;
+  assert.deepEqual([n.prev, n.changedAt, n.state], ["waiting", 5000, "turn"]);
+  g.apply(line("regisseur", "x", { event: "agent.removed", at: T(2), vm: "a", ticket: "t-a" }));
+  assert.equal(g.leaving.length, 1);
+  assert.equal(g.leaving[0].node.vm, "a");
+  assert.ok(TRANSITION_MS > 0);
+});
+
+test("with motion off, lines only bump the counts and states change at once", () => {
+  const { g } = clocked();
+  g.animate = false;
+  g.apply(spawn("a", "t-a"));
+  g.apply(line("regisseur", "1", { event: "turn.started", at: T(1), vm: "a", ticket: "t-a", turn: 1 }));
+  g.apply(mime("m1", { from: "worker:a", to: "system", type: "progress" }));
+  g.apply(mime("m2", { from: "worker:a", to: "system", type: "progress", outcome: "refused" }));
+  g.apply(line("regisseur", "x", { event: "agent.removed", at: T(2), vm: "a", ticket: "t-a" }));
+  assert.deepEqual([g.flights.length, g.leaving.length], [0, 0]);
+  assert.equal(g.edges.size, 0);
+  const h = new GraphStore(true);
+  h.animate = false;
+  h.apply(spawn("b", "t-b"));
+  h.apply(line("regisseur", "1", { event: "turn.started", at: T(1), vm: "b", ticket: "t-b", turn: 1 }));
+  h.apply(mime("m1", { from: "worker:b", to: "system", type: "progress" }));
+  const e = h.edges.get(edgeId("b", "system"))!;
+  assert.deepEqual([h.nodes.get("b")!.state, h.nodes.get("b")!.prev, h.nodes.get("b")!.appearedAt, h.flights.length, e.heat, h.count(e)], ["turn", undefined, undefined, 0, 0, 1]);
+});
+
+// A canvas context that records what is drawn.
+function recorder() {
+  const calls: string[] = [];
+  const ctx = new Proxy({}, { get: (_t, k: string) => (k === "measureText" ? () => ({ width: 40 }) : (...a: unknown[]) => void calls.push(`${k}${typeof a[0] === "string" ? ":" + a[0] : ""}`)), set: () => true });
+  return { ctx: ctx as unknown as CanvasRenderingContext2D, calls };
+}
+(globalThis as { Path2D?: unknown }).Path2D ??= class { moveTo() {} arc() {} };
+
+test("drawing: a message in flight is a dot only with motion; a refusal's mark shows either way", () => {
+  for (const animate of [true, false]) {
+    const { g, c } = clocked();
+    g.apply(spawn("a", "t-a"));
+    g.animate = animate;
+    g.apply(mime("m1", { at: new Date().toISOString(), from: "worker:a", to: "system", type: "progress" }));
+    g.apply(mime("m2", { at: new Date().toISOString(), from: "worker:a", to: "human", type: "progress", outcome: "refused" }));
+    c.t += 60_000;
+    const { ctx, calls } = recorder();
+    drawGraph(ctx, g, undefined, undefined, g.now(), 1, c.t);
+    assert.ok(calls.includes("fillText:✕"), "the mark");
+    assert.equal(calls.filter((x) => x === "fill").length > 0, true);
+    // Mid-flight.
+    const g2 = clocked();
+    g2.g.animate = animate;
+    g2.g.apply(spawn("a", "t-a"));
+    g2.g.apply(mime("m1", { from: "worker:a", to: "system", type: "progress" }));
+    const r2 = recorder();
+    assert.equal(drawMotion(r2.ctx, g2.g, g2.c.t + 300, 900, 600).moving, animate);
+    assert.equal(drawMotion(r2.ctx, g2.g, g2.c.t + FLIGHT_MS + 1, 900, 600).moving, false);
+    assert.equal(g2.g.flights.length, 0);
+  }
+});
+
+test("a line naming an agent the graph doesn't know adds its node, its ticket unknown until a line names it", () => {
+  const g = new GraphStore(false);
+  // A day of mime lines only.
+  const now = new Date().toISOString();
+  g.apply(mime("m1", { at: now, from: "worker:vm1", to: "system", type: "progress" }));
+  g.apply(mime("m2", { at: now, from: "human", to: "worker:vm2", type: "answer" }));
+  assert.deepEqual([...g.nodes.keys()].sort(), ["vm1", "vm2"]);
+  assert.equal(g.nodes.get("vm1")!.ticket, "");
+  assert.equal(g.count(g.edges.get(edgeId("vm1", "system"))!), 1);
+  assert.equal(g.count(g.edges.get(edgeId("vm2", "human"))!) + g.count(g.edges.get(edgeId("vm2", "system"))!), 1);
+  // A regisseur event names the ticket.
+  g.apply(line("regisseur", "e", { event: "turn.started", at: T(2), vm: "vm1", ticket: "t-1", turn: 1 }));
+  assert.equal(g.nodes.get("vm1")!.ticket, "t-1");
+  assert.equal(g.nodes.get("vm1")!.state, "turn");
+  // An event with a vm the graph doesn't know adds it.
+  g.apply(line("regisseur", "e2", { event: "turn.started", at: T(2), vm: "vm3", ticket: "t-3", turn: 1 }));
+  assert.equal(g.nodes.get("vm3")!.ticket, "t-3");
+  // A removed agent isn't brought back by a late line.
+  g.apply(line("regisseur", "e3", { event: "agent.removed", at: T(3), vm: "vm3", ticket: "t-3" }));
+  g.apply(mime("m3", { from: "worker:vm3", to: "system", type: "progress" }));
+  assert.equal(g.nodes.has("vm3"), false);
+  // The list names the ticket of one still unknown.
+  g.syncTickets([{ ticket: "t-2", state: "active", agents: [{ role: "worker", vm: "vm2", status: "active", turns: 0, tokens: 0, in_turn: false, waiting_for_answer: null }] } as never]);
+  assert.equal(g.nodes.get("vm2")!.ticket, "t-2");
+});
+
+test("a refused message's dot stops at its mark; the mark is drawn once it has stopped, with or without motion", () => {
+  const { g, c } = clocked();
+  g.apply(spawn("a", "t-a"));
+  g.apply(mime("m1", { at: new Date().toISOString(), from: "worker:a", to: "human", type: "progress", outcome: "refused" }));
+  const mark = () => {
+    const r = recorder();
+    drawGraph(r.ctx, g, undefined, undefined, g.now(), 1, c.t);
+    return r.calls.filter((x) => x === "fillText:✕").length;
+  };
+  // On its way: the dot is on the layer over the scene, and the scene has the count's mark (✕ 1) but no stopped ✕ yet.
+  c.t += 100;
+  assert.deepEqual(drawMotion(recorder().ctx, g, c.t, 900, 600), { moving: true, landed: false });
+  const before = mark();
+  c.t += FLIGHT_MS * REFUSED_AT;
+  assert.equal(drawMotion(recorder().ctx, g, c.t, 900, 600).landed, true);
+  assert.equal(mark(), before + 1);
+  assert.equal(drawMotion(recorder().ctx, g, c.t, 900, 600).moving, false);
+});

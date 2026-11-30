@@ -28,6 +28,8 @@ export interface Refusal {
   text: string;
   /** The edge it happened on, or empty for a node (a failed check). */
   edge?: string;
+  /** For a mime refusal: who sent it, so the mark is where it stopped. */
+  dir?: "out" | "in";
 }
 
 export interface AgentNode {
@@ -46,7 +48,40 @@ export interface AgentNode {
   /** Set when a check failed, until it is old. */
   checkFailedAt?: number;
   born: number;
+  /** For a transition: the state it came from and when it changed (the motion clock, ms). */
+  prev?: AgentState;
+  changedAt?: number;
+  /** When the node appeared (the motion clock), for its fade in. */
+  appearedAt?: number;
 }
+
+/** A message on its way along an edge, for as long as it takes (the motion clock, ms). */
+export interface Flight {
+  edge: string;
+  vm: string;
+  hub: Hub;
+  /** `out`: from the agent to the hub; `in`: from the hub to the agent. */
+  dir: "out" | "in";
+  start: number;
+  /** A refused message stops at this fraction of the way from its sender, and stays as a mark. */
+  stopAt?: number;
+  /** Set when a refused one has stopped and its mark is drawn. */
+  landed?: boolean;
+}
+
+/** An agent that was removed, fading for a moment. */
+export interface Leaving {
+  node: AgentNode;
+  at: number;
+}
+
+/** How far from its sender a refused message gets before it stops. */
+export const REFUSED_AT = 0.8;
+export const FLIGHT_MS = 1000;
+export const MAX_FLIGHTS = 80;
+export const FADE_MS = 450;
+export const TRANSITION_MS = 300;
+export const HEAT_HALF_MS = 4000;
 
 export interface Edge {
   id: string;
@@ -55,6 +90,9 @@ export interface Edge {
   /** Times (ms) of the messages in the recent window. */
   times: number[];
   lastRefusal?: Refusal;
+  /** How much traffic there is right now (it decays with the motion clock), for the edge's glow. */
+  heat: number;
+  heatAt: number;
 }
 
 export const MIN_HEIGHT = 300;
@@ -153,7 +191,21 @@ export class GraphStore {
   lines = 0;
   /** The time (ms) of the latest line. */
   lastAt = 0;
+  /** Messages in flight, oldest first, at most MAX_FLIGHTS. Only kept while `animate` is on. */
+  flights: Flight[] = [];
+  leaving: Leaving[] = [];
+  /** Until when (motion clock) some node is changing state or arriving. */
+  stirUntil = 0;
+  get stirring(): boolean {
+    return this.clock() < this.stirUntil;
+  }
+  /** Whether motion is drawn: off for `prefers-reduced-motion` and in the flat fallback. Then lines only bump counts. */
+  animate = true;
+  /** The clock of motion (ms): wall time, not the lines' (a replay runs faster than the wall). */
+  clock: () => number = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
   private slots = new Set<number>();
+  private removed = new Set<string>();
+  private synced = false;
   private tickets = new Map<string, TicketRec>();
   private vmTicket = new Map<string, string>();
   private egress = new Map<string, BarreLine[]>();
@@ -208,13 +260,61 @@ export class GraphStore {
     while (this.slots.has(slot)) slot++;
     this.slots.add(slot);
     const n: AgentNode = { id: nodeId(vm), vm, ticket, role, state: "waiting", turns: 0, tokens: 0, slot, ...slotPosition(slot, this.width), born: now };
+    if (this.animate) this.stirUntil = (n.appearedAt = this.clock()) + FADE_MS;
+    this.removed.delete(vm);
     this.nodes.set(vm, n);
-    this.vmTicket.set(vm, ticket);
+    if (ticket) {
+      this.vmTicket.set(vm, ticket);
+      this.rec(ticket);
+    }
     this.resize();
-    this.rec(ticket);
     this.edge(vm, "system");
     this.changed(true);
     return n;
+  }
+
+  /**
+   * An agent a line names that the graph hasn't been told about (it started before the page's
+   * first line, or the record has no regisseur events): its node, its ticket unknown (empty)
+   * until a line names it. Never one that was removed.
+   */
+  private ensure(vm: string, at: number): AgentNode | undefined {
+    const n = this.nodes.get(vm);
+    if (n || this.removed.has(vm)) return n;
+    return this.spawn(vm, "", "worker", at);
+  }
+
+  /** A line (or the list) names the ticket an agent of unknown ticket works on. */
+  private learn(n: AgentNode, ticket: string) {
+    if (!ticket || n.ticket) return;
+    n.ticket = ticket;
+    this.vmTicket.set(n.vm, ticket);
+    this.rec(ticket);
+  }
+
+  /** A change of state: it transitions (when motion is on) rather than jumps. */
+  private to(n: AgentNode, state: AgentState) {
+    if (n.state === state) return;
+    if (this.animate) {
+      n.prev = n.state;
+      n.changedAt = this.clock();
+      this.stirUntil = n.changedAt + TRANSITION_MS;
+    }
+    n.state = state;
+  }
+
+  /** The motion's own state is dropped (motion went off). */
+  stopMotion() {
+    this.flights = [];
+    this.leaving = [];
+    for (const n of this.nodes.values()) n.prev = n.changedAt = n.appearedAt = undefined;
+  }
+
+  private fly(e: Edge, dir: "out" | "in", stopAt?: number) {
+    if (!this.animate) return;
+    const t = this.clock();
+    while (this.flights.length && (t - this.flights[0].start > FLIGHT_MS || this.flights.length >= MAX_FLIGHTS)) this.flights.shift();
+    this.flights.push({ edge: e.id, vm: e.vm, hub: e.hub, dir, start: t, stopAt });
   }
 
   private remove(vm: string) {
@@ -222,6 +322,12 @@ export class GraphStore {
     if (!n) return;
     this.slots.delete(n.slot);
     this.nodes.delete(vm);
+    this.removed.add(vm);
+    if (this.animate) {
+      const t = this.clock();
+      this.leaving = this.leaving.filter((l) => t - l.at < FADE_MS);
+      this.leaving.push({ node: n, at: t });
+    }
     this.resize();
     for (const h of HUBS) this.edges.delete(edgeId(vm, h));
     this.changed(true);
@@ -231,7 +337,7 @@ export class GraphStore {
     const k = edgeId(vm, hub);
     let e = this.edges.get(k);
     if (!e) {
-      this.edges.set(k, (e = { id: k, vm, hub, times: [] }));
+      this.edges.set(k, (e = { id: k, vm, hub, times: [], heat: 0, heatAt: 0 }));
       this.structure++;
     }
     return e;
@@ -258,9 +364,15 @@ export class GraphStore {
     return n.checkFailedAt !== undefined && n.checkFailedAt > now - REFUSAL_WINDOW_MS;
   }
 
-  private traffic(vm: string, hub: Hub, at: number, refusal?: Refusal) {
+  private traffic(vm: string, hub: Hub, at: number, refusal?: Refusal, fly?: "out" | "in") {
     if (!this.nodes.has(vm)) return;
     const e = this.edge(vm, hub);
+    if (this.animate) {
+      const t = this.clock();
+      e.heat = Math.min(6, e.heat * 0.5 ** ((t - e.heatAt) / HEAT_HALF_MS) + 1);
+      e.heatAt = t;
+    }
+    if (fly) this.fly(e, fly, refusal ? REFUSED_AT : undefined);
     e.times.push(at);
     while (e.times.length && e.times[0] <= at - EDGE_WINDOW_MS) e.times.shift();
     if (refusal) e.lastRefusal = refusal;
@@ -288,20 +400,23 @@ export class GraphStore {
       r.events.push({ ...e, event: name } as TicketEvent);
       if (r.events.length > MAX_KEPT) r.events.shift();
     }
-    const n = vm ? this.nodes.get(vm) : undefined;
+    let n = vm ? this.nodes.get(vm) : undefined;
+    if (vm && !n && name !== "agent.removed" && name !== "agent.spawned") n = this.ensure(vm, at);
+    if (n && ticket) this.learn(n, ticket);
     switch (name) {
       case "ticket.seen":
         if (ticket && e.state) this.rec(ticket).state = str(e.state);
         break;
       case "agent.spawned":
         if (vm && !n) this.spawn(vm, ticket, str(e.role) || "worker", at);
+        else if (n && str(e.role)) n.role = str(e.role);
         break;
       case "agent.removed":
         if (vm) this.remove(vm);
         break;
       case "turn.started":
         if (n) {
-          n.state = "turn";
+          this.to(n, "turn");
           n.question = undefined;
           n.reason = undefined;
         }
@@ -310,12 +425,12 @@ export class GraphStore {
         if (n) {
           n.turns = typeof e.turn === "number" ? e.turn : n.turns + 1;
           n.tokens += typeof e.tokens === "number" ? e.tokens : 0;
-          n.state = n.question ? "question" : "waiting";
+          this.to(n, n.question ? "question" : "waiting");
         }
         break;
       case "agent.blocked":
         if (n) {
-          n.state = "blocked";
+          this.to(n, "blocked");
           n.reason = str(e.reason) || undefined;
         }
         break;
@@ -328,9 +443,9 @@ export class GraphStore {
         const on = [...this.nodes.values()].find((x) => x.ticket === ticket);
         if (on) {
           if (e.to === "blocked") {
-            on.state = "blocked";
+            this.to(on, "blocked");
             on.reason = str(e.why) || on.reason;
-          } else if (on.state === "blocked") on.state = on.question ? "question" : "waiting";
+          } else if (on.state === "blocked") this.to(on, on.question ? "question" : "waiting");
         }
         break;
       }
@@ -373,22 +488,24 @@ export class GraphStore {
       }
     }
     if (!vm) return;
+    this.ensure(vm, at);
     const hub: Hub = (fromVm ? to : from) === "human" ? "human" : "system";
     const refused = isRefused(m);
+    const dir = fromVm ? "out" : "in";
     let refusal: Refusal | undefined;
     if (refused) {
-      refusal = { at, kind: "mime", vm, ticket: rec, text: `${from} → ${to}: ${str(m.type)} refused${m.reason ? `: ${m.reason}` : ""}`, edge: edgeId(vm, hub) };
+      refusal = { at, kind: "mime", vm, ticket: rec ?? this.nodes.get(vm)?.ticket, dir, text: `${from} → ${to}: ${str(m.type)} refused${m.reason ? `: ${m.reason}` : ""}`, edge: edgeId(vm, hub) };
       this.refuse(refusal);
     }
-    this.traffic(vm, hub, at, refusal);
+    this.traffic(vm, hub, at, refusal, dir);
     const n = this.nodes.get(vm);
     if (!n || refused) return;
     if (m.type === "question" && toVm === undefined && to === "human") {
       n.question = { id: msg.id, at: ulidTime(msg.id) ?? at, text: str((m.body as { text?: unknown } | undefined)?.text) };
-      if (n.state !== "turn") n.state = "question";
+      if (n.state !== "turn") this.to(n, "question");
     } else if (m.type === "answer" && from === "human" && toVm) {
       n.question = undefined;
-      if (n.state === "question") n.state = "waiting";
+      if (n.state === "question") this.to(n, "waiting");
     }
   }
 
@@ -402,10 +519,11 @@ export class GraphStore {
     let refusal: Refusal | undefined;
     if (isBarreRefusal(b)) {
       const n = this.nodes.get(vm);
-      refusal = { at, kind: "barre", vm, ticket: n?.ticket ?? this.vmTicket.get(vm), text: `barre refused ${str(b.name)}${b.port ? `:${b.port}` : ""}${b.reason ? `: ${b.reason}` : ""}`, edge: edgeId(vm, "barre") };
+      refusal = { at, kind: "barre", vm, ticket: n?.ticket ?? this.vmTicket.get(vm), dir: "out", text: `barre refused ${str(b.name)}${b.port ? `:${b.port}` : ""}${b.reason ? `: ${b.reason}` : ""}`, edge: edgeId(vm, "barre") };
       this.refuse(refusal);
     }
-    this.traffic(vm, "barre", at, refusal);
+    // Only a refusal travels (and stops on the egress edge); an allowed connection bumps the count.
+    this.traffic(vm, "barre", at, refusal, refusal ? "out" : undefined);
   }
 
   /**
@@ -415,6 +533,8 @@ export class GraphStore {
   syncTickets(list: Ticket[]) {
     if (this.replay) return;
     const now = Date.now();
+    const first = !this.synced;
+    this.synced = true;
     const seen = new Set<string>();
     let structural = false;
     for (const t of list) {
@@ -423,16 +543,17 @@ export class GraphStore {
         let n = this.nodes.get(a.vm);
         if (!n) {
           n = this.spawn(a.vm, t.ticket, a.role, now);
+          if (first) n.appearedAt = undefined; // the page's first list isn't an arrival
           structural = true;
-        }
+        } else this.learn(n, t.ticket);
         const blocked = typeof a.status === "object" && a.status !== null && "blocked" in a.status;
         const gone = a.status === "gone";
         if (a.waiting_for_answer) {
           if (n.question?.id !== a.waiting_for_answer) n.question = { id: a.waiting_for_answer, at: ulidTime(a.waiting_for_answer), text: "" };
-          n.state = "question";
+          this.to(n, "question");
         } else {
           if (n.question) n.question = undefined;
-          n.state = gone ? "gone" : blocked || t.state === "blocked" ? "blocked" : a.in_turn ? "turn" : "waiting";
+          this.to(n, gone ? "gone" : blocked || t.state === "blocked" ? "blocked" : a.in_turn ? "turn" : "waiting");
         }
         if (blocked) n.reason = (a.status as { blocked?: { reason?: string } }).blocked?.reason;
         n.turns = a.turns;

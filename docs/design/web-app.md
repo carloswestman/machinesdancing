@@ -505,12 +505,28 @@ its own user.
 | W1 (done) | Read-only, live | `webapp` on hemlock, reached from the human's laptop over the tailnet, shows the tickets, a ticket's conversation and the live stream while a real ticket runs. A request with a wrong `Host` or `Origin` is refused. Run from a µVM, a connection to its address fails, with barre's refusal in the log. The libraries are checked: versions and licenses listed in the repo. |
 | W2 (done) | Answer and stop | On a real ticket the agent asks a question; the human sees it first on the dashboard, answers it in the ticket view, and the agent continues. The human stops another ticket from the app. A `POST` without the CSRF token, or from another origin, is refused. Both are in the records: the answer from `human` with `via: "viewer"`, the stop as a commit by regisseur's App saying "stopped by the human". |
 | W3 (done) | The dashboard | The dashboard shows the KPIs and time charts of [The views](#the-views), computed from the records, including the split of cycle time into the agent's and the human's, and they agree with `regisseur ls` and mime's log on a day of real tickets. |
-| W4 (parts 1 and 3 done) | The graph and the timeline | The live graph is the home page and shows a real ticket's messages travelling as they happen, a refusal included, stopping where it was refused; a question waiting, a blocked ticket and a refusal are each unmistakable at a glance, in that order of weight; each ticket has its timeline. It holds its frame budget on a laptop with a day's traffic replayed, reads with `prefers-reduced-motion` on, and the style guide is in the repo. |
+| W4 (parts 1, 3 and 4 done) | The graph and the timeline | The live graph is the home page and shows a real ticket's messages travelling as they happen, a refusal included, stopping where it was refused; a question waiting, a blocked ticket and a refusal are each unmistakable at a glance, in that order of weight; each ticket has its timeline. It holds its frame budget on a laptop with a day's traffic replayed, reads with `prefers-reduced-motion` on, and the style guide is in the repo. |
 
 W4 is in progress. Part 1 is done: a replay of a day's traffic in the front end, a generated day,
 `GET /api/history`, and the choice of how the graph is drawn. Part 3 is done too: the live graph as
-the home page (below). What is left is the motion of messages (particles travelling along the edges,
-a refusal stopping on its edge, `prefers-reduced-motion`), the next pull request.
+the home page (below). Part 4 is done: the motion of the graph (below). What is left is checking the
+done-when on the real thing: the frame budget in Chrome on a Mac, and a real ticket's messages
+travelling as they happen.
+
+- **The graph's motion** (`graph.ts`, `graphDraw.ts`, `components/GraphCanvas.tsx`; the numbers are in
+  the pull request). Each mime line is a particle from its sender to its recipient on their edge,
+  for a second; the lines that make the feed's rows are the ones that start it, so the two can't
+  disagree. An edge's glow follows its recent traffic. A refused message stops at 80 % of its edge
+  and stays as the `✕` mark; barre's refusal does the same on the egress edge and a failed check is
+  the disc on the node. A node's change of state fades, a new agent gets a ring and a removed one
+  fades; nothing else moves. With `prefers-reduced-motion` a message only bumps the count, a refusal
+  is its mark and states change at once. At most 80 messages are in flight (the oldest is dropped,
+  counts are kept apart); the tab hidden draws nothing; if frames are missed the graph draws flat
+  (no glow, no dots, counts only), says so on the page and comes back when there's room. The moving
+  things are on a canvas layer over the scene, so a frame of motion doesn't redraw the scene. A line
+  naming an agent the graph hasn't been told about adds its node, its ticket unknown until a line
+  names it, so a day with only mime lines (2026-11-28) still draws its agents. The rules, with the
+  durations, are in [web/STYLE.md](../../web/STYLE.md#motion).
 
 - **The live graph** (`web/src/graph.ts`, `graphDraw.ts`, `components/GraphPage.tsx`). The tickets
   page moved to `/tickets`; `/` is the graph. One store, `GraphStore`, is fed the same

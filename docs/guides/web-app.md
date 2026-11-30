@@ -59,7 +59,20 @@ The home page, `/`, is the live graph. From the top:
   chamfered block is blocked; a pill is in a turn; a plain box is waiting; a dashed box is gone. Every
   one also says it in words. A line is a channel (a dashed one is egress); the number on it is the
   messages of the last 10 minutes, and a red `✕` marks where something was refused (for 15 minutes).
-  Agents appear when they start and go when they're removed, and stay where they are.
+  Agents appear when they start and go when they're removed, and stay where they are. An agent
+  the page hasn't been told about (its ticket isn't known yet) is drawn with `ticket unknown`
+  until a line names the ticket.
+- **What moves**: only what means something. A **message** is a dot that travels along its line from
+  its sender to its recipient, for about a second; the number on the line goes up and the line is
+  heavier and glows for a moment while there is traffic. A **refused** message (a red dot) stops
+  part way along its line and stays there as a red `✕`, as does barre's refusal on the dashed
+  egress line; a failed check is the `✕` on the agent. An agent that changes state (a turn,
+  waiting, a question, blocked) changes shape and light over a third of a second; a new agent gets a
+  ring and a removed one fades. Nothing else moves. With your system's "reduce motion" on nothing
+  travels, glows or fades: the number goes up, a refusal is its `✕`, and everything changes at
+  once. If the page can't keep up it draws **flat** and says so above the drawing (no glow, no
+  dots, only the numbers), and goes back to moving when there is room. The feed and the list say the
+  same as the drawing, in text.
 - **The graph as a list**: the same, as text, for the keyboard and a screen reader. Each agent is a
   button, and so is each of its channels. On the drawing itself, Tab to it, the arrow keys move
   between nodes and Enter opens one.
