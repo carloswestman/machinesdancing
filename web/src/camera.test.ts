@@ -298,3 +298,41 @@ test("lines applied in bulk (a seek) don't ease: the agents are at their places"
   h.clock = () => 1000 + MOVE_MS + 1;
   assert.equal(h.stepMoves(), false);
 });
+
+// The scene is drawn, then the layer of motion over it. A fading old body on that layer covers the
+// scene's text, so the layer must say the label again (it was an empty box before).
+test("every node drawn in a frame of a replay has its label drawn, at each detail level, with motion and without", () => {
+  for (const animate of [true, false]) {
+    for (const k of [0.3, 0.7, 1]) {
+      const g = new GraphStore(true);
+      const c = { t: 0 };
+      g.clock = () => c.t;
+      g.animate = animate;
+      g.setView(1440, 760);
+      g.camera.c = { x: 0, y: 0, k };
+      const lines = generateDay({ tickets: 140 }) as ReplayLine[];
+      let inTransition = 0;
+      lines.forEach((l, i) => {
+        g.apply(l);
+        c.t += 40;
+        if (i % 25) return;
+        // The scene is drawn first, then the layer of motion over it: replay what the screen shows.
+        const scene = texts();
+        drawGraph(scene.ctx, g, undefined, undefined, g.now(), 1, c.t, false);
+        const motion = texts();
+        drawMotion(motion.ctx, g, c.t, 1440, 760, 1);
+        const mid = [...g.nodes.values()].filter((n) => n.prev !== undefined && n.changedAt !== undefined && c.t - n.changedAt < 300);
+        for (const n of mid) {
+          const r = agentRect(n);
+          const onScreen = toScreen(g.camera.c, r.x, r.y);
+          if (onScreen.x + r.w * k < 0 || onScreen.y + r.h * k < 0 || onScreen.x > 1440 || onScreen.y > 760) continue;
+          if (k < NAME_ZOOM) continue; // a dot has no body to fade, and no name
+          inTransition++;
+          const name = n.ticket || n.vm;
+          assert.ok(motion.said.some((s) => s.text.startsWith(name.slice(0, 4))), `${name} has its label over the fading body (k ${k}, motion ${animate})`);
+        }
+      });
+      assert.equal(inTransition > 0, animate && k >= NAME_ZOOM, `transitions were checked (k ${k}, motion ${animate})`);
+    }
+  }
+});

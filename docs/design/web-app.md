@@ -513,15 +513,36 @@ its own user.
 | W1 (done) | Read-only, live | `webapp` on hemlock, reached from the human's laptop over the tailnet, shows the tickets, a ticket's conversation and the live stream while a real ticket runs. A request with a wrong `Host` or `Origin` is refused. Run from a µVM, a connection to its address fails, with barre's refusal in the log. The libraries are checked: versions and licenses listed in the repo. |
 | W2 (done) | Answer and stop | On a real ticket the agent asks a question; the human sees it first on the dashboard, answers it in the ticket view, and the agent continues. The human stops another ticket from the app. A `POST` without the CSRF token, or from another origin, is refused. Both are in the records: the answer from `human` with `via: "viewer"`, the stop as a commit by regisseur's App saying "stopped by the human". |
 | W3 (done) | The dashboard | The dashboard shows the KPIs and time charts of [The views](#the-views), computed from the records, including the split of cycle time into the agent's and the human's, and they agree with `regisseur ls` and mime's log on a day of real tickets. |
-| W4 (parts 1, 3, 4, 5 and 6 done) | The graph and the timeline | The live graph is the home page and shows a real ticket's messages travelling as they happen, a refusal included, stopping where it was refused; a question waiting, a blocked ticket and a refusal are each unmistakable at a glance, in that order of weight; each ticket has its timeline. It holds its frame budget on a laptop with a day's traffic replayed, reads with `prefers-reduced-motion` on, and the style guide is in the repo. |
+| W4 (done) | The graph and the timeline | The live graph is the home page and shows a real ticket's messages travelling as they happen, a refusal included, stopping where it was refused; a question waiting, a blocked ticket and a refusal are each unmistakable at a glance, in that order of weight; each ticket has its timeline. It holds its frame budget on a laptop with a day's traffic replayed, reads with `prefers-reduced-motion` on, and the style guide is in the repo. |
 
-W4 is in progress. Part 1 is done: a replay of a day's traffic in the front end, a generated day,
-`GET /api/history`, and the choice of how the graph is drawn. Part 3 is done too: the live graph as
-the home page (below). Part 4 is done: the motion of the graph (below). Part 5 is done: the time
-bar, which puts a control on the replay (below). Part 6 is done: a steady frame, a camera and some
-cinema (below). What is left is checking the
-done-when on the real thing: the frame budget in Chrome on a Mac, and a real ticket's messages
-travelling as they happen.
+W4 is done, on 30 November 2026. Its parts: a replay of a day's traffic in the front end, a
+generated day, `GET /api/history`, and the choice of how the graph is drawn (part 1); the live graph
+as the home page (part 3); the motion of the graph (part 4); the time bar, which puts a control on
+the replay (part 5); a steady frame, a camera and some cinema (part 6); each part is below. How each
+part of the done-when was met:
+
+- *Messages travelling, a refusal stopping where it was refused:* on the real ticket `w4-steady`, on
+  2026-11-30, the agent's first `ready-for-review` (18:17:40Z) was refused by mime (`head` missing,
+  `commit` not allowed). It was drawn stopping on its edge to `system` and was listed in Needs you.
+  The second, two seconds later, was accepted and the ticket went to review.
+- *A question, a block and a refusal, unmistakable in that order:* checked by the human on their
+  laptop, live and in replay.
+- *Each ticket has its timeline:* `/tickets/:id`, from part 3's pull request (#89).
+- *The frame budget with a day replayed, in Chrome on a Mac* (`measure.mjs`, 140 tickets, 720×, 30 s):
+  60 fps at 1×, the camera still or moving, at full quality. At 4× CPU throttle 56.8–57.1 fps, 4.8–5.3 %
+  of frames dropped, with the lite stage on about two thirds of the time. Seeking dropped 0.2–0.3 % at
+  1× and 2.6–3.4 % at 4×. Nothing on the page moves during a replay: the counts line, the frame, the
+  time bar and the panel each kept one rectangle in all three scenarios, at 1280 and at 400 wide.
+- *Reduced motion:* checked by the human, and by the motion tests.
+- *The style guide is in the repo:* [web/STYLE.md](../../web/STYLE.md).
+
+One bug was found by the review and fixed at the end: in a replay some agents were drawn as a box
+with no name and no state. The motion layer draws the old state's body fading out over the scene
+when an agent changes state, and that body, opaque at first, covered the scene's text under it. The
+layer now draws the label again over it (`label` in `graphDraw.ts`). The test draws the scene and the
+layer through the generated day at 140 tickets, at the three detail levels, with motion and without
+(where there is no fade), and wants the label of every node that is changing state; it fails on the
+old code.
 
 - **The graph's motion** (`graph.ts`, `graphDraw.ts`, `components/GraphCanvas.tsx`; the numbers are in
   the pull request). Each mime line is a particle from its sender to its recipient on their edge,
