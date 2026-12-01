@@ -42,6 +42,9 @@ pub enum Report {
         ready: Option<Value>,
         /// How long the turn took.
         seconds: u64,
+        /// For a turn of notes only: whether its workspace's HEAD moved
+        /// during it (true too when that couldn't be told).
+        moved: bool,
     },
     /// It can't go on; the ticket is blocked, with why.
     Blocked {
@@ -80,11 +83,17 @@ pub fn render(messages: &[Value]) -> String {
         } else {
             format!(" about {}", refs.join(", "))
         };
+        let id = m["id"].as_str().unwrap_or("?");
+        let ty = m["type"].as_str().unwrap_or("?");
+        // A note's id is what the reply names.
+        let how = if ty == "note" {
+            format!(" (a note, not a new task: reply with note {id})")
+        } else {
+            String::new()
+        };
         out.push_str(&format!(
-            "From {}, {} {}{about}:\n{}\n\n",
+            "From {}, {ty} {id}{how}{about}:\n{}\n\n",
             m["from"].as_str().unwrap_or("?"),
-            m["type"].as_str().unwrap_or("?"),
-            m["id"].as_str().unwrap_or("?"),
             serde_json::to_string_pretty(&m["body"]).unwrap_or_default()
         ));
     }
@@ -173,6 +182,13 @@ impl Runner {
                 }
             };
 
+            // For a turn of notes: where the workspace is, to tell whether the
+            // turn pushed anything.
+            let head = if self.agent.note_turn {
+                self.head().await
+            } else {
+                None
+            };
             self.agent.in_turn = true;
             self.progress();
             let began = std::time::Instant::now();
@@ -236,12 +252,18 @@ impl Runner {
                 Some(o) if o.failed => Some(o.result.clone()),
                 _ => None,
             };
+            let moved = if self.agent.note_turn {
+                head.is_none() || self.head().await != head
+            } else {
+                true
+            };
             let _ = self.reports.send(Report::Turn {
                 vm: vm.clone(),
                 outcome,
                 asked,
                 ready,
                 seconds,
+                moved,
             });
             match failed {
                 Some(why) => {
@@ -264,6 +286,27 @@ impl Runner {
                 None => {}
             }
         }
+    }
+
+    /// The commit its workspace is at, if that can be told.
+    async fn head(&self) -> Option<String> {
+        let argv: Vec<String> = [
+            "runuser",
+            "-u",
+            &self.harness.user,
+            "--",
+            "git",
+            "-C",
+            &self.agent.workspace,
+            "rev-parse",
+            "HEAD",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let out = self.host.exec(&self.agent.vm, &argv).await.ok()?;
+        let head = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (out.code == Some(0) && !head.is_empty()).then_some(head)
     }
 
     /// The next prompt: what's pending, or what arrives, waiting as long as
@@ -292,6 +335,7 @@ impl Runner {
         if let Some(id) = messages.last().and_then(|m| m["id"].as_str()) {
             self.agent.seen = Some(id.to_string());
         }
+        self.agent.note_turn = messages.iter().all(|m| m["type"] == "note");
         let mut prompt = render(&messages);
         if self.agent.session.is_none() {
             prompt = format!("{}\n\n{prompt}", self.preamble);

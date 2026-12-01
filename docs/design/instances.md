@@ -74,12 +74,28 @@ to = "worker"
 types = ["answer"]
 ```
 
+`note` (human → role) and `reply` (role → human) are regisseur's too, for the human to say
+something to a running agent unprompted, and for it to answer. An instance that wants them adds
+only the channels, and doesn't define the types:
+
+```toml
+[[mime.channels]]
+from = "human"
+to = "worker"
+types = ["note"]
+
+[[mime.channels]]
+from = "worker"
+to = "human"
+types = ["reply"]
+```
+
 `claude-vm` reads it: it attaches a VM to mime with the channels to and from its role, and the
 schemas of the types they carry. Without a `[mime]` section, VMs aren't on the bus.
 
 For regisseur ([regisseur.md](regisseur.md#configuration)), the work repo, regisseur's App, and
 channels with `system`, which carry regisseur's own types (`task`, `not-ready`,
-`ready-for-review`): they're named in channels, never in `[mime.types]`. `claude-vm` leaves
+`ready-for-review`, and `note` and `reply` above): they're named in channels, never in `[mime.types]`. `claude-vm` leaves
 channels with `system` out, since nothing answers there without regisseur.
 
 ```toml

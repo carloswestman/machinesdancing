@@ -281,6 +281,8 @@ channels, but can't redefine them.
 | `not-ready` | system → role | `reason` |
 | `review` | system → role | `pull_request`, `review`: its URL, `state`: `changes-requested` or `commented`, `by`: who |
 | `conflict` | system → role | `pull_request`, `main`: the commit that conflicts, `files` |
+| `note` | human → role | `text` (up to 16 KiB), `refs` (URLs); see [lead.md](lead.md#part-2-saying-something-to-an-agent) |
+| `reply` | role → human | `text`, `refs`, `note`: the id of the note it answers |
 
 The instance declares the channels, as now. When it loads, regisseur checks that every channel its
 lifecycle and rules need is declared. If one is missing, it stops with a message naming the

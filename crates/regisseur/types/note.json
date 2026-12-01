@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "note",
+  "description": "From the human: something to tell you, not an answer to a question. Answer it with a reply that same turn, naming this message's id in note, then carry on with your task.",
+  "type": "object",
+  "required": ["text"],
+  "additionalProperties": false,
+  "properties": {
+    "text": {"type": "string", "minLength": 1, "maxLength": 16384},
+    "refs": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {"type": "string", "pattern": "^https?://[^\\s]+$", "maxLength": 2048}
+    }
+  }
+}

@@ -8,7 +8,7 @@
 //! says which VM a connection comes from; the human and the system, on the
 //! host, through a Unix socket only root can use. A viewer, such as a web
 //! app, through a socket of its own that can read the record and send the
-//! human's answers, and nothing else.
+//! human's answers and notes, and nothing else.
 
 pub mod client;
 pub mod config;
@@ -34,8 +34,8 @@ pub const CONTROL: &str = "control.sock";
 /// --viewer-group`.
 pub const VIEWER: &str = "viewer.sock";
 
-/// The only type the viewer socket may send, and only as the human.
-pub const VIEWER_SENDS: &str = "answer";
+/// The only types the viewer socket may send, and only as the human.
+pub const VIEWER_SENDS: &[&str] = &["answer", "note"];
 
 /// The most a message's body may hold, as JSON.
 pub const BODY_LIMIT: usize = 64 * 1024;

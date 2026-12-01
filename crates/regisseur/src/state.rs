@@ -86,6 +86,14 @@ pub struct Agent {
     /// conflicting with.
     #[serde(default)]
     pub main: Option<String>,
+    /// The turn that's running, or the last one, was for notes only: the
+    /// runner's.
+    #[serde(default)]
+    pub note_turn: bool,
+    /// A note took the ticket out of review for a turn, and it hasn't come
+    /// back, or been judged to stay out, yet: regisseur's.
+    #[serde(default)]
+    pub woken: bool,
     pub started: String,
 }
 

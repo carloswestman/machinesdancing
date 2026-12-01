@@ -133,6 +133,36 @@ Today the human can only answer a question. This adds an unprompted message, bot
 - The web app: an **Ask** box on the ticket view and in the graph's side panel, for a ticket with
   an agent. Notes and replies show in the Conversation, with `via: "viewer"`.
 
+### Built (L2, part 1: the bus)
+
+Everything above except the web app (`l2-app`) and the notes to the lead (L3). What it came to:
+
+- **Types.** `crates/regisseur/types/note.json` and `reply.json`. `text` is 1 to 16,384
+  characters; `refs` are up to 16 `http(s)` URLs. A `reply`'s `note` must look like a message id
+  (26 characters of Crockford base32). The schema can't tell whether the note exists: mime checks
+  a body's shape, not the record. The instance adds only the two channels, `human → worker: note`
+  and `worker → human: reply` ([instances.md](instances.md#format)).
+- **The viewer socket** sends `answer` and `note` as `human`; `VIEWER_SENDS` is a list. A note
+  still needs the channel, so an instance without it refuses the note, with the usual reason.
+- **Delivery** needed no change in the runner for an agent mid-turn (it reads its inbox between
+  turns) or one waiting on a question or review (it waits on its inbox, whatever the ticket's state
+  is). What changed is what regisseur does around the turn:
+  - A turn of notes only (`note_turn` on the agent) doesn't clear the open question: it stays
+    open, and isn't nudged for not asking or sending ready-for-review again.
+  - A turn of notes on a ticket in `review` puts it `in-flight` ("a note from the human") so the
+    state is true while the agent works. The runner reads the workspace's `HEAD` before and after;
+    if the turn ended with nothing new in it, no ready-for-review and no question, the ticket goes
+    back to `review`. If it did push, the usual ready-for-review check applies (and a push with no
+    ready-for-review is nudged as any is).
+- **Budget.** The budget is regisseur's and the refusal is mime's, so mime's attach configuration
+  gained `closed`: a type to refuse, with the reason. When an agent's turns or tokens reach its
+  budget, regisseur attaches it again with `"closed": {"note": "a note costs a turn, and this
+  ticket's budget of N turns is spent"}`. mime then refuses a note to it, records the refusal with
+  that reason, and doesn't deliver it. This is a change from the design, which didn't say how
+  mime would know. A note when one turn is left is accepted, and spends it.
+- **Rendering**: a note's prompt line is `From human, note ID (a note, not a new task: reply with
+  note ID)`. The worker's skill has a "Notes from the human" section.
+
 ## Part 3: the lead
 
 ### What it does in a day

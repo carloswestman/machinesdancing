@@ -143,6 +143,7 @@ mod tests {
     pub fn worker() -> Config {
         Config {
             role: "worker".into(),
+            closed: Default::default(),
             types: BTreeMap::from([
                 (
                     "question".into(),
