@@ -1042,7 +1042,7 @@ async fn bodies_are_small_json_without_unknown_fields() {
     assert_eq!(r.status, 400);
     let big = format!(
         r#"{{"ticket":"t1","question":"Q1","text":"{}"}}"#,
-        "x".repeat(17 << 10)
+        "x".repeat(161 << 10)
     );
     let r = s.post("/api/answer", &big, Some(&t), Some(&own)).await;
     assert_eq!(r.status, 413);
@@ -1734,4 +1734,20 @@ async fn a_ticket_write_needs_the_token_and_the_apps_own_origin() {
         .await;
     assert_eq!(r.status, 400);
     assert!(sent.lock().unwrap().is_empty(), "nothing reached regisseur");
+}
+
+#[tokio::test]
+async fn a_ticket_of_sixty_kib_reaches_regisseur() {
+    let s = start("authoring-big", &[]).await;
+    let sent = authoring(&s);
+    let (t, own) = (s.token().await, s.own());
+    let text = "line \"quoted\"\n".repeat(4300); // about 60 KiB, more once JSON-encoded
+    let body = json!({"id": "big", "title": "Big", "text": text, "state": "draft"}).to_string();
+    assert!(body.len() > 60 << 10);
+    let r = s.post("/api/tickets", &body, Some(&t), Some(&own)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        sent.lock().unwrap()[0]["text"].as_str().unwrap().len(),
+        text.len()
+    );
 }

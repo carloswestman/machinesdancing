@@ -203,7 +203,7 @@ tickets view refetches and shows it without a reload.
 works on), each ticket's `repo` and `role`, and a draft's `text` (for Edit). Nothing else of a
 ticket's text is sent.
 
-A write's body is JSON (`Content-Type: application/json`), at most 16 KiB (`413` past it), with no
+A write's body is JSON (`Content-Type: application/json`), at most 160 KiB (`413` past it; a ticket's text may be 64 KiB, and JSON can double it), with no
 field but the ones named (`400`).
 
 The web app caches nothing beyond a short window; the tools are the truth. History is read from

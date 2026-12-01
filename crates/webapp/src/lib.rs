@@ -141,8 +141,8 @@ pub async fn handle(
     response
 }
 
-/// The most a request's body may be: a write is a ticket, an id and a few lines.
-pub const BODY_LIMIT: usize = 16 << 10;
+/// The most a request's body may be: a write is a ticket of up to 64 KiB of text, JSON-encoded.
+pub const BODY_LIMIT: usize = 160 << 10;
 
 /// A request's body, up to [`BODY_LIMIT`]; past it, the status to refuse with.
 async fn read_body(mut body: Incoming, headers: &hyper::HeaderMap) -> Result<Bytes, StatusCode> {

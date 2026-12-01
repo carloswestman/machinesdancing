@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import { blocks } from "./markdown.ts";
 import { safeUrl } from "./model.ts";
 
-const INLINE = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\s][^*]*\*)|(\[[^\]]+\]\([^)\s]+\))/;
+const INLINE = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\s][^*]*\*)|(\[[^\]]+\]\((?:[^()\s]|\([^()\s]*\))+\))/;
 
 export function inline(s: string, key = "i"): ReactNode[] {
   const out: ReactNode[] = [];
@@ -25,7 +25,7 @@ export function inline(s: string, key = "i"): ReactNode[] {
     else if (m[2]) out.push(<strong key={k}>{inline(tok.slice(2, -2), k)}</strong>);
     else if (m[3]) out.push(<em key={k}>{inline(tok.slice(1, -1), k)}</em>);
     else {
-      const [, label, url] = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(tok)!;
+      const [, label, url] = /^\[([^\]]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)$/.exec(tok)!;
       const href = safeUrl(url);
       out.push(href ? <a key={k} href={href} target="_blank" rel="noreferrer noopener">{label}</a> : label);
     }
