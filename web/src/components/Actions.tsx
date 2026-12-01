@@ -138,7 +138,7 @@ export function AskBox({ send, agents = [], review = false }: { send: Ask; agent
         }}
       />
       <p className="text-xs text-muted">
-        A note costs a turn of this ticket's budget. The agent reads it when its current turn ends.{review ? " It wakes the agent for a turn." : ""}
+        A note costs a turn of this ticket's budget. {review ? "It wakes the agent for a turn." : "The agent reads it when its current turn ends."}
       </p>
       {error && <WriteError error={error} />}
       <button type="submit" className="btn" disabled={empty || busy}>

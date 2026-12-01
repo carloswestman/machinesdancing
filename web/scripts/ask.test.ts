@@ -79,7 +79,9 @@ test("the box is there for a ticket with an agent, with what a note costs", () =
 
 test("for an agent waiting for review it says the note wakes it", () => {
   const un = m.mount("ask", { ticket: ticket({ state: "review" }), ask: async () => {} });
-  assert.match(document.body.textContent ?? "", /It wakes the agent for a turn\./);
+  const text = document.body.textContent ?? "";
+  assert.match(text, /A note costs a turn of this ticket's budget\. It wakes the agent for a turn\./);
+  assert.ok(!/current turn/.test(text), "no current turn in review");
   un();
 });
 

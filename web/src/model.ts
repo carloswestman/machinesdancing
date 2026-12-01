@@ -54,7 +54,6 @@ export interface Message {
   body?: unknown;
   outcome?: string;
   reason?: string;
-  via?: string;
 }
 
 export type Source = "regisseur" | "mime";
