@@ -203,8 +203,11 @@ Not live, the playhead is a `fg` line with a round head. Colour is never the onl
   speed is never shown when live.
 - Keyboard: arrows step a minute (Shift ten), Page Up and Down an hour, Home the start, End live.
   The focus is the `active` outline.
-- **Motion.** The bar has none: nothing slides or fades (the thumb jumps), so `prefers-reduced-motion`
-  changes nothing in it. On the graph, nothing travels while the bar is dragged (`graph.still`):
+- **Motion.** The playhead glides and nothing else in the bar moves. While playing, its position (and the
+  edge of the trend before it) is computed from the playback clock on every animation frame and set as a
+  transform on that element alone, not through a React render, so it is in proportion to time at any speed.
+  Paused it is still; dragged it follows the pointer. Its position is information, so it keeps moving under
+  `prefers-reduced-motion`; nothing else slides or fades (marks, trend, thumb on a click jump). On the graph, nothing travels while the bar is dragged (`graph.still`):
   states just change, and the motion of [Motion](#motion) resumes when playback does.
 - An agent whose ticket isn't known is drawn with its VM id as the name and `ticket unknown` under it
   (`muted`), then its state word: three lines in the node.

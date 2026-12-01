@@ -616,8 +616,13 @@ old code.
   play, pause and the speed (1×, 10×, 60×, 600×) and **Go live** show only when not live; playback
   that catches up with now goes live by itself. Keyboard: arrows step a minute (Shift ten), Page
   Up/Down an hour, Home the start, End live. The moment watched is on the bar and in a banner, in
-  UTC, and the page says it isn't live. While playing, a stretch with nothing in it that would take
-  more than a minute at the chosen speed is skipped to the next line, and the feed says so.
+  UTC, and the page says it isn't live. Playback runs in proportion to time: nothing is skipped, a
+  quiet stretch takes as long as it takes at the chosen speed (two hours at 1×, 12 s at 600×), and
+  reaching now goes live as always. While playing, the playhead's position (and the trend before it) is
+  computed on every animation frame from the playback clock (`TravelState.play`: the moment, when, the
+  speed; `playheadAt`) and set as a transform, with no React render, also under
+  `prefers-reduced-motion`; React state, the words and `aria-valuetext` update at most four times a
+  second, and the graph gets the moment through `watch` as before.
   Questions, blocks and refusals are ticks on the bar in their accents and glyphs (ticks within 14 px
   are one tick with a count, in the heaviest kind), the hours are labelled every 3 h UTC, and a list of
   buttons beside it reaches them by keyboard; a click goes to 10 seconds before it. "Live" is said
