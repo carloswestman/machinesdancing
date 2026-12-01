@@ -531,6 +531,7 @@ impl Regisseur {
                     "ok": true, "tickets": tickets,
                     "slots": {"max": max, "used": self.agents.len()},
                     "queue": queue,
+                    "choices": self.choices(),
                 })
             }
             Some("show") => {
@@ -654,6 +655,29 @@ impl Regisseur {
         Ok(())
     }
 
+    /// What a ticket can be written for: each role that delivers a pull
+    /// request, with the repos it works on (for the web app's form).
+    fn choices(&self) -> Value {
+        let Some(inst) = self.instance.as_ref() else {
+            return json!({"roles": []});
+        };
+        let roles: Vec<Value> = inst
+            .roles
+            .iter()
+            .filter(|(_, r)| r.delivers == "pull-request")
+            .map(|(name, _)| {
+                let repos: Vec<String> = inst
+                    .repos
+                    .iter()
+                    .filter(|r| r.roles.contains(name))
+                    .filter_map(|r| crate::instance::github_repo(&r.url))
+                    .collect();
+                json!({"role": name, "repos": repos})
+            })
+            .collect();
+        json!({"roles": roles})
+    }
+
     fn finished(&self, n: usize) -> Vec<Value> {
         let spent = self.record.spent().unwrap_or_else(|e| {
             eprintln!("regisseur: reading the event record: {e}");
@@ -694,10 +718,15 @@ impl Regisseur {
                             })
                         })
                         .collect();
-                    out.push(json!({
+                    let mut v = json!({
                         "ticket": id, "title": t.title, "state": t.state, "pull_request": t.pull_request,
-                        "reason": t.reason, "agents": agents,
-                    }));
+                        "reason": t.reason, "agents": agents, "repo": t.repo, "role": t.role,
+                    });
+                    // A draft's text, for the web app's Edit.
+                    if t.state == State::Draft {
+                        v["text"] = json!(t.text);
+                    }
+                    out.push(v);
                 }
             }
         }

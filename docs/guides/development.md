@@ -264,7 +264,7 @@ tools through their [viewer sockets](#the-viewer-sockets). It's a crate, `crates
 It reads tickets, a ticket's messages, a merged event stream and each VM's egress, and it has the
 two writes: `answer` (an agent's question, as the human) and `stop` (a ticket). A write needs a
 token from `GET /api/session` in the `X-CSRF-Token` header, the app's own `Origin`, and a JSON body
-of at most 16 KiB.
+of at most 160 KiB.
 
 Build and test it anywhere, with no Node:
 

@@ -41,11 +41,39 @@ Below it, top to bottom:
   three lines: name and state; title; pull request (`#85`, linked), when it finished, and the turns
   and tokens it used. A ticket regisseur can't read shows as
   `✕ invalid ticket`, with why; fix the file as in [regisseur.md](regisseur.md#when-somethings-wrong).
+- **New ticket**, and **Drafts** above the tickets: [writing a ticket from the app](#writing-a-ticket-from-the-app).
 - **Live**: the feed of what's happening ([what the kinds mean](#the-feed)). On a wide screen it
   is the right column, as tall as the window, and stays in view as you scroll; on a phone it comes
   after the tickets that aren't finished and before the finished ones.
 
 Every time on the page is **UTC**, like the dashboard's days.
+
+## Writing a ticket from the app
+
+**New ticket**, on the Tickets page, opens a form:
+
+1. Write the **title**. The **id** (the file's name, `tickets/<id>.md`, and the branch `ticket/<id>`) is
+   suggested from it, lowercase with dashes; change it if you like. An id is used once: not again,
+   even after the ticket is gone.
+2. Write the **text** in Markdown. The preview is beside it, or under the *Preview* button on a phone.
+3. **Repo** and **role** are asked only when the instance has more than one. Left as "any", regisseur
+   picks the only one that fits.
+4. **Save as draft** writes it as a `draft`: nothing runs. **Queue** first shows the file exactly as
+   it will be written, front matter included; **Queue it** writes it as `queued` and it starts when a
+   slot is free.
+
+Each field is checked before anything is sent, with the same rules regisseur uses
+(`crates/regisseur/types/ticket.json`); a problem is shown under its field. If regisseur still refuses
+(an id already used, a role the instance doesn't have), its reason is shown and nothing was written.
+
+**Drafts** are listed above the queue, whether you wrote them here or by hand in the work repo.
+Each has **Queue**, **Edit** (the form again, filled in, the id fixed) and **Discard** (after a
+confirmation: the file is deleted and the id isn't used again). The change shows up on its own, without
+a reload. Each is one commit to the work repo by regisseur's GitHub App, saying it was written,
+edited, queued or discarded from the web app.
+
+This needs the `write`, `queue` and `discard` operations of regisseur's viewer socket
+(`regisseur` installed with L1), and the web app to be the version that follows it.
 
 ## Reading the graph
 
@@ -182,7 +210,7 @@ and it can't be undone from the page (it's the same as `regisseur stop`, see
 [regisseur.md](regisseur.md#stopping-one)); to start it again, set `state: queued` in the ticket. **Keep it running** backs out. A finished ticket has no button.
 If regisseur refuses, the page shows its words and the ticket is unchanged.
 
-That's all it can change. It doesn't write tickets, merge or approve; those are commits and GitHub.
+Besides that, it writes tickets (above). It doesn't merge or approve; those are on GitHub.
 
 ## The feed
 

@@ -212,6 +212,15 @@ Not live, the playhead is a `fg` line with a round head. Colour is never the onl
 - An agent whose ticket isn't known is drawn with its VM id as the name and `ticket unknown` under it
   (`muted`), then its state word: three lines in the node.
 
+## The ticket form
+
+The New ticket form (`NewTicket.tsx`) is a `panel` in the tickets view, built of what exists: labelled inputs on `raised` with a `line` border, `btn` and `btn-danger`, `panel`. Two things are new:
+
+- **A problem beside its field**: a line of `text-refused` under the input, with the `✕` glyph and the words, never only the colour; the input has `aria-invalid`. Problems appear after the first Save or Queue, then follow the fields.
+- **The preview**: the text read as Markdown (`markdown.tsx`) in a bordered box beside the text box from `md` up (768px); below that, a *Text* / *Preview* pair of toggle buttons (`aria-pressed`) shows one at a time. The ticket as it will be written is monospace in `raised`, wrapped.
+
+The preview is built as elements, not HTML, so it keeps the rule below: links only for `https:`.
+
 ## Text from agents
 
 Always text: no markup, no style from agent content, links only for `https:` URLs. On the graph's canvas a ticket or VM id is drawn with `fillText`, which has no markup, and the list beside the canvas is the same content as DOM text.

@@ -1,9 +1,12 @@
 import { useState } from "react";
 import { prLabel, plural, utc } from "../metrics.ts";
-import { agentStatus, attention, splitTickets, type Agent, type Ticket, type TicketList } from "../model.ts";
+import { agentStatus, attention, isDraft, splitTickets, ApiError, type Agent, type Ticket, type TicketList } from "../model.ts";
 import type { Loaded } from "../hooks.ts";
 import { Badge, Link, MEANING, Notice, cn } from "./ui.tsx";
 import { go } from "../route.ts";
+import * as write from "../write.ts";
+import { TicketForm } from "./NewTicket.tsx";
+import { WriteError } from "./Actions.tsx";
 
 function Meter({ label, used, max }: { label: string; used: number; max?: number | null }) {
   const over = max ? used / max : 0;
@@ -149,22 +152,116 @@ export function Finished({ tickets, shown = FINISHED_SHOWN }: { tickets: Ticket[
 
 const FINISHED_SHOWN = 5;
 
-/** The tickets that aren't finished. */
+/** A draft: what it says, and what can be done with it. Queue and Discard are writes through the web app; the change comes back by the stream. */
+export function DraftCard({ t, edit }: { t: Ticket; edit: () => void }) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState<"queue" | "discard">();
+  const [error, setError] = useState<ApiError>();
+  const run = async (what: "queue" | "discard") => {
+    setBusy(what);
+    setError(undefined);
+    try {
+      await (what === "queue" ? write.queueTicket(t.ticket) : write.discardTicket(t.ticket));
+      setAsking(false);
+    } catch (e) {
+      setError(e instanceof ApiError ? e : new ApiError(e instanceof Error ? e.message : String(e)));
+    } finally {
+      setBusy(undefined);
+    }
+  };
+  return (
+    <li className="panel arrive min-w-0 space-y-2 p-3 [overflow-wrap:anywhere]">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="font-mono text-sm font-semibold">{t.ticket}</p>
+          {t.title && <p className="text-sm">{t.title}</p>}
+        </div>
+        <span className="chip">draft</span>
+      </div>
+      {error && <WriteError error={error} />}
+      {!asking ? (
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="btn" disabled={!!busy} onClick={() => void run("queue")}>
+            {busy === "queue" ? "Queueing…" : "Queue"}
+          </button>
+          <button type="button" className="btn" disabled={!!busy} onClick={edit}>
+            Edit
+          </button>
+          <button type="button" className={cn("btn", "btn-danger")} disabled={!!busy} onClick={() => setAsking(true)}>
+            Discard
+          </button>
+        </div>
+      ) : (
+        <div role="alertdialog" aria-labelledby={`discard-${t.ticket}`} className="space-y-2 rounded-md border border-line p-2">
+          <p id={`discard-${t.ticket}`} className="text-sm">
+            Discard <span className="font-mono">{t.ticket}</span>? Its file is deleted from the work repo, and the id can't be used again.
+          </p>
+          <div className="flex gap-2">
+            <button type="button" className={cn("btn", "btn-danger")} disabled={!!busy} onClick={() => void run("discard")}>
+              {busy === "discard" ? "Discarding…" : "Discard it"}
+            </button>
+            <button type="button" className="btn" disabled={!!busy} onClick={() => setAsking(false)}>
+              Keep it
+            </button>
+          </div>
+        </div>
+      )}
+    </li>
+  );
+}
+
+/** The drafts, above the queue: those written in the app and those written by hand in the work repo. */
+export function Drafts({ drafts, choices }: { drafts: Ticket[]; choices: TicketList["choices"] }) {
+  const [editing, setEditing] = useState<string>();
+  if (drafts.length === 0) return null;
+  return (
+    <section aria-labelledby="drafts-h" className="min-w-0 space-y-2">
+      <h3 id="drafts-h" className="text-sm font-semibold text-muted">
+        Drafts <span className="font-normal">({drafts.length})</span>
+      </h3>
+      <ul className="space-y-3">
+        {drafts.map((t) =>
+          editing === t.ticket ? (
+            <li key={t.ticket} className="min-w-0">
+              <TicketForm choices={choices} draft={t} done={() => setEditing(undefined)} cancel={() => setEditing(undefined)} />
+            </li>
+          ) : (
+            <DraftCard key={t.ticket} t={t} edit={() => setEditing(t.ticket)} />
+          ),
+        )}
+      </ul>
+    </section>
+  );
+}
+
+/** The tickets that aren't finished: the drafts first, then the rest. */
 export function Tickets({ state }: { state: Loaded<TicketList> }) {
   const { data, error, loading } = state;
-  const { open } = splitTickets(data?.tickets ?? []);
+  const [creating, setCreating] = useState(false);
+  const all = splitTickets(data?.tickets ?? []).open;
+  const drafts = all.filter(isDraft);
+  const open = all.filter((t) => !isDraft(t));
   return (
     <section aria-labelledby="tickets-h" className="min-w-0 space-y-3">
-      <h2 id="tickets-h" className="text-lg font-semibold">
-        Tickets
-      </h2>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="tickets-h" className="text-lg font-semibold">
+          Tickets
+        </h2>
+        {!creating && (
+          <button type="button" className="btn" onClick={() => setCreating(true)}>
+            New ticket
+          </button>
+        )}
+      </div>
+      {creating && <TicketForm choices={data?.choices} done={() => setCreating(false)} cancel={() => setCreating(false)} />}
       {error && (
         <Notice kind="refused" title={error.tool ? `${error.tool} is down` : "Tickets can't be read"}>
           {error.message}. {data ? "Showing what was last seen." : "Retrying."}
         </Notice>
       )}
       {loading && !data && <p className="text-muted">Loading…</p>}
-      {data && open.length === 0 && <p className="text-muted">No tickets that aren't finished.</p>}
+      <Drafts drafts={drafts} choices={data?.choices} />
+      {data && open.length === 0 && drafts.length === 0 && <p className="text-muted">No tickets that aren't finished.</p>}
       <ul className="space-y-3">{open.map((t) => <TicketCard key={t.ticket} t={t} />)}</ul>
     </section>
   );

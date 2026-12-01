@@ -26,6 +26,10 @@ export interface Ticket {
   reason?: string | null;
   agents?: Agent[];
   error?: string; // an invalid ticket file
+  repo?: string | null;
+  role?: string | null;
+  /** A draft's text, for Edit. */
+  text?: string;
   /** Finished tickets only (from the event record): when, and what it cost. */
   finished?: string | null;
   turns?: number;
@@ -36,6 +40,8 @@ export interface TicketList {
   tickets: Ticket[];
   slots?: { max: number | null; used: number };
   queue?: string[];
+  /** What a ticket can be written for: the roles that deliver a pull request, and their repos. */
+  choices?: { roles: { role: string; repos: string[] }[] };
 }
 
 export interface Message {
@@ -91,12 +97,17 @@ export function sortTickets(list: Ticket[]): Ticket[] {
   return [...list].sort((a, b) => ORDER[attention(a)] - ORDER[attention(b)] || a.ticket.localeCompare(b.ticket));
 }
 
+export function isDraft(t: Ticket): boolean {
+  return t.state === "draft" && !t.error;
+}
+
 export function isFinished(t: Ticket): boolean {
   return t.state === "done" || t.state === "cancelled";
 }
 
 /** The tickets still going, in the order of attention, and the finished ones, newest first. */
 export function splitTickets(list: Ticket[]): { open: Ticket[]; finished: Ticket[] } {
+  // (drafts are `open` here; the tickets view takes them out with `isDraft`)
   const finished = list.filter(isFinished).sort((a, b) => (b.finished ?? "").localeCompare(a.finished ?? "") || a.ticket.localeCompare(b.ticket));
   return { open: sortTickets(list.filter((t) => !isFinished(t))), finished };
 }

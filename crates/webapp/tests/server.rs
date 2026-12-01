@@ -1042,7 +1042,7 @@ async fn bodies_are_small_json_without_unknown_fields() {
     assert_eq!(r.status, 400);
     let big = format!(
         r#"{{"ticket":"t1","question":"Q1","text":"{}"}}"#,
-        "x".repeat(17 << 10)
+        "x".repeat(161 << 10)
     );
     let r = s.post("/api/answer", &big, Some(&t), Some(&own)).await;
     assert_eq!(r.status, 413);
@@ -1602,5 +1602,152 @@ async fn a_tickets_events_come_from_what_the_app_holds() {
             .filter(|o| *o != "show")
             .count(),
         before
+    );
+}
+
+const NEW_TICKET: &str = r#"{"id":"fix-it","title":"Fix it","text":"Do.\n","state":"draft"}"#;
+
+/// A regisseur that answers `write`, `queue` and `discard` as the real one does.
+fn authoring(s: &Server) -> Sent {
+    let sent: Sent = Arc::default();
+    let seen = sent.clone();
+    fake(&s.sock("regisseur"), move |req| {
+        let op = req["op"].as_str().unwrap_or_default().to_string();
+        seen.lock().unwrap().push(req.clone());
+        Reply::Lines(vec![match op.as_str() {
+            "write" if req["id"] == "used" => {
+                json!({"ok": false, "error": "ticket used is in use already"})
+            }
+            "write" if req["role"] == "nobody" => {
+                json!({"ok": false, "error": "the instance has no role nobody"})
+            }
+            "write" if !matches!(req["state"].as_str(), Some("draft" | "queued")) => {
+                json!({"ok": false, "error": "a ticket is written as draft or queued"})
+            }
+            "queue" | "discard" if req["ticket"] == "run" => {
+                json!({"ok": false, "error": "run isn't a draft"})
+            }
+            "queue" | "discard" if req["ticket"] == "nope" => {
+                json!({"ok": false, "error": "no ticket nope"})
+            }
+            _ => json!({"ok": true}),
+        }])
+    });
+    sent
+}
+
+#[tokio::test]
+async fn a_ticket_is_written_queued_and_discarded_through_regisseur() {
+    let s = start("authoring", &[]).await;
+    let sent = authoring(&s);
+    let (t, own) = (s.token().await, s.own());
+    let r = s
+        .post("/api/tickets", NEW_TICKET, Some(&t), Some(&own))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = s
+        .post("/api/tickets/fix-it/queue", "{}", Some(&t), Some(&own))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["state"], "queued");
+    let r = s
+        .post("/api/tickets/fix-it/discard", "{}", Some(&t), Some(&own))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let sent = sent.lock().unwrap();
+    assert_eq!(
+        sent[0],
+        json!({"op": "write", "id": "fix-it", "title": "Fix it", "text": "Do.\n", "state": "draft"})
+    );
+    assert_eq!(sent[1], json!({"op": "queue", "ticket": "fix-it"}));
+    assert_eq!(sent[2], json!({"op": "discard", "ticket": "fix-it"}));
+}
+
+#[tokio::test]
+async fn regisseurs_reason_for_refusing_a_write_reaches_the_page() {
+    let s = start("authoring-refused", &[]).await;
+    authoring(&s);
+    let (t, own) = (s.token().await, s.own());
+    for (body, reason) in [
+        (
+            r#"{"id":"used","title":"x","text":"","state":"draft"}"#,
+            "ticket used is in use already",
+        ),
+        (
+            r#"{"id":"a","title":"x","text":"","role":"nobody","state":"draft"}"#,
+            "the instance has no role nobody",
+        ),
+        (
+            r#"{"id":"a","title":"x","text":"","state":"in-flight"}"#,
+            "a ticket is written as draft or queued",
+        ),
+    ] {
+        let r = s.post("/api/tickets", body, Some(&t), Some(&own)).await;
+        assert_eq!(r.status, 422, "{body}");
+        assert_eq!(r.json()["error"], reason);
+        assert_eq!(r.json()["tool"], "regisseur");
+    }
+    let r = s
+        .post("/api/tickets/run/queue", "{}", Some(&t), Some(&own))
+        .await;
+    assert_eq!(r.status, 409);
+    assert_eq!(r.json()["error"], "run isn't a draft");
+    let r = s
+        .post("/api/tickets/nope/discard", "{}", Some(&t), Some(&own))
+        .await;
+    assert_eq!(r.status, 404);
+}
+
+#[tokio::test]
+async fn a_ticket_write_needs_the_token_and_the_apps_own_origin() {
+    let s = start("authoring-guard", &[]).await;
+    let sent = authoring(&s);
+    let t = s.token().await;
+    let own = s.own();
+    for path in [
+        "/api/tickets",
+        "/api/tickets/fix-it/queue",
+        "/api/tickets/fix-it/discard",
+    ] {
+        let body = if path == "/api/tickets" {
+            NEW_TICKET
+        } else {
+            "{}"
+        };
+        assert_eq!(s.post(path, body, None, Some(&own)).await.status, 403);
+        assert_eq!(
+            s.post(path, body, Some("0123"), Some(&own)).await.status,
+            403
+        );
+        for origin in [None, Some("http://evil.example"), Some("null")] {
+            let r = s.post(path, body, Some(&t), origin).await;
+            assert_eq!(r.status, 403, "{path} {origin:?}");
+        }
+    }
+    let r = s
+        .post(
+            "/api/tickets",
+            r#"{"id":"a","title":"x","text":"","state":"draft","origin":"lead"}"#,
+            Some(&t),
+            Some(&own),
+        )
+        .await;
+    assert_eq!(r.status, 400);
+    assert!(sent.lock().unwrap().is_empty(), "nothing reached regisseur");
+}
+
+#[tokio::test]
+async fn a_ticket_of_sixty_kib_reaches_regisseur() {
+    let s = start("authoring-big", &[]).await;
+    let sent = authoring(&s);
+    let (t, own) = (s.token().await, s.own());
+    let text = "line \"quoted\"\n".repeat(4300); // about 60 KiB, more once JSON-encoded
+    let body = json!({"id": "big", "title": "Big", "text": text, "state": "draft"}).to_string();
+    assert!(body.len() > 60 << 10);
+    let r = s.post("/api/tickets", &body, Some(&t), Some(&own)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        sent.lock().unwrap()[0]["text"].as_str().unwrap().len(),
+        text.len()
     );
 }

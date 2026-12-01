@@ -358,6 +358,10 @@ what they pushed, so a refusal is about the ticket as it is then, and gives up a
 
 `queue` and `discard` refuse a ticket that isn't a `draft`.
 
+For the web app's form, `ls` and `show` give each ticket's `repo` and `role` (null when it names
+none) and a draft's `text`, and `ls` gives `choices`: `{roles: [{role, repos}]}`, the roles that
+deliver a pull request and the repos each works on.
+
 A finished ticket has no agents left, so what `ls` says of one with `finished` comes from the event
 record: it finished when its last `ticket.state` event to `done` or `cancelled` was recorded (not
 said if the record never saw it), and its turns and tokens are summed from its `turn.ended`

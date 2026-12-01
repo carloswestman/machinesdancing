@@ -95,7 +95,7 @@ adds to the tool's attack surface.
 
 | Addition | What |
 |---|---|
-| Viewer socket | `/run/regisseur/viewer.sock`, group `webapp`. Operations: `ls`, `show`, `follow`, `stop` from [Watching it](regisseur.md#watching-it), and the new `events` below. Nothing that sets a state but `stop`, which is the human's `cancelled`. |
+| Viewer socket | `/run/regisseur/viewer.sock`, group `webapp`. Operations: `ls`, `show`, `follow`, `stop`, and `write`, `queue`, `discard` (L1) from [Watching it](regisseur.md#watching-it), and the new `events` below. Nothing that sets a state but `stop`, which is the human's `cancelled`, and `write`, `queue` and `discard` for tickets ([lead.md](lead.md#part-1-tickets-from-the-web-app)). |
 | `ls` gains | The slots (`max_agents`, in use), the queue's length and order, each ticket's budget limits next to its spend, and the VM id of each agent (so the web app can join it with mime's and barre's records). |
 | Event record | `/var/lib/regisseur/events/<date>.jsonl`, append-only, one line per event: a state change (ticket, from, to, reason, by whom), a spawn or a removal (agent, VM id, role), a turn started or ended (agent, turn number, duration, tokens in, out and cache, outcome), a check of a `ready-for-review` (passed or why not), a budget reached, a conflict or review delivered. A line has an id, a time and a schema version. Today `follow` streams events from memory, so the record is new, and `follow` is rebuilt on it: it reads from the record and then streams what is appended. |
 | `events` | Reads the record from a time or an id, so the web app builds its history on start and after a gap, and `follow` continues it. |
@@ -190,8 +190,20 @@ JSON for reads, SSE for streams, the same origin as the app. Names are a sketch.
 | `GET /api/session` | A fresh CSRF token (`{"token", "expires_in"}`; [Security](#security)) |
 | `POST /api/answer` | `{ticket, question, text}`: an `answer` to the agent that asked, as `human`, with the question's id in `refs`. Answers `{id}`, the message's. `403` without a valid token in `X-CSRF-Token` or without the app's own Origin; `409` if the question isn't an open question of the ticket; `422` with mime's own words if mime refuses it |
 | `POST /api/stop` | `{ticket}`: regisseur's `stop`. Answers `{ticket, state: "cancelled"}`; `404` for a ticket regisseur doesn't know, `409` with regisseur's words if it refuses |
+| `POST /api/tickets` | `{id, title, text, repo?, role?, state}`: regisseur's `write`, a new ticket as a `draft` or `queued`, or the edit of an existing draft. regisseur checks it against `ticket.json` and the instance; its reason for a refusal (a used id, an unknown role, a state that isn't `draft` or `queued`) comes back as `422 {error, tool: "regisseur"}`. Answers `{ticket, state}` |
+| `POST /api/tickets/:id/queue`, `/discard` | Body `{}`. regisseur's `queue` (a draft becomes `queued`) and `discard` (a draft is deleted). `404` for a ticket it doesn't know; `409` with its words if the ticket isn't a draft |
 
-A write's body is JSON (`Content-Type: application/json`), at most 16 KiB (`413` past it), with no
+The three ticket writes pass regisseur's answer through and have the same token and Origin checks
+as `answer` and `stop`. Each is one commit to the work repo by regisseur's App, saying it came from
+the web app; the change comes back through `/api/stream` (the `ticket.state` event), so the
+tickets view refetches and shows it without a reload.
+
+`GET /api/tickets` also carries what the form needs, which regisseur's `ls` and `show` now give:
+`choices` (`{roles: [{role, repos}]}`, the roles that deliver a pull request and the repos each
+works on), each ticket's `repo` and `role`, and a draft's `text` (for Edit). Nothing else of a
+ticket's text is sent.
+
+A write's body is JSON (`Content-Type: application/json`), at most 160 KiB (`413` past it; a ticket's text may be 64 KiB, and JSON can double it), with no
 field but the ones named (`400`).
 
 The web app caches nothing beyond a short window; the tools are the truth. History is read from
@@ -209,6 +221,15 @@ the tools' records on start, so a restart of the app loses nothing.
    inline with a box to answer an open question, reviews, conflicts and the checks (`not-ready`
    with its reason), each with its refs; the ticket's state changes and turns as a timeline beside
    it, the pull request linked out. A stop button, with a confirmation.
+   **The tickets view** (`/tickets`) also writes tickets (L1, [lead.md](lead.md#part-1-tickets-from-the-web-app)):
+   a **New ticket** button opens a form with the id (suggested from the title: lowercase, dashes;
+   it can be changed), the title, the text in Markdown with a preview beside it (a tab on a phone),
+   and repo and role only when the instance has more than one. The fields are checked against
+   `crates/regisseur/types/ticket.json`, imported at build time, and each problem is shown beside
+   its field before anything is sent. **Save as draft** writes it; **Queue** first shows the file
+   exactly as it will be written, front matter included, and queues on a second click. Above the
+   queue, **Drafts** lists each draft (those written by hand in the work repo too) with **Queue**,
+   **Edit** (the same form, filled in, the id fixed) and **Discard** (after a confirmation).
 3. **Live graph**, the home page ([Look and feel](#look-and-feel)). React Flow: the human, `system` and the agents as nodes, messages as edges
    that pulse as they arrive and carry their counts; a refused message shown as such. Clicking an
    edge shows its messages; clicking a node, its ticket. It sits in a **frame of fixed size** (W4,
