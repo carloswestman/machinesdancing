@@ -622,6 +622,18 @@ old code.
   are one tick with a count, in the heaviest kind), the hours are labelled every 3 h UTC, and a list of
   buttons beside it reaches them by keyboard; a click goes to 10 seconds before it. "Live" is said
   once, by the button at the right end.
+  *The trend*: behind the marks, a faint area says where the day was busy, as a video player's "most
+  replayed" does: how many agents were present at each moment of the bar's window, normalised to the
+  window's highest count (the full height, though only 65 % of the 48 px track; none if there were
+  no agents), in `muted` at low opacity and never an accent, with the words "Up to N agents at once"
+  under the bar for a screen reader. **Decision:** the count is not a second implementation of who is
+  present: `web/src/trend.ts` feeds the day's lines (the ones `GET /api/history` already gave the bar)
+  to a headless `GraphStore` (no canvas, no motion) and reads `nodes.size` at each minute, so the curve
+  and the graph agree by construction (spawned and not removed, and the ones known from lines only
+  until they go quiet). One value per minute is kept (mean, and the most at once); the component makes
+  columns of 4 px from them for its width and smooths over three, so the bucket follows the bar's width
+  in pixels while the stored data doesn't. Built in tasks of `BUDGET_MS`; live, new lines are fed to
+  the same builder (not rebuilt) and published at most four times a second.
   *What follows the bar*: the graph, its list, the panel and the Live feed (on the Tickets page the
   feed says it is paused while the bar is in the past, since the live stream is closed then); the
   rest stays live. *Seeking* is `Travel` (`timebar.ts`): going to a moment resets the graph and

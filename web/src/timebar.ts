@@ -7,6 +7,7 @@
 import { isRefused } from "./model.ts";
 import { isBarreRefusal, type BarreLine } from "./graph.ts";
 import type { Clock, ReplayLine } from "./replay.ts";
+import { PresenceBuilder, lineAt, type Presence } from "./trend.ts";
 
 export const SPEEDS = [1, 10, 60, 600] as const;
 export type Speed = (typeof SPEEDS)[number];
@@ -181,6 +182,8 @@ export interface TravelDeps {
   watch(ms: number): void;
   onState(s: TravelState): void;
   onMarks(m: Mark[]): void;
+  /** How many agents there were, minute by minute, for the bar's window (grows as lines come). Optional. */
+  onTrend?(p: Presence | undefined): void;
   clock: Clock;
   wall(): number;
 }
@@ -203,6 +206,11 @@ export class Travel {
   private lastUi = 0;
   private want = false;
   private scrubTimer: unknown;
+  /** The count of agents for the window the bar covers: what was fed to it, per day, and whether it is being built. */
+  private presence?: { key: string; builder: PresenceBuilder; fed: Map<string, number>; building: boolean };
+  private trendGen = 0;
+  private trendAt = 0;
+  private trendTimer: unknown;
 
   private d: TravelDeps;
   constructor(d: TravelDeps) {
@@ -230,6 +238,8 @@ export class Travel {
     this.abort.abort();
     this.d.clock.clearTimeout(this.timer);
     this.d.clock.clearTimeout(this.scrubTimer);
+    this.d.clock.clearTimeout(this.trendTimer);
+    this.trendGen++;
     this.stopLive?.();
     this.stopLive = undefined;
   }
@@ -279,6 +289,64 @@ export class Travel {
     for (let t = dayStart(dayOf(start)); t < end; t += DAY_MS) days.push(dayOf(t));
     await Promise.all(days.map((x) => this.day(x, end - 300_000).catch(() => undefined)));
     this.publishMarks(view);
+    await this.buildTrend(view);
+  }
+
+  /**
+   * Counts the agents over the window (see trend.ts), from the days' lines kept: a task of at most
+   * BUDGET_MS at a time, so the page draws in between. A window already counted goes on from where it
+   * was (only lines it hasn't had are fed). The newest call wins.
+   */
+  private async buildTrend(view: View) {
+    if (!this.d.onTrend) return;
+    const wall = this.d.wall();
+    const { start, end } = windowOf(view, wall);
+    const key = view.day ?? "last";
+    if (this.presence?.key !== key) this.presence = { key, builder: new PresenceBuilder(dayStart(dayOf(start))), fed: new Map(), building: false };
+    const p = this.presence;
+    const gen = ++this.trendGen;
+    p.building = true;
+    const days: string[] = [];
+    for (let t = dayStart(dayOf(start)); t < end; t += DAY_MS) days.push(dayOf(t));
+    let stop = this.d.clock.now() + BUDGET_MS;
+    for (const day of days) {
+      const rec = this.days.get(day);
+      if (!rec) continue;
+      const initial = !p.fed.has(day);
+      let i = p.fed.get(day) ?? 0;
+      while (i < rec.lines.length) {
+        if (initial || rec.ats[i] > p.builder.lastAt) p.builder.feed(rec.lines[i], rec.ats[i]);
+        p.fed.set(day, ++i);
+        if (i < rec.lines.length && this.d.clock.now() >= stop) {
+          await new Promise<void>((r) => this.d.clock.setTimeout(r, 0));
+          if (gen !== this.trendGen) return;
+          stop = this.d.clock.now() + BUDGET_MS;
+        }
+      }
+      p.fed.set(day, rec.lines.length);
+    }
+    p.building = false;
+    this.publishTrend(true);
+  }
+
+  /** Tells the page the count so far, at most four times a second. */
+  private publishTrend(now = false) {
+    const p = this.presence;
+    if (!p || p.building || !this.d.onTrend) return;
+    const t = this.d.clock.now();
+    if (!now && t - this.trendAt < 250) {
+      this.trendTimer ??= this.d.clock.setTimeout(() => {
+        this.trendTimer = undefined;
+        this.publishTrend(true);
+      }, 250 - (t - this.trendAt));
+      return;
+    }
+    this.d.clock.clearTimeout(this.trendTimer);
+    this.trendTimer = undefined;
+    this.trendAt = t;
+    const { end } = windowOf(p.key === "last" ? {} : { day: p.key }, this.d.wall());
+    p.builder.advance(end);
+    this.d.onTrend(p.builder.snapshot());
   }
 
   private publishMarks(view: View = this.s.view) {
@@ -296,6 +364,14 @@ export class Travel {
 
   /** A line that arrived on the live stream: a mark on the bar if it is one. */
   noteLive(l: ReplayLine) {
+    const p = this.presence;
+    if (p && p.key === "last" && !p.building) {
+      const at = lineAt(l, p.builder.lastAt);
+      if (at > p.builder.lastAt) {
+        p.builder.feed(l, at);
+        this.publishTrend();
+      }
+    }
     const m = markOf(l);
     if (!m) return;
     this.liveMarks.push(m);

@@ -2,9 +2,10 @@
 // 24 hours (or a day picked) and plays from there. Its right end is Live. Everything it does is also
 // on the keyboard: arrows step, Home and End jump, and the marks are a list of buttons beside it.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNow, type TimeApi } from "../hooks.ts";
 import { MEANING, Notice, cn } from "./ui.tsx";
+import { areaPath, trendOf, STEP_MS as TREND_STEP } from "../trend.ts";
 import { MARK_LEAD_MS, SPEEDS, dayOf, group, hourLabels, stamp, windowOf, type Group } from "../timebar.ts";
 
 const STEP_MS = 60_000;
@@ -30,6 +31,12 @@ export function TimeBar({ time, attached = false }: { time: TimeApi; attached?: 
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+  // The trend is made again when the minute, the width or the count changes (not every second of the clock).
+  const minute = Math.floor(start / TREND_STEP);
+  const trend = useMemo(() => trendOf(time.trend, minute * TREND_STEP, minute * TREND_STEP + span, width), [time.trend, minute, span, width]);
+  const trendHeight = 48;
+  const d = useMemo(() => areaPath(trend, width, trendHeight), [trend, width]);
+  const hereFrac = s.live ? 1 : Math.min(1, Math.max(0, (s.at - start) / span));
   const drag = useRef<{ x: number; moved: boolean } | undefined>(undefined);
   const pos = (at: number) => `${Math.min(100, Math.max(0, ((at - start) / span) * 100))}%`;
   const viewingToday = !s.view.day;
@@ -117,6 +124,18 @@ export function TimeBar({ time, attached = false }: { time: TimeApi; attached?: 
           }}
           className="relative h-12 min-w-0 flex-1 overflow-hidden cursor-pointer touch-none select-none rounded border border-line bg-void outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-active"
         >
+          {d && (
+            // Under everything: a neutral tone at low opacity, the part before the playhead a little stronger. No motion.
+            <svg aria-hidden data-trend className="pointer-events-none absolute inset-0 h-full w-full text-muted" viewBox={`0 0 ${width} ${trendHeight}`} preserveAspectRatio="none">
+              <defs>
+                <clipPath id="trend-before">
+                  <rect x="0" y="0" width={hereFrac * width} height={trendHeight} />
+                </clipPath>
+              </defs>
+              <path d={d} fill="currentColor" opacity="0.14" />
+              <path d={d} fill="currentColor" opacity="0.14" clipPath="url(#trend-before)" />
+            </svg>
+          )}
           <div aria-hidden className="absolute inset-x-0 top-1/2 h-px bg-line" />
           {groups.map((m, i) => {
             const meaning = MEANING[m.kind];
@@ -172,6 +191,7 @@ export function TimeBar({ time, attached = false }: { time: TimeApi; attached?: 
         )}
       </div>
       <div className="mt-2 space-y-2">
+      {trend.peak > 0 && <p className="text-xs text-muted">Up to {trend.peak} {trend.peak === 1 ? "agent" : "agents"} at once.</p>}
       <p className="text-xs text-muted">
         {byDay ? `The day ${byDay} (UTC).` : "The last 24 hours (UTC)."} Click or drag to go to a moment and watch from there; arrows step a minute (Shift: ten), Page Up and Down an hour, Home the start, End {viewingToday ? "live" : "the end"}.
       </p>

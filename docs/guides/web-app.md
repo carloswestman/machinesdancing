@@ -221,6 +221,10 @@ recorded says so), and "Last 24 hours" comes back.
 - **Marks**: a `?` for a question for you, a `■` for a block and a `✕` for a refusal, in their
   colours (several close together are one, with a count). The hours are labelled along the bar. Click one to go to 10 seconds before it. "Marks on the bar" under it lists them as
   buttons, for the keyboard.
+- **The trend**: the faint grey area behind the marks shows where the day was busy: how many agents
+  were on the graph at each moment, highest where there were most. It is scaled to the stretch the bar
+  shows (the last 24 hours, or the day picked), so two days aren't compared by it; "Up to N agents at
+  once" under the bar says the highest count. No agents, no curve.
 - **Keyboard**: Tab to the bar; the arrows step a minute (Shift: ten), Page Up and Down an hour,
   Home goes to the start, End goes live.
 
