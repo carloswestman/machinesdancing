@@ -101,6 +101,12 @@ pub fn render(messages: &[Value]) -> String {
     out
 }
 
+/// Whether there's nothing to start a turn on: no messages, or only
+/// `proposed` (regisseur's answer to a proposed ticket).
+pub fn only_proposed(pending: &[Value]) -> bool {
+    pending.iter().all(|m| m["type"] == "proposed")
+}
+
 /// As many of `pending`'s messages, from the front, as fit in one prompt:
 /// always at least one.
 fn batch(pending: &[Value]) -> usize {
@@ -313,14 +319,16 @@ impl Runner {
     /// it takes. None if stopped meanwhile.
     async fn next_messages(&mut self) -> Option<String> {
         let vm = self.agent.vm.clone();
-        while self.agent.pending.is_empty() {
+        // A `proposed` is an answer, not work: held until something else
+        // arrives, so it costs no turn and wakes nobody in review.
+        while only_proposed(&self.agent.pending) {
             if self.stopped() {
                 return None;
             }
             match self.host.wait(&vm, WAIT).await {
                 Ok(m) if m.is_empty() => {}
                 Ok(m) => {
-                    self.agent.pending = m;
+                    self.agent.pending.extend(m);
                     self.progress();
                 }
                 Err(e) => {

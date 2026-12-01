@@ -173,6 +173,37 @@ Everything above except the web app and the notes to the lead (L3). What it came
 
 ## Part 3: the lead
 
+### Built (L3, part 1: an agent proposes a ticket)
+
+Workers can propose tickets; the lead role, its budget, `status`, `notes`, `ticket-event` and the
+Lead panel are later tickets.
+
+- **Types.** `crates/regisseur/types/propose-ticket.json` (`id`, `title`, `text`, `repo?`, `role?`,
+  `additionalProperties: false`) and `proposed.json` (`ticket`, `outcome`, `reason?`). Change from
+  the design: `propose-ticket`'s schema is a copy of `$defs/authored`, not a `$ref`, because mime
+  gets each type's schema as a file of its own. A test keeps the two the same fields.
+- **Writing.** `Op::Propose` in `author.rs` goes through the code `write` uses, so the refusals are
+  the same (an id in use or seen before, an unknown repo or role, a role that doesn't deliver a
+  pull request), with these differences: the state is always `draft`; an id in use is refused even
+  if it's a draft (a proposal never writes over one); `origin: "<role>:<vm>"` is written;
+  the commit subject is `<id>: draft, proposed by worker:<vm> on <their ticket>`. The ticket the VM
+  is on is regisseur's own record of the agent; a message from a VM it doesn't know is refused.
+- **`origin`** is in `ticket.json`, and out of `$defs/authored`: a `write` from the viewer socket
+  that sets it is refused. A human's edit of a draft, and Queue, keep the `origin` the file has.
+- **The cap.** `[roles.<role>] drafts = N`, default 3: the proposal that would make one VM's open
+  drafts exceed it is refused, counted from the work repo's files.
+- **`proposed`** goes to the proposer's VM by `host.send`, as `not-ready` does. It needs a channel
+  the same way: an instance with `propose-ticket` for a role must carry `proposed` back, or it
+  doesn't load. The runner holds a `proposed` that is the only thing waiting, so it costs no turn
+  and doesn't wake an agent in review; it rides along with the next prompt. A refusal is also a
+  `proposal.refused` event; a written draft is a `ticket.seen` and `ticket.state` event with `by`
+  `<role>:<vm>`.
+- **The web app** shows "proposed by worker:<vm>" on drafts and the ticket view, linking the ticket
+  that VM is on or was on (`origin_ticket` in `ls` and `show`, found from the agents on tickets
+  and the running ones; absent if the VM's ticket is gone). The form doesn't have `origin`.
+- **The worker's skill** has a "Proposing a ticket" section.
+- **Instance**: the channels to add are in [instances.md](instances.md#format).
+
 ### What it does in a day
 
 1. The human opens the **Lead** panel in the web app and writes what they want ("the graph jumps

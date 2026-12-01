@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc, watch};
 
-use crate::author::{self, Op};
+use crate::author::{self, Op, Proposal};
 use crate::control::{Ask, Shared};
 use crate::events::Record;
 use crate::github::{self, GitHub, Pull, Review};
@@ -328,6 +328,29 @@ fn ready_of(m: &Value) -> Option<Ready> {
     })
 }
 
+/// The `proposed` message for what became of a proposal, and its refs:
+/// the ticket file's URL in the work repo, if it was written.
+fn proposed_body(
+    id: &str,
+    result: &Result<author::Change, String>,
+    work_url: Option<&str>,
+) -> (Value, Vec<String>) {
+    match result {
+        Ok(_) => {
+            let refs = work_url
+                .and_then(github_repo)
+                .map(|r| format!("https://github.com/{r}/blob/HEAD/tickets/{id}.md"))
+                .into_iter()
+                .collect();
+            (json!({"ticket": id, "outcome": "draft"}), refs)
+        }
+        Err(e) => (
+            json!({"ticket": id, "outcome": "refused", "reason": e}),
+            Vec::new(),
+        ),
+    }
+}
+
 fn agent_ref(m: &Value) -> Option<String> {
     m["from"]
         .as_str()?
@@ -370,6 +393,10 @@ impl Regisseur {
                 "event": "message", "type": ty, "from": m["from"], "message": m["id"],
                 "vm": vm, "ticket": ticket,
             }));
+            if ty == "propose-ticket" {
+                self.propose(&m).await;
+                continue;
+            }
             let Some(a) = vm.as_ref().and_then(|v| self.agents.get_mut(v)) else {
                 continue;
             };
@@ -383,6 +410,40 @@ impl Regisseur {
                 let vm = a.vm.clone();
                 self.save(&vm);
             }
+        }
+    }
+
+    /// A `propose-ticket`: written as a draft if it passes the same checks
+    /// as the human's `write`, and the proposer is told which, with `proposed`.
+    async fn propose(&mut self, m: &Value) {
+        let from = m["from"].as_str().unwrap_or_default();
+        let (role, vm) = from.split_once(':').unwrap_or_default();
+        let id = m["body"]["id"].as_str().unwrap_or_default().to_string();
+        let on = self
+            .agents
+            .get(vm)
+            .filter(|a| a.role == role)
+            .map(|a| a.ticket.clone());
+        let result = match on {
+            None => Err(format!("{from} isn't on a ticket regisseur knows")),
+            Some(on) => {
+                let proposal = Proposal {
+                    body: m["body"].clone(),
+                    role: role.to_string(),
+                    vm: vm.to_string(),
+                    on,
+                };
+                self.author(&Op::Propose(proposal)).await
+            }
+        };
+        let (body, refs) = proposed_body(&id, &result, self.work.as_ref().map(|w| w.url.as_str()));
+        if let Err(e) = &result {
+            self.event(json!({"event": "proposal.refused", "ticket": id, "vm": vm, "reason": e}));
+        }
+        if let Err(e) = self.host.send("proposed", vm, &refs, &body).await {
+            self.event(
+                json!({"event": "error", "vm": vm, "error": format!("sending proposed: {e}")}),
+            );
         }
     }
 
@@ -486,7 +547,7 @@ impl Regisseur {
                 let nudge = asked.is_none()
                     && ready.is_none()
                     && a.ready.is_none()
-                    && a.pending.is_empty()
+                    && crate::runner::only_proposed(&a.pending)
                     && a.status == Status::Active
                     && state == Some(State::InFlight)
                     && !back
@@ -675,7 +736,7 @@ impl Regisseur {
                     _ => Op::Discard(ticket()),
                 };
                 match self.author(&op).await {
-                    Ok(()) => json!({"ok": true}),
+                    Ok(_) => json!({"ok": true}),
                     Err(e) => json!({"ok": false, "error": e}),
                 }
             }
@@ -687,7 +748,7 @@ impl Regisseur {
 
     /// `write`, `queue` or `discard`, from the web app: one commit to the
     /// work repo, pushed, and then what regisseur knows and records.
-    async fn author(&mut self, op: &Op) -> Result<(), String> {
+    async fn author(&mut self, op: &Op) -> Result<author::Change, String> {
         // What the loop committed this pass goes first, so syncing keeps it.
         self.push().await;
         let work = self.work.as_ref().ok_or("no work repo yet: try again")?;
@@ -702,7 +763,7 @@ impl Regisseur {
         let seen =
             |id: &str| self.record.mentions(id).unwrap_or(true) || self.known.contains_key(id);
         let change = author::run(work, &token, (&name, &email), op, inst, &seen).await?;
-        let (id, why) = (change.id.clone(), change.why);
+        let (id, why) = (change.id.clone(), change.why.clone());
         let Some(to) = change.to else {
             self.tickets.remove(&id);
             self.known.remove(&id);
@@ -711,12 +772,12 @@ impl Regisseur {
                 "event": "ticket.discarded", "ticket": id, "why": why,
                 "by": "human", "via": "viewer",
             }));
-            return Ok(());
+            return Ok(change);
         };
         if change.unchanged {
-            return Ok(());
+            return Ok(change);
         }
-        let content = change.content.unwrap_or_default();
+        let content = change.content.clone().unwrap_or_default();
         if let Ok(t) = ticket::parse(&id, &content) {
             self.tickets.insert(id.clone(), Ok(t));
         }
@@ -732,13 +793,17 @@ impl Regisseur {
         if change.from.is_none() {
             self.event(seen_event(&id, to));
         }
+        let proposer = match op {
+            Op::Propose(p) => Some(p.origin()),
+            _ => None,
+        };
         let origin = Origin {
-            via: Some("viewer"),
-            by: Some("human"),
+            via: proposer.is_none().then_some("viewer"),
+            by: Some(proposer.as_deref().unwrap_or("human")),
             ..Default::default()
         };
-        self.event(state_event(&id, change.from, to, why, origin));
-        Ok(())
+        self.event(state_event(&id, change.from, to, &why, origin));
+        Ok(change)
     }
 
     /// What a ticket can be written for: each role that delivers a pull
@@ -773,6 +838,18 @@ impl Regisseur {
     }
 
     /// Tickets not finished (or the one asked for), with their agents.
+    /// The ticket the VM of `origin` (`<role>:<vm>`) is on, or was: by the
+    /// agents on the tickets, and those running now.
+    fn ticket_of(&self, origin: &str) -> Option<String> {
+        let (role, vm) = origin.split_once(':')?;
+        self.agents.get(vm).map(|a| a.ticket.clone()).or_else(|| {
+            self.tickets.iter().find_map(|(id, t)| {
+                let t = t.as_ref().ok()?;
+                (t.agents.get(role).map(String::as_str) == Some(vm)).then(|| id.clone())
+            })
+        })
+    }
+
     fn listing(&self, only: Option<&str>) -> Vec<Value> {
         let mut out = Vec::new();
         for (id, t) in &self.tickets {
@@ -811,6 +888,11 @@ impl Regisseur {
                     // A draft's text, for the web app's Edit.
                     if t.state == State::Draft {
                         v["text"] = json!(t.text);
+                    }
+                    // Who proposed it, and the ticket that VM was on, if that can be found.
+                    if let Some(o) = &t.origin {
+                        v["origin"] = json!(o);
+                        v["origin_ticket"] = json!(self.ticket_of(o));
                     }
                     out.push(v);
                 }
@@ -1771,6 +1853,34 @@ mod tests {
             (Some("human"), Some("draft"))
         );
         assert_eq!(e["why"], "the human set it to queued");
+    }
+
+    #[test]
+    fn proposed_says_what_became_of_it() {
+        let ok = Ok(author::Change {
+            id: "x".into(),
+            from: None,
+            to: Some(State::Draft),
+            content: None,
+            why: String::new(),
+            subject: None,
+            unchanged: false,
+        });
+        let (body, refs) = proposed_body("x", &ok, Some("https://github.com/o/work"));
+        assert_eq!(body, json!({"ticket": "x", "outcome": "draft"}));
+        assert_eq!(refs, ["https://github.com/o/work/blob/HEAD/tickets/x.md"]);
+        let (body, refs) = proposed_body("x", &Err("x is in use".into()), None);
+        assert_eq!(
+            body,
+            json!({"ticket": "x", "outcome": "refused", "reason": "x is in use"})
+        );
+        assert!(refs.is_empty());
+        // Both fit the type's schema.
+        let schema: Value = serde_json::from_str(include_str!("../types/proposed.json")).unwrap();
+        let v = jsonschema::validator_for(&schema).unwrap();
+        assert!(v.is_valid(&json!({"ticket": "x", "outcome": "draft"})));
+        assert!(v.is_valid(&body));
+        assert!(!v.is_valid(&json!({"ticket": "x", "outcome": "maybe"})));
     }
 
     #[test]

@@ -24,6 +24,25 @@ pub enum Op {
     Write(Value),
     Queue(String),
     Discard(String),
+    /// An agent's proposal: its `propose-ticket` body, as a draft.
+    Propose(Proposal),
+}
+
+/// A `propose-ticket` message, and who sent it.
+pub struct Proposal {
+    /// The body as it came: the schema decides what's in it.
+    pub body: Value,
+    pub role: String,
+    pub vm: String,
+    /// The ticket the VM was on.
+    pub on: String,
+}
+
+impl Proposal {
+    /// `<role>:<vm>`, as `origin` says it.
+    pub fn origin(&self) -> String {
+        format!("{}:{}", self.role, self.vm)
+    }
 }
 
 /// What an operation changes.
@@ -36,14 +55,19 @@ pub struct Change {
     pub to: Option<State>,
     /// The file's new contents; none to delete it.
     pub content: Option<String>,
-    /// What the commit says, and the event's `why`.
-    pub why: &'static str,
+    /// What the commit says after its subject, and the event's `why`.
+    pub why: String,
+    /// The commit's subject, if not `<id>: <state>`.
+    pub subject: Option<String>,
     /// Nothing differs from what's there.
     pub unchanged: bool,
 }
 
 impl Change {
     pub fn message(&self) -> String {
+        if let Some(s) = &self.subject {
+            return s.clone();
+        }
         let what = match self.to {
             Some(s) => s.as_str(),
             None => "discarded",
@@ -82,7 +106,8 @@ pub fn plan(
                 from: Some(State::Draft),
                 to: Some(State::Queued),
                 content: Some(content),
-                why: "queued by the human, from the web app",
+                why: "queued by the human, from the web app".into(),
+                subject: None,
                 unchanged: false,
             })
         }
@@ -93,16 +118,39 @@ pub fn plan(
                 from: Some(State::Draft),
                 to: None,
                 content: None,
-                why: "discarded by the human, from the web app",
+                why: "discarded by the human, from the web app".into(),
+                subject: None,
                 unchanged: false,
             })
         }
-        Op::Write(req) => plan_write(req, dir, inst, seen),
+        Op::Write(req) => plan_write(req, None, dir, inst, seen),
+        Op::Propose(p) => plan_write(&p.body, Some(p), dir, inst, seen),
     }
 }
 
+/// How many open drafts `origin` has in the clone: `state: draft`, and
+/// it as their `origin`.
+fn open_drafts(dir: &Path, origin: &str) -> usize {
+    let Ok(files) = std::fs::read_dir(dir.join("tickets")) else {
+        return 0;
+    };
+    files
+        .flatten()
+        .filter_map(|f| {
+            let name = f.file_name().into_string().ok()?;
+            let id = name.strip_suffix(".md")?.to_string();
+            ticket::parse(&id, &std::fs::read_to_string(f.path()).ok()?).ok()
+        })
+        .filter(|t| t.state == State::Draft && t.origin.as_deref() == Some(origin))
+        .count()
+}
+
+/// A `write` from the human, or (with `proposal`) an agent's
+/// `propose-ticket`: the same checks and file, but a proposal is always a
+/// new draft, with `origin`, and capped.
 fn plan_write(
     req: &Value,
+    proposal: Option<&Proposal>,
     dir: &Path,
     inst: &Instance,
     seen: &dyn Fn(&str) -> bool,
@@ -115,11 +163,16 @@ fn plan_write(
     let mut authored = fields.clone();
     authored.remove("op");
     authored.remove("via");
-    let state = match authored.remove("state").as_ref().and_then(Value::as_str) {
-        Some("draft") => State::Draft,
-        Some("queued") => State::Queued,
-        Some(s) => return Err(format!("state: {s:?} is not draft or queued")),
-        None => return Err("state: it is required: draft or queued".into()),
+    let state = if proposal.is_some() {
+        // A proposal has no state to say: the schema refuses one.
+        State::Draft
+    } else {
+        match authored.remove("state").as_ref().and_then(Value::as_str) {
+            Some("draft") => State::Draft,
+            Some("queued") => State::Queued,
+            Some(s) => return Err(format!("state: {s:?} is not draft or queued")),
+            None => return Err("state: it is required: draft or queued".into()),
+        }
     };
     let authored = Value::Object(authored);
     ticket::check_authored(&authored)?;
@@ -165,10 +218,19 @@ fn plan_write(
 
     let path = dir.join("tickets").join(format!("{id}.md"));
     let existing = std::fs::read_to_string(&path).ok();
+    let mut origin = proposal.map(Proposal::origin);
     let (from, why) = match &existing {
+        Some(_) if proposal.is_some() => {
+            return Err(format!("{id} is in use already: ids aren't used twice"));
+        }
         Some(raw) => match ticket::parse(&id, raw) {
             Ok(t) if t.state == State::Draft => {
-                (Some(State::Draft), "edited by the human, from the web app")
+                // The human's edit doesn't remove who proposed it.
+                origin = t.origin;
+                (
+                    Some(State::Draft),
+                    "edited by the human, from the web app".to_string(),
+                )
             }
             Ok(t) => {
                 return Err(format!(
@@ -183,8 +245,21 @@ fn plan_write(
                 "{id} was a ticket before, even if it's gone: ids aren't used twice"
             ));
         }
-        None => (None, "written by the human, from the web app"),
+        None => match proposal {
+            Some(p) => (None, format!("proposed by {} on {}", p.origin(), p.on)),
+            None => (None, "written by the human, from the web app".to_string()),
+        },
     };
+    if let Some(p) = proposal {
+        let (o, cap) = (p.origin(), inst.roles.get(&p.role).map_or(3, |r| r.drafts));
+        let open = open_drafts(dir, &o);
+        if open >= cap {
+            return Err(format!(
+                "{o} has {open} open drafts, and {cap} is the most one {} VM may have: wait until the human queues or discards some",
+                p.role
+            ));
+        }
+    }
 
     let mut content = format!("---\ntitle: {}\n", ticket::yaml_str(&title));
     if let Some(r) = &repo {
@@ -193,19 +268,25 @@ fn plan_write(
     if let Some(r) = &role {
         content.push_str(&format!("role: {}\n", ticket::yaml_str(r)));
     }
-    content.push_str(&format!("state: {state}\n---\n"));
+    content.push_str(&format!("state: {state}\n"));
+    if let Some(o) = &origin {
+        content.push_str(&format!("origin: {}\n", ticket::yaml_str(o)));
+    }
+    content.push_str("---\n");
     if !text.trim().is_empty() {
         content.push_str(&format!("\n{}\n", text.trim()));
     }
     // What's written is what regisseur will read.
     ticket::parse(&id, &content).map_err(|e| format!("what would be written is invalid: {e}"))?;
     let unchanged = existing.as_deref() == Some(content.as_str());
+    let subject = proposal.map(|_| format!("{id}: draft, {why}"));
     Ok(Change {
         id,
         from,
         to: Some(state),
         content: Some(content),
         why,
+        subject,
         unchanged,
     })
 }
@@ -310,6 +391,16 @@ types = ["task", "not-ready"]
 from = "worker"
 to = "system"
 types = ["ready-for-review"]
+
+[[mime.channels]]
+from = "worker"
+to = "system"
+types = ["propose-ticket"]
+
+[[mime.channels]]
+from = "system"
+to = "worker"
+types = ["proposed"]
 
 [[mime.channels]]
 from = "system"
@@ -579,6 +670,153 @@ types = ["ready-for-review"]
         )
         .unwrap();
         Command::new("chmod").arg("+x").arg(&hook).status().unwrap();
+    }
+
+    fn proposal(id: &str) -> Proposal {
+        Proposal {
+            body: json!({"id": id, "title": "Next door", "text": "What, why, done when.\n"}),
+            role: "worker".into(),
+            vm: "cfb213e9".into(),
+            on: "my-ticket".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_proposal_is_a_draft_with_its_origin() {
+        let (root, work) = work_repo("propose");
+        let inst = instance(&root);
+        let bare = root.join("work.git");
+        let go = |op: Op| {
+            let (work, inst) = (&work, &inst);
+            async move { run(work, "", ("regisseur[bot]", "r@bot"), &op, inst, &|_| false).await }
+        };
+        let c = go(Op::Propose(proposal("one"))).await.unwrap();
+        assert_eq!((c.from, c.to), (None, Some(State::Draft)));
+        assert_eq!(
+            git(&bare, &["log", "-1", "--format=%B", "main"]).trim(),
+            "one: draft, proposed by worker:cfb213e9 on my-ticket"
+        );
+        let file = git(&bare, &["show", "main:tickets/one.md"]);
+        let t = ticket::parse("one", &file).unwrap();
+        assert_eq!(t.state, State::Draft);
+        assert_eq!(t.origin.as_deref(), Some("worker:cfb213e9"));
+
+        // The human queues it, or edits it: the origin stays.
+        let Op::Write(mut edit) = write("one", "draft") else {
+            unreachable!()
+        };
+        edit["title"] = json!("Edited");
+        go(Op::Write(edit.clone())).await.unwrap();
+        let t = ticket::parse("one", &git(&bare, &["show", "main:tickets/one.md"])).unwrap();
+        assert_eq!(
+            (t.title.as_str(), t.origin.as_deref()),
+            ("Edited", Some("worker:cfb213e9"))
+        );
+        edit["state"] = json!("queued");
+        go(Op::Write(edit)).await.unwrap();
+        let t = ticket::parse("one", &git(&bare, &["show", "main:tickets/one.md"])).unwrap();
+        assert_eq!(t.state, State::Queued);
+        assert_eq!(t.origin.as_deref(), Some("worker:cfb213e9"));
+        go(Op::Propose(proposal("two"))).await.unwrap();
+        go(Op::Queue("two".into())).await.unwrap();
+        let t = ticket::parse("two", &git(&bare, &["show", "main:tickets/two.md"])).unwrap();
+        assert_eq!(
+            (t.state, t.origin.as_deref()),
+            (State::Queued, Some("worker:cfb213e9"))
+        );
+    }
+
+    #[test]
+    fn a_proposal_is_refused_with_why() {
+        let dir = scratch("propose-refuses");
+        let inst = instance(&dir);
+        let tickets = dir.join("tickets");
+        std::fs::create_dir_all(&tickets).unwrap();
+        let draft =
+            |origin: &str| format!("---\ntitle: d\nstate: draft\norigin: \"{origin}\"\n---\n\nx\n");
+        std::fs::write(tickets.join("used.md"), draft("other:aaaa0000")).unwrap();
+        let seen = |id: &str| id == "gone";
+        let refused = |p: Proposal| match plan(&Op::Propose(p), &dir, &inst, &seen) {
+            Err(e) => e,
+            Ok(_) => panic!("a proposal that should be refused was planned"),
+        };
+        let with = |k: &str, v: Value| {
+            let mut p = proposal("fresh");
+            p.body[k] = v;
+            p
+        };
+        assert!(refused(proposal("used")).contains("in use"));
+        assert!(refused(proposal("gone")).contains("before"));
+        // No state, no origin, nothing reserved or unknown.
+        for (k, v) in [
+            ("state", json!("queued")),
+            ("state", json!("draft")),
+            ("origin", json!("worker:x")),
+            ("after", json!("x")),
+            ("agents", json!({})),
+        ] {
+            let e = refused(with(k, v));
+            assert!(e.contains(k), "{k}: {e}");
+        }
+        assert!(refused(with("role", json!("nobody"))).contains("no role nobody"));
+        assert!(refused(with("repo", json!("o/nope"))).contains("no repo o/nope"));
+        assert!(refused(with("id", json!("Bad_Id"))).starts_with("id: "));
+
+        // The cap: three open drafts for this VM; another VM's don't count.
+        for n in 0..3 {
+            std::fs::write(
+                tickets.join(format!("mine-{n}.md")),
+                draft("worker:cfb213e9"),
+            )
+            .unwrap();
+        }
+        std::fs::write(
+            tickets.join("queued.md"),
+            "---\ntitle: q\nstate: queued\norigin: \"worker:cfb213e9\"\n---\n",
+        )
+        .unwrap();
+        let e = refused(proposal("fourth"));
+        assert!(
+            e.contains("3 open drafts") && e.contains("3 is the most"),
+            "{e}"
+        );
+        let mut other = proposal("fourth");
+        other.vm = "dddd1111".into();
+        plan(&Op::Propose(other), &dir, &inst, &seen).unwrap();
+        // Queueing one makes room.
+        std::fs::write(
+            tickets.join("mine-0.md"),
+            "---\ntitle: d\nstate: queued\norigin: \"worker:cfb213e9\"\n---\n",
+        )
+        .unwrap();
+        plan(&Op::Propose(proposal("fourth")), &dir, &inst, &seen).unwrap();
+        // The role's own cap.
+        let mut small = instance(&dir);
+        small.roles.get_mut("worker").unwrap().drafts = 2;
+        assert!(plan(&Op::Propose(proposal("fourth")), &dir, &small, &seen).is_err());
+
+        // A role that doesn't deliver a pull request.
+        let mut report = instance(&dir);
+        report.roles.get_mut("worker").unwrap().delivers = "report".into();
+        let e = plan(
+            &Op::Propose(with("role", json!("worker"))),
+            &dir,
+            &report,
+            &seen,
+        )
+        .unwrap_err();
+        assert!(e.contains("not a pull request"), "{e}");
+
+        // The human can't set origin.
+        let Op::Write(mut w) = write("fresh", "draft") else {
+            unreachable!()
+        };
+        w["origin"] = json!("worker:cfb213e9");
+        assert!(
+            plan(&Op::Write(w), &dir, &inst, &seen)
+                .unwrap_err()
+                .contains("origin")
+        );
     }
 
     #[tokio::test]

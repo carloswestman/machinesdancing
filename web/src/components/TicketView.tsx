@@ -5,7 +5,7 @@ import { askable, endpoints, isFinished, mergeMessages, related, type Message } 
 import * as write from "../write.ts";
 import { AskUnder, StopButton } from "./Actions.tsx";
 import { Badge, Link, Notice, cn } from "./ui.tsx";
-import { AgentLine } from "./Tickets.tsx";
+import { AgentLine, ProposedBy } from "./Tickets.tsx";
 import { Chat } from "./Chat.tsx";
 import { Timeline } from "./Timeline.tsx";
 import { Feed } from "./Feed.tsx";
@@ -74,6 +74,7 @@ export function TicketView({ id, live }: { id: string; live: Live }) {
             <span className="chip">{ticket.state}</span>
           </div>
           {ticket.reason && <p className="mt-1 text-sm text-muted">{ticket.reason}</p>}
+          <ProposedBy t={ticket} />
           {ticket.pull_request && (
             <p className="mt-1 text-sm">
               pull request: <Link href={ticket.pull_request}>{prLabel(ticket.pull_request)}</Link>

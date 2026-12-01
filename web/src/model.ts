@@ -30,6 +30,10 @@ export interface Ticket {
   role?: string | null;
   /** A draft's text, for Edit. */
   text?: string;
+  /** Who proposed it, `<role>:<vm>`, if an agent did; regisseur sets it. */
+  origin?: string | null;
+  /** The ticket that VM was on, when regisseur can find it. */
+  origin_ticket?: string | null;
   /** Finished tickets only (from the event record): when, and what it cost. */
   finished?: string | null;
   turns?: number;
@@ -95,6 +99,12 @@ const ORDER: Record<Attention, number> = { question: 0, blocked: 1, active: 2, q
 
 export function sortTickets(list: Ticket[]): Ticket[] {
   return [...list].sort((a, b) => ORDER[attention(a)] - ORDER[attention(b)] || a.ticket.localeCompare(b.ticket));
+}
+
+/** Where a ticket came from, if an agent proposed it: "proposed by worker:cfb213e9", and the ticket that VM was on if known. */
+export function proposedBy(t: Ticket): { by: string; on?: string } | undefined {
+  if (!t.origin) return undefined;
+  return { by: t.origin, ...(t.origin_ticket ? { on: t.origin_ticket } : {}) };
 }
 
 export function isDraft(t: Ticket): boolean {

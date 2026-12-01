@@ -21,6 +21,11 @@ pub const BUILTIN: &[(&str, &str)] = &[
     ("note", include_str!("../types/note.json")),
     ("reply", include_str!("../types/reply.json")),
     ("conflict", include_str!("../types/conflict.json")),
+    (
+        "propose-ticket",
+        include_str!("../types/propose-ticket.json"),
+    ),
+    ("proposed", include_str!("../types/proposed.json")),
 ];
 
 /// The rules there are: an event, and the built-in action it may trigger,
@@ -66,6 +71,14 @@ pub struct Role {
     pub delivers: String,
     #[serde(default)]
     pub budget: Budget,
+    /// How many open drafts (`state: draft`, proposed by it) one VM of the
+    /// role may have.
+    #[serde(default = "three")]
+    pub drafts: usize,
+}
+
+fn three() -> usize {
+    3
 }
 
 fn claude_code() -> String {
@@ -273,6 +286,19 @@ impl Instance {
                     ));
                 }
             }
+            // A role that may propose hears back.
+            let proposes = mime.channels.iter().any(|c| {
+                c.from == *name && c.to == "system" && c.types.iter().any(|t| t == "propose-ticket")
+            });
+            if proposes
+                && !mime.channels.iter().any(|c| {
+                    c.from == "system" && c.to == *name && c.types.iter().any(|t| t == "proposed")
+                })
+            {
+                return Err(format!(
+                    "{name} may send propose-ticket, so regisseur needs a mime channel from system to {name} carrying proposed"
+                ));
+            }
             // And those the rules use.
             for (_, action, ty) in RULES {
                 if settings.has_rule(action)
@@ -479,6 +505,22 @@ types = ["ready-for-review"]
         // regisseur's own types can't be redefined.
         let e = sample(&dir, "task = \"mime/question.json\"", SYSTEM).unwrap_err();
         assert!(e.contains("regisseur's own"), "{e}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn proposing_needs_a_way_back() {
+        let dir = std::env::temp_dir().join(format!("regisseur-propose-{}", std::process::id()));
+        let propose = "\n[[mime.channels]]\nfrom = \"worker\"\nto = \"system\"\ntypes = [\"propose-ticket\"]\n";
+        let e = sample(&dir, "", &format!("{SYSTEM}{propose}")).unwrap_err();
+        assert!(e.contains("system to worker carrying proposed"), "{e}");
+        let back =
+            "\n[[mime.channels]]\nfrom = \"system\"\nto = \"worker\"\ntypes = [\"proposed\"]\n";
+        let inst = sample(&dir, "", &format!("{SYSTEM}{propose}{back}")).unwrap();
+        assert_eq!(inst.roles["worker"].drafts, 3);
+        let c = inst.mime_config("worker").unwrap();
+        assert_eq!(c["types"]["propose-ticket"]["title"], "propose-ticket");
+        assert_eq!(c["types"]["proposed"]["title"], "proposed");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

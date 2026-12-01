@@ -78,6 +78,29 @@ next prompt, with its id. In that same turn:
 
 If you were waiting on a question, the note isn't its answer: it's still open.
 
+## Proposing a ticket
+
+If you find something outside your own ticket (a bug next door, a missing test), don't fix it in
+your pull request and don't leave it as a line in the description. If `mime types` lists
+`propose-ticket`, send one: it lands as a draft that the human queues, edits or discards.
+
+- Propose only what is outside your ticket. Your ticket's own work stays in your pull request.
+- Write it as the human would want to read it: what to do, why, and when it is done. `id` is
+  lowercase letters, digits and dashes, and not one a ticket has used; `repo` and `role` are
+  optional. Nothing else is taken: no state, no other field.
+- Name it in your pull request's description, then carry on with your task.
+
+```bash
+mime send propose-ticket --to system <<'BODY'
+{"id": "graph-replay-jump", "title": "The graph jumps when a replay starts",
+ "text": "What: ...\n\nWhy: ...\n\nDone when: ..."}
+BODY
+```
+
+You get a `proposed` message back: `outcome` `draft`, with the ticket file's URL in its refs, or
+`refused` with the reason (an id in use, an unknown repo, too many open drafts of yours). It is not
+a task and needs no answer; if it was refused and you still want it, fix it and propose again.
+
 ## When it can't connect
 
 `can't reach the bus` means this VM isn't attached to it, or the bus isn't running. Say so; it

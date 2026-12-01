@@ -133,7 +133,11 @@ regisseur adds to the front matter as the work goes on:
 
 Some names are reserved for what comes later, so no ticket written now uses them for something
 else: `workflow` and `stage`; `after` (tickets this one waits for); `parent` (the ticket this one
-is part of); `priority`; and `origin` (where it came from: a schedule, a planner, a tracker).
+is part of); and `priority`.
+
+`origin` isn't reserved any more: it's `<role>:<vm>`, who proposed a ticket (a `propose-ticket`,
+below). Only regisseur writes it. An author can't (it isn't in `$defs/authored`), and a human's
+edit of a draft keeps it.
 
 ### The schema
 
@@ -141,9 +145,10 @@ A ticket's shape is `crates/regisseur/types/ticket.json`, a JSON Schema (draft 2
 parts. `$defs/authored` is what an author writes: `id` (lowercase letters, digits and dashes),
 `title` (not empty), `text`, `repo?` (`OWNER/REPO`) and `role?`. The schema itself is the front
 matter: the authored fields but `id` (the file's name) and `text` (the body), plus `state` (one of
-[the states](#states)) and what regisseur adds (`agents`, `branch`, `pull_request`, `reason`),
+[the states](#states)) and what regisseur adds (`agents`, `branch`, `pull_request`, `reason`,
+`origin`),
 with `additionalProperties: false`. So the reserved names, and any field it doesn't name, are
-refused. `origin` is reserved but not in the schema until L3 adds it, so it is refused too.
+refused.
 
 regisseur checks every ticket file against it, with the `jsonschema` crate (the version mime uses),
 after parsing the YAML. A file that fails isn't run: it gets a `ticket.invalid` event and shows as
@@ -283,6 +288,8 @@ channels, but can't redefine them.
 | `conflict` | system → role | `pull_request`, `main`: the commit that conflicts, `files` |
 | `note` | human → role | `text` (up to 16 KiB), `refs` (URLs); see [lead.md](lead.md#part-2-saying-something-to-an-agent) |
 | `reply` | role → human | `text`, `refs`, `note`: the id of the note it answers |
+| `propose-ticket` | role → system | `id`, `title`, `text`, `repo?`, `role?`: exactly `$defs/authored`, nothing else; see [lead.md](lead.md#built-l3-part-1-an-agent-proposes-a-ticket) |
+| `proposed` | system → role | `ticket`, `outcome`: `draft` or `refused`, `reason` when refused; `refs` has the ticket file's URL when written |
 
 The instance declares the channels, as now. When it loads, regisseur checks that every channel its
 lifecycle and rules need is declared. If one is missing, it stops with a message naming the
@@ -428,6 +435,25 @@ The one thing a separate process would buy is that turns would survive a regisse
 matters while regisseur changes often, at step 7 itself, and costs a resumed turn each time. If it
 proves to be a problem, the module can become its own service, one per agent, without changing what
 it does.
+
+## Proposed tickets
+
+A role's agent may send `propose-ticket` if the instance has the channel. regisseur checks it as
+it checks a `write` from the viewer socket (`author.rs`, the same code): the schema, the repo and
+role, a role that delivers a pull request, an id not in use and not seen before. Then the ticket is
+written as `state: draft` with `origin: "<role>:<vm>"`, in a commit made by regisseur's App
+(`<id>: draft, proposed by worker:<vm> on <their ticket>`). The body can't carry `state` or any
+other field: the schema refuses it, and regisseur checks again; `origin` is set from the sender
+mime recorded.
+
+**A cap on open drafts** per VM: `[roles.<role>] drafts = N`, default 3. A draft is open while its
+file says `state: draft` with that `origin`; queueing or discarding it makes room. The proposal over
+the cap is refused, and the refusal says so.
+
+Either way the proposer gets `proposed`. It costs no turn of its budget: a `proposed` that arrives
+alone is held by the runner until something else does (a review, a note, the agent's next prompt),
+so it wakes no agent in review. An instance that lets a role send `propose-ticket` must also
+carry `proposed` to it, or regisseur stops at load, as for `not-ready`.
 
 ## Budgets
 
