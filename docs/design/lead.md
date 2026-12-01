@@ -46,11 +46,56 @@ This is a starting design, for review before any code.
 | What it is | A role, `lead`, in the instance: a µVM, a harness (Claude Code), channels, a budget, its own GitHub App. Spawned by regisseur on a ticket, like a worker. | Nothing new in how agents exist (principle 14); everything a worker is held to, it is. |
 | How it lives | One **lead ticket** at a time, `role: lead`, which the human queues to start a lead and cancels to end it. It delivers messages, not a pull request (`delivers = "messages"`), so the lifecycle's pull request rows don't apply and nothing nudges it for ending a turn without `ready-for-review`. | The lifecycle already has a place for roles that deliver something else ([regisseur.md](regisseur.md#decisions)). |
 | Its budget | Per day, not per life: `[roles.lead.budget] tokens_per_day`, `turns_per_day`, and `turn_minutes`. Spent, it waits until the next UTC day, saying so; it isn't blocked. | A conversation that goes on for weeks doesn't fit "30 turns over a ticket's life". |
-| Tickets it proposes | `propose-ticket` to `system`, as the [planner](regisseur.md#later-and-how-it-fits) was designed: a rule writes each one as a `draft`, committed by regisseur's App. The lead has no access to the work repo. | The design already had this for planners; the lead is the first role to use it. |
+| Tickets it proposes | `propose-ticket` to `system`, as the [planner](regisseur.md#later-and-how-it-fits) was designed: a rule writes each one as a `draft`, committed by regisseur's App. The lead can read the work repo but never writes it. | The design already had this for planners; the lead is the first role to use it. See [Writing tickets](#writing-tickets). |
 | What it knows | A `status` request to `system`, answered by regisseur with what `ls` says (tickets, states, questions waiting, slots, spend), and events it subscribes to (`ticket.review`, `ticket.blocked`, a question waiting), sent by rules. Repos, pull requests and reviews through GitHub, read-only. | It reads through the interfaces agents already have: mime and barre. No viewer socket in a µVM. |
 | Its GitHub App | `<instance>-lead`: contents read and pull requests read, on the product repos and the work repo. No write of any kind. | Read is all reviewing needs; a draft goes to the human, not to GitHub. |
 | Review drafts | A `review-draft` message to `human`: `pull_request`, `verdict` (`approve`, `changes`, `comment`), `text`, `evidence`. Shown on the ticket in the web app with a button that copies the text and opens the pull request. | The human's review stays the human's (principle 8); the draft only saves typing. |
 | Notes | `notes` to `system`: regisseur commits the body to `lead/notes.md` in the work repo, by its own App, replacing the last. A new lead's `task` includes it. | Memory across leads that the human can read and edit in git (principles 9, 15), without giving the lead the work repo. |
+
+## Writing tickets
+
+### One writer: regisseur
+
+Tickets stay GitHub native: a file in the work repo, and every change a commit the human can read,
+review and revert. But only regisseur's App commits there. Everyone else asks it to:
+
+- **The human,** from the web app, with `write`, `queue` and `discard` on the viewer socket
+  ([Part 1](#part-1-tickets-from-the-web-app)), or by committing to the work repo directly, as now.
+- **An agent,** with a `propose-ticket` message to `system`. It becomes a `draft`.
+
+No agent's identity can write the work repo. Workers get no token for it at all, and the lead's
+App only reads it. Why actions, not commits from the agents:
+
+- **States stay the human's.** An identity that can commit a ticket can also queue it, mark it
+  `done`, or change another one. Branch protection guards `main`, not what a file says.
+- **Checks come before the write.** regisseur refuses a bad id, an unknown repo or role, a reserved
+  field, or any state but `draft`, before there is a commit. A commit would only be checked after.
+- **One writer.** regisseur's view and git can't disagree, and two writers can't race.
+- **Where it came from can't be faked.** regisseur sets `origin` from the sender mime saw.
+- **Any harness can do it.** It's a message, so it doesn't depend on the agent's tools or on GitHub.
+
+A pull request per proposed ticket, merged to queue it, was the GitHub-native alternative. It
+would give agents push access to the work repo, make a draft as heavy as a code change, check the
+ticket after the merge, and turn Queue into a review. Not taken.
+
+### One schema: `ticket.json`
+
+A ticket's shape is written once, as a JSON Schema in `crates/regisseur/types/ticket.json`, like
+the message types beside it. It has two parts:
+
+- **What its author writes:** `id`, `title`, `text`, `repo?`, `role?`. `propose-ticket`'s schema
+  is this part, by `$ref`. `write` on the viewer socket is this part, plus `state` (`draft` or
+  `queued`).
+- **The front matter:** the author's fields, plus what regisseur adds (`agents`, `branch`,
+  `pull_request`, `reason`, `origin`). The state is one of
+  [regisseur's states](regisseur.md#states). The reserved names (`workflow`, `stage`, `after`,
+  `parent`, `priority`) and any field it doesn't name are refused.
+
+regisseur checks every ticket file against it, with the `jsonschema` crate mime already uses, in
+place of the checks `ticket.rs` makes in code now. A file that fails isn't run and gets a
+`ticket.invalid` event with the reason, as today. The web app checks the New ticket form against
+the same file before it sends, so the form and regisseur can't disagree. The schema can say what
+a field looks like. Whether a repo or role exists is the instance's, so regisseur checks that.
 
 ## Part 1: tickets from the web app
 
@@ -142,6 +187,16 @@ types = ["task", "status", "ticket-event"]
 
 Instance configuration lives outside this repo, as always; this is the shape, not a file to copy.
 
+Workers can propose tickets too: something found outside their ticket, such as a bug next door
+or a missing test, becomes a draft instead of a line in a pull request. One more channel:
+
+```toml
+[[mime.channels]]
+from = "worker"
+to = "system"
+types = ["ready-for-review", "propose-ticket"]
+```
+
 ### regisseur
 
 - `delivers = "messages"`: no pull request rows, no nudge. The ticket stays `in-flight` while the
@@ -152,8 +207,9 @@ Instance configuration lives outside this repo, as always; this is the shape, no
   `propose-ticket` (`id`, `title`, `text`, `repo?`, `role?`), `status` (empty asking, `ls`'s
   answer replying), `ticket-event` (`ticket`, `event`, `pull_request?`), `notes` (`text`).
 - `propose-ticket` is written as `write` from the viewer socket is, with `state: draft` always and
-  `origin: "lead:<vm>"` in the front matter, so the draft says where it came from. It is refused
-  the same way, plus: at most 20 open drafts from the lead.
+  `origin: "<role>:<vm>"` in the front matter (`lead:<vm>`, `worker:<vm>`), so the draft says
+  where it came from. It is refused the same way, plus a cap on open drafts per role: 20 for the
+  lead, 3 for each worker. A worker's drafts name its own ticket in the commit message.
 - A rule, `notify-lead`, sends `ticket-event` to the lead on the events it names.
 
 ### The VM
@@ -184,7 +240,8 @@ will one day follow them, and makes that harmless:
 - **Everything it makes is a draft for the human.** A proposed ticket can't be queued, a review
   can't be posted, a note can't be written, except by the human's click. The web app shows a draft
   exactly as it will be written, front matter included, before Queue.
-- **A proposal is narrow.** `id`, `title`, `text`, and an existing `repo` and `role`. No `state`,
+- **A proposal is narrow.** `id`, `title`, `text`, and an existing `repo` and `role`, as
+  `ticket.json` says. No `state`,
   no reserved field, no `after` or `priority` until they exist and are designed for it. regisseur
   checks it, not the lead.
 - **No lead-to-worker channel.** A lead that could message a worker could pass on an injection, or
@@ -194,6 +251,8 @@ will one day follow them, and makes that harmless:
 - **Read-only everywhere.** Its App can't push; barre gives it no other credential; it has no host
   access. A compromised lead can read what it could already read and send messages to the human
   and to `system` on its channels.
+- **A worker's proposal is a draft too.** A worker reads untrusted text as the lead does; what it
+  proposes waits for the human like the lead's, with its own lower cap.
 - **The record is complete.** Every proposal, draft, note and status request is in mime's record;
   every draft written is a commit with `origin`.
 
@@ -204,9 +263,9 @@ with the human's credentials. The lead has neither. This is a step down in reach
 
 | | Goal | Done when |
 |---|---|---|
-| L1 | Tickets from the app | The human writes a ticket in the web app, saves it as a draft, edits it, and queues it; it runs and ends in a pull request. Each change is a commit by regisseur's App saying it came from the web app. A `write` with a used id, an unknown role, or a state other than `draft` and `queued` is refused, and so is a `POST` without the token. |
+| L1 | Tickets from the app | The human writes a ticket in the web app, saves it as a draft, edits it, and queues it; it runs and ends in a pull request. Each change is a commit by regisseur's App saying it came from the web app. A `write` with a used id, an unknown role, or a state other than `draft` and `queued` is refused, and so is a `POST` without the token. regisseur and the form check tickets against `ticket.json`, and a ticket file that doesn't match it gets `ticket.invalid`. |
 | L2 | Notes | On a running ticket the human sends a note; the agent replies at the end of its turn and carries on. A note to an agent waiting for review wakes it. Both are in the Conversation and in mime's record with `via: "viewer"`. |
-| L3 | A lead that proposes | The human starts a lead from the web app, describes a change, answers its questions, and queues the draft it proposes. Its daily budget is counted and, spent, it waits for the next day. A proposal with a reserved field is refused. Its notes are in `lead/notes.md`, and a new lead reads them. |
+| L3 | A lead that proposes | The human starts a lead from the web app, describes a change, answers its questions, and queues the draft it proposes. Its daily budget is counted and, spent, it waits for the next day. A proposal with a reserved field is refused. Its notes are in `lead/notes.md`, and a new lead reads them. A worker's proposal is a draft with `origin: "worker:<vm>"`, and its fourth open one is refused. |
 | L4 | A lead that reviews | On a real ticket reaching `review`, the lead sends a review draft with the tests' result, screenshots at two widths and a measurement, and the human posts it on GitHub. The worker gets it through `send-review` as from any review. |
 
 L1 and L2 stand alone and are worth doing first.
