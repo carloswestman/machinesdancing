@@ -227,7 +227,7 @@ test("when playback catches up with now, it goes live by itself; Go live does to
   await r.advance(0);
   assert.equal(r.state().live, false);
   r.clear();
-  r.travel.setSpeed(10);
+  r.travel.setSpeed(60);
   await r.advance(5_000);
   assert.equal(r.state().live, true);
   assert.deepEqual(r.log.filter((x) => x.startsWith("reset") || x.startsWith("live")), ["reset:live", "live-open"]);
@@ -278,4 +278,37 @@ test("the bar counts agents from the day's lines: once the day is covered, and a
   await r.advance(500);
   const q = r.trend()!;
   assert.equal(q.max[q.max.length - 1], 3);
+});
+
+test("a day picked while playing takes the moment watched with it, at the same time of day, and keeps playing", async () => {
+  const r = rig({
+    "2026-11-27": [mime("x", "2026-11-27T07:27:30")],
+    "2026-11-28": [mime("a", "2026-11-28T07:27:30"), mime("b", "2026-11-28T07:40:00")],
+  });
+  r.travel.setView({ day: "2026-11-28" });
+  r.travel.seek(at("2026-11-28T07:27:00"));
+  await r.advance(0);
+  r.travel.setSpeed(60);
+  assert.equal(r.state().playing, true);
+  await r.advance(10_000); // 10 minutes of the record
+  const before = r.state().play!;
+  assert.equal(dayOf(before.at), "2026-11-28");
+  r.travel.setView({ day: "2026-11-27" });
+  await r.advance(0);
+  assert.deepEqual(r.state().view, { day: "2026-11-27" });
+  assert.equal(r.state().playing, true);
+  assert.equal(r.state().speed, 60);
+  await r.advance(5_000);
+  assert.deepEqual(r.state().view, { day: "2026-11-27" });
+  const p = r.state().play!;
+  assert.equal(dayOf(p.at), "2026-11-27");
+  assert.equal(p.speed, 60);
+  // Paused stays paused, and the moment is 24 h earlier.
+  r.travel.pause();
+  const at0 = r.state().at;
+  r.travel.setView({ day: "2026-11-26" });
+  await r.advance(0);
+  assert.equal(r.state().playing, false);
+  assert.equal(r.state().at, at0 - 86_400_000);
+  assert.deepEqual(r.state().view, { day: "2026-11-26" });
 });

@@ -61,7 +61,8 @@ if (steady) {
   const scenarios = [
     { name: "generated, 720×", url: `/?replay=generated&tickets=${tickets}&speed=720&from=13`, history: false },
     { name: "2026-11-29, 600×", url: "/?replay=2026-11-29&speed=600", history: true },
-    { name: "time bar playing 2026-11-29, 600×", url: "/", history: true, bar: true },
+    { name: "time bar playing yesterday, 600×", url: "/", history: true, bar: true, barSpeed: 600 },
+    { name: "time bar playing yesterday, 14400×", url: "/", history: true, bar: true, barSpeed: 14400 },
   ];
   for (const sc of scenarios) {
     for (const [w, h] of [[1280, 800], [400, 800]]) {
@@ -78,11 +79,12 @@ if (steady) {
       if (sc.bar) {
         await page.waitForSelector('[data-steady="timebar"]');
         await page.waitForTimeout(2000);
-        await page.locator('input[type="date"]').fill("2026-11-29");
+        await page.getByRole("button", { name: "Previous day" }).click();
         await page.waitForTimeout(1500);
         const box = await page.getByRole("slider").boundingBox();
         await page.mouse.click(box.x + box.width * 0.55, box.y + box.height / 2);
-        await page.getByRole("button", { name: "600×" }).click();
+        await page.getByRole("button", { name: /^Speed/ }).click();
+        await page.getByRole("menuitemradio", { name: new RegExp(`^${sc.barSpeed}×`) }).click();
       }
       await page.waitForTimeout(1500);
       await page.evaluate(() => {
