@@ -4,6 +4,7 @@ import { ApiError, feedItem, mergeMessages, type FeedItem, type Message, type So
 import { follow, type StreamHandlers } from "./sse.ts";
 import { load, parseReplay, playReplay, type ReplayConfig, type ReplayLine } from "./replay.ts";
 import { Travel, type Mark, type Speed, type TravelState, type View } from "./timebar.ts";
+import type { Presence } from "./trend.ts";
 import { GraphStore, isBarreRefusal, type BarreLine } from "./graph.ts";
 import type { Metrics, Range } from "./metrics.ts";
 
@@ -18,6 +19,8 @@ const FEED_MAX = 300;
 export interface TimeApi {
   state: TravelState;
   marks: Mark[];
+  /** How many agents there were, minute by minute, over the bar's window. */
+  trend?: Presence;
   seek(at: number, play?: boolean): void;
   scrub(at: number): void;
   play(): void;
@@ -54,6 +57,7 @@ export function useLive(): Live {
   const [note, setNote] = useState<string | undefined>();
   const [travelState, setTravelState] = useState<TravelState | undefined>();
   const [marks, setMarks] = useState<Mark[]>([]);
+  const [trend, setTrend] = useState<Presence | undefined>();
   const travel = useRef<Travel | undefined>(undefined);
   const [live, setLive] = useState<Omit<Live, "graph" | "time" | "past">>({
     connected: false,
@@ -152,6 +156,7 @@ export function useLive(): Live {
         watch: (ms) => graph.setTime(ms),
         onState: setTravelState,
         onMarks: setMarks,
+        onTrend: setTrend,
         clock: { now: () => performance.now(), setTimeout: (f, ms) => setTimeout(f, ms), clearTimeout: (x) => clearTimeout(x as number) },
         wall: () => Date.now(),
       });
@@ -183,6 +188,7 @@ export function useLive(): Live {
       travelState && {
         state: travelState,
         marks,
+        trend,
         seek: (at, play) => travel.current?.seek(at, play),
         scrub: (at) => travel.current?.scrub(at),
         play: () => travel.current?.play(),
@@ -191,7 +197,7 @@ export function useLive(): Live {
         goLive: () => travel.current?.goLive(),
         setView: (v) => travel.current?.setView(v),
       },
-    [travelState, marks],
+    [travelState, marks, trend],
   );
   return { ...live, graph, time, past: replay !== null || (travelState !== undefined && !travelState.live), replay: replay === null ? undefined : "error" in replay ? replay : { config: replay, note } };
 }

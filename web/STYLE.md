@@ -185,6 +185,16 @@ it, and under it a row, **always `36 px` high**, with Play, Pause and the speeds
 Not live, the playhead is a `fg` line with a round head. Colour is never the only signal: the word is always there.
 
 - Along the bar, the hours every 3 h UTC (the date at midnight) in `muted`. "Live" is the button alone while live.
+- **The trend** (how many agents were present) is a filled area along the bottom of the track, under a soft
+  top edge, behind everything: the rule, the hours, the marks, the playhead and the thumb stay on top as
+  before. It is inside the same `48 px` (the bar doesn't grow) and at its peak reaches `65 %` of it. One
+  neutral tone: `muted` at `14 %` opacity, and the part before the playhead drawn over it once more, so a
+  little stronger (never an accent: those are the marks'). The highest count of the window shown (the last
+  24 hours, or the day picked) is the full height, zero the bottom; a window with no agents has no curve.
+  It is made of columns `4 px` wide, each the mean of the minutes under it, smoothed over three (about
+  12 px), so a count that changes for a second shows but doesn't spike it. No motion: it doesn't ease in;
+  live, it grows as lines come, at most four times a second. `aria-hidden`: the words are "Up to N agents at
+  once." in `muted` under the row, with the day's other text.
 - **Marks** within 14 px of each other are one, with a count, in the heaviest kind (question, blocked, refused). A mark is the glyph itself, in its accent, above the rule: `?` `human`, `■` `blocked`, `✕` `refused`
   (the same meanings as everywhere, from `MEANING`). They are `aria-hidden`; the list "Marks on the
   bar" (buttons: glyph, word, time, ticket, text) is what the keyboard and a screen reader use. A click

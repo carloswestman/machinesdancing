@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MAX_DAYS, group, hourLabels, Travel, countUpTo, dayOf, markOf, stamp, windowOf, type Mark, type TravelDeps, type TravelState } from "./timebar.ts";
+import type { Presence } from "./trend.ts";
 import type { Clock, ReplayLine } from "./replay.ts";
 
 const T0 = Date.parse("2026-11-29T12:00:00Z");
@@ -28,6 +29,7 @@ function rig(days: Record<string, ReplayLine[]>) {
   let states: TravelState[] = [];
   let marks: Mark[] = [];
   let lives = 0;
+  let trends: Presence | undefined;
   const deps: TravelDeps = {
     loadDay: async (day) => {
       fetched.push(day);
@@ -45,6 +47,7 @@ function rig(days: Record<string, ReplayLine[]>) {
     watch: () => {},
     onState: (s) => states.push(s),
     onMarks: (m) => (marks = m),
+    onTrend: (p) => (trends = p),
     clock,
     wall: () => T0 + now,
   };
@@ -63,7 +66,7 @@ function rig(days: Record<string, ReplayLine[]>) {
     await new Promise((r) => setImmediate(r));
   };
   const travel = new Travel(deps);
-  return { travel, advance, log, fetched, state: () => travel.state, marks: () => marks, lives: () => lives, clear: () => log.splice(0) };
+  return { travel, advance, log, fetched, state: () => travel.state, marks: () => marks, trend: () => trends, lives: () => lives, clear: () => log.splice(0) };
 }
 
 test("the bar covers the last 24 hours, or a day", () => {
@@ -217,4 +220,20 @@ test("marks close together are one mark with a count, the heaviest kind showing;
   const g = group([m(100, "refused"), m(102, "refused"), m(104, "question"), m(300, "blocked")], start, span, 600);
   assert.deepEqual(g.map((x) => [x.kind, x.count]), [["question", 3], ["blocked", 1]]);
   assert.deepEqual(hourLabels(at("2026-11-28T22:30:00"), at("2026-11-29T07:00:00")).map((h) => h.text), ["00:00".replace("00:00", "11-29"), "03:00", "06:00"].map((x) => x));
+});
+
+test("the bar counts agents from the day's lines: once the day is covered, and as lines come live", async () => {
+  const spawn = (id: string, iso: string, vm: string) => reg(id, iso, { event: "agent.spawned", vm, ticket: `t-${vm}` });
+  const r = rig({ "2026-11-28": [], "2026-11-29": [spawn("a", "2026-11-29T10:00:00", "a"), spawn("b", "2026-11-29T10:30:00", "b")] });
+  await r.travel.cover();
+  await r.advance(0);
+  const p = r.trend();
+  assert.ok(p);
+  const m = (iso: string) => Math.floor((at(iso) - p.origin) / 60_000);
+  assert.equal(p.max[m("2026-11-29T10:10:00")], 1);
+  assert.equal(p.max[m("2026-11-29T10:45:00")], 2);
+  r.travel.noteLive(spawn("c", "2026-11-29T12:00:30", "c"));
+  await r.advance(500);
+  const q = r.trend()!;
+  assert.equal(q.max[q.max.length - 1], 3);
 });
