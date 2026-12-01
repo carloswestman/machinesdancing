@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useNow, type TimeApi } from "../hooks.ts";
 import { MEANING, Notice, cn } from "./ui.tsx";
 import { areaPath, trendOf, STEP_MS as TREND_STEP } from "../trend.ts";
-import { MARK_LEAD_MS, SPEEDS, dayOf, group, hourLabels, stamp, windowOf, type Group } from "../timebar.ts";
+import { MARK_LEAD_MS, SPEEDS, dayOf, group, hourLabels, playheadFrac, stamp, windowOf, type Group } from "../timebar.ts";
 
 const STEP_MS = 60_000;
 const BIG_STEP_MS = 10 * 60_000;
@@ -36,7 +36,25 @@ export function TimeBar({ time, attached = false }: { time: TimeApi; attached?: 
   const trend = useMemo(() => trendOf(time.trend, minute * TREND_STEP, minute * TREND_STEP + span, width), [time.trend, minute, span, width]);
   const trendHeight = 48;
   const d = useMemo(() => areaPath(trend, width, trendHeight), [trend, width]);
+  const headRef = useRef<HTMLSpanElement>(null);
+  const clipRef = useRef<SVGRectElement>(null);
   const hereFrac = s.live ? 1 : Math.min(1, Math.max(0, (s.at - start) / span));
+  // While playing, the playhead (and the trend before it) is moved on every frame from the playback
+  // clock: a transform and an attribute on two elements, no render. Not tied to prefers-reduced-motion:
+  // where it is, is information.
+  useEffect(() => {
+    const play = s.play;
+    if (!play || s.live) return;
+    let raf = 0;
+    const frame = () => {
+      const f = playheadFrac(play, performance.now(), start, span);
+      if (headRef.current) headRef.current.style.transform = `translateX(${f * width}px) translateX(-50%)`;
+      if (clipRef.current) clipRef.current.setAttribute("width", String(f * width));
+      raf = requestAnimationFrame(frame);
+    };
+    frame();
+    return () => cancelAnimationFrame(raf);
+  }, [s.play, s.live, start, span, width]);
   const drag = useRef<{ x: number; moved: boolean } | undefined>(undefined);
   const pos = (at: number) => `${Math.min(100, Math.max(0, ((at - start) / span) * 100))}%`;
   const viewingToday = !s.view.day;
@@ -129,7 +147,7 @@ export function TimeBar({ time, attached = false }: { time: TimeApi; attached?: 
             <svg aria-hidden data-trend className="pointer-events-none absolute inset-0 h-full w-full text-muted" viewBox={`0 0 ${width} ${trendHeight}`} preserveAspectRatio="none">
               <defs>
                 <clipPath id="trend-before">
-                  <rect x="0" y="0" width={hereFrac * width} height={trendHeight} />
+                  <rect ref={clipRef} x="0" y="0" width={hereFrac * width} height={trendHeight} />
                 </clipPath>
               </defs>
               <path d={d} fill="currentColor" opacity="0.14" />
@@ -153,7 +171,7 @@ export function TimeBar({ time, attached = false }: { time: TimeApi; attached?: 
             </span>
           ))}
           {!s.live && (
-            <span aria-hidden className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-fg" style={{ left: pos(s.at) }}>
+            <span ref={headRef} aria-hidden className="absolute inset-y-0 left-0 w-0.5 bg-fg" style={{ transform: `translateX(${hereFrac * width}px) translateX(-50%)` }}>
               <span className="absolute -left-1 bottom-0 h-2 w-2.5 rounded-full bg-fg" />
             </span>
           )}

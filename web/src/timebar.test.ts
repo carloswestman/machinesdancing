@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MAX_DAYS, group, hourLabels, Travel, countUpTo, dayOf, markOf, stamp, windowOf, type Mark, type TravelDeps, type TravelState } from "./timebar.ts";
+import { MAX_DAYS, group, playheadAt, playheadFrac, hourLabels, Travel, countUpTo, dayOf, markOf, stamp, windowOf, type Mark, type TravelDeps, type TravelState } from "./timebar.ts";
 import type { Presence } from "./trend.ts";
 import type { Clock, ReplayLine } from "./replay.ts";
 
@@ -100,10 +100,17 @@ test("a seek applies the day up to the moment at once, with nothing travelling, 
   await r.advance(19_000);
   assert.deepEqual(r.log, []);
   await r.advance(1_000);
-  // Then there is nothing until now, which is long: back to live.
-  assert.deepEqual(r.log.slice(0, 1), ["c"]);
-  assert.match(r.log[1], /^say:Nothing has happened since 10:00:40 UTC: back to live/);
+  // Then nothing is said about the quiet until now, and it isn't cut short: still playing at 1×.
+  assert.deepEqual(r.log, ["c"]);
+  await r.advance(3_600_000);
+  assert.equal(r.state().live, false);
+  assert.equal(r.state().playing, true);
+  assert.ok(!(r.log as string[]).some((x) => x.startsWith("say:")));
+  // At 600× it reaches now in about 12 s, and goes live by itself.
+  r.travel.setSpeed(600);
+  await r.advance(14_000);
   assert.equal(r.state().live, true);
+  assert.ok(!(r.log as string[]).some((x) => x.startsWith("say:")), r.log.join("|"));
 });
 
 test("forward in the same day applies only what is between; backward starts again", async () => {
@@ -148,23 +155,58 @@ test("a day is fetched once and kept, within a limit", async () => {
   assert.ok(r.travel.kept.length <= MAX_DAYS);
 });
 
-test("an empty stretch at the chosen speed is skipped to the next line, and the feed says so", async () => {
-  const r = rig({ "2026-11-29": [mime("a", "2026-11-29T09:00:00"), mime("b", "2026-11-29T09:30:00")] });
-  r.travel.seek(at("2026-11-29T09:00:30"));
-  await r.advance(300);
-  assert.ok(r.log.some((x) => x.startsWith("say:Nothing happened from 09:00:30 to 09:30:00 UTC")), r.log.join("|"));
+test("a quiet stretch takes the time it takes: two hours at 1×, 12 s at 600×, nothing skipped or said", async () => {
+  const lines = [mime("a", "2026-11-29T09:00:00"), mime("b", "2026-11-29T11:00:00")];
+  const r = rig({ "2026-11-29": lines });
+  r.travel.seek(at("2026-11-29T09:00:00"));
+  await r.advance(0);
+  r.clear();
+  await r.advance(7_199_000);
+  assert.ok(!r.log.includes("b"), "no jump");
+  assert.ok(!r.log.some((x) => x.startsWith("say:")));
+  assert.ok(Math.abs(r.state().at - at("2026-11-29T10:59:59")) <= 250);
+  await r.advance(1_000);
   assert.ok(r.log.includes("b"));
-  // At 60× the same half hour is 30 s: not skipped.
-  const q = rig({ "2026-11-29": [mime("a", "2026-11-29T09:00:00"), mime("b", "2026-11-29T09:30:00")] });
-  q.travel.seek(at("2026-11-29T09:00:30"), false);
+  assert.ok(!r.log.some((x) => x.startsWith("say:")));
+
+  const q = rig({ "2026-11-29": lines });
+  q.travel.seek(at("2026-11-29T09:00:00"), false);
   await q.advance(0);
-  q.travel.setSpeed(60);
+  q.travel.setSpeed(600);
   q.travel.play();
   q.clear();
-  await q.advance(10_000);
-  assert.ok(!q.log.some((x) => x.startsWith("say:")));
-  await q.advance(20_000);
+  await q.advance(11_900);
+  assert.ok(!q.log.includes("b"));
+  await q.advance(200);
   assert.ok(q.log.includes("b"));
+  assert.ok(!q.log.some((x) => x.startsWith("say:")));
+});
+
+test("the playhead is computed from the playback clock, in proportion to time", () => {
+  const c = { at: 1_000_000, when: 5_000, speed: 600 };
+  assert.equal(playheadAt(c, 5_000), 1_000_000);
+  assert.equal(playheadAt(c, 5_016), 1_000_000 + 16 * 600);
+  assert.equal(playheadAt(c, 6_000), 1_000_000 + 600_000);
+  // Frames 16 ms apart move it the same distance each, whatever React did between.
+  const a = playheadAt(c, 5_100);
+  const b = playheadAt(c, 5_116);
+  const d = playheadAt(c, 5_132);
+  assert.equal(b - a, d - b);
+  // As a fraction of a bar: 1 h wide at the start; clamped.
+  assert.equal(playheadFrac({ at: 0, when: 0, speed: 1 }, 1_800_000, 0, 3_600_000), 0.5);
+  assert.equal(playheadFrac({ at: 0, when: 0, speed: 1 }, 7_200_000, 0, 3_600_000), 1);
+  assert.equal(playheadFrac({ at: 0, when: 10, speed: 1 }, 0, 0, 3_600_000), 0);
+});
+
+test("the playback clock is in the state while playing, and not when paused", async () => {
+  const r = rig({ "2026-11-29": [mime("a", "2026-11-29T09:00:00")] });
+  r.travel.seek(at("2026-11-29T09:00:00"));
+  await r.advance(1_000);
+  assert.deepEqual(r.state().play, { at: at("2026-11-29T09:00:00"), when: 0, speed: 1 });
+  r.travel.setSpeed(60);
+  assert.deepEqual(r.state().play, { at: at("2026-11-29T09:00:00") + 1_000, when: 1_000, speed: 60 });
+  r.travel.pause();
+  assert.equal(r.state().play, undefined);
 });
 
 test("playing across midnight fetches the next day", async () => {

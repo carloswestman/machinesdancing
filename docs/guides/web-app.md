@@ -216,8 +216,9 @@ recorded says so), and "Last 24 hours" comes back.
 - Not live, there are **Play** and **Pause**, a speed (**1×, 10×, 60×, 600×**) and **Go live**.
   When playing catches up with now, the page goes live by itself.
 - The bar and a note under the header give the moment you're watching, in UTC, and say it isn't
-  live. A stretch with nothing in it (more than a minute at the chosen speed) is skipped to the
-  next line, and the Live feed says so.
+  live. Playback runs in proportion to time, at the chosen speed: at 1× a quiet ten minutes takes
+  ten minutes, and nothing is skipped (use a faster speed, the trend on the bar or a drag to get
+  to where something happened). The playhead glides, also with reduced motion.
 - **Marks**: a `?` for a question for you, a `■` for a block and a `✕` for a refusal, in their
   colours (several close together are one, with a count). The hours are labelled along the bar. Click one to go to 10 seconds before it. "Marks on the bar" under it lists them as
   buttons, for the keyboard.
