@@ -198,12 +198,12 @@ export function TimeBar({ time, attached = false }: { time: TimeApi; attached?: 
             </>}
         </span>
         {viewingToday ? (
-          <button type="button" className={cn("btn shrink-0 font-semibold", s.live ? "text-active" : "")} aria-pressed={s.live} onClick={time.goLive}>
+          <button type="button" className={cn("ctl shrink-0 font-semibold", s.live ? "text-active" : "")} aria-pressed={s.live} onClick={time.goLive}>
             <span aria-hidden className={s.live ? "pulse" : undefined}>●</span> Live
           </button>
         ) : (
           !s.live && (
-            <button type="button" className="btn shrink-0" onClick={time.goLive}>
+            <button type="button" className="ctl shrink-0" onClick={time.goLive}>
               Go live
             </button>
           )

@@ -401,8 +401,18 @@ export class Travel {
   /** Picks a day for the bar to cover, or the last 24 hours. */
   setView(view: View) {
     const day = view.day && view.day !== dayOf(this.d.wall()) ? view.day : undefined;
+    const from = this.s.live ? undefined : this.s.playing ? this.virtual() : this.s.at;
     this.set({ view: { day } });
     void this.cover({ day });
+    if (from === undefined) return;
+    // Watching a past moment: it goes with the day, at the same time of day (playing stays playing, at the same speed).
+    // Otherwise the playhead would be outside the new window and `follow` would take the window back to it.
+    const wall = this.d.wall();
+    const { start, end } = windowOf({ day }, wall);
+    const tod = ((from % DAY_MS) + DAY_MS) % DAY_MS;
+    let to = (day ? dayStart(day) : dayStart(dayOf(wall))) + tod;
+    if (!day && to > wall) to -= DAY_MS;
+    this.seek(Math.max(start, Math.min(end, to)), this.s.playing);
   }
 
   /** Back to the right end: the page is live again, with the live streams reopened. */
