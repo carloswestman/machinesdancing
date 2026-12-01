@@ -1,9 +1,9 @@
 import * as Tabs from "@radix-ui/react-tabs";
 import { useCallback, useMemo, useState } from "react";
 import { useEvents, useMessages, useTicket, type Live } from "../hooks.ts";
-import { endpoints, isFinished, mergeMessages, related, type Message } from "../model.ts";
+import { askable, endpoints, isFinished, mergeMessages, related, type Message } from "../model.ts";
 import * as write from "../write.ts";
-import { StopButton } from "./Actions.tsx";
+import { AskUnder, StopButton } from "./Actions.tsx";
 import { Badge, Link, Notice, cn } from "./ui.tsx";
 import { AgentLine } from "./Tickets.tsx";
 import { Chat } from "./Chat.tsx";
@@ -30,6 +30,14 @@ export function TicketView({ id, live }: { id: string; live: Live }) {
       setSent((s) => [...s, { id: r.id, at: new Date().toISOString(), from: "human", to: q.from, type: "answer", refs: [q.id], body: { text } }]);
     },
     [id],
+  );
+  const ask = useCallback(
+    async (text: string, to?: string) => {
+      const r = await write.note(id, text, to);
+      const target = to ?? (ticket ? askable(ticket)[0] : undefined);
+      setSent((s) => [...s, { id: r.id, at: new Date().toISOString(), from: "human", to: target, type: "note", body: { text } }]);
+    },
+    [id, ticket],
   );
   const all = useMemo<Message[]>(() => {
     const fetched = mergeMessages(msgs.data ?? [], sent);
@@ -93,6 +101,7 @@ export function TicketView({ id, live }: { id: string; live: Live }) {
             <p className="text-xs text-muted">The record is long: only the oldest part of it was searched.</p>
           )}
           {msgs.data && <Chat messages={all} answer={ticket && !isFinished(ticket) ? answer : undefined} />}
+          {msgs.data && <AskUnder ticket={ticket} ask={ask} />}
         </section>
         <div className="min-w-0 space-y-4">
         <section aria-labelledby="timeline-h" className="space-y-2">

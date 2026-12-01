@@ -4,13 +4,14 @@
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useEgress, useEvents, useGraphVersion, useMessages, useTicket, type Live, type Loaded } from "../hooks.ts";
-import { endpoints, formatWait, isFinished, mergeMessages, related, type Message, type TicketEvent, type TicketList } from "../model.ts";
+import { askable, endpoints, formatWait, isFinished, mergeMessages, related, type Message, type TicketEvent, type TicketList } from "../model.ts";
 import { STATE_WORD, isBarreRefusal, same, type AgentNode, type AgentState, type Attention, type BarreLine, type Edge, type GraphStore, type Hub, type Selection } from "../graph.ts";
 import { prLabel } from "../metrics.ts";
 import * as write from "../write.ts";
 import { go } from "../route.ts";
 import { GraphCanvas } from "./GraphCanvas.tsx";
 import { Chat } from "./Chat.tsx";
+import { AskUnder } from "./Actions.tsx";
 import { Timeline } from "./Timeline.tsx";
 import { Feed } from "./Feed.tsx";
 import { AgentLine } from "./Tickets.tsx";
@@ -235,6 +236,7 @@ interface TicketData {
   events?: TicketEvent[];
   errors: string[];
   answer?: (q: Message, text: string) => Promise<void>;
+  ask?: (text: string, to?: string) => Promise<void>;
   /** Where the full ticket is; a replay has none (the instance isn't what it plays). */
   openable: boolean;
   complete?: boolean;
@@ -272,13 +274,21 @@ function useLiveTicket(id: string, live: Live): TicketData {
     },
     [id],
   );
+  const ask = useCallback(
+    async (text: string, to?: string) => {
+      const r = await write.note(id, text, to);
+      const target = to ?? (ticket ? askable(ticket)[0] : undefined);
+      setSent((s) => [...s, { id: r.id, at: new Date().toISOString(), from: "human", to: target, type: "note", body: { text } }]);
+    },
+    [id, ticket],
+  );
   const all = useMemo<Message[]>(() => {
     const fetched = mergeMessages(msgs.data ?? [], sent);
     const ends = ticket ? endpoints(ticket, fetched, live.mime) : new Set<string>();
     return mergeMessages(fetched, ticket ? live.mime.filter((m) => related(m, ticket, ends)) : []);
   }, [msgs.data, sent, live.mime, ticket]);
   const errors = [t.error && `${t.error.tool ?? "tickets"}: ${t.error.message}`, msgs.error && `messages: ${msgs.error.message}`, timeline.error && `timeline: ${timeline.error.message}`].filter((x): x is string => !!x);
-  return { ticket, messages: msgs.data || sent.length ? all : undefined, events: timeline.data?.events, errors, answer: ticket && !isFinished(ticket) ? answer : undefined, openable: true, complete: msgs.complete };
+  return { ticket, messages: msgs.data || sent.length ? all : undefined, events: timeline.data?.events, errors, answer: ticket && !isFinished(ticket) ? answer : undefined, ask, openable: true, complete: msgs.complete };
 }
 
 function Errors({ errors }: { errors: string[] }) {
@@ -336,6 +346,7 @@ function TicketPanel({ id, node, live, now }: { id: string; node?: AgentNode; li
         <h4 className="font-semibold">Conversation</h4>
         {d.complete === false && <p className="text-xs text-muted">The record is long: only the oldest part of it was searched.</p>}
         {d.messages ? <Chat messages={d.messages} answer={d.answer} className="h-72" /> : <p className="text-sm text-muted">Loading…</p>}
+        {d.messages && <AskUnder ticket={d.ticket} ask={d.ask} />}
       </section>
       <section aria-label="Timeline" className="space-y-1">
         <h4 className="font-semibold">Timeline</h4>

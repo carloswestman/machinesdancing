@@ -67,6 +67,7 @@ export function writer(f: Fetch = (i, n) => fetch(i, n)) {
 const post = writer();
 
 export const answer = (ticket: string, question: string, text: string) => post<{ id: string }>("/api/answer", { ticket, question, text });
+export const note = (ticket: string, text: string, to?: string) => post<{ id: string }>("/api/note", to ? { ticket, text, to } : { ticket, text });
 export const stop = (ticket: string) => post<{ ticket: string; state: string }>("/api/stop", { ticket });
 
 export interface TicketBody {

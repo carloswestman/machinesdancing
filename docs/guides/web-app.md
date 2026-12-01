@@ -189,6 +189,20 @@ Click a ticket's name. The page shows:
 
 A very long record is searched only in its oldest part; the page says so when that happens.
 
+## Saying something to an agent
+
+Under a ticket's Conversation (on the ticket page and in the graph's side panel) there is a box,
+**Ask or tell the agent**, for a ticket that has an agent and isn't finished. Type a note and press
+**Send** (or Ctrl/Cmd+Enter). It goes to the agent as `human`, through mime, and shows in the chat
+as your **note**. The agent reads it when its current turn ends, and answers with a **reply**,
+which links back ("↩ to your note"); it then carries on. Nothing interrupts a turn: to change
+course at once, stop the ticket.
+
+A note costs a turn of the ticket's budget; if the agent is waiting for review, the note wakes it
+for a turn. If the budget is spent, or the instance has no channel for notes, the box says who
+refused and why, and your text stays. A ticket with two agents lets you pick which one the note
+goes to. Notes are limited to 16 KiB.
+
 ## Answering a question
 
 An agent's `question` to you is marked **? waiting for an answer**, glows amber, and has an answer
