@@ -440,7 +440,8 @@ barre's log counts requests to `api.anthropic.com` per VM, which checks the coun
 
 How many agents run at once is the instance's `regisseur.max_agents`: 2 to start, for hemlock's
 memory. It counts every agent with a VM, blocked ones too, since they keep theirs. Queued tickets
-wait for a slot, oldest first (architecture open question 10).
+wait for a slot, oldest first (architecture open question 10). With several instances on a host,
+the slots are the host's, shared between them; see [Several instances](instances.md#several-instances).
 
 ## Configuration
 
@@ -506,7 +507,8 @@ sandboxing: the commands it runs through sudo run in its namespace, and need the
 regisseur reads is partly written by agents: messages (checked by mime), and pull requests. So it
 parses them as data. Nothing an agent writes reaches a command line or a shell.
 
-One host, one instance to start. Nothing in its state assumes there is only one.
+One host, one instance to start. Nothing in its state assumes there is only one. A second
+instance on the host gets a regisseur of its own ([instances.md](instances.md#two-instances-on-one-host)).
 
 ## Milestones
 
