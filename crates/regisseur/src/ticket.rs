@@ -6,9 +6,11 @@
 //! included, stays as it was.
 
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
 
+use jsonschema::Validator;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -47,12 +49,60 @@ impl std::fmt::Display for State {
     }
 }
 
-/// Fields kept for what comes later, so no ticket uses them for something
-/// else now (docs/design/regisseur.md#tickets).
-const RESERVED: &[&str] = &["workflow", "stage", "after", "parent", "priority", "origin"];
+/// The schema (types/ticket.json): the front matter, and in `$defs` what
+/// its author writes.
+const SCHEMA: &str = include_str!("../types/ticket.json");
+
+fn schema() -> Value {
+    serde_json::from_str(SCHEMA).expect("types/ticket.json is JSON")
+}
+
+/// The validator for the front matter.
+fn front_validator() -> &'static Validator {
+    static V: OnceLock<Validator> = OnceLock::new();
+    V.get_or_init(|| jsonschema::validator_for(&schema()).expect("types/ticket.json is a schema"))
+}
+
+/// The validator for `$defs/authored`.
+fn authored_validator() -> &'static Validator {
+    static V: OnceLock<Validator> = OnceLock::new();
+    V.get_or_init(|| {
+        let s = json!({"$ref": "#/$defs/authored", "$defs": schema()["$defs"]});
+        jsonschema::validator_for(&s).expect("$defs/authored is a schema")
+    })
+}
+
+/// What the schema refuses in `v`, for the human: each error as the field
+/// it's about and what's wrong, `; ` apart. `what` names the whole, for
+/// an error that isn't about one field.
+fn refusals(validator: &Validator, v: &Value, what: &str) -> Option<String> {
+    let mut errors: Vec<String> = validator
+        .iter_errors(v)
+        .map(|e| {
+            let path = e.instance_path().to_string();
+            let path = path.trim_start_matches('/').replace('/', ".");
+            if path.is_empty() {
+                format!("{what}: {e}")
+            } else {
+                format!("{path}: {e}")
+            }
+        })
+        .collect();
+    errors.sort();
+    errors.dedup();
+    (!errors.is_empty()).then(|| errors.join("; "))
+}
+
+/// Checks a `write` request's authored fields (`id`, `title`, `text`,
+/// `repo?`, `role?`, and nothing else) against `$defs/authored`.
+pub fn check_authored(fields: &Value) -> Result<(), String> {
+    match refusals(authored_validator(), fields, "the ticket") {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Front {
     title: String,
     #[serde(default)]
@@ -71,7 +121,6 @@ struct Front {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct AgentRef {
     vm: String,
 }
@@ -116,42 +165,33 @@ fn split(raw: &str) -> Result<(Vec<&str>, &str), String> {
     Err("its front matter doesn't end (no second `---` line)".into())
 }
 
+/// Whether `id` can be a ticket's: the file's name.
+pub fn check_id(id: &str) -> Result<(), String> {
+    if crate::is_name(id) {
+        Ok(())
+    } else {
+        Err(format!(
+            "{id}: a ticket's id must be lowercase letters, digits and dashes"
+        ))
+    }
+}
+
 /// Parses `tickets/<id>.md`; the error says what's wrong, for the human.
 pub fn parse(id: &str, raw: &str) -> Result<Ticket, String> {
-    if !crate::is_name(id) {
-        return Err(format!(
-            "{id}: a ticket's file name must be lowercase letters, digits and dashes"
-        ));
-    }
+    check_id(id)?;
     let (lines, text) = split(raw)?;
     let yaml = lines.join("\n");
     let fields: BTreeMap<String, Value> =
         serde_saphyr::from_str(&yaml).map_err(|e| format!("its front matter: {e}"))?;
-    if let Some(k) = fields.keys().find(|k| RESERVED.contains(&k.as_str())) {
-        return Err(format!("{k} is reserved for later, and can't be used yet"));
+    let fields = Value::Object(fields.into_iter().collect());
+    if let Some(e) = refusals(front_validator(), &fields, "its front matter") {
+        return Err(e);
     }
-    // serde's message for a bad variant doesn't say which field it was.
-    if let Some(s) = fields.get("state")
-        && serde_json::from_value::<State>(s.clone()).is_err()
-    {
-        return Err(format!(
-            "state must be draft, queued, in-flight, review, done, blocked or cancelled, not {s}"
-        ));
-    }
-    let front: Front = serde_json::from_value(Value::Object(fields.into_iter().collect()))
-        .map_err(|e| format!("its front matter: {e}"))?;
+    let front: Front =
+        serde_json::from_value(fields).map_err(|e| format!("its front matter: {e}"))?;
+    // The schema can't say how much is blank.
     if front.title.trim().is_empty() {
-        return Err("its title is empty".into());
-    }
-    if let Some(r) = &front.repo
-        && !crate::is_repo(r)
-    {
-        return Err(format!("repo must be OWNER/REPO: {r}"));
-    }
-    if let Some(r) = &front.role
-        && !crate::is_name(r)
-    {
-        return Err(format!("bad role name: {r}"));
+        return Err("title: it is empty".into());
     }
     let branch = format!("ticket/{id}");
     if let Some(b) = &front.branch
@@ -292,11 +332,84 @@ mod tests {
         let bad = |raw: &str| parse("t", raw).unwrap_err();
         assert!(bad("no front matter").contains("front matter"));
         assert!(bad("---\ntitle: x\n").contains("doesn't end"));
-        assert!(bad("---\ntitle: x\nstate: started\n---\n").contains("state"));
-        assert!(bad("---\ntitle: x\nstate: queued\nlabels: [a]\n---\n").contains("labels"));
-        assert!(bad("---\ntitle: x\nstate: queued\nafter: [y]\n---\n").contains("reserved"));
-        assert!(bad("---\ntitle: x\nstate: queued\nrepo: nope\n---\n").contains("OWNER/REPO"));
+        // The schema's path and message.
+        let e = bad("---\ntitle: x\nstate: started\n---\n");
+        assert!(e.starts_with("state: ") && e.contains("started"), "{e}");
+        let e = bad("---\ntitle: x\nstate: queued\nlabels: [a]\n---\n");
+        assert!(e.contains("labels"), "{e}");
+        for reserved in ["after", "workflow", "stage", "parent", "priority", "origin"] {
+            let e = bad(&format!(
+                "---\ntitle: x\nstate: queued\n{reserved}: y\n---\n"
+            ));
+            assert!(e.contains(reserved), "{e}");
+        }
+        let e = bad("---\ntitle: x\nstate: queued\nrepo: nope\n---\n");
+        assert!(e.starts_with("repo: ") && e.contains("nope"), "{e}");
+        let e = bad("---\ntitle: x\nstate: queued\nrole: Bad_Role\n---\n");
+        assert!(e.starts_with("role: "), "{e}");
+        let e = bad("---\ntitle: \"\"\nstate: queued\n---\n");
+        assert!(e.starts_with("title: "), "{e}");
+        assert!(bad("---\ntitle: \"  \"\nstate: queued\n---\n").contains("title"));
+        let e = bad("---\nstate: queued\n---\n");
+        assert!(e.contains("title"), "{e}");
+        let e = bad("---\ntitle: x\nstate: queued\nagents:\n  worker: {vm: a, x: 1}\n---\n");
+        assert!(e.starts_with("agents.worker: "), "{e}");
         assert!(bad("---\ntitle: x\nstate: queued\nbranch: main\n---\n").contains("always"));
         assert!(parse("Bad_Id", "---\ntitle: x\nstate: queued\n---\n").is_err());
+    }
+
+    /// Front matter as the design shows it, and as regisseur writes it.
+    #[test]
+    fn the_schema_takes_real_front_matter() {
+        let samples = [
+            ("readme-mime", RAW),
+            ("minimal", "---\ntitle: x\nstate: draft\n---\n"),
+            (
+                "in-flight",
+                "---\ntitle: \"A: b\"\nrepo: OWNER/REPO\nrole: worker\nstate: in-flight\n\
+                 agents: {worker: {vm: \"cfb213e9\"}}\nbranch: \"ticket/in-flight\"\n---\n\nText\n",
+            ),
+            (
+                "in-review",
+                "---\ntitle: x\nstate: review\nagents:\n  worker:\n    vm: cfb213e9\n\
+                 branch: ticket/in-review\npull_request: \"https://github.com/OWNER/REPO/pull/3\"\n---\n",
+            ),
+            (
+                "stuck",
+                "---\ntitle: x\nstate: blocked\nreason: \"budget: ran out\"\n---\n",
+            ),
+            (
+                "gone",
+                "---\ntitle: x\nstate: cancelled\nreason: \"stopped by the human\"\n---\n",
+            ),
+            ("finished", "---\ntitle: x\nstate: done\n---\n"),
+            ("waiting", "---\ntitle: x\nstate: queued\n---\n"),
+        ];
+        for (id, raw) in samples {
+            parse(id, raw).unwrap_or_else(|e| panic!("{id}: {e}"));
+        }
+    }
+
+    #[test]
+    fn checks_what_an_author_writes() {
+        let ok = json!({"id": "a-1", "title": "x", "text": "", "repo": "O/R", "role": "worker"});
+        check_authored(&ok).unwrap();
+        for (field, value) in [
+            ("id", json!("Bad_Id")),
+            ("id", json!("-x")),
+            ("title", json!("")),
+            ("repo", json!("nope")),
+            ("role", json!("Worker")),
+            ("text", json!(3)),
+            ("state", json!("draft")),
+            ("origin", json!("planner")),
+        ] {
+            let mut v = ok.clone();
+            v[field] = value;
+            let e = check_authored(&v).unwrap_err();
+            assert!(e.contains(field), "{field}: {e}");
+        }
+        let e = check_authored(&json!({"id": "a"})).unwrap_err();
+        assert!(e.contains("title") && e.contains("text"), "{e}");
     }
 }

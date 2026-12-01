@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ticket",
+  "description": "A ticket's front matter (the file tickets/<id>.md, between its two --- lines). $defs/authored is what its author writes: the id is the file's name and the text is the body, so the front matter has the rest. `origin` is reserved until L3 (docs/design/lead.md) and is deliberately not named here, so it is refused like any unknown field; so are workflow, stage, after, parent and priority, which are kept for later.",
+  "type": "object",
+  "required": ["title", "state"],
+  "additionalProperties": false,
+  "properties": {
+    "title": {"$ref": "#/$defs/authored/properties/title"},
+    "repo": {"$ref": "#/$defs/authored/properties/repo"},
+    "role": {"$ref": "#/$defs/authored/properties/role"},
+    "state": {
+      "description": "One of regisseur's states (docs/design/regisseur.md#states).",
+      "enum": ["draft", "queued", "in-flight", "review", "done", "blocked", "cancelled"]
+    },
+    "agents": {
+      "description": "The agents on it, by role: regisseur's.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["vm"],
+        "additionalProperties": false,
+        "properties": {"vm": {"type": "string", "minLength": 1}}
+      }
+    },
+    "branch": {"description": "Always ticket/<id>; regisseur checks that, a schema can't.", "type": "string", "minLength": 1},
+    "pull_request": {"type": "string", "minLength": 1},
+    "reason": {"type": "string"}
+  },
+  "$defs": {
+    "authored": {
+      "description": "What the author of a ticket writes.",
+      "type": "object",
+      "required": ["id", "title", "text"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$", "maxLength": 64},
+        "title": {"type": "string", "minLength": 1},
+        "text": {"type": "string"},
+        "repo": {"description": "OWNER/REPO", "type": "string", "pattern": "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$"},
+        "role": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$", "maxLength": 64}
+      }
+    }
+  }
+}

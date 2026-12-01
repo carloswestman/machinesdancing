@@ -91,6 +91,14 @@ impl Record {
         Ok(out)
     }
 
+    /// Whether any event in the record is about ticket `id`.
+    pub fn mentions(&self, id: &str) -> io::Result<bool> {
+        Ok(self
+            .read_after(None, usize::MAX)?
+            .iter()
+            .any(|e| e["ticket"].as_str() == Some(id)))
+    }
+
     /// What the record says of each ticket: when it last finished (done or
     /// cancelled), and the turns and tokens its agents spent. Reads it all.
     pub fn spent(&self) -> io::Result<BTreeMap<String, Spent>> {

@@ -73,6 +73,13 @@ it up: it boots a µVM, clones the repo on the branch `ticket/<id>`, sends the a
 and commits `state: in-flight`, with the agent's µVM. From then on it commits each change of state
 itself. Write `state: draft` for a ticket that shouldn't start yet.
 
+You can also write tickets from the [web app](web-app.md), once it has the form: regisseur
+commits the file for you, as a `draft` or `queued`. Over its viewer socket, regisseur takes `write`
+(a new ticket, or an edit of a `draft`), `queue` (a `draft` becomes `queued`) and `discard` (a
+`draft` is deleted). It refuses an id used before (even by a ticket since deleted), a repo or role
+the instance doesn't have, and a text over 64 KiB, saying why. `regisseur stop` stays on the
+command line and the control socket; these three aren't there.
+
 ## While it works
 
 The [web app](web-app.md) shows all of this in a browser, and lets you answer and stop from it. The
@@ -144,7 +151,10 @@ for a slot, oldest first.
 
 ## When something's wrong
 
-- `regisseur ls` shows a ticket it can't read as `invalid`, with why: fix the file.
+- `regisseur ls` shows a ticket it can't read as `invalid`, with why: fix the file. The reason is
+  the schema's (`crates/regisseur/types/ticket.json`): the field and what's wrong with it, such as
+  `state: "started" is not one of [...]`, or the name of a field it doesn't know (a typo, or one of
+  the names kept for later).
 - `journalctl -u regisseur -o cat` has every event and error.
 - barre's log says what an agent reached, or was refused ([claude-code.md](claude-code.md#seeing-what-it-did)).
 - An answer the agent seems not to have had: `sudo mime log --to ID` shows whether mime accepted

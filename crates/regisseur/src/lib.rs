@@ -7,6 +7,7 @@
 //! keeps what should be (the tickets, in the work repo) and what is (VMs,
 //! pull requests, messages) in step with a reconcile loop.
 
+pub mod author;
 pub mod control;
 pub mod events;
 pub mod github;
