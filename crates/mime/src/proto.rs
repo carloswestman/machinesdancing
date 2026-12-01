@@ -70,12 +70,17 @@ pub enum Request {
 /// What a VM may say, given when it's attached: its role, the message types
 /// its channels use, with their JSON Schemas, and the channels to and from
 /// its role.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub role: String,
     pub types: BTreeMap<String, Value>,
     pub channels: Vec<Channel>,
+    /// Types the VM takes no more of, with the reason a send of one is
+    /// refused (regisseur closes `note` when the agent's budget is spent).
+    /// Attaching again, without it, opens them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub closed: BTreeMap<String, String>,
 }
 
 /// Lets messages of `types` go from endpoints of kind `from` to those of

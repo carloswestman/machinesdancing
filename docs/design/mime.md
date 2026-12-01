@@ -194,7 +194,8 @@ sudo mime log --follow --from ID                   # the record, as it happens
 ```
 
 `attach` takes the VM's message types, with their schemas, and the channels to and from its role,
-as JSON: `{"types": {NAME: SCHEMA}, "channels": [{"from", "to", "types"}]}`. Whoever sets the VM up
+as JSON: `{"types": {NAME: SCHEMA}, "channels": [{"from", "to", "types"}]}`, and optionally
+`"closed": {TYPE: REASON}` (see [the viewer socket](#the-viewer-socket)). Whoever sets the VM up
 builds it from the instance ([instances.md](instances.md#format)); mime reads no instance. A
 message is checked against every attached VM's configuration it involves: an agent-to-agent
 message must be allowed by both.
@@ -264,7 +265,12 @@ speaks the same protocol, and mime decides what it may do:
 | `log` | The record after a message id (`after`), oldest first, at most `limit` lines (1,000 by default, 10,000 at most). |
 | `follow` | The record after `after`, then each line as it's recorded, after `{"ok": true}`, until the client goes. A client that falls behind is caught up from the files, so it misses nothing. |
 | `ls` | The attached VMs. |
-| `send` | Of type `answer` only, and as `human`, whatever the request says: the sender comes from the socket, as an agent's does (principle 7). The usual checks apply. The record says `"via": "viewer"`. |
+| `send` | Of type `answer` or `note` only, and as `human`, whatever the request says: the sender comes from the socket, as an agent's does (principle 7). The usual checks apply. The record says `"via": "viewer"`. |
+
+A `note` still needs a channel from `human` to the VM's role, like any message. Attaching a VM may
+also close a type to it, with the reason a send of it is refused (`"closed": {"note": "..."}`
+beside `channels`); attaching again without it opens it. regisseur closes `note` when the agent's
+budget is spent.
 
 Anything else is refused; a refused `send` is recorded like any other. `log` and `follow` work
 on the control socket too.

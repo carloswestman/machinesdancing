@@ -59,6 +59,25 @@ mime wait --timeout 600     # waits for a message and prints it; exit code 1 if 
 
 A message is handed over once: whatever `mime inbox` printed won't arrive again.
 
+## Notes from the human
+
+A message of type `note` is the human telling you something without being asked. It comes as your
+next prompt, with its id. In that same turn:
+
+1. Send a `reply` to `human` with `"note"` set to the note's id, and `--ref` the note's own refs
+   (the ticket it concerns):
+
+   ```bash
+   mime send reply --to human --ref TICKET_URL <<'BODY'
+   {"text": "Switched to the old API; pushed in abc1234.", "note": "NOTE_ID"}
+   BODY
+   ```
+
+2. Then carry on with your task. A note isn't a new task unless it says so. If it changes your
+   plan, say so in the reply.
+
+If you were waiting on a question, the note isn't its answer: it's still open.
+
 ## When it can't connect
 
 `can't reach the bus` means this VM isn't attached to it, or the bus isn't running. Say so; it

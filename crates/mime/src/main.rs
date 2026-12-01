@@ -67,7 +67,7 @@ enum Command {
     },
     /// On the host, as root: listen for VM ID, as ROLE, with the message types
     /// and channels on standard input: {"types": {NAME: SCHEMA}, "channels":
-    /// [{"from", "to", "types"}]}
+    /// [{"from", "to", "types"}], "closed": {TYPE: REASON}}
     Attach {
         vm: String,
         #[arg(long = "as", value_name = "ROLE")]
@@ -102,7 +102,7 @@ enum Command {
         #[arg(long, default_value = mime::RUN_DIR)]
         run: PathBuf,
         /// Also listen on the viewer socket, for this group: it reads the
-        /// record and sends answers as the human, and nothing else
+        /// record and sends answers and notes as the human, and nothing else
         #[arg(long, value_name = "GROUP")]
         viewer_group: Option<String>,
     },
@@ -298,6 +298,8 @@ fn control() -> PathBuf {
 struct Channels {
     types: std::collections::BTreeMap<String, Value>,
     channels: Vec<proto::Channel>,
+    #[serde(default)]
+    closed: std::collections::BTreeMap<String, String>,
 }
 
 /// Attaches VM `vm` as `role`, with the channels on standard input.
@@ -306,7 +308,11 @@ fn attach(vm: &str, role: String) -> io::Result<()> {
     io::stdin()
         .take(proto::CONTROL_LINE_LIMIT as u64)
         .read_to_string(&mut text)?;
-    let Channels { types, channels } = serde_json::from_str(&text).map_err(|e| {
+    let Channels {
+        types,
+        channels,
+        closed,
+    } = serde_json::from_str(&text).map_err(|e| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
             format!("the channels on standard input: {e}"),
@@ -316,6 +322,7 @@ fn attach(vm: &str, role: String) -> io::Result<()> {
         role,
         types,
         channels,
+        closed,
     };
     let vm = jete::vm::Vm::load(&jete::vm::Host::default(), vm)?;
     mime::client::attach(&control(), &vm, config)

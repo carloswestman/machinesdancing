@@ -28,6 +28,7 @@ impl Drop for Bus {
 fn config() -> Config {
     Config {
         role: "worker".into(),
+        closed: Default::default(),
         types: [
             (
                 "question".to_string(),
@@ -36,6 +37,10 @@ fn config() -> Config {
             ),
             (
                 "answer".to_string(),
+                json!({"type": "object", "required": ["text"]}),
+            ),
+            (
+                "note".to_string(),
                 json!({"type": "object", "required": ["text"]}),
             ),
         ]
@@ -49,7 +54,7 @@ fn config() -> Config {
             Channel {
                 from: "human".into(),
                 to: "worker".into(),
-                types: vec!["answer".into()],
+                types: vec!["answer".into(), "note".into()],
             },
         ],
     }
@@ -334,7 +339,7 @@ async fn detached_vms_are_gone_and_attaching_again_works() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_viewer_reads_and_sends_answers_only() {
+async fn the_viewer_reads_and_sends_answers_and_notes_only() {
     let dir = std::env::temp_dir().join(format!("mime-bus-viewer-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let (state, run) = (dir.join("state"), dir.join("run"));
@@ -418,6 +423,61 @@ async fn the_viewer_reads_and_sends_answers_only() {
     assert_eq!(got["messages"][0]["body"]["text"], "Yes.");
     assert_eq!(got["messages"][0]["from"], "human");
 
+    // A note too, as the human and from the viewer, recorded so; a VM
+    // takes it from its inbox.
+    let n = call(
+        &viewer,
+        json!({"op": "send", "type": "note", "to": VM, "as": "human", "body": {"text": "Use the old API."}}),
+    )
+    .await;
+    assert_eq!(n["ok"], true, "{n}");
+    let seen = next().await;
+    assert_eq!(
+        (
+            seen["type"].as_str(),
+            seen["from"].as_str(),
+            seen["via"].as_str(),
+            seen["outcome"].as_str()
+        ),
+        (
+            Some("note"),
+            Some("human"),
+            Some("viewer"),
+            Some("accepted")
+        ),
+        "{seen}"
+    );
+    let got = call(&vm, json!({"op": "inbox"})).await;
+    assert_eq!(got["messages"][0]["type"], "note");
+    assert_eq!(got["messages"][0]["id"], n["id"]);
+    // As anyone else it isn't: not as the system through the viewer, and
+    // not from the VM or from the system on the control socket, which no
+    // channel lets send one.
+    let r = call(
+        &viewer,
+        json!({"op": "send", "type": "note", "to": VM, "as": "system", "body": {"text": "x"}}),
+    )
+    .await;
+    assert!(
+        r["error"].as_str().unwrap().contains("as the human only"),
+        "{r}"
+    );
+    assert_eq!(next().await["outcome"], "refused");
+    let r = call(
+        &vm,
+        json!({"op": "send", "type": "note", "to": "human", "body": {"text": "x"}}),
+    )
+    .await;
+    assert_eq!(r["ok"], false, "{r}");
+    assert_eq!(next().await["outcome"], "refused");
+    let r = call(
+        &control,
+        json!({"op": "send", "as": "system", "type": "note", "to": VM, "body": {"text": "x"}}),
+    )
+    .await;
+    assert_eq!(r["ok"], false, "{r}");
+    assert_eq!(next().await["outcome"], "refused");
+
     // Anything else is refused, and a refused send is recorded.
     let r = call(
         &viewer,
@@ -425,7 +485,10 @@ async fn the_viewer_reads_and_sends_answers_only() {
     )
     .await;
     assert!(
-        r["error"].as_str().unwrap().contains("sends answer only"),
+        r["error"]
+            .as_str()
+            .unwrap()
+            .contains("sends answer and note only"),
         "{r}"
     );
     assert_eq!(next().await["outcome"], "refused");
@@ -451,4 +514,39 @@ async fn the_viewer_reads_and_sends_answers_only() {
         VM
     );
     drop(bus);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_closed_type_is_refused_with_its_reason_until_attached_again() {
+    let bus = bus("closed").await;
+    let note = json!({"op": "send", "type": "note", "to": VM, "body": {"text": "Hi"}});
+    assert_eq!(call(&bus.control, note.clone()).await["ok"], true);
+
+    let mut closed = config();
+    closed
+        .closed
+        .insert("note".into(), "its budget is spent".into());
+    let req = serde_json::to_value(Request::Attach {
+        vm: VM.into(),
+        config: closed,
+    })
+    .unwrap();
+    let listener = UnixListener::bind(bus.dir.join("again.sock_1025")).unwrap();
+    assert_eq!(
+        call_with(&bus.control, &req, Some(listener.as_fd())),
+        json!({"ok": true})
+    );
+    let r = call(&bus.control, note.clone()).await;
+    assert_eq!(r["error"], "its budget is spent", "{r}");
+    // The reason is in the record, and an answer still goes.
+    let refused: Vec<Value> = records(&bus)
+        .into_iter()
+        .filter(|m| m["outcome"] == "refused")
+        .collect();
+    assert_eq!(refused[0]["reason"], "its budget is spent");
+    let answer = json!({"op": "send", "type": "answer", "to": VM, "body": {"text": "ok"}});
+    assert_eq!(call(&bus.control, answer).await["ok"], true);
+
+    attach(&bus.control, &bus.vm);
+    assert_eq!(call(&bus.control, note).await["ok"], true);
 }

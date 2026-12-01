@@ -393,6 +393,7 @@ impl Regisseur {
                     return;
                 };
                 let started = p.in_turn && !a.in_turn;
+                let before = (a.turns, a.tokens);
                 // The runner's own fields; the rest are regisseur's.
                 a.session = p.session;
                 a.seen = p.seen;
@@ -401,13 +402,38 @@ impl Regisseur {
                 a.tokens = p.tokens;
                 a.in_turn = p.in_turn;
                 a.failures = p.failures;
-                if started {
+                a.note_turn = p.note_turn;
+                // A note isn't an answer: a question it was waiting on stays
+                // open through a turn of notes.
+                if started && !a.note_turn {
                     a.asked = None;
                 }
                 let (vm, ticket, turns) = (a.vm.clone(), a.ticket.clone(), a.turns);
+                let note_turn = started && a.note_turn;
+                let after = (a.turns, a.tokens);
                 self.save(&vm);
                 if started {
-                    self.event(json!({"event": "turn.started", "vm": vm, "ticket": ticket, "turn": turns + 1}));
+                    self.event(json!({"event": "turn.started", "vm": vm, "ticket": ticket, "turn": turns + 1, "note": note_turn}));
+                }
+                // A note wakes an agent in review: the ticket is in flight
+                // for the turn, and goes back after it unless it pushed.
+                if note_turn && self.ticket_state(&ticket) == Some(State::Review) {
+                    if let Some(a) = self.agents.get_mut(&vm) {
+                        a.woken = true;
+                    }
+                    self.save(&vm);
+                    if let Some(Ok(t)) = self.tickets.get(&ticket).cloned() {
+                        let pr = t.pull_request.clone();
+                        if let Err(e) = self
+                            .set(&t, State::InFlight, pr, None, "a note from the human")
+                            .await
+                        {
+                            self.event(json!({"event": "error", "ticket": ticket, "error": e}));
+                        }
+                    }
+                }
+                if before != after {
+                    self.close_notes(&vm).await;
                 }
             }
             Report::Turn {
@@ -416,6 +442,7 @@ impl Regisseur {
                 asked,
                 ready,
                 seconds,
+                moved,
             } => {
                 let state = self
                     .agents
@@ -424,10 +451,28 @@ impl Regisseur {
                 let Some(a) = self.agents.get_mut(&vm) else {
                     return;
                 };
-                a.asked = asked.clone();
+                // A turn of notes that asked nothing leaves its question open.
+                let note_turn = a.note_turn;
+                let was_asked = a.asked.is_some();
+                if asked.is_some() || !note_turn {
+                    a.asked = asked.clone();
+                }
                 if asked.is_some() || ready.is_some() {
                     a.nudges = 0;
                 }
+                // Woken out of review, it answered and pushed nothing: back.
+                let turn_ok = outcome.as_ref().is_some_and(|o| !o.failed);
+                let back = lifecycle::back_to_review(
+                    a.woken,
+                    turn_ok,
+                    moved,
+                    ready.is_some(),
+                    asked.is_some(),
+                );
+                if a.woken && turn_ok {
+                    a.woken = false;
+                }
+                let excused = note_turn && was_asked;
                 // In case system's inbox lost it: regisseur stopped between
                 // taking the message and saving what it said.
                 if let Some(m) = &ready
@@ -444,7 +489,9 @@ impl Regisseur {
                     && a.pending.is_empty()
                     && a.status == Status::Active
                     && state == Some(State::InFlight)
-                    && outcome.as_ref().is_some_and(|o| !o.failed);
+                    && !back
+                    && !excused
+                    && turn_ok;
                 if nudge {
                     a.nudges += 1;
                 }
@@ -462,6 +509,21 @@ impl Regisseur {
                     ready.is_some(),
                 );
                 self.event(ended);
+                if back && let Some(Ok(t)) = self.tickets.get(&ticket).cloned() {
+                    let pr = t.pull_request.clone();
+                    if let Err(e) = self
+                        .set(
+                            &t,
+                            State::Review,
+                            pr,
+                            None,
+                            "answered a note, nothing pushed",
+                        )
+                        .await
+                    {
+                        self.event(json!({"event": "error", "ticket": ticket, "error": e}));
+                    }
+                }
                 if nudge && nudges >= 2 {
                     self.block(&vm, "no-progress", "it ended its turn twice without asking a question or sending ready-for-review".into());
                 } else if nudge {
@@ -474,6 +536,30 @@ impl Regisseur {
                 }
             }
             Report::Blocked { vm, kind, reason } => self.block(&vm, kind, reason),
+        }
+    }
+
+    /// Closes the agent's inbox to notes once its budget is spent: a note
+    /// costs a turn it can't have, so mime refuses it, with the reason.
+    async fn close_notes(&mut self, vm: &str) {
+        let Some(a) = self.agents.get(vm) else { return };
+        let Some(role) = self.instance.as_ref().and_then(|i| i.roles.get(&a.role)) else {
+            return;
+        };
+        let Some(reason) = role.budget.refuses_notes(a.turns, a.tokens) else {
+            return;
+        };
+        let (vm, role) = (vm.to_string(), a.role.clone());
+        let config = self.instance.as_ref().unwrap().mime_config(&role);
+        let attached = match config {
+            Ok(mut c) => {
+                c["closed"] = json!({"note": reason});
+                self.host.attach(&vm, &role, &c).await
+            }
+            Err(e) => Err(e),
+        };
+        if let Err(e) = attached {
+            self.event(json!({"event": "error", "vm": vm, "error": format!("closing notes: {e}")}));
         }
     }
 
@@ -1376,6 +1462,8 @@ impl Regisseur {
             checked: None,
             reviews_seen: 0,
             main: None,
+            note_turn: false,
+            woken: false,
             started: crate::now(),
         };
         self.agents.insert(vm.clone(), agent);
@@ -1473,6 +1561,9 @@ Your task is the message below.",
         };
         self.runners.insert(vm.to_string(), stop);
         tokio::spawn(runner.run());
+        // After a restart, notes may have been closed already: the same
+        // attach again is harmless.
+        self.close_notes(vm).await;
         Ok(())
     }
 

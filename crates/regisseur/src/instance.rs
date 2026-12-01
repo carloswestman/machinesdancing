@@ -18,6 +18,8 @@ pub const BUILTIN: &[(&str, &str)] = &[
     ),
     ("not-ready", include_str!("../types/not-ready.json")),
     ("review", include_str!("../types/review.json")),
+    ("note", include_str!("../types/note.json")),
+    ("reply", include_str!("../types/reply.json")),
     ("conflict", include_str!("../types/conflict.json")),
 ];
 
@@ -91,6 +93,26 @@ impl Default for Budget {
             turns: 30,
             turn_minutes: 60,
             tokens: 5_000_000,
+        }
+    }
+}
+
+impl Budget {
+    /// Why a note can't be taken after `turns` turns and `tokens` tokens,
+    /// if the budget is spent: a note costs a turn.
+    pub fn refuses_notes(&self, turns: u32, tokens: u64) -> Option<String> {
+        if turns >= self.turns {
+            Some(format!(
+                "a note costs a turn, and this ticket's budget of {} turns is spent",
+                self.turns
+            ))
+        } else if tokens >= self.tokens {
+            Some(format!(
+                "a note costs a turn, and this ticket's budget of {} tokens is spent",
+                self.tokens
+            ))
+        } else {
+            None
         }
     }
 }

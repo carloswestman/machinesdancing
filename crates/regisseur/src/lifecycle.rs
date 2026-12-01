@@ -126,6 +126,13 @@ pub fn decide(s: &Seen) -> Vec<Do> {
     }
 }
 
+/// Whether a ticket a note took out of review goes back: its turn went well,
+/// pushed nothing, and sent neither a ready-for-review nor a question. If it
+/// did any of those, the usual checks apply.
+pub fn back_to_review(woken: bool, turn_ok: bool, moved: bool, ready: bool, asked: bool) -> bool {
+    woken && turn_ok && !moved && !ready && !asked
+}
+
 /// Why a ready-for-review isn't accepted.
 #[derive(Debug, PartialEq)]
 pub struct NotReady {
@@ -288,6 +295,8 @@ mod tests {
             checked: None,
             reviews_seen: 0,
             main: None,
+            note_turn: false,
+            woken: false,
             started: String::new(),
         }
     }
@@ -311,6 +320,16 @@ mod tests {
             pull,
             slot: true,
         }
+    }
+
+    #[test]
+    fn a_woken_ticket_goes_back_to_review_unless_the_turn_did_something() {
+        assert!(back_to_review(true, true, false, false, false));
+        assert!(!back_to_review(false, true, false, false, false));
+        assert!(!back_to_review(true, false, false, false, false));
+        assert!(!back_to_review(true, true, true, false, false));
+        assert!(!back_to_review(true, true, false, true, false));
+        assert!(!back_to_review(true, true, false, false, true));
     }
 
     #[test]

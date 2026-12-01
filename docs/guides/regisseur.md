@@ -124,6 +124,31 @@ to = "worker"
 types = ["task", "not-ready", "review", "conflict"]
 ```
 
+## Notes to an agent
+
+The human can say something to a running ticket's agent without being asked
+([lead.md](../design/lead.md#part-2-saying-something-to-an-agent)): a `note`, which the agent
+answers with a `reply` and then carries on. They're regisseur's own types, so the instance only
+declares their channels; add these to its `instance.toml`:
+
+```toml
+[[mime.channels]]
+from = "human"
+to = "worker"
+types = ["note"]
+
+[[mime.channels]]
+from = "worker"
+to = "human"
+types = ["reply"]
+```
+
+From the host: `sudo mime send note --as human --to VM <<<'{"text": "Use the old API."}'`, then
+`sudo mime log --from VM` for the reply. A note is delivered between turns, as an answer is. An
+agent in review is woken by it: the ticket is `in-flight` for that turn, and goes back to `review`
+when it ends with nothing pushed. A note costs a turn, against the ticket's budget; once the budget
+is spent mime refuses it, and says why.
+
 ## Stopping one
 
 - `state: cancelled` in the ticket, `ssh hemlock sudo regisseur stop ID`, or **Stop this ticket**

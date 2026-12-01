@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "reply",
+  "description": "To the human: your answer to a note they sent. Name the note's id in note. If the note changes your plan, say so.",
+  "type": "object",
+  "required": ["text", "note"],
+  "additionalProperties": false,
+  "properties": {
+    "text": {"type": "string", "minLength": 1, "maxLength": 16384},
+    "refs": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {"type": "string", "pattern": "^https?://[^\\s]+$", "maxLength": 2048}
+    },
+    "note": {"type": "string", "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"}
+  }
+}

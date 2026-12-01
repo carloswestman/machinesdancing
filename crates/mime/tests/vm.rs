@@ -70,6 +70,7 @@ fn host(control: &Path, req: Value) -> Value {
 fn config() -> Config {
     Config {
         role: "worker".into(),
+        closed: Default::default(),
         types: [
             (
                 "question".to_string(),

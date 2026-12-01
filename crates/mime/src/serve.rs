@@ -122,8 +122,8 @@ enum Caller {
     Control,
     /// A VM, by its id: whatever the message says.
     Vm(String),
-    /// The viewer socket: reads the record, and sends as the human, the one
-    /// type [`crate::VIEWER_SENDS`], whatever the message says.
+    /// The viewer socket: reads the record, and sends as the human, the
+    /// types in [`crate::VIEWER_SENDS`], whatever the message says.
     Viewer,
 }
 
@@ -254,16 +254,16 @@ impl Bus {
                 return proto::error(ONLY_ITSELF);
             }
         }
-        // The viewer reads, and sends the human's answers; nothing else.
+        // The viewer reads, and sends the human's answers and notes; nothing else.
         if let Caller::Viewer = caller {
             match &req {
                 Request::Send { type_, as_, .. } => {
                     if as_.as_deref().is_some_and(|a| a != HUMAN) {
                         refuse = Some("the viewer socket sends as the human only".into());
-                    } else if type_ != crate::VIEWER_SENDS {
+                    } else if !crate::VIEWER_SENDS.contains(&type_.as_str()) {
                         refuse = Some(format!(
                             "the viewer socket sends {} only",
-                            crate::VIEWER_SENDS
+                            crate::VIEWER_SENDS.join(" and ")
                         ));
                     }
                 }
@@ -271,7 +271,7 @@ impl Bus {
                 _ => {
                     eprintln!("mime: viewer socket: refused a request it may not make");
                     return proto::error(
-                        "the viewer socket may only read the record, list VMs and send answers",
+                        "the viewer socket may only read the record, list VMs and send answers and notes",
                     );
                 }
             }
@@ -618,6 +618,13 @@ impl Bus {
                 return Err(reason);
             }
             c.check_body(&m.type_, &m.body)?;
+        }
+        if let Some(why) = to
+            .config
+            .as_ref()
+            .and_then(|c| c.config.closed.get(&m.type_))
+        {
+            return Err(why.clone());
         }
         Ok(())
     }
