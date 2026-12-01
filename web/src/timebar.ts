@@ -9,7 +9,7 @@ import { isBarreRefusal, type BarreLine } from "./graph.ts";
 import type { Clock, ReplayLine } from "./replay.ts";
 import { PresenceBuilder, lineAt, type Presence } from "./trend.ts";
 
-export const SPEEDS = [1, 10, 60, 600] as const;
+export const SPEEDS = [1, 60, 600, 3600, 14400] as const;
 export type Speed = (typeof SPEEDS)[number];
 export const HOUR_MS = 3600_000;
 export const DAY_MS = 24 * HOUR_MS;
@@ -203,6 +203,8 @@ export interface TravelDeps {
   onTrend?(p: Presence | undefined): void;
   clock: Clock;
   wall(): number;
+  /** The speed to start at (the one remembered); 1 if not given. */
+  speed?: Speed;
 }
 
 /** What is watched. Calls are cheap and the newest wins: a seek abandons the one before it. */
@@ -232,7 +234,7 @@ export class Travel {
   private d: TravelDeps;
   constructor(d: TravelDeps) {
     this.d = d;
-    this.s = { live: true, at: d.wall(), playing: false, speed: 1, busy: false, view: {} };
+    this.s = { live: true, at: d.wall(), playing: false, speed: d.speed ?? 1, busy: false, view: {} };
     this.stopLive = d.startLive();
   }
 

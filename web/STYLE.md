@@ -224,3 +224,18 @@ The preview is built as elements, not HTML, so it keeps the rule below: links on
 ## Text from agents
 
 Always text: no markup, no style from agent content, links only for `https:` URLs. On the graph's canvas a ticket or VM id is drawn with `fillText`, which has no markup, and the list beside the canvas is the same content as DOM text.
+
+## Controls
+
+The time bar's controls are those of a video player, calm and in the same dark look. Play and the
+speed pill share one height (`h-8`) and radius, and Play's glyph (▶ and ❚❚) sits in a fixed-width
+box, so the bar's row never changes size; the word stays as its `aria-label`.
+
+Both menus (the speed list and the day calendar) are one component, `Popover`
+(`src/components/Popover.tsx`): the `raised` surface, a border in `line`, rounded, a soft shadow,
+opening above its control with a 120 ms fade and a slight rise (none under
+`prefers-reduced-motion`). They follow the menu-button pattern: Enter, Space or Down opens, arrows
+move, Enter picks, Esc closes and gives focus back to the control, a press outside closes. Meanings
+are `muted`; the current choice, and focus, are `active`. No native `<select>` or date input: they
+can't be styled to match. Dates are written `Mon 30 Nov` (the year only when it isn't this year),
+never `yyyy-mm-dd`. No new colours.

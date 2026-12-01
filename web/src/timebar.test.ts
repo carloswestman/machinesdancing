@@ -227,7 +227,7 @@ test("when playback catches up with now, it goes live by itself; Go live does to
   await r.advance(0);
   assert.equal(r.state().live, false);
   r.clear();
-  r.travel.setSpeed(10);
+  r.travel.setSpeed(60);
   await r.advance(5_000);
   assert.equal(r.state().live, true);
   assert.deepEqual(r.log.filter((x) => x.startsWith("reset") || x.startsWith("live")), ["reset:live", "live-open"]);

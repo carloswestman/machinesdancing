@@ -3,6 +3,7 @@ import * as api from "./api.ts";
 import { ApiError, feedItem, mergeMessages, type FeedItem, type Message, type Source, type Ticket, type TicketEvent, type TicketList, type ToolState } from "./model.ts";
 import { follow, type StreamHandlers } from "./sse.ts";
 import { load, parseReplay, playReplay, type ReplayConfig, type ReplayLine } from "./replay.ts";
+import { saveSpeed, readSpeed } from "./controls.ts";
 import { Travel, type Mark, type Speed, type TravelState, type View } from "./timebar.ts";
 import type { Presence } from "./trend.ts";
 import { GraphStore, isBarreRefusal, type BarreLine } from "./graph.ts";
@@ -134,6 +135,7 @@ export function useLive(): Live {
         };
       };
       const t = new Travel({
+        speed: readSpeed(),
         loadDay: (day, signal) => load({ day, speed: 1 }, fetch, signal),
         reset: (toPast) => {
           past = toPast;
@@ -193,7 +195,10 @@ export function useLive(): Live {
         scrub: (at) => travel.current?.scrub(at),
         play: () => travel.current?.play(),
         pause: () => travel.current?.pause(),
-        setSpeed: (x) => travel.current?.setSpeed(x),
+        setSpeed: (x) => {
+          saveSpeed(x);
+          travel.current?.setSpeed(x);
+        },
         goLive: () => travel.current?.goLive(),
         setView: (v) => travel.current?.setView(v),
       },

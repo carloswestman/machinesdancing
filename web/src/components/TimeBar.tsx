@@ -4,9 +4,10 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNow, type TimeApi } from "../hooks.ts";
+import { DayControl, SpeedMenu } from "./Controls.tsx";
 import { MEANING, Notice, cn } from "./ui.tsx";
 import { areaPath, trendOf, STEP_MS as TREND_STEP } from "../trend.ts";
-import { MARK_LEAD_MS, SPEEDS, dayOf, group, hourLabels, playheadFrac, stamp, windowOf, type Group } from "../timebar.ts";
+import { MARK_LEAD_MS, group, hourLabels, playheadFrac, stamp, windowOf, type Group } from "../timebar.ts";
 
 const STEP_MS = 60_000;
 const BIG_STEP_MS = 10 * 60_000;
@@ -181,16 +182,12 @@ export function TimeBar({ time, attached = false }: { time: TimeApi; attached?: 
       <div className="mt-2 flex h-9 min-w-0 items-center gap-2 overflow-x-auto overflow-y-hidden">
         {!s.live && (
           <>
-            <button type="button" className="btn shrink-0" onClick={s.playing ? time.pause : time.play} disabled={s.busy && !s.playing}>
-              <span aria-hidden>{s.playing ? "❚❚" : "▶"}</span> {s.playing ? "Pause" : "Play"}
+            <button type="button" className="ctl shrink-0" aria-label={s.playing ? "Pause" : "Play"} onClick={s.playing ? time.pause : time.play} disabled={s.busy && !s.playing}>
+              <span aria-hidden className="inline-block w-6 text-center">
+                {s.playing ? "❚❚" : "▶"}
+              </span>
             </button>
-            <div role="group" aria-label="Speed" className="flex shrink-0 gap-1">
-              {SPEEDS.map((x) => (
-                <button key={x} type="button" className="btn" aria-pressed={s.speed === x} onClick={() => time.setSpeed(x)}>
-                  {x}×
-                </button>
-              ))}
-            </div>
+            <SpeedMenu speed={s.speed} onPick={time.setSpeed} />
           </>
         )}
         <span className={cn("ml-auto shrink-0 whitespace-nowrap font-mono text-xs", s.live ? "text-muted" : "text-human")} aria-live="off">
@@ -214,21 +211,9 @@ export function TimeBar({ time, attached = false }: { time: TimeApi; attached?: 
         {byDay ? `The day ${byDay} (UTC).` : "The last 24 hours (UTC)."} Click or drag to go to a moment and watch from there; arrows step a minute (Shift: ten), Page Up and Down an hour, Home the start, End {viewingToday ? "live" : "the end"}.
       </p>
       <div className="flex flex-wrap items-center gap-2">
-        <label className="ml-auto flex items-center gap-1 text-sm text-muted">
-          Day
-          <input
-            type="date"
-            className="rounded border border-line bg-void px-1 py-0.5 text-fg"
-            value={byDay ?? ""}
-            max={dayOf(wall)}
-            onChange={(e) => time.setView({ day: e.target.value || undefined })}
-          />
-        </label>
-        {byDay && (
-          <button type="button" className="btn" onClick={() => time.setView({})}>
-            Last 24 hours
-          </button>
-        )}
+        <div className="ml-auto">
+          <DayControl day={byDay} wall={wall} onPick={(day) => time.setView({ day })} />
+        </div>
       </div>
       {s.busy && <p className="text-xs text-muted">Going to the moment…</p>}
       {s.error && (
