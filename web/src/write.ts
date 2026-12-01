@@ -68,3 +68,16 @@ const post = writer();
 
 export const answer = (ticket: string, question: string, text: string) => post<{ id: string }>("/api/answer", { ticket, question, text });
 export const stop = (ticket: string) => post<{ ticket: string; state: string }>("/api/stop", { ticket });
+
+export interface TicketBody {
+  id: string;
+  title: string;
+  text: string;
+  repo?: string;
+  role?: string;
+  state: "draft" | "queued";
+}
+
+export const writeTicket = (b: TicketBody) => post<{ ticket: string; state: string }>("/api/tickets", b);
+export const queueTicket = (id: string) => post<{ ticket: string; state: string }>(`/api/tickets/${encodeURIComponent(id)}/queue`, {});
+export const discardTicket = (id: string) => post<{ ticket: string; state: string }>(`/api/tickets/${encodeURIComponent(id)}/discard`, {});

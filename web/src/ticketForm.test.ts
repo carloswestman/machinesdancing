@@ -1,0 +1,51 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { asksWhere, body, isClean, problems, render, reposFor, suggestId, type Fields } from "./ticketForm.ts";
+import { blocks } from "./markdown.ts";
+
+const ok: Fields = { id: "fix-it", title: "Fix it", text: "Do it.\n", repo: "", role: "" };
+
+test("an id is suggested from the title", () => {
+  assert.equal(suggestId("Fix the Graph's  jump!"), "fix-the-graph-s-jump");
+  assert.equal(suggestId("  --Éclair  "), "eclair");
+  assert.equal(suggestId("!!!"), "");
+  assert.ok(suggestId("a".repeat(100)).length <= 64);
+});
+
+test("the schema's own rules refuse what regisseur would", () => {
+  assert.ok(isClean(problems(ok)));
+  assert.match(problems({ ...ok, id: "Fix It" }).id!, /lowercase/);
+  assert.match(problems({ ...ok, id: "-x" }).id!, /lowercase/);
+  assert.equal(problems({ ...ok, id: "" }).id, "the id is required");
+  assert.match(problems({ ...ok, id: "a".repeat(65) }).id!, /64/);
+  assert.equal(problems({ ...ok, title: "  " }).title, "the title is required");
+  assert.match(problems({ ...ok, repo: "nope" }).repo!, /OWNER\/REPO/);
+  assert.match(problems({ ...ok, role: "Worker" }).role!, /role/);
+  assert.match(problems({ ...ok, text: "x".repeat(65 * 1024) }).text!, /64 KiB/);
+});
+
+test("the request leaves out a repo and a role that aren't chosen", () => {
+  assert.deepEqual(body(ok, "draft"), { id: "fix-it", title: "Fix it", text: "Do it.\n", state: "draft" });
+  assert.deepEqual(body({ ...ok, role: "worker", repo: "o/r" }, "queued").role, "worker");
+});
+
+test("the file is shown as regisseur writes it", () => {
+  assert.equal(render({ ...ok, title: 'Say: "hi"', role: "worker", repo: "o/r" }, "queued"), '---\ntitle: "Say: \\"hi\\""\nrepo: "o/r"\nrole: "worker"\nstate: queued\n---\n\nDo it.\n');
+  assert.equal(render({ ...ok, text: "  \n" }, "draft"), '---\ntitle: "Fix it"\nstate: draft\n---\n');
+});
+
+test("repo and role are asked only when there's a choice", () => {
+  const one = { roles: [{ role: "worker", repos: ["o/r"] }] };
+  const many = { roles: [{ role: "worker", repos: ["o/r", "o/s"] }, { role: "lead", repos: ["o/r"] }] };
+  assert.deepEqual(asksWhere(undefined), { role: false, repo: false });
+  assert.deepEqual(asksWhere(one), { role: false, repo: false });
+  assert.deepEqual(asksWhere(many), { role: true, repo: true });
+  assert.deepEqual(reposFor(many, "lead"), ["o/r"]);
+  assert.deepEqual(reposFor(many, ""), ["o/r", "o/s"]);
+});
+
+test("markdown is read as blocks, never as HTML", () => {
+  const b = blocks("# Title\n\ntext <script>x</script>\nmore\n\n- a\n- b\n\n```\ncode\n```");
+  assert.deepEqual(b.map((x) => x.kind), ["heading", "para", "list", "code"]);
+  assert.equal((b[1] as { text: string }).text, "text <script>x</script>\nmore");
+});

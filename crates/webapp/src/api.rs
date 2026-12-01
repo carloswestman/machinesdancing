@@ -32,9 +32,19 @@ pub async fn route(
     body: Result<Bytes, StatusCode>,
 ) -> Resp {
     if method == Method::POST {
-        let mut r = match uri.path() {
-            "/api/answer" => write(app, headers, body, answer).await,
-            "/api/stop" => write(app, headers, body, stop).await,
+        let segments: Vec<&str> = uri.path().trim_start_matches('/').split('/').collect();
+        let mut r = match segments.as_slice() {
+            ["api", "answer"] => write(app, headers, body, answer).await,
+            ["api", "stop"] => write(app, headers, body, stop).await,
+            ["api", "tickets"] => write(app, headers, body, write_ticket).await,
+            ["api", "tickets", id, op @ ("queue" | "discard")] if valid_ticket(id) => {
+                let id = id.to_string();
+                let op = if *op == "queue" { "queue" } else { "discard" };
+                write(app, headers, body, move |app, _: Nothing| {
+                    change_draft(app, op, id)
+                })
+                .await
+            }
             _ => error_response(StatusCode::NOT_FOUND, "no such route"),
         };
         r.headers_mut()
@@ -64,7 +74,7 @@ pub async fn route(
         ["metrics"] => metrics(app, &query).await,
         ["history"] => history(app, &query).await,
         ["session"] => session(app),
-        ["answer"] | ["stop"] => {
+        ["answer"] | ["stop"] | ["tickets", _, "queue" | "discard"] => {
             let mut r = error_response(StatusCode::METHOD_NOT_ALLOWED, "this is a POST");
             r.headers_mut()
                 .insert(header::ALLOW, HeaderValue::from_static("POST"));
@@ -377,6 +387,70 @@ struct AnswerBody {
 #[serde(deny_unknown_fields)]
 struct StopBody {
     ticket: String,
+}
+
+/// The body of a write that says nothing more than its path does: `{}`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Nothing {}
+
+/// A ticket as the form writes it; regisseur checks it against `ticket.json`
+/// and against the instance, and says why when it refuses.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TicketBody {
+    id: String,
+    title: String,
+    text: String,
+    repo: Option<String>,
+    role: Option<String>,
+    state: String,
+}
+
+/// regisseur's refusal of a write, as it said it.
+fn refusal(m: String, status: StatusCode) -> Resp {
+    json_response(
+        status,
+        &json!({"error": m, "tool": "regisseur", "available": true}),
+    )
+}
+
+/// `POST /api/tickets`: regisseur's `write`, a new draft or queued ticket, or
+/// the edit of a draft. The state is checked there; what it says of a used
+/// id, an unknown role or a state it won't write is what the page shows.
+async fn write_ticket(app: &App, b: TicketBody) -> Resp {
+    if !valid_ticket(&b.id) {
+        return error_response(StatusCode::BAD_REQUEST, "id isn't a ticket id");
+    }
+    let mut req = json!({
+        "op": "write", "id": b.id, "title": b.title, "text": b.text, "state": b.state,
+    });
+    if let Some(r) = &b.repo {
+        req["repo"] = json!(r);
+    }
+    if let Some(r) = &b.role {
+        req["role"] = json!(r);
+    }
+    match app.regisseur.call(&req).await {
+        Ok(_) => json_response(StatusCode::OK, &json!({"ticket": b.id, "state": b.state})),
+        Err(Error::Refused(m)) => refusal(m, StatusCode::UNPROCESSABLE_ENTITY),
+        Err(e) => tool_error(&app.regisseur, e),
+    }
+}
+
+/// `POST /api/tickets/:id/queue` and `/discard`: a draft becomes queued, or is deleted.
+async fn change_draft(app: &App, op: &'static str, id: String) -> Resp {
+    match app.regisseur.call(&json!({"op": op, "ticket": id})).await {
+        Ok(_) => {
+            let state = if op == "queue" { "queued" } else { "discarded" };
+            json_response(StatusCode::OK, &json!({"ticket": id, "state": state}))
+        }
+        Err(Error::Refused(m)) if m.starts_with("no ticket") => {
+            error_response(StatusCode::NOT_FOUND, &m)
+        }
+        Err(Error::Refused(m)) => refusal(m, StatusCode::CONFLICT),
+        Err(e) => tool_error(&app.regisseur, e),
+    }
 }
 
 fn accepted(m: &Value) -> bool {

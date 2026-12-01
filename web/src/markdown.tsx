@@ -1,0 +1,64 @@
+// A small Markdown reader for the form's preview: headings, paragraphs, lists, quotes, code, bold,
+// italic, code spans, and links (https only). It builds React elements, never HTML, so nothing written
+// in a ticket runs in the page.
+
+import type { ReactNode } from "react";
+import { blocks } from "./markdown.ts";
+import { safeUrl } from "./model.ts";
+
+const INLINE = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\s][^*]*\*)|(\[[^\]]+\]\([^)\s]+\))/;
+
+export function inline(s: string, key = "i"): ReactNode[] {
+  const out: ReactNode[] = [];
+  let rest = s;
+  let n = 0;
+  while (rest) {
+    const m = INLINE.exec(rest);
+    if (!m) {
+      out.push(rest);
+      break;
+    }
+    if (m.index > 0) out.push(rest.slice(0, m.index));
+    const tok = m[0];
+    const k = `${key}${n++}`;
+    if (m[1]) out.push(<code key={k} className="font-mono text-[0.9em]">{tok.slice(1, -1)}</code>);
+    else if (m[2]) out.push(<strong key={k}>{inline(tok.slice(2, -2), k)}</strong>);
+    else if (m[3]) out.push(<em key={k}>{inline(tok.slice(1, -1), k)}</em>);
+    else {
+      const [, label, url] = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(tok)!;
+      const href = safeUrl(url);
+      out.push(href ? <a key={k} href={href} target="_blank" rel="noreferrer noopener">{label}</a> : label);
+    }
+    rest = rest.slice(m.index + tok.length);
+  }
+  return out;
+}
+
+export function Markdown({ text }: { text: string }) {
+  const bs = blocks(text);
+  if (bs.length === 0) return <p className="text-sm text-muted">Nothing to preview yet.</p>;
+  return (
+    <div className="space-y-2 text-sm [overflow-wrap:anywhere]">
+      {bs.map((b, i) => {
+        switch (b.kind) {
+          case "heading":
+            return <p key={i} className={b.level <= 2 ? "text-base font-semibold" : "font-semibold"}>{inline(b.text)}</p>;
+          case "code":
+            return <pre key={i} className="overflow-x-auto rounded-md border border-line bg-raised p-2 font-mono text-xs">{b.text}</pre>;
+          case "quote":
+            return <blockquote key={i} className="border-l-2 border-line pl-3 text-muted">{inline(b.text)}</blockquote>;
+          case "list": {
+            const L = b.ordered ? "ol" : "ul";
+            return (
+              <L key={i} className={`${b.ordered ? "list-decimal" : "list-disc"} space-y-0.5 pl-5`}>
+                {b.items.map((it, j) => <li key={j}>{inline(it)}</li>)}
+              </L>
+            );
+          }
+          default:
+            return <p key={i} className="whitespace-pre-line">{inline(b.text)}</p>;
+        }
+      })}
+    </div>
+  );
+}
