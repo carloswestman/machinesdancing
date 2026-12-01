@@ -64,6 +64,11 @@ test("speed: opens with Enter, Space or Down; arrows move; Enter picks; focus re
     assert.equal(pill.getAttribute("aria-expanded"), "true");
     const items = [...document.querySelectorAll('[role="menuitemradio"]')];
     assert.equal(items.length, 5);
+    // A browser can't focus what is `visibility: hidden`, and jsdom doesn't care: so check it was never so.
+    const pop = menu() as HTMLElement;
+    assert.notEqual(pop.style.visibility, "hidden");
+    assert.notEqual(win.getComputedStyle(pop).visibility, "hidden");
+    assert.ok(pop.contains(document.activeElement), "focus is inside the menu once it opens");
     assert.match(items[3].textContent ?? "", /3600×\s*1 h\/s/);
     assert.equal(items[2].getAttribute("aria-checked"), "true");
     assert.equal(document.activeElement, items[2], "focus starts on the current speed");
@@ -149,5 +154,14 @@ test("day: the calendar opens on the day, arrows and Page keys move, Enter picks
   m.act(() => void [...document.querySelectorAll<HTMLElement>("[role=dialog] button")].find((b) => b.textContent?.includes("Last 24 hours"))!.click());
   assert.deepEqual(picks, ["2026-11-30", undefined]);
   assert.equal(document.activeElement, label);
+  un();
+});
+
+test("a menu closes when the page scrolls", () => {
+  const un = m.mount("speed", { speed: 600, onPick: () => {} });
+  press(q("button"), "Enter");
+  assert.ok(menu());
+  m.act(() => void document.dispatchEvent(new win.Event("scroll")));
+  assert.equal(menu(), null);
   un();
 });

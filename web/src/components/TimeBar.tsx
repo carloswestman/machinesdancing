@@ -191,7 +191,11 @@ export function TimeBar({ time, attached = false }: { time: TimeApi; attached?: 
           </>
         )}
         <span className={cn("ml-auto shrink-0 whitespace-nowrap font-mono text-xs", s.live ? "text-muted" : "text-human")} aria-live="off">
-          {s.live ? (viewingToday ? "Drag the bar to go back" : stamp(end).slice(5, 16)) : <><span aria-hidden>◷ </span>{stamp(s.at)}</>}
+          {s.live ? (viewingToday ? "Drag the bar to go back" : stamp(end).slice(5, 16)) : <>
+              <span className="sr-only">{stamp(s.at)}</span>
+              <span aria-hidden className="sm:hidden">◷ {stamp(s.at).slice(11, 19)}</span>
+              <span aria-hidden className="hidden sm:inline">◷ {stamp(s.at)}</span>
+            </>}
         </span>
         {viewingToday ? (
           <button type="button" className={cn("btn shrink-0 font-semibold", s.live ? "text-active" : "")} aria-pressed={s.live} onClick={time.goLive}>

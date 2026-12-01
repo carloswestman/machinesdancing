@@ -37,8 +37,17 @@ export function Popover({
     };
     place();
     window.addEventListener("resize", place);
-    return () => window.removeEventListener("resize", place);
-  }, [open, trigger, align]);
+    // It is fixed where the trigger was: when the page scrolls the trigger moves, so the menu closes, as a player's does.
+    const scroll = (e: Event) => {
+      if (box.current?.contains(e.target as Node)) return;
+      onClose(false);
+    };
+    window.addEventListener("scroll", scroll, true);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", scroll, true);
+    };
+  }, [open, trigger, align, onClose]);
   useEffect(() => {
     if (!open) return;
     const down = (e: Event) => {
@@ -56,7 +65,7 @@ export function Popover({
       role={role}
       aria-label={label}
       className="popover fixed z-50 max-w-[calc(100vw-16px)] p-1"
-      style={{ left: pos?.left ?? 0, bottom: pos?.bottom ?? 0, visibility: pos ? "visible" : "hidden" }}
+      style={{ left: pos?.left ?? 0, bottom: pos?.bottom ?? 0, opacity: pos ? undefined : 0 }}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
           e.preventDefault();
