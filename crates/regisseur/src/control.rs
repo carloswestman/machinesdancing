@@ -24,7 +24,26 @@ use crate::events::Record;
 pub type Ask = (Value, oneshot::Sender<Value>);
 
 /// What the viewer socket may ask.
-pub const VIEWER_OPS: &[&str] = &["ls", "show", "follow", "events", "stop"];
+pub const VIEWER_OPS: &[&str] = &[
+    "ls", "show", "follow", "events", "stop", "write", "queue", "discard",
+];
+
+/// What only the viewer socket takes: tickets written from the web app.
+pub const VIEWER_ONLY: &[&str] = &["write", "queue", "discard"];
+
+/// Why a request isn't taken, if it isn't: which socket it came on.
+pub fn refusal(viewer: bool, op: &str) -> Option<String> {
+    if viewer && !VIEWER_OPS.contains(&op) {
+        Some(format!(
+            "the viewer socket may only: {}",
+            VIEWER_OPS.join(", ")
+        ))
+    } else if !viewer && VIEWER_ONLY.contains(&op) {
+        Some(format!("{op} is for the viewer socket only"))
+    } else {
+        None
+    }
+}
 
 /// The most events `events` returns at once, and its default.
 const EVENTS_LIMIT: usize = 10_000;
@@ -79,9 +98,8 @@ async fn connection(stream: tokio::net::UnixStream, viewer: bool, shared: Shared
     };
     let op = req["op"].as_str().unwrap_or_default().to_string();
     let op = op.as_str();
-    if viewer && !VIEWER_OPS.contains(&op) {
-        eprintln!("regisseur: viewer socket: refused {op:?}");
-        let e = format!("the viewer socket may only: {}", VIEWER_OPS.join(", "));
+    if let Some(e) = refusal(viewer, op) {
+        eprintln!("regisseur: refused {op:?} (viewer socket: {viewer})");
         let _ = reply(&mut write, &json!({"ok": false, "error": e})).await;
         return;
     }
@@ -302,6 +320,19 @@ mod tests {
         let r = ask(&viewer, json!({"op": "pause"})).await;
         assert!(r["error"].as_str().unwrap().contains("may only"), "{r}");
         assert_eq!(ask(&control, json!({"op": "pause"})).await["op"], "pause");
+        // Writing tickets is the viewer socket's alone; the control socket refuses it.
+        for op in ["write", "queue", "discard"] {
+            let r = ask(&control, json!({"op": op, "ticket": "t"})).await;
+            assert_eq!(r["ok"], false, "{r}");
+            assert!(
+                r["error"].as_str().unwrap().contains("viewer socket only"),
+                "{r}"
+            );
+            assert_eq!(
+                ask(&viewer, json!({"op": op, "ticket": "t"})).await["op"],
+                op
+            );
+        }
         let r = ask(&viewer, json!({"op": "events", "after": first["id"]})).await;
         assert_eq!(r["events"].as_array().unwrap().len(), 1, "{r}");
 

@@ -15,6 +15,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc, watch};
 
+use crate::author::{self, Op};
 use crate::control::{Ask, Shared};
 use crate::events::Record;
 use crate::github::{self, GitHub, Pull, Review};
@@ -574,8 +575,83 @@ impl Regisseur {
                     _ => json!({"ok": false, "error": format!("no ticket {id}")}),
                 }
             }
-            _ => json!({"ok": false, "error": "ops: ls, show, stop, follow"}),
+            Some(op @ ("write" | "queue" | "discard")) => {
+                // Set by the viewer socket's connection, never by the client;
+                // the control socket refuses these before they get here.
+                if req["via"].as_str() != Some("viewer") {
+                    return json!({"ok": false, "error": format!("{op} is for the viewer socket only")});
+                }
+                let ticket = || req["ticket"].as_str().unwrap_or_default().to_string();
+                let op = match op {
+                    "write" => Op::Write(req.clone()),
+                    "queue" => Op::Queue(ticket()),
+                    _ => Op::Discard(ticket()),
+                };
+                match self.author(&op).await {
+                    Ok(()) => json!({"ok": true}),
+                    Err(e) => json!({"ok": false, "error": e}),
+                }
+            }
+            _ => {
+                json!({"ok": false, "error": "ops: ls, show, stop, write, queue, discard, follow"})
+            }
         }
+    }
+
+    /// `write`, `queue` or `discard`, from the web app: one commit to the
+    /// work repo, pushed, and then what regisseur knows and records.
+    async fn author(&mut self, op: &Op) -> Result<(), String> {
+        // What the loop committed this pass goes first, so syncing keeps it.
+        self.push().await;
+        let work = self.work.as_ref().ok_or("no work repo yet: try again")?;
+        let repo = github_repo(&work.url).unwrap();
+        let token = self.gh.token(&repo, false).await?;
+        let app = self.gh.app.clone();
+        let (name, email) = self.bot(&app).await?;
+        let (work, inst) = (
+            self.work.as_ref().unwrap(),
+            self.instance.as_ref().ok_or("no instance yet: try again")?,
+        );
+        let seen =
+            |id: &str| self.record.mentions(id).unwrap_or(true) || self.known.contains_key(id);
+        let change = author::run(work, &token, (&name, &email), op, inst, &seen).await?;
+        let (id, why) = (change.id.clone(), change.why);
+        let Some(to) = change.to else {
+            self.tickets.remove(&id);
+            self.known.remove(&id);
+            let _ = self.store.save_known(&self.known);
+            self.event(json!({
+                "event": "ticket.discarded", "ticket": id, "why": why,
+                "by": "human", "via": "viewer",
+            }));
+            return Ok(());
+        };
+        if change.unchanged {
+            return Ok(());
+        }
+        let content = change.content.unwrap_or_default();
+        if let Ok(t) = ticket::parse(&id, &content) {
+            self.tickets.insert(id.clone(), Ok(t));
+        }
+        let first_seen = self.known.get(&id).map_or(crate::epoch(), |k| k.first_seen);
+        self.known.insert(
+            id.clone(),
+            Known {
+                state: to,
+                first_seen,
+            },
+        );
+        let _ = self.store.save_known(&self.known);
+        if change.from.is_none() {
+            self.event(seen_event(&id, to));
+        }
+        let origin = Origin {
+            via: Some("viewer"),
+            by: Some("human"),
+            ..Default::default()
+        };
+        self.event(state_event(&id, change.from, to, why, origin));
+        Ok(())
     }
 
     fn finished(&self, n: usize) -> Vec<Value> {

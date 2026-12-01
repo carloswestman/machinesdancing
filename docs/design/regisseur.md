@@ -135,6 +135,22 @@ Some names are reserved for what comes later, so no ticket written now uses them
 else: `workflow` and `stage`; `after` (tickets this one waits for); `parent` (the ticket this one
 is part of); `priority`; and `origin` (where it came from: a schedule, a planner, a tracker).
 
+### The schema
+
+A ticket's shape is `crates/regisseur/types/ticket.json`, a JSON Schema (draft 2020-12) in two
+parts. `$defs/authored` is what an author writes: `id` (lowercase letters, digits and dashes),
+`title` (not empty), `text`, `repo?` (`OWNER/REPO`) and `role?`. The schema itself is the front
+matter: the authored fields but `id` (the file's name) and `text` (the body), plus `state` (one of
+[the states](#states)) and what regisseur adds (`agents`, `branch`, `pull_request`, `reason`),
+with `additionalProperties: false`. So the reserved names, and any field it doesn't name, are
+refused. `origin` is reserved but not in the schema until L3 adds it, so it is refused too.
+
+regisseur checks every ticket file against it, with the `jsonschema` crate (the version mime uses),
+after parsing the YAML. A file that fails isn't run: it gets a `ticket.invalid` event and shows as
+`invalid` in `ls`, with the schema's reason, as the field and what's wrong (`state: "started" is
+not one of ["draft", ...]`, `repo: "nope" does not match ...`). What a schema can't say, regisseur
+checks in code: the branch is always `ticket/<id>`, and the instance has the repo and the role.
+
 It commits each change to `main` with its own App, one commit per change, rebasing and retrying if
 the human pushed in between.
 
@@ -324,9 +340,23 @@ What the dashboard needs of an event, all additions to `v: 1` (the fields before
   "the human set it to STATE", with ", in the work repo's commit SHA" if the commit is found.
 
 `regisseur serve --viewer-group GROUP` also listens on `/run/regisseur/viewer.sock`, mode 0660,
-for that group: `ls`, `show`, `follow`, `events` and `stop`, and nothing else
-([web-app.md](web-app.md)). `ls` says, beside the tickets, the slots (`max_agents`, in use) and
+for that group: `ls`, `show`, `follow`, `events`, `stop`, and the three that write tickets, and
+nothing else ([web-app.md](web-app.md)). `ls` says, beside the tickets, the slots (`max_agents`, in use) and
 the queue in its order, and each agent's budget next to its spend.
+
+The three that write tickets are the viewer socket's alone: the control socket refuses them.
+Each is one commit to the work repo's `main`, made with regisseur's App after the request is
+checked, and records a `ticket.state` event with `by: "human"` and `via: "viewer"` (`write` of a
+new ticket also records `ticket.seen`). If the human pushed in between, regisseur starts again from
+what they pushed, so a refusal is about the ticket as it is then, and gives up after three tries.
+
+| Op | What it does |
+|---|---|
+| `write` | `{op: "write", id, title, text, repo?, role?, state}`: writes `tickets/<id>.md`. The request is checked against `$defs/authored` (nothing else is taken) and `state` is `draft` or `queued`. Refused: an id already in `tickets/`, unless that ticket is a `draft` (then it is an edit, and the state stays `draft` or becomes `queued`); an id the event record has seen, even if the file is gone; a repo or role the instance doesn't have, or a role that doesn't deliver a pull request; a text over 64 KiB. The commit says "written by the human, from the web app", or "edited by the human, from the web app". |
+| `queue` | `{op: "queue", ticket}`: a `draft` becomes `queued`, as if the human had committed it. |
+| `discard` | `{op: "discard", ticket}`: a `draft` is deleted, in a commit that says it was discarded from the web app. The event is `ticket.discarded`; the id isn't used again. |
+
+`queue` and `discard` refuse a ticket that isn't a `draft`.
 
 A finished ticket has no agents left, so what `ls` says of one with `finished` comes from the event
 record: it finished when its last `ticket.state` event to `done` or `cancelled` was recorded (not
