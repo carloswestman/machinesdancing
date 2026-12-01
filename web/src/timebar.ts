@@ -13,8 +13,6 @@ export const SPEEDS = [1, 10, 60, 600] as const;
 export type Speed = (typeof SPEEDS)[number];
 export const HOUR_MS = 3600_000;
 export const DAY_MS = 24 * HOUR_MS;
-/** A stretch with nothing in it that would take longer than this to watch is skipped. */
-export const SKIP_MS = 60_000;
 /** A mark's click goes to this long before it. */
 export const MARK_LEAD_MS = 10_000;
 /** Days kept while the page is open: the last 24 hours span two, and one more for a day picked. */
@@ -152,11 +150,30 @@ export function makeDay(lines: ReplayLine[], note: string | undefined, fetched: 
   return { lines, ats, marks, note, fetched, fetchedWall };
 }
 
+/** The playback clock: the moment watched (`at`) was this at the clock's time `when`, and runs at `speed`. */
+export interface PlayClock {
+  at: number;
+  when: number;
+  speed: number;
+}
+
+/** The moment watched, at the clock's time `now`. */
+export function playheadAt(c: PlayClock, now: number): number {
+  return c.at + Math.max(0, now - c.when) * c.speed;
+}
+
+/** Where the playhead is on a bar covering `start` for `span` ms, from 0 to 1, at the clock's time `now`. */
+export function playheadFrac(c: PlayClock, now: number, start: number, span: number): number {
+  return Math.min(1, Math.max(0, (playheadAt(c, now) - start) / Math.max(1, span)));
+}
+
 export interface TravelState {
   live: boolean;
   /** The moment watched (ms): meaningful when not live. */
   at: number;
   playing: boolean;
+  /** While playing: what the playhead is computed from on every frame (see `playheadAt`). */
+  play?: PlayClock;
   speed: Speed;
   /** A day is being fetched, or lines are being applied. */
   busy: boolean;
@@ -397,7 +414,7 @@ export class Travel {
     this.cur = undefined;
     this.d.reset(false);
     this.stopLive = this.d.startLive();
-    this.set({ live: true, playing: false, busy: false, error: undefined, note: undefined, at: this.d.wall(), view: { day: undefined } });
+    this.set({ live: true, playing: false, play: undefined, busy: false, error: undefined, note: undefined, at: this.d.wall(), view: { day: undefined } });
     void this.cover({});
   }
 
@@ -415,7 +432,7 @@ export class Travel {
       this.cur = undefined;
     }
     this.want = false;
-    this.set({ live: false, at, playing: false, error: undefined });
+    this.set({ live: false, at, playing: false, play: undefined, error: undefined });
     this.scrubTimer = this.d.clock.setTimeout(() => this.go(at, false), SCRUB_PAUSE_MS);
   }
 
@@ -437,7 +454,7 @@ export class Travel {
     }
     const gen = ++this.gen;
     this.want = play;
-    this.set({ live: false, at, playing: false, busy: true, error: undefined });
+    this.set({ live: false, at, playing: false, play: undefined, busy: true, error: undefined });
     this.d.still(true);
     void this.apply(gen, at);
   }
@@ -487,7 +504,7 @@ export class Travel {
     const gen = ++this.gen;
     this.w0 = this.d.clock.now();
     this.a0 = this.s.at;
-    this.set({ playing: true });
+    this.set({ playing: true, play: { at: this.a0, when: this.w0, speed: this.s.speed } });
     this.tick(gen);
   }
 
@@ -496,7 +513,7 @@ export class Travel {
     if (!this.s.playing) return;
     this.gen++;
     this.d.clock.clearTimeout(this.timer);
-    this.set({ playing: false });
+    this.set({ playing: false, play: undefined, at: this.virtual() });
   }
 
   setSpeed(speed: Speed) {
@@ -505,6 +522,8 @@ export class Travel {
       const at = this.a0 + (this.d.clock.now() - this.w0) * this.s.speed;
       this.a0 = at;
       this.w0 = this.d.clock.now();
+      this.set({ speed, play: { at: this.a0, when: this.w0, speed } });
+      return;
     }
     this.set({ speed });
   }
@@ -520,12 +539,6 @@ export class Travel {
 
   private virtual(): number {
     return this.a0 + (this.d.clock.now() - this.w0) * this.s.speed;
-  }
-
-  private skipTo(to: number, from: number) {
-    this.a0 = to;
-    this.w0 = this.d.clock.now();
-    this.d.say(`Nothing happened from ${stamp(from).slice(11, 19)} to ${stamp(to).slice(11, 19)} UTC${dayOf(from) === dayOf(to) ? "" : ` (${dayOf(to)})`}: skipped to the next line.`, to);
   }
 
   private async tick(gen: number) {
@@ -565,7 +578,7 @@ export class Travel {
       } catch (e) {
         if (gen === this.gen) {
           this.gen++;
-          this.set({ busy: false, playing: false, error: `the day ${next} couldn't be loaded: ${e instanceof Error ? e.message : String(e)}` });
+          this.set({ busy: false, playing: false, play: undefined, error: `the day ${next} couldn't be loaded: ${e instanceof Error ? e.message : String(e)}` });
         }
         return;
       }
@@ -578,14 +591,6 @@ export class Travel {
     }
     const nextAt = cur.n < rec.lines.length ? rec.ats[cur.n] : wall;
     virt = this.virtual();
-    if (nextAt - virt > SKIP_MS * this.s.speed) {
-      if (nextAt >= wall) {
-        this.d.say(`Nothing has happened since ${stamp(virt).slice(11, 19)} UTC: back to live.`, wall);
-        return this.goLive();
-      }
-      this.skipTo(nextAt, virt);
-      virt = nextAt;
-    }
     this.d.watch(virt);
     const now = this.d.clock.now();
     if (now - this.lastUi >= 250) {

@@ -28,7 +28,7 @@ harness. It's the *instance config* store of [architecture.md](../architecture.m
 | A repo of its own | An instance is a git repo, usually private. Its changes are reviewed like code (principle 15). A plain directory works too, for trying things out. |
 | Found by path | The tools find the instance through `MD_INSTANCE`, the path of a checkout. Today the scripts on the Mac read it; when regisseur runs on the host, the host has its own checkout. |
 | One file to start | `instance.toml` at the instance's root. It grows a section per step: roles and repos for repo access, channels with mime, rules with regisseur. |
-| Many instances | Nothing in the tools assumes there is only one. Each instance has its own repos, its own GitHub identities and its own credentials. |
+| Many instances | Nothing in the tools assumes there is only one. Each instance has its own repos, its own GitHub identities and its own credentials. See [Several instances](#several-instances). |
 
 ## Format
 
@@ -106,6 +106,89 @@ types = ["ready-for-review"]
 
 The format is a starting point and will change as we build.
 
+## Several instances
+
+### What an instance is for
+
+An instance is a trust boundary, not a project: one owner, one set of credentials, one set of
+rules about what agents may reach, and one record of the work. One person's own projects share
+all of those, so they're one instance, with several `[[repos]]`. Work for an organization is
+another owner, with its own rules and its own people, so it's another instance.
+
+Start a new instance when a project needs different trust:
+
+- **Another owner.** The code belongs to an organization, a client, or someone you share it with.
+  Their instance and work repos live in their account, next to the code, so access, review,
+  retention and offboarding are theirs.
+- **Other credentials.** Another model account, or GitHub identities that aren't the owner's.
+- **Much wider reach.** A project whose agents need cloud APIs or production. Its barre rules
+  would otherwise go to every other project's agents too.
+
+Not for a new repo of the same owner: that's a `[[repos]]` entry.
+
+### Projects inside one instance
+
+- **Roles per repo.** A role's App can push to every repo it's installed on. Where an agent on one
+  repo must not touch another, the repos get separate roles, or separate Apps installed on one
+  repo each. Otherwise one role for all of them is fine.
+- **Tickets name their repo.** The web app filters by repo, so several projects don't become one
+  mixed list.
+- **Slots are shared.** A busy project slows the others. A cap per repo, if it's ever needed, is
+  smaller than a second instance.
+
+### Where each part lives
+
+| Part | Shared or per instance | Where |
+|---|---|---|
+| The tools | Shared | This repo |
+| Instance config | Per instance | Its own repo, owned by whoever owns the code it governs |
+| Work repo | Per instance | Next to its instance repo, same owner |
+| GitHub Apps | Per instance | Registered by the instance's owner, installed only on its repos. GitHub allows 100 Apps per account or organization; an instance needs a few |
+| Credentials | Per instance | On the host, under `/etc/machinesdancing/credentials/<instance>/`, the Claude token too |
+| regisseur | Per instance | One process each (below) |
+| jete, barre, mime | Shared | One of each per host |
+| Slots | Shared | The host's, in its configuration (below) |
+| Web app | Shared | One app, an instance picker, and an "All" view |
+
+What keeps instances apart is credentials and egress, not where their files are: an agent of one
+instance gets no credential of another, and no barre rule to reach its repos. The repos decide
+who may change those rules.
+
+### Two instances on one host
+
+Instances share a host when it has the memory for both. Its services:
+
+- **jete and barre** work per VM and read no instance: each VM gets its rules and credentials when
+  it boots. They serve every instance as they are.
+- **mime** is configured per VM too, so an agent reaches only its own channels. But `human` and
+  `system` are one endpoint each on the bus, and its record and viewer socket hold every
+  instance's messages. Endpoints and messages carry their instance, and the viewer socket is
+  read per instance.
+- **regisseur** runs once per instance, as a systemd template (`regisseur@<instance>`), each with
+  its own App, configuration (`/etc/regisseur/<instance>.toml`), state
+  (`/var/lib/regisseur/<instance>`) and socket (`/run/regisseur/<instance>`). One instance's bug,
+  crash, rule or reload leaves the other alone, and none of them needs to know about the others.
+- **The web app** connects to each regisseur's socket, and its instance picker chooses between
+  them.
+
+Slots are the host's memory, not an instance's budget, so `max_agents` moves from
+`[regisseur]` in the instance to the host's configuration. Every instance draws from one pool:
+each regisseur takes a slot before it boots a VM and gives it back when the VM is removed, through
+a lock per slot in `/run/machinesdancing/slots`. An instance can set a cap of its own below the
+host's, so one busy instance can't take every slot:
+
+```toml
+# The host's configuration, from Ansible
+[slots]
+total = 6
+
+# instance.toml
+[regisseur]
+max_agents = 4                       # optional: this instance's cap, at most the host's
+```
+
+With one instance on a host, nothing changes but where `total` is set.
+
 ## Credentials
 
 The instance names credentials; the host holds their values.
@@ -124,3 +207,7 @@ The instance names credentials; the host holds their values.
    hemlock is configured only through Ansible, which favours the vault.
 2. **The instance on the host.** When regisseur reads the instance on the host, how its checkout is
    kept current: pulled on merge, or deployed like the rest of the host's configuration.
+3. **Moving an instance.** Taking one to a host of its own: its credentials, its regisseur state
+   and its part of mime's record have to move with it, and nothing of it stay behind.
+4. **Slots of different sizes.** Every VM counts as one slot. Roles that need more memory, such as
+   a company's Ruby and React builds, may need to count as more than one.
