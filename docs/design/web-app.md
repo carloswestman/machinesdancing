@@ -189,6 +189,7 @@ JSON for reads, SSE for streams, the same origin as the app. Names are a sketch.
 | `GET /api/metrics?range=1d\|7d\|30d` | The dashboard's numbers ([below](#the-views)), 7 days by default (`400` for another range). Answered from aggregates held in memory, built on start from the last 30 days of regisseur's event record and mime's record and kept current from `follow`: a request reads no record. A range is the last N UTC days, today included. Each section (`throughput`, `cycle`, `usage`, `blocked`, `failed_ready`, `refusals.mime`, `refusals.barre`) says `available` and, if not, which tool (`unavailable`) it waits for; `sources` says whether each tool answers now; what a pre-#84 event can't give is counted (`gaps`, `post84_since`, `interrupted_turns`), not guessed |
 | `GET /api/session` | A fresh CSRF token (`{"token", "expires_in"}`; [Security](#security)) |
 | `POST /api/answer` | `{ticket, question, text}`: an `answer` to the agent that asked, as `human`, with the question's id in `refs`. Answers `{id}`, the message's. `403` without a valid token in `X-CSRF-Token` or without the app's own Origin; `409` if the question isn't an open question of the ticket; `422` with mime's own words if mime refuses it |
+| `POST /api/note` | `{ticket, text, to?}`: mime's `note` as `human` to the ticket's agent, with the ticket's file URL (the ref of its `task`) in `refs`, so the note and the agent's `reply` are in the ticket's conversation. Answers `{id}`. `400` if the ticket isn't a ticket id, the text is empty or over 16 KiB (16 384 characters), or the ticket has several agents and `to` is missing; `409` if the ticket has no agent now or `to` isn't one of them; `403` as `answer`; `422 {error, tool: "mime"}` with mime's own reason when it refuses (no `note` channel in the instance, the budget spent) |
 | `POST /api/stop` | `{ticket}`: regisseur's `stop`. Answers `{ticket, state: "cancelled"}`; `404` for a ticket regisseur doesn't know, `409` with regisseur's words if it refuses |
 | `POST /api/tickets` | `{id, title, text, repo?, role?, state}`: regisseur's `write`, a new ticket as a `draft` or `queued`, or the edit of an existing draft. regisseur checks it against `ticket.json` and the instance; its reason for a refusal (a used id, an unknown role, a state that isn't `draft` or `queued`) comes back as `422 {error, tool: "regisseur"}`. Answers `{ticket, state}` |
 | `POST /api/tickets/:id/queue`, `/discard` | Body `{}`. regisseur's `queue` (a draft becomes `queued`) and `discard` (a draft is deleted). `404` for a ticket it doesn't know; `409` with its words if the ticket isn't a draft |
@@ -221,6 +222,13 @@ the tools' records on start, so a restart of the app loses nothing.
    inline with a box to answer an open question, reviews, conflicts and the checks (`not-ready`
    with its reason), each with its refs; the ticket's state changes and turns as a timeline beside
    it, the pull request linked out. A stop button, with a confirmation.
+   Under the chat, for a ticket with an agent that isn't finished, the **Ask box** (L2,
+   [lead.md](lead.md#part-2-saying-something-to-an-agent)): a textarea and Send (Ctrl/⌘+Enter),
+   beside it what a note costs (a turn of the budget, read when the current turn ends; "it wakes
+   the agent" when the ticket is in review). A refusal is shown as the answer box's are and the
+   text stays. The same box is under the Conversation in the graph's side panel. In the chat a
+   `note` is the human's bubble, and a `reply` the agent's with a link, "↩ to your note", to the
+   note it names.
    **The tickets view** (`/tickets`) also writes tickets (L1, [lead.md](lead.md#part-1-tickets-from-the-web-app)):
    a **New ticket** button opens a form with the id (suggested from the title: lowercase, dashes;
    it can be changed), the title, the text in Markdown with a preview beside it (a tab on a phone),

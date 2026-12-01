@@ -35,6 +35,7 @@ pub async fn route(
         let segments: Vec<&str> = uri.path().trim_start_matches('/').split('/').collect();
         let mut r = match segments.as_slice() {
             ["api", "answer"] => write(app, headers, body, answer).await,
+            ["api", "note"] => write(app, headers, body, note).await,
             ["api", "stop"] => write(app, headers, body, stop).await,
             ["api", "tickets"] => write(app, headers, body, write_ticket).await,
             ["api", "tickets", id, op @ ("queue" | "discard")] if valid_ticket(id) => {
@@ -74,7 +75,7 @@ pub async fn route(
         ["metrics"] => metrics(app, &query).await,
         ["history"] => history(app, &query).await,
         ["session"] => session(app),
-        ["answer"] | ["stop"] | ["tickets", _, "queue" | "discard"] => {
+        ["answer"] | ["note"] | ["stop"] | ["tickets", _, "queue" | "discard"] => {
             let mut r = error_response(StatusCode::METHOD_NOT_ALLOWED, "this is a POST");
             r.headers_mut()
                 .insert(header::ALLOW, HeaderValue::from_static("POST"));
@@ -376,6 +377,18 @@ where
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct NoteBody {
+    ticket: String,
+    text: String,
+    /// Which agent, when the ticket has several.
+    to: Option<String>,
+}
+
+/// What mime accepts of a note's text, in characters.
+const NOTE_MAX: usize = 16_384;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct AnswerBody {
     ticket: String,
     /// The id of the question's message in mime's record.
@@ -525,6 +538,70 @@ async fn answer(app: &App, b: AnswerBody) -> Resp {
     match sent {
         Ok(v) => json_response(StatusCode::OK, &json!({"id": v["id"]})),
         // mime's own refusal, as it said it.
+        Err(Error::Refused(m)) => json_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &json!({"error": m, "tool": "mime", "available": true}),
+        ),
+        Err(e) => tool_error(&app.mime, e),
+    }
+}
+
+/// `POST /api/note`: mime's `note` as the human to the ticket's agent, with
+/// the ticket's file URL (the one regisseur's `task` carries) in `refs`, so the
+/// note and the agent's reply are in the ticket's conversation.
+async fn note(app: &App, b: NoteBody) -> Resp {
+    if !valid_ticket(&b.ticket) {
+        return error_response(StatusCode::BAD_REQUEST, "ticket isn't a ticket id");
+    }
+    if b.text.trim().is_empty() {
+        return error_response(StatusCode::BAD_REQUEST, "the note has no text");
+    }
+    if b.text.chars().count() > NOTE_MAX {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "the note is over 16 KiB (16384 characters)",
+        );
+    }
+    let conv = match conversation(app, &b.ticket).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let agent = match (conv.agents.len(), &b.to) {
+        (0, _) => {
+            return error_response(StatusCode::CONFLICT, "this ticket has no agent now");
+        }
+        (1, None) => conv.agents.iter().next().cloned().unwrap_or_default(),
+        (_, None) => {
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                "this ticket has several agents: `to` says which",
+            );
+        }
+        (_, Some(to)) if conv.agents.contains(to) => to.clone(),
+        (_, Some(_)) => {
+            return error_response(
+                StatusCode::CONFLICT,
+                "`to` isn't an agent that this ticket has now",
+            );
+        }
+    };
+    let task_url = format!("/tickets/{}.md", b.ticket);
+    let url = conv
+        .messages
+        .iter()
+        .rev()
+        .filter(|m| m["from"] == "system" && m["type"] == "task")
+        .flat_map(|m| m["refs"].as_array().into_iter().flatten())
+        .filter_map(|r| r.as_str())
+        .find(|r| r.ends_with(&task_url));
+    let mut req = json!({
+        "op": "send", "type": "note", "to": agent, "body": {"text": b.text},
+    });
+    if let Some(u) = url {
+        req["refs"] = json!([u]);
+    }
+    match app.mime.call(&req).await {
+        Ok(v) => json_response(StatusCode::OK, &json!({"id": v["id"]})),
         Err(Error::Refused(m)) => json_response(
             StatusCode::UNPROCESSABLE_ENTITY,
             &json!({"error": m, "tool": "mime", "available": true}),

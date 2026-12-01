@@ -54,6 +54,7 @@ export interface Message {
   body?: unknown;
   outcome?: string;
   reason?: string;
+  via?: string;
 }
 
 export type Source = "regisseur" | "mime";
@@ -104,6 +105,15 @@ export function isDraft(t: Ticket): boolean {
 export function isFinished(t: Ticket): boolean {
   return t.state === "done" || t.state === "cancelled";
 }
+
+/** The endpoints a note to this ticket can go to: none for a finished ticket or one with no agent. */
+export function askable(t: Ticket): string[] {
+  if (isFinished(t) || t.error) return [];
+  return (t.agents ?? []).map((a) => `${a.role}:${a.vm}`);
+}
+
+/** A note to the ticket's agent (`to`, when it has several), as the page shows it before the record does. */
+export type Ask = (text: string, to?: string) => Promise<void>;
 
 /** The tickets still going, in the order of attention, and the finished ones, newest first. */
 export function splitTickets(list: Ticket[]): { open: Ticket[]; finished: Ticket[] } {

@@ -1074,6 +1074,150 @@ async fn mimes_refusal_is_passed_back() {
     assert_eq!(r.json()["error"], "the body breaks the schema of answer");
 }
 
+const TASK_URL: &str = "https://github.com/o/work/blob/HEAD/tickets/t1.md";
+
+/// A ticket `t1` with these agents (VMs of `worker`), and a record with its task.
+fn noteable(s: &Server, vms: &[&str]) -> Sent {
+    let agents: Vec<Value> = vms
+        .iter()
+        .map(|v| json!({"role": "worker", "vm": v}))
+        .collect();
+    fake(&s.sock("regisseur"), move |req| {
+        Reply::Lines(vec![
+            json!({"ok": true, "ticket": {"ticket": req["ticket"], "agents": agents}}),
+        ])
+    });
+    let sent: Sent = Arc::default();
+    let seen = sent.clone();
+    fake(&s.sock("mime"), move |req| {
+        if req["op"] == "send" {
+            seen.lock().unwrap().push(req);
+            return Reply::Lines(vec![json!({"ok": true, "id": "N1"})]);
+        }
+        let mut task = q("T0", "system", "worker:vmA", "task");
+        task["refs"] = json!([TASK_URL]);
+        Reply::Lines(vec![json!({"ok": true, "lines": [task]})])
+    });
+    sent
+}
+
+const NOTE: &str = r#"{"ticket":"t1","text":"How is it going?"}"#;
+
+#[tokio::test]
+async fn a_note_goes_to_the_agent_as_the_human_with_the_ticket_in_refs() {
+    let s = start("note", &[]).await;
+    let sent = noteable(&s, &["vmA"]);
+    let t = s.token().await;
+    let r = s.post("/api/note", NOTE, Some(&t), Some(&s.own())).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["id"], "N1");
+    assert_eq!(
+        sent.lock().unwrap()[0],
+        json!({"op": "send", "type": "note", "to": "worker:vmA", "refs": [TASK_URL], "body": {"text": "How is it going?"}})
+    );
+}
+
+#[tokio::test]
+async fn a_note_needs_the_token_and_the_apps_origin() {
+    let s = start("note-guard", &[]).await;
+    let sent = noteable(&s, &["vmA"]);
+    let t = s.token().await;
+    let own = s.own();
+    assert_eq!(
+        s.post("/api/note", NOTE, None, Some(&own)).await.status,
+        403
+    );
+    assert_eq!(
+        s.post("/api/note", NOTE, Some("0123"), Some(&own))
+            .await
+            .status,
+        403
+    );
+    for origin in [None, Some("http://evil.example"), Some("null")] {
+        let r = s.post("/api/note", NOTE, Some(&t), origin).await;
+        assert_eq!(r.status, 403, "{origin:?}");
+    }
+    assert!(sent.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_note_with_bad_text_or_no_agent_or_no_to_is_refused() {
+    let s = start("note-refused", &[]).await;
+    let sent = noteable(&s, &["vmA"]);
+    let t = s.token().await;
+    let own = s.own();
+    let big = format!(r#"{{"ticket":"t1","text":"{}"}}"#, "x".repeat(16_385));
+    for (body, status) in [
+        (r#"{"ticket":"t1","text":"  "}"#.to_string(), 400),
+        (r#"{"ticket":"t1"}"#.to_string(), 400),
+        (r#"{"ticket":"../x","text":"hi"}"#.to_string(), 400),
+        (
+            r#"{"ticket":"t1","text":"hi","as":"system"}"#.to_string(),
+            400,
+        ),
+        (
+            r#"{"ticket":"t1","text":"hi","to":"worker:other"}"#.to_string(),
+            409,
+        ),
+        (big, 400),
+    ] {
+        let r = s.post("/api/note", &body, Some(&t), Some(&own)).await;
+        assert_eq!(r.status, status, "{body:.60}: {}", r.body);
+        assert!(r.json()["error"].is_string());
+    }
+    // The limit itself is fine.
+    let max = format!(r#"{{"ticket":"t1","text":"{}"}}"#, "x".repeat(16_384));
+    let r = s.post("/api/note", &max, Some(&t), Some(&own)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(sent.lock().unwrap().len(), 1);
+
+    // No agent now.
+    let s = start("note-noagent", &[]).await;
+    let sent = noteable(&s, &[]);
+    let t = s.token().await;
+    let r = s.post("/api/note", NOTE, Some(&t), Some(&s.own())).await;
+    assert_eq!(r.status, 409);
+    assert!(r.json()["error"].as_str().unwrap().contains("no agent"));
+    assert!(sent.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn with_two_agents_a_note_names_one() {
+    let s = start("note-two", &[]).await;
+    let sent = noteable(&s, &["vmA", "vmB"]);
+    let t = s.token().await;
+    let own = s.own();
+    let r = s.post("/api/note", NOTE, Some(&t), Some(&own)).await;
+    assert_eq!(r.status, 400);
+    assert!(r.json()["error"].as_str().unwrap().contains("`to`"));
+    assert!(sent.lock().unwrap().is_empty());
+    let body = r#"{"ticket":"t1","text":"hi","to":"worker:vmB"}"#;
+    let r = s.post("/api/note", body, Some(&t), Some(&own)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(sent.lock().unwrap()[0]["to"], "worker:vmB");
+}
+
+#[tokio::test]
+async fn mimes_refusal_of_a_note_is_passed_back() {
+    let s = start("note-mime", &[]).await;
+    fake(&s.sock("regisseur"), |req| {
+        Reply::Lines(vec![json!({"ok": true, "ticket": {"ticket": req["ticket"],
+            "agents": [{"role": "worker", "vm": "vmA"}]}})])
+    });
+    let why = "a note costs a turn, and this ticket's budget of 5 turns is spent";
+    fake(&s.sock("mime"), move |req| {
+        if req["op"] == "send" {
+            return Reply::Lines(vec![json!({"ok": false, "error": why})]);
+        }
+        Reply::Lines(vec![json!({"ok": true, "lines": []})])
+    });
+    let t = s.token().await;
+    let r = s.post("/api/note", NOTE, Some(&t), Some(&s.own())).await;
+    assert_eq!(r.status, 422);
+    assert_eq!(r.json()["error"], why);
+    assert_eq!(r.json()["tool"], "mime");
+}
+
 #[tokio::test]
 async fn a_stop_goes_to_regisseur() {
     let s = start("stop", &[]).await;

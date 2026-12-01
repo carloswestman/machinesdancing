@@ -133,9 +133,17 @@ Today the human can only answer a question. This adds an unprompted message, bot
 - The web app: an **Ask** box on the ticket view and in the graph's side panel, for a ticket with
   an agent. Notes and replies show in the Conversation, with `via: "viewer"`.
 
+### Built (L2, part 2: the web app)
+
+`POST /api/note` (`{ticket, text, to?}`; refused for a bad ticket id, empty or over-16 KiB text,
+a ticket with no agent, or `to` missing with several agents; mime's refusals come back with its
+reason) and the **Ask box** under the Conversation on the ticket view and in the graph's side
+panel. Notes and replies show in the Conversation, a reply linking to its note. Notes to the lead
+(L3) and to several agents at once are not done.
+
 ### Built (L2, part 1: the bus)
 
-Everything above except the web app (`l2-app`) and the notes to the lead (L3). What it came to:
+Everything above except the web app and the notes to the lead (L3). What it came to:
 
 - **Types.** `crates/regisseur/types/note.json` and `reply.json`. `text` is 1 to 16,384
   characters; `refs` are up to 16 `http(s)` URLs. A `reply`'s `note` must look like a message id
@@ -294,7 +302,7 @@ with the human's credentials. The lead has neither. This is a step down in reach
 | | Goal | Done when |
 |---|---|---|
 | L1 | Tickets from the app | The human writes a ticket in the web app, saves it as a draft, edits it, and queues it; it runs and ends in a pull request. Each change is a commit by regisseur's App saying it came from the web app. A `write` with a used id, an unknown role, or a state other than `draft` and `queued` is refused, and so is a `POST` without the token. regisseur and the form check tickets against `ticket.json`, and a ticket file that doesn't match it gets `ticket.invalid`. |
-| L2 | Notes | On a running ticket the human sends a note; the agent replies at the end of its turn and carries on. A note to an agent waiting for review wakes it. Both are in the Conversation and in mime's record with `via: "viewer"`. |
+| L2 (done) | Notes | On a running ticket the human sends a note; the agent replies at the end of its turn and carries on. A note to an agent waiting for review wakes it. Both are in the Conversation and in mime's record with `via: "viewer"`. |
 | L3 | A lead that proposes | The human starts a lead from the web app, describes a change, answers its questions, and queues the draft it proposes. Its daily budget is counted and, spent, it waits for the next day. A proposal with a reserved field is refused. Its notes are in `lead/notes.md`, and a new lead reads them. A worker's proposal is a draft with `origin: "worker:<vm>"`, and its fourth open one is refused. |
 | L4 | A lead that reviews | On a real ticket reaching `review`, the lead sends a review draft with the tests' result, screenshots at two widths and a measurement, and the human posts it on GitHub. The worker gets it through `send-review` as from any review. |
 
