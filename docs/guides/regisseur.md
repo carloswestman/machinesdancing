@@ -46,8 +46,10 @@ GitHub App and a `[mime]` section. Then, once:
    types = ["ready-for-review"]
    ```
 
-   `task`, `ready-for-review` and `not-ready` are regisseur's own types: name them in channels,
-   don't define them. Push the instance: regisseur reads it from GitHub, not from your Mac. Check it
+   `task`, `ready-for-review`, `not-ready`, `propose-ticket` and `proposed` are regisseur's own types: name them in channels,
+   don't define them. To let a worker propose tickets, add `proposed` to the types of the existing
+   `system → worker` channel and `propose-ticket` to the existing `worker → system` one; don't replace
+   them ([instances.md](../design/instances.md#format)). Push the instance: regisseur reads it from GitHub, not from your Mac. Check it
    first with `regisseur check` ([development.md](development.md#running-regisseur)).
 5. **Apply `site.yml`**, for `github-token --read` and `agent-credentials`, then install regisseur:
 

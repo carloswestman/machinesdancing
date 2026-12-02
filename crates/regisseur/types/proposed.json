@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "proposed",
+  "description": "From the system: what became of the ticket you proposed. `draft`: it was written as a draft, and refs has its file's URL. `refused`: reason says why; fix it and propose again if you still want to. Nothing for you to do either way: carry on with your task.",
+  "type": "object",
+  "required": ["ticket", "outcome"],
+  "additionalProperties": false,
+  "properties": {
+    "ticket": {"type": "string", "description": "The id you proposed."},
+    "outcome": {"enum": ["draft", "refused"]},
+    "reason": {"type": "string", "minLength": 1}
+  }
+}

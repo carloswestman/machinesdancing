@@ -264,6 +264,7 @@ mod tests {
             title: "T".into(),
             repo: None,
             role: None,
+            origin: None,
             state,
             agents: BTreeMap::new(),
             pull_request: None,

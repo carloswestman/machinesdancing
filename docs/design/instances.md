@@ -95,7 +95,7 @@ schemas of the types they carry. Without a `[mime]` section, VMs aren't on the b
 
 For regisseur ([regisseur.md](regisseur.md#configuration)), the work repo, regisseur's App, and
 channels with `system`, which carry regisseur's own types (`task`, `not-ready`,
-`ready-for-review`, and `note` and `reply` above): they're named in channels, never in `[mime.types]`. `claude-vm` leaves
+`ready-for-review`, `propose-ticket`, `proposed`, and `note` and `reply` above): they're named in channels, never in `[mime.types]`. `claude-vm` leaves
 channels with `system` out, since nothing answers there without regisseur.
 
 ```toml
@@ -112,12 +112,33 @@ tokens = 5_000_000
 [[mime.channels]]
 from = "system"
 to = "worker"
-types = ["task", "not-ready"]
+types = ["task", "not-ready", "review", "conflict"]
 
 [[mime.channels]]
 from = "worker"
 to = "system"
 types = ["ready-for-review"]
+```
+
+To let a role propose tickets ([lead.md](lead.md#built-l3-part-1-an-agent-proposes-a-ticket)), add
+`propose-ticket` next to `ready-for-review`, and `proposed` to the channel back (add to the types each
+channel already carries; don't replace them: `review` and `conflict` are how reviews and merge
+conflicts reach the worker), with the cap if the
+default of 3 open drafts per VM isn't right:
+
+```toml
+[roles.worker]
+drafts = 3                           # optional; open drafts per VM
+
+[[mime.channels]]
+from = "worker"
+to = "system"
+types = ["ready-for-review", "propose-ticket"]
+
+[[mime.channels]]
+from = "system"
+to = "worker"
+types = ["task", "not-ready", "review", "conflict", "proposed"]
 ```
 
 The format is a starting point and will change as we build.

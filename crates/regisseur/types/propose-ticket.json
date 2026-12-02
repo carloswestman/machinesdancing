@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "propose-ticket",
+  "description": "From an agent: a ticket for work outside your own ticket. It lands as a draft that the human queues, edits or discards; regisseur answers with `proposed`. Write it as the human would want to read it: what to do, why, and when it is done. Your own ticket's work stays in your pull request. Give an id of lowercase letters, digits and dashes that no ticket has used; `repo` (OWNER/REPO) and `role` are optional. Nothing else is taken: no state, no other field.",
+  "type": "object",
+  "required": ["id", "title", "text"],
+  "additionalProperties": false,
+  "properties": {
+    "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$", "maxLength": 64},
+    "title": {"type": "string", "minLength": 1},
+    "text": {"type": "string"},
+    "repo": {"description": "OWNER/REPO", "type": "string", "pattern": "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$"},
+    "role": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$", "maxLength": 64}
+  }
+}

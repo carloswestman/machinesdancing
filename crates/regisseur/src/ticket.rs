@@ -109,6 +109,8 @@ struct Front {
     repo: Option<String>,
     #[serde(default)]
     role: Option<String>,
+    #[serde(default)]
+    origin: Option<String>,
     state: State,
     #[serde(default)]
     agents: BTreeMap<String, AgentRef>,
@@ -131,6 +133,8 @@ pub struct Ticket {
     pub title: String,
     pub repo: Option<String>,
     pub role: Option<String>,
+    /// Who proposed it, `<role>:<vm>`, if an agent did.
+    pub origin: Option<String>,
     pub state: State,
     /// The agents on it, by role: their VMs.
     pub agents: BTreeMap<String, String>,
@@ -204,6 +208,7 @@ pub fn parse(id: &str, raw: &str) -> Result<Ticket, String> {
         title: front.title,
         repo: front.repo,
         role: front.role,
+        origin: front.origin,
         state: front.state,
         agents: front.agents.into_iter().map(|(r, a)| (r, a.vm)).collect(),
         pull_request: front.pull_request,
@@ -337,7 +342,7 @@ mod tests {
         assert!(e.starts_with("state: ") && e.contains("started"), "{e}");
         let e = bad("---\ntitle: x\nstate: queued\nlabels: [a]\n---\n");
         assert!(e.contains("labels"), "{e}");
-        for reserved in ["after", "workflow", "stage", "parent", "priority", "origin"] {
+        for reserved in ["after", "workflow", "stage", "parent", "priority"] {
             let e = bad(&format!(
                 "---\ntitle: x\nstate: queued\n{reserved}: y\n---\n"
             ));

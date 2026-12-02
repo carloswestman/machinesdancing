@@ -144,3 +144,10 @@ test("a failed check and a conflict are told, an error is a fault, a review link
   assert.equal(formatSeconds(59.6), "1m 0s");
   assert.equal(turnTokens({}), undefined);
 });
+
+test("a draft with an origin says who proposed it, and on which ticket when it's known", async () => {
+  const { proposedBy } = await import("./model.ts");
+  assert.deepEqual(proposedBy({ ticket: "a", state: "draft", origin: "worker:cfb213e9", origin_ticket: "l3-propose" }), { by: "worker:cfb213e9", on: "l3-propose" });
+  assert.deepEqual(proposedBy({ ticket: "a", state: "draft", origin: "worker:cfb213e9", origin_ticket: null }), { by: "worker:cfb213e9" });
+  assert.equal(proposedBy({ ticket: "a", state: "draft" }), undefined);
+});

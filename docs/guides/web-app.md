@@ -72,6 +72,12 @@ confirmation: the file is deleted and the id isn't used again). The change shows
 a reload. Each is one commit to the work repo by regisseur's GitHub App, saying it was written,
 edited, queued or discarded from the web app.
 
+A draft an agent proposed says so: "proposed by worker:cfb213e9", with a link to the ticket that
+VM was on when regisseur can find it, on the draft in the list and on its ticket view. Edit it as
+any draft; the form doesn't show who proposed it, and your edit keeps it, as does Queue. A VM may
+have three open drafts at a time (the instance's `drafts`); queue or discard some and it can propose
+more. See [lead.md](../design/lead.md#built-l3-part-1-an-agent-proposes-a-ticket).
+
 This needs the `write`, `queue` and `discard` operations of regisseur's viewer socket
 (`regisseur` installed with L1), and the web app to be the version that follows it.
 

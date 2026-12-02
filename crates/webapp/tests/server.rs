@@ -1881,6 +1881,44 @@ async fn a_ticket_write_needs_the_token_and_the_apps_own_origin() {
 }
 
 #[tokio::test]
+async fn an_edit_of_a_proposed_draft_sends_no_origin_and_the_view_shows_it() {
+    let s = start("authoring-origin", &[]).await;
+    let sent = authoring(&s);
+    let (t, own) = (s.token().await, s.own());
+    // The edit is the form's: no origin in it, so regisseur keeps the file's.
+    let r = s
+        .post("/api/tickets", NEW_TICKET, Some(&t), Some(&own))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(sent.lock().unwrap()[0].get("origin").is_none());
+    // And the human can't set one.
+    let with = r#"{"id":"a","title":"x","text":"","state":"draft","origin":"worker:cfb213e9"}"#;
+    assert_eq!(
+        s.post("/api/tickets", with, Some(&t), Some(&own))
+            .await
+            .status,
+        400
+    );
+    assert_eq!(sent.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_proposed_drafts_origin_reaches_the_page() {
+    let s = start("origin-listing", &[]).await;
+    fake(&s.sock("regisseur"), |_| {
+        Reply::Lines(vec![json!({"ok": true, "ticket": {
+            "ticket": "fix-it", "state": "draft", "agents": [],
+            "origin": "worker:cfb213e9", "origin_ticket": "l3-propose",
+        }})])
+    });
+    let r = s.get("/api/tickets/fix-it", &[]).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    assert_eq!(v["ticket"]["origin"], "worker:cfb213e9");
+    assert_eq!(v["ticket"]["origin_ticket"], "l3-propose");
+}
+
+#[tokio::test]
 async fn a_ticket_of_sixty_kib_reaches_regisseur() {
     let s = start("authoring-big", &[]).await;
     let sent = authoring(&s);

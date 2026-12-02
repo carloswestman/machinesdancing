@@ -49,3 +49,14 @@ test("markdown is read as blocks, never as HTML", () => {
   assert.deepEqual(b.map((x) => x.kind), ["heading", "para", "list", "code"]);
   assert.equal((b[1] as { text: string }).text, "text <script>x</script>\nmore");
 });
+
+test("a draft an agent proposed keeps its origin through an edit", () => {
+  const draft = { ticket: "fix-it", title: "Fix it", text: "Do it.\n", state: "draft", origin: "worker:cfb213e9", origin_ticket: "l3-propose" };
+  const fields: Fields = { id: draft.ticket, title: "Fix it better", text: draft.text, repo: "", role: "" };
+  // The form has no origin to send: regisseur keeps the one in the file.
+  assert.ok(!("origin" in body(fields, "draft")));
+  assert.ok(!("origin" in body(fields, "queued")));
+  // The file shown still says it.
+  assert.match(render(fields, "draft", draft.origin), /state: draft\norigin: "worker:cfb213e9"\n---\n/);
+  assert.doesNotMatch(render(fields, "draft"), /origin/);
+});

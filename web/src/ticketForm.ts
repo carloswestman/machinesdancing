@@ -98,12 +98,14 @@ export function body(f: Fields, state: "draft" | "queued") {
 
 const yamlStr = (s: string) => JSON.stringify(s);
 
-/** The file as regisseur writes it (crates/regisseur/src/author.rs): front matter, then the text. */
-export function render(f: Fields, state: "draft" | "queued"): string {
+/** The file as regisseur writes it (crates/regisseur/src/author.rs): front matter, then the text. `origin` is a proposed draft's: never in the form, never sent, and kept by regisseur; it's shown here only because it stays in the file. */
+export function render(f: Fields, state: "draft" | "queued", origin?: string | null): string {
   let out = `---\ntitle: ${yamlStr(f.title)}\n`;
   if (f.repo) out += `repo: ${yamlStr(f.repo)}\n`;
   if (f.role) out += `role: ${yamlStr(f.role)}\n`;
-  out += `state: ${state}\n---\n`;
+  out += `state: ${state}\n`;
+  if (origin) out += `origin: ${yamlStr(origin)}\n`;
+  out += "---\n";
   if (f.text.trim() !== "") out += `\n${f.text.trim()}\n`;
   return out;
 }

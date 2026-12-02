@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { prLabel, plural, utc } from "../metrics.ts";
-import { agentStatus, attention, isDraft, splitTickets, ApiError, type Agent, type Ticket, type TicketList } from "../model.ts";
+import { agentStatus, attention, isDraft, proposedBy, splitTickets, ApiError, type Agent, type Ticket, type TicketList } from "../model.ts";
 import type { Loaded } from "../hooks.ts";
 import { Badge, Link, MEANING, Notice, cn } from "./ui.tsx";
 import { go } from "../route.ts";
@@ -152,6 +152,33 @@ export function Finished({ tickets, shown = FINISHED_SHOWN }: { tickets: Ticket[
 
 const FINISHED_SHOWN = 5;
 
+/** "proposed by worker:cfb213e9, on <ticket>", for a ticket an agent proposed. */
+export function ProposedBy({ t }: { t: Ticket }) {
+  const p = proposedBy(t);
+  if (!p) return null;
+  return (
+    <p className="text-xs text-muted">
+      proposed by <span className="font-mono">{p.by}</span>
+      {p.on && (
+        <>
+          {", on "}
+          <a
+            href={`/tickets/${encodeURIComponent(p.on)}`}
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+              e.preventDefault();
+              go(`/tickets/${encodeURIComponent(p.on!)}`);
+            }}
+            className="font-mono"
+          >
+            {p.on}
+          </a>
+        </>
+      )}
+    </p>
+  );
+}
+
 /** A draft: what it says, and what can be done with it. Queue and Discard are writes through the web app; the change comes back by the stream. */
 export function DraftCard({ t, edit }: { t: Ticket; edit: () => void }) {
   const [asking, setAsking] = useState(false);
@@ -175,6 +202,7 @@ export function DraftCard({ t, edit }: { t: Ticket; edit: () => void }) {
         <div className="min-w-0">
           <p className="font-mono text-sm font-semibold">{t.ticket}</p>
           {t.title && <p className="text-sm">{t.title}</p>}
+          <ProposedBy t={t} />
         </div>
         <span className="chip">draft</span>
       </div>

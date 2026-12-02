@@ -282,3 +282,75 @@ fn a_note_with_the_budget_spent_is_refused_with_the_reason() {
     let why = b.refuses_notes(1, 1000).unwrap();
     assert!(why.contains("budget of 1000 tokens is spent"), "{why}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_proposed_wakes_nobody_and_rides_with_the_next_message() {
+    let fake = Fake::new("proposed");
+    let mut a = agent();
+    a.session = Some("s-1".into());
+    let mut run = run(&fake, a);
+
+    // The agent waits, as in review: the answer to its proposal starts no turn.
+    fake.deliver(
+        "01P1",
+        "system",
+        "proposed",
+        json!({"ticket": "x", "outcome": "draft"}),
+    );
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(fake.prompt(1).is_none(), "a proposed woke the agent");
+
+    // Whatever wakes it next brings the answer along.
+    fake.deliver("01N1", "human", "note", json!({"text": "Hello"}));
+    let p = fake.prompt_after_wait(1).await;
+    assert!(
+        p.contains("proposed 01P1") && p.contains("note 01N1"),
+        "{p}"
+    );
+    run.turn().await;
+    run.stop.send(true).unwrap();
+}
+
+#[test]
+fn the_schemas_of_a_proposal_and_its_answer() {
+    let propose = schema("propose-ticket");
+    let ok = json!({"id": "fix-it", "title": "Fix it", "text": "Why."});
+    assert!(propose.is_valid(&ok));
+    assert!(
+        propose.is_valid(
+            &json!({"id": "a", "title": "t", "text": "", "repo": "o/r", "role": "worker"})
+        )
+    );
+    for (k, v) in [
+        ("state", json!("queued")),
+        ("origin", json!("worker:x")),
+        ("agents", json!({})),
+        ("id", json!("Bad_Id")),
+        ("title", json!("")),
+    ] {
+        let mut b = ok.clone();
+        b[k] = v;
+        assert!(!propose.is_valid(&b), "{k}");
+    }
+    assert!(!propose.is_valid(&json!({"id": "a", "title": "t"})));
+
+    let proposed = schema("proposed");
+    assert!(proposed.is_valid(&json!({"ticket": "a", "outcome": "draft"})));
+    assert!(proposed.is_valid(&json!({"ticket": "a", "outcome": "refused", "reason": "in use"})));
+    assert!(!proposed.is_valid(&json!({"ticket": "a", "outcome": "ok"})));
+    assert!(!proposed.is_valid(&json!({"outcome": "draft"})));
+}
+
+#[test]
+fn a_proposal_is_what_an_author_writes() {
+    let ticket: Value = serde_json::from_str(include_str!("../types/ticket.json")).unwrap();
+    let (_, text) = BUILTIN
+        .iter()
+        .find(|(n, _)| *n == "propose-ticket")
+        .unwrap();
+    let propose: Value = serde_json::from_str(text).unwrap();
+    let authored = &ticket["$defs"]["authored"];
+    for k in ["required", "additionalProperties", "properties"] {
+        assert_eq!(propose[k], authored[k], "{k}");
+    }
+}

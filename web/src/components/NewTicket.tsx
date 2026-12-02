@@ -152,7 +152,7 @@ export function TicketForm({ choices, draft, done, cancel, send = write.writeTic
           <p className="text-sm">
             This is <span className="font-mono">tickets/{f.id}.md</span>, exactly as it will be written and queued:
           </p>
-          <pre className="overflow-x-auto whitespace-pre-wrap rounded-md border border-line bg-raised p-2 font-mono text-xs [overflow-wrap:anywhere]">{render(f, "queued")}</pre>
+          <pre className="overflow-x-auto whitespace-pre-wrap rounded-md border border-line bg-raised p-2 font-mono text-xs [overflow-wrap:anywhere]">{render(f, "queued", draft?.origin)}</pre>
           <div className="flex flex-wrap gap-2">
             <button type="button" className="btn" disabled={busy} onClick={() => void submit("queued")}>
               {busy ? "Queueing…" : "Queue it"}
