@@ -323,6 +323,24 @@ export function turnTokens(e: Record<string, unknown>): string | undefined {
 }
 
 /** An event as a row of the timeline. Nothing is made up for a field the event lacks. */
+const TURN_FOR: Record<string, string> = {
+  task: "the task",
+  answer: "your answer",
+  note: "your note",
+  review: "a review",
+  conflict: "a conflict with main",
+  "not-ready": "a check",
+};
+
+/** " · a review": what a turn was started on; nothing for events without `for`. */
+function turnFor(v: unknown): string {
+  if (!Array.isArray(v)) return "";
+  const words = v.filter((t): t is string => typeof t === "string").map((t) => TURN_FOR[t] ?? t);
+  if (words.length === 0) return "";
+  const text = words.length === 1 ? words[0] : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
+  return ` · ${text}`;
+}
+
 export function timelineRow(e: TicketEvent, index = 0): TimelineRow {
   const key = e.id ?? `${e.at ?? ""}:${index}`;
   const at = str(e.at);
@@ -348,7 +366,7 @@ export function timelineRow(e: TicketEvent, index = 0): TimelineRow {
     case "agent.removed":
       return row("plain", "agent removed", vm);
     case "turn.started":
-      return row("plain", `turn ${num(e.turn) ?? ""} started`.replace("  ", " "), vm);
+      return row("plain", `turn ${num(e.turn) ?? ""} started`.replace("  ", " ") + turnFor(e.for), vm);
     case "turn.ended": {
       const secs = num(e.seconds);
       const failed = e.failed === true;

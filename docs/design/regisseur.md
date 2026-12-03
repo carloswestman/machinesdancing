@@ -341,6 +341,9 @@ What the dashboard needs of an event, all additions to `v: 1` (the fields before
   the setup failed), `other`.
 - `not-ready` has `kind`: `check` (the check of a ready-for-review failed) or `nudge` (a turn ended
   with no question and no ready-for-review; the event is new, written as the message is sent).
+- `turn.started` has `for`: the types of the messages the turn was started on, in order, without
+  repeats (`["task"]`, `["review"]`, `["answer", "note"]`), and `note`: true when all were notes.
+  Events from before `for` have none.
 - `turn.ended` has `tokens_in`, `tokens_out`, `tokens_cache_write` and `tokens_cache_read`, read
   through the harness adapter's pointers of the same names, and left out when the harness doesn't
   give one. `tokens` stays the budget's sum.

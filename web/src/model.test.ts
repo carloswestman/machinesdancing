@@ -151,3 +151,16 @@ test("a draft with an origin says who proposed it, and on which ticket when it's
   assert.deepEqual(proposedBy({ ticket: "a", state: "draft", origin: "worker:cfb213e9", origin_ticket: null }), { by: "worker:cfb213e9" });
   assert.equal(proposedBy({ ticket: "a", state: "draft" }), undefined);
 });
+
+test("a turn's line says what it was for", () => {
+  const t = (f?: unknown) => timelineRow({ event: "turn.started", turn: 3, vm: "vm1", ...(f === undefined ? {} : { for: f }) }).title;
+  assert.equal(t(["task"]), "turn 3 started · the task");
+  assert.equal(t(["answer"]), "turn 3 started · your answer");
+  assert.equal(t(["note"]), "turn 3 started · your note");
+  assert.equal(t(["review"]), "turn 3 started · a review");
+  assert.equal(t(["conflict"]), "turn 3 started · a conflict with main");
+  assert.equal(t(["not-ready"]), "turn 3 started · a check");
+  assert.equal(t(["whatever"]), "turn 3 started · whatever");
+  assert.equal(t(["answer", "note"]), "turn 3 started · your answer and your note");
+  assert.equal(t(), "turn 3 started");
+});

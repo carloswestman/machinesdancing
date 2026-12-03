@@ -125,6 +125,7 @@ fn agent() -> Agent {
         reviews_seen: 0,
         main: None,
         note_turn: false,
+        turn_for: vec![],
         woken: false,
         started: String::new(),
     }
@@ -154,6 +155,21 @@ fn run(fake: &Fake, agent: Agent) -> Running {
 }
 
 impl Running {
+    /// The types the next turn that starts is for, as reported.
+    async fn started_for(&mut self) -> Vec<String> {
+        loop {
+            let r = tokio::time::timeout(Duration::from_secs(10), self.reports.recv())
+                .await
+                .expect("no report within 10 s")
+                .expect("the runner ended");
+            if let Report::Progress(p) = r
+                && p.in_turn
+            {
+                return p.turn_for;
+            }
+        }
+    }
+
     /// The next turn's end, as reported.
     async fn turn(&mut self) -> (bool, Option<bool>) {
         loop {
@@ -197,7 +213,7 @@ async fn a_note_to_an_agent_mid_turn_is_its_next_prompt() {
         "{second}"
     );
     assert!(
-        second.contains("reply with note 01N00000000000000000000001"),
+        second.contains("\"note\": \"01N00000000000000000000001\" in its body"),
         "{second}"
     );
     assert!(second.contains("Use the old API."), "{second}");
@@ -353,4 +369,22 @@ fn a_proposal_is_what_an_author_writes() {
     for k in ["required", "additionalProperties", "properties"] {
         assert_eq!(propose[k], authored[k], "{k}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_says_the_types_of_the_messages_it_started_on() {
+    let fake = Fake::new("for");
+    fake.deliver("01T", "system", "task", json!({"ticket": "t"}));
+    let mut run = run(&fake, agent());
+    assert_eq!(run.started_for().await, ["task"]);
+    run.turn().await;
+    fake.deliver("01N2", "human", "note", json!({"text": "n"}));
+    fake.deliver("01N3", "human", "answer", json!({"text": "a"}));
+    fake.deliver("01N4", "human", "note", json!({"text": "m"}));
+    let got = run.started_for().await;
+    assert!(got.contains(&"note".to_string()), "{got:?}");
+    let mut sorted = got.clone();
+    sorted.dedup();
+    assert_eq!(sorted, got);
+    run.stop.send(true).unwrap();
 }

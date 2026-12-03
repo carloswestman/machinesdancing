@@ -297,6 +297,7 @@ mod tests {
             reviews_seen: 0,
             main: None,
             note_turn: false,
+            turn_for: vec![],
             woken: false,
             started: String::new(),
         }

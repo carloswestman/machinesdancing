@@ -90,6 +90,10 @@ pub struct Agent {
     /// runner's.
     #[serde(default)]
     pub note_turn: bool,
+    /// The types of the messages that turn was started on, in order, without
+    /// repeats: the runner's.
+    #[serde(default)]
+    pub turn_for: Vec<String>,
     /// A note took the ticket out of review for a turn, and it hasn't come
     /// back, or been judged to stay out, yet: regisseur's.
     #[serde(default)]
