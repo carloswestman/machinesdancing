@@ -322,7 +322,6 @@ export function turnTokens(e: Record<string, unknown>): string | undefined {
   return head + tail;
 }
 
-/** An event as a row of the timeline. Nothing is made up for a field the event lacks. */
 const TURN_FOR: Record<string, string> = {
   task: "the task",
   answer: "your answer",
@@ -330,6 +329,7 @@ const TURN_FOR: Record<string, string> = {
   review: "a review",
   conflict: "a conflict with main",
   "not-ready": "a check",
+  proposed: "a proposal's answer",
 };
 
 /** " · a review": what a turn was started on; nothing for events without `for`. */
@@ -341,6 +341,7 @@ function turnFor(v: unknown): string {
   return ` · ${text}`;
 }
 
+/** An event as a row of the timeline. Nothing is made up for a field the event lacks. */
 export function timelineRow(e: TicketEvent, index = 0): TimelineRow {
   const key = e.id ?? `${e.at ?? ""}:${index}`;
   const at = str(e.at);

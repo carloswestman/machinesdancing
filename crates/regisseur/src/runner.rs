@@ -68,7 +68,6 @@ pub struct Runner {
     pub stop: watch::Receiver<bool>,
 }
 
-/// Messages as a prompt, as `claude-vm` gives them.
 /// The types of the messages, in order, without repeats.
 pub fn turn_for(messages: &[Value]) -> Vec<String> {
     let mut out: Vec<String> = vec![];
@@ -80,6 +79,7 @@ pub fn turn_for(messages: &[Value]) -> Vec<String> {
     out
 }
 
+/// Messages as a prompt, as `claude-vm` gives them.
 pub fn render(messages: &[Value]) -> String {
     let mut out = String::from("Messages for you arrived on the bus:\n\n");
     for m in messages {

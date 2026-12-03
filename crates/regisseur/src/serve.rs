@@ -1744,12 +1744,12 @@ fn preamble(a: &Agent) -> String {
     - When the pull request is open and your last commit is pushed, send ready-for-review to system, \
     with the pull request's URL, the commit (`git rev-parse HEAD`) and a summary, and end your turn. \
     The system checks it; if something's missing, it says what.\n\
+    - After that, the system may send you a review of your pull request (read it with `gh`) or a \
+    conflict with main. Address it, push, and send ready-for-review again.\n\
     - The human may send a note. It isn't a new task: answer it in that same turn with a `reply` to \
     human naming it (`\"note\"` set to its id in the body), and then carry on.\n\
     - If you find work outside your own ticket, propose a ticket (`propose-ticket`) as the mime skill \
-    says; don't do it in this pull request.\n\
-    - After that, the system may send you a review of your pull request (read it with `gh`) or a \
-    conflict with main. Address it, push, and send ready-for-review again.\n\n\
+    says; don't do it in this pull request.\n\n\
     Your task is the message below.",
         role = a.role,
         ticket = a.ticket,
