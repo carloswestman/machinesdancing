@@ -1,9 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "task",
-  "description": "The work, from the system: a ticket, as the human wrote it, and where its clone is.",
+  "description": "The work, from the system: a ticket, as the human wrote it, and where its clone is. A role that delivers a pull request has a repo and a branch; one that delivers messages has repos, read only, and no branch.",
   "type": "object",
-  "required": ["ticket", "title", "text", "repo", "branch", "workspace"],
+  "required": ["ticket", "title", "text", "workspace"],
   "additionalProperties": false,
   "properties": {
     "ticket": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
@@ -11,6 +11,7 @@
     "text": {"type": "string"},
     "repo": {"type": "string", "pattern": "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$"},
     "branch": {"type": "string", "minLength": 1},
+    "repos": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$"}},
     "workspace": {"type": "string", "minLength": 1}
   }
 }

@@ -10,6 +10,9 @@ use tokio::process::Command;
 pub struct Checkout {
     pub url: String,
     pub dir: PathBuf,
+    /// More git configuration for every command (key, value): none, but for
+    /// tests, which point the URL at a repo of their own.
+    pub config: Vec<(String, String)>,
 }
 
 /// What `git push` came to.
@@ -46,6 +49,7 @@ impl Checkout {
         Checkout {
             url: url.to_string(),
             dir: dir.to_path_buf(),
+            config: Vec::new(),
         }
     }
 
@@ -60,15 +64,17 @@ impl Checkout {
         if cwd {
             cmd.current_dir(&self.dir);
         }
-        let out = cmd
+        let cmd = cmd
             .args(args)
             .env("GIT_TERMINAL_PROMPT", "0")
-            .env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_COUNT", (1 + self.config.len()).to_string())
             .env("GIT_CONFIG_KEY_0", "http.https://github.com/.extraheader")
-            .env("GIT_CONFIG_VALUE_0", header)
-            .output()
-            .await
-            .map_err(|e| format!("git: {e}"))?;
+            .env("GIT_CONFIG_VALUE_0", header);
+        for (i, (k, v)) in self.config.iter().enumerate() {
+            cmd.env(format!("GIT_CONFIG_KEY_{}", i + 1), k)
+                .env(format!("GIT_CONFIG_VALUE_{}", i + 1), v);
+        }
+        let out = cmd.output().await.map_err(|e| format!("git: {e}"))?;
         if out.status.success() {
             Ok(String::from_utf8_lossy(&out.stdout).into_owned())
         } else {

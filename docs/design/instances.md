@@ -141,6 +141,61 @@ to = "worker"
 types = ["task", "not-ready", "review", "conflict", "proposed"]
 ```
 
+### The lead
+
+The lead ([lead.md](lead.md#part-3-the-lead)) is a role that delivers messages, not a pull request:
+it talks with the human and proposes tickets. Its GitHub App is read-only
+([the guide](../guides/regisseur.md#the-leads-github-app)). For the human to paste into the
+instance (nothing of any instance is committed here); `question`, `answer` and `progress` are the
+instance's own types, and `reply`, `note`, `propose-ticket`, `proposed` and `task` are regisseur's:
+
+```toml
+[roles.lead]
+harness = "claude-code"
+delivers = "messages"
+github_app = "example-lead"     # contents read, pull requests read
+allow = ["api.anthropic.com@claude", "github.com@github-git", "api.github.com@github-api", "registry.npmjs.org:443", "static.crates.io:443"]
+drafts = 20
+
+[roles.lead.budget]
+turns = 60
+tokens = 10_000_000
+turn_minutes = 60
+
+[[mime.channels]]
+from = "human"
+to = "lead"
+types = ["answer", "note"]
+
+[[mime.channels]]
+from = "lead"
+to = "human"
+types = ["question", "reply", "progress"]     # and "propose-review", with L4
+
+[[mime.channels]]
+from = "lead"
+to = "system"
+types = ["propose-ticket"]
+
+[[mime.channels]]
+from = "system"
+to = "lead"
+types = ["task", "proposed", "progress"]
+```
+
+and, to tell it what became of the tickets it proposed, the rule (any proposer may be told: it
+needs `system → <role>: progress`, or the instance doesn't load):
+
+```toml
+[[regisseur.rules]]
+on = "ticket.state"
+do = "notify-proposer"
+```
+
+A role with `delivers = "messages"` needs `system → <role>: task`, or the instance doesn't load. Its
+`[[repos]]` entries say which repos it gets read-only clones of; the work repo is read through
+`gh`, so the App is installed there too.
+
 The format is a starting point and will change as we build.
 
 ## Several instances

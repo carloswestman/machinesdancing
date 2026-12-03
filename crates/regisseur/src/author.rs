@@ -205,9 +205,17 @@ fn plan_write(
         let Some(role) = inst.roles.get(r) else {
             return Err(format!("role: the instance has no role {r}"));
         };
-        if role.delivers != "pull-request" {
+        if !crate::instance::DELIVERS.contains(&role.delivers.as_str()) {
             return Err(format!(
                 "role: {r} delivers {}, not a pull request",
+                role.delivers
+            ));
+        }
+        // An agent may propose work for a role that delivers a pull request;
+        // starting a lead is the human's.
+        if proposal.is_some() && role.delivers != "pull-request" {
+            return Err(format!(
+                "role: {r} delivers {}, not a pull request: only the human starts it",
                 role.delivers
             ));
         }

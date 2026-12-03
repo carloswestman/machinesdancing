@@ -269,6 +269,17 @@ The two step 7 rules:
 Each needs its channel, from `system` to the role, carrying `review` or `conflict`: regisseur
 checks, when it loads the instance, that every rule it turns on has one.
 
+A third, built with the lead ([lead.md](lead.md#built-l3-part-2-the-lead-in-regisseur)):
+
+```toml
+[[regisseur.rules]]
+on = "ticket.state"                 # a ticket with an `origin` was queued, reached review, was done, blocked, cancelled, or a draft discarded
+do = "notify-proposer"              # `progress` from `system` to the proposing VM, if it's still running
+```
+
+- **`notify-proposer`.** A sentence saying what happened, with the ticket's file URL and its pull
+  request in `refs`. Its channel is `system → <role>: progress`, for each role that may propose.
+
 Events, to start: `ticket.<state>`, `main.updated`, `review.submitted`, `pr.merged`, `pr.closed`,
 `message.<type>` (to `system`), `turn.ended`. Actions, to start: `update-branches`, `send-review`,
 `comment` (on the ticket's pull request). More come as rules need them.
@@ -490,9 +501,13 @@ max_agents = 2
 
 [roles.worker]
 harness = "claude-code"
-delivers = "pull-request"
+delivers = "pull-request"           # or "messages": a lead, see lead.md
 # github_app, allow, budget, as before
 ```
+
+A role that `delivers = "messages"` has no branch and no pull request: it waits between turns for
+its next message and stays `in-flight` until the human stops it, and only one ticket of such a role
+runs at a time ([lead.md](lead.md#built-l3-part-2-the-lead-in-regisseur)).
 
 ## Its GitHub App
 

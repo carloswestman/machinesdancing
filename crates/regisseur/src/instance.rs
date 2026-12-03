@@ -34,7 +34,12 @@ pub const BUILTIN: &[(&str, &str)] = &[
 pub const RULES: &[(&str, &str, &str)] = &[
     ("review.submitted", "send-review", "review"),
     ("main.updated", "update-branches", "conflict"),
+    ("ticket.state", "notify-proposer", "progress"),
 ];
+
+/// The ways a role delivers: a pull request, or messages (it talks with the
+/// human and ends only when stopped).
+pub const DELIVERS: &[&str] = &["pull-request", "messages"];
 
 /// The channels a role that delivers a pull request needs, for the lifecycle.
 const NEEDED: &[(&str, &str)] = &[
@@ -42,6 +47,10 @@ const NEEDED: &[(&str, &str)] = &[
     ("system", "not-ready"),
     ("role", "ready-for-review"),
 ];
+
+/// What a role that delivers messages needs: its task, and nothing else
+/// (no pull request, so no ready-for-review and nothing to nudge).
+const NEEDED_MESSAGES: &[(&str, &str)] = &[("system", "task")];
 
 #[derive(Debug, Deserialize)]
 pub struct Instance {
@@ -259,10 +268,11 @@ impl Instance {
             if !crate::is_name(name) {
                 return Err(format!("bad role name: {name}"));
             }
-            if role.delivers != "pull-request" {
+            if !DELIVERS.contains(&role.delivers.as_str()) {
                 return Err(format!(
-                    "role {name} delivers {}: only pull-request exists yet",
-                    role.delivers
+                    "role {name} delivers {}: it may be {}",
+                    role.delivers,
+                    DELIVERS.join(" or ")
                 ));
             }
             if role.github_app.is_none() {
@@ -270,7 +280,12 @@ impl Instance {
             }
             // Every channel the lifecycle uses must be declared: nothing is
             // added silently.
-            for (from, ty) in NEEDED {
+            let needed = if role.delivers == "messages" {
+                NEEDED_MESSAGES
+            } else {
+                NEEDED
+            };
+            for (from, ty) in needed {
                 let (from, to) = if *from == "system" {
                     ("system", name.as_str())
                 } else {
@@ -299,9 +314,10 @@ impl Instance {
                     "{name} may send propose-ticket, so regisseur needs a mime channel from system to {name} carrying proposed"
                 ));
             }
-            // And those the rules use.
+            // And those the rules use. notify-proposer writes to proposers only.
             for (_, action, ty) in RULES {
                 if settings.has_rule(action)
+                    && (*action != "notify-proposer" || proposes)
                     && !mime.channels.iter().any(|c| {
                         c.from == "system" && c.to == *name && c.types.iter().any(|t| t == ty)
                     })
@@ -358,7 +374,24 @@ impl Instance {
         Ok(json!({"types": types, "channels": channels}))
     }
 
-    /// The role a ticket goes to, and the repo it works on.
+    /// The repos (OWNER/REPO) that list `role`.
+    pub fn repos_of(&self, role: &str) -> Vec<String> {
+        self.repos
+            .iter()
+            .filter(|r| r.roles.iter().any(|x| x == role))
+            .filter_map(|r| github_repo(&r.url))
+            .collect()
+    }
+
+    /// Whether `role` delivers messages, not a pull request.
+    pub fn delivers_messages(&self, role: &str) -> bool {
+        self.roles
+            .get(role)
+            .is_some_and(|r| r.delivers == "messages")
+    }
+
+    /// The role a ticket goes to, and the repo it works on (none, for a
+    /// role that delivers messages and was given none).
     pub fn assign(
         &self,
         role: Option<&str>,
@@ -371,19 +404,32 @@ impl Instance {
                 }
                 r.to_string()
             }
+            // A ticket with no role goes to the one role that delivers a pull
+            // request: a lead is only for a ticket that says `role: lead`.
             None => {
-                if self.roles.len() != 1 {
-                    return Err("the instance has several roles: say which, with role".into());
+                let mut workers = self
+                    .roles
+                    .iter()
+                    .filter(|(_, r)| r.delivers == "pull-request")
+                    .map(|(n, _)| n);
+                match (workers.next(), workers.next()) {
+                    (Some(only), None) => only.clone(),
+                    _ => {
+                        return Err("the instance has several roles: say which, with role".into());
+                    }
                 }
-                self.roles.keys().next().unwrap().clone()
             }
         };
-        let mine: Vec<String> = self
-            .repos
-            .iter()
-            .filter(|r| r.roles.contains(&role))
-            .filter_map(|r| github_repo(&r.url))
-            .collect();
+        let mine = self.repos_of(&role);
+        // A role that delivers messages reads all its repos: none is its one.
+        if self.roles[&role].delivers == "messages" {
+            return match repo {
+                Some(r) if !mine.iter().any(|m| m == r) => {
+                    Err(format!("role {role} doesn't work on {r}"))
+                }
+                _ => Ok((role, repo.unwrap_or_default().to_string())),
+            };
+        }
         let repo = match repo {
             Some(r) if mine.iter().any(|m| m == r) => r.to_string(),
             Some(r) => return Err(format!("role {role} doesn't work on {r}")),
@@ -522,6 +568,84 @@ types = ["ready-for-review"]
         assert_eq!(c["types"]["propose-ticket"]["title"], "propose-ticket");
         assert_eq!(c["types"]["proposed"]["title"], "proposed");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    const LEAD: &str = r#"
+[roles.lead]
+delivers = "messages"
+github_app = "example-lead"
+allow = ["api.anthropic.com@claude"]
+drafts = 20
+
+[[mime.channels]]
+from = "lead"
+to = "human"
+types = ["question", "reply", "progress"]
+
+[[mime.channels]]
+from = "lead"
+to = "system"
+types = ["propose-ticket"]
+"#;
+
+    fn to_lead(types: &str) -> String {
+        format!("\n[[mime.channels]]\nfrom = \"system\"\nto = \"lead\"\ntypes = [{types}]\n")
+    }
+
+    #[test]
+    fn a_role_that_delivers_messages_needs_its_task_and_no_pull_request_channels() {
+        let dir = std::env::temp_dir().join(format!("regisseur-lead-{}", std::process::id()));
+        let with = |lead: &str, rules: &str| {
+            sample(
+                &dir,
+                "progress = \"mime/question.json\"",
+                &format!("{SYSTEM}{LEAD}{lead}{rules}"),
+            )
+        };
+        // Its task and what it's told of its proposals: loads, with no
+        // not-ready or ready-for-review channel.
+        let inst = with(&to_lead("\"task\", \"proposed\""), "").unwrap();
+        assert_eq!(inst.roles["lead"].delivers, "messages");
+        assert_eq!(inst.roles["lead"].drafts, 20);
+        assert!(inst.delivers_messages("lead") && !inst.delivers_messages("worker"));
+        assert!(inst.mime_config("lead").is_ok());
+        // No role named still means the worker; a lead is for `role: lead`,
+        // and has no one repo.
+        assert_eq!(inst.assign(None, None).unwrap().0, "worker");
+        assert_eq!(
+            inst.assign(Some("lead"), None).unwrap(),
+            ("lead".to_string(), String::new())
+        );
+        assert!(inst.assign(Some("lead"), Some("o/other")).is_err());
+        // Without system -> lead: task, it's refused, with why.
+        let e = with(&to_lead("\"proposed\""), "").unwrap_err();
+        assert!(e.contains("from system to lead carrying task"), "{e}");
+        // Some other way to deliver doesn't exist.
+        let e = sample(
+            &dir,
+            "",
+            &format!("{SYSTEM}{}", LEAD.replace("messages", "report")),
+        )
+        .unwrap_err();
+        assert!(
+            e.contains("delivers report: it may be pull-request or messages"),
+            "{e}"
+        );
+
+        // notify-proposer: the proposer needs system -> lead: progress.
+        let rule = "\n[[regisseur.rules]]\non = \"ticket.state\"\ndo = \"notify-proposer\"\n";
+        let e = with(&to_lead("\"task\", \"proposed\""), rule).unwrap_err();
+        assert!(
+            e.contains("the rule notify-proposer needs a mime channel from system to lead carrying progress"),
+            "{e}"
+        );
+        let inst = with(&to_lead("\"task\", \"proposed\", \"progress\""), rule).unwrap();
+        assert!(inst.settings().has_rule("notify-proposer"));
+        // The rule is on ticket.state, nothing else.
+        let bad = "\n[[regisseur.rules]]\non = \"main.updated\"\ndo = \"notify-proposer\"\n";
+        let e = with(&to_lead("\"task\", \"proposed\", \"progress\""), bad).unwrap_err();
+        assert!(e.contains("no rule notify-proposer on main.updated"), "{e}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
