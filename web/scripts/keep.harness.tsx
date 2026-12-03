@@ -4,9 +4,9 @@ import { createRoot } from "react-dom/client";
 import { AskUnder } from "../src/components/Actions.tsx";
 import { Chat } from "../src/components/Chat.tsx";
 import { LeadRunning } from "../src/components/Lead.tsx";
-import { TicketForm } from "../src/components/NewTicket.tsx";
+import { TicketForm, keptFields } from "../src/components/NewTicket.tsx";
 
-export { act };
+export { act, keptFields };
 type P<T> = Parameters<T extends (p: infer A) => unknown ? (p: A) => unknown : never>[0];
 export function mount(which: "ask" | "chat" | "lead" | "form", props: unknown): () => void {
   const host = document.createElement("div");

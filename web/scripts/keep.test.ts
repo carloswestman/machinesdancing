@@ -18,6 +18,7 @@ const win = dom.window as unknown as Window & typeof globalThis;
 type Mod = {
   act: (f: () => void | Promise<void>) => Promise<void> | void;
   mount: (which: "ask" | "chat" | "lead" | "form", props: unknown) => () => void;
+  keptFields: (ticket?: string) => unknown;
 };
 let m: Mod;
 
@@ -155,5 +156,16 @@ test("the new-ticket form keeps its fields over a tab switch, and is empty after
   un = m.mount("form", props);
   assert.equal(sent.length, 1, "it was sent");
   assert.equal((document.querySelector("#nt-title") as HTMLInputElement).value, "", "sent: empty");
+  un();
+});
+
+test("a form emptied again is not kept", async () => {
+  const props = { done() {}, cancel() {} };
+  const un = m.mount("form", props);
+  const title = document.querySelector("#nt-title") as HTMLInputElement;
+  await put(title, "x");
+  assert.ok(m.keptFields(), "kept while it differs");
+  await put(title, "");
+  assert.equal(m.keptFields(), undefined, "forgotten when back to empty");
   un();
 });

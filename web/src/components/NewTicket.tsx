@@ -62,11 +62,14 @@ const INPUT = "w-full rounded-md border border-line bg-raised p-2 text-sm text-f
 export function TicketForm({ choices, draft, done, cancel, send = write.writeTicket }: { choices?: Choices; draft?: Ticket; done: () => void; cancel: () => void; send?: typeof write.writeTicket }) {
   const key = formKey(draft?.ticket);
   const [kept] = useState(() => keptFields(draft?.ticket));
-  const [f, setFields] = useState<Fields>(() => kept ?? { id: draft?.ticket ?? "", title: draft?.title ?? "", text: draft?.text ?? "", repo: draft?.repo ?? "", role: draft?.role ?? "" });
+  const start: Fields = { id: draft?.ticket ?? "", title: draft?.title ?? "", text: draft?.text ?? "", repo: draft?.repo ?? "", role: draft?.role ?? "" };
+  const [f, setFields] = useState<Fields>(() => kept ?? start);
   const setF = (up: (o: Fields) => Fields) =>
     setFields((o) => {
       const n = up(o);
-      setDraft(key, JSON.stringify(n));
+      // Kept only while it differs from where the form started.
+      if ((Object.keys(start) as (keyof Fields)[]).every((k) => n[k] === start[k])) clearDraft(key);
+      else setDraft(key, JSON.stringify(n));
       return n;
     });
   // Until the id is typed by hand, it follows the title.
