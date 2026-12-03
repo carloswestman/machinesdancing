@@ -86,7 +86,7 @@ export function App() {
       </nav>
       <main>
         {route.page === "ticket" ? (
-          <TicketView id={route.id} live={live} />
+          <TicketView id={route.id} live={live} choices={list.data?.choices} />
         ) : route.page === "dashboard" ? (
           <div className="space-y-6">
             <Now list={list.data} />

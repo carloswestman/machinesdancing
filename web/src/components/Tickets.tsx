@@ -179,8 +179,8 @@ export function ProposedBy({ t }: { t: Ticket }) {
   );
 }
 
-/** A draft: what it says, and what can be done with it. Queue and Discard are writes through the web app; the change comes back by the stream. */
-export function DraftCard({ t, edit }: { t: Ticket; edit: () => void }) {
+/** What can be done with a draft: Queue, Edit, Discard (after a confirmation). Queue and Discard are writes through the web app; the change comes back by the stream. `discarded` is called once the file is gone. */
+export function DraftActions({ ticket, edit, discarded }: { ticket: string; edit: () => void; discarded?: () => void }) {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState<"queue" | "discard">();
   const [error, setError] = useState<ApiError>();
@@ -188,8 +188,9 @@ export function DraftCard({ t, edit }: { t: Ticket; edit: () => void }) {
     setBusy(what);
     setError(undefined);
     try {
-      await (what === "queue" ? write.queueTicket(t.ticket) : write.discardTicket(t.ticket));
+      await (what === "queue" ? write.queueTicket(ticket) : write.discardTicket(ticket));
       setAsking(false);
+      if (what === "discard") discarded?.();
     } catch (e) {
       setError(e instanceof ApiError ? e : new ApiError(e instanceof Error ? e.message : String(e)));
     } finally {
@@ -197,15 +198,7 @@ export function DraftCard({ t, edit }: { t: Ticket; edit: () => void }) {
     }
   };
   return (
-    <li className="panel arrive min-w-0 space-y-2 p-3 [overflow-wrap:anywhere]">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <p className="font-mono text-sm font-semibold">{t.ticket}</p>
-          {t.title && <p className="text-sm">{t.title}</p>}
-          <ProposedBy t={t} />
-        </div>
-        <span className="chip">draft</span>
-      </div>
+    <>
       {error && <WriteError error={error} />}
       {!asking ? (
         <div className="flex flex-wrap gap-2">
@@ -220,9 +213,9 @@ export function DraftCard({ t, edit }: { t: Ticket; edit: () => void }) {
           </button>
         </div>
       ) : (
-        <div role="alertdialog" aria-labelledby={`discard-${t.ticket}`} className="space-y-2 rounded-md border border-line p-2">
-          <p id={`discard-${t.ticket}`} className="text-sm">
-            Discard <span className="font-mono">{t.ticket}</span>? Its file is deleted from the work repo, and the id can't be used again.
+        <div role="alertdialog" aria-labelledby={`discard-${ticket}`} className="space-y-2 rounded-md border border-line p-2">
+          <p id={`discard-${ticket}`} className="text-sm">
+            Discard <span className="font-mono">{ticket}</span>? Its file is deleted from the work repo, and the id can't be used again.
           </p>
           <div className="flex gap-2">
             <button type="button" className={cn("btn", "btn-danger")} disabled={!!busy} onClick={() => void run("discard")}>
@@ -234,6 +227,23 @@ export function DraftCard({ t, edit }: { t: Ticket; edit: () => void }) {
           </div>
         </div>
       )}
+    </>
+  );
+}
+
+/** A draft: what it says, and what can be done with it. */
+export function DraftCard({ t, edit }: { t: Ticket; edit: () => void }) {
+  return (
+    <li className="panel arrive min-w-0 space-y-2 p-3 [overflow-wrap:anywhere]">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="font-mono text-sm font-semibold">{t.ticket}</p>
+          {t.title && <p className="text-sm">{t.title}</p>}
+          <ProposedBy t={t} />
+        </div>
+        <span className="chip">draft</span>
+      </div>
+      <DraftActions ticket={t.ticket} edit={edit} />
     </li>
   );
 }

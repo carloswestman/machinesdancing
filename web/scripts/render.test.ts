@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "vite";
 
-type R = (which: "tickets" | "down" | "chat" | "answerable" | "stop" | "waiting" | "feed" | "now" | "charts" | "finished" | "timeline", data?: unknown) => string;
+type R = (which: "tickets" | "down" | "chat" | "answerable" | "stop" | "actions" | "waiting" | "feed" | "now" | "charts" | "finished" | "timeline", data?: unknown) => string;
 let render: R;
 
 before(async () => {
@@ -87,6 +87,15 @@ test("the stop button's confirmation is built into the page and says what stoppi
   const html = render("stop", "t1");
   assert.match(html, /Stop this ticket/);
   assert.ok(!html.includes("alertdialog"), "asks only after the click");
+});
+
+test("a draft's ticket view has Queue, Edit and Discard and no Stop; a queued ticket's has Stop", () => {
+  const draft = render("actions", { ticket: "d1", state: "draft", agents: [] });
+  for (const w of ["Queue", "Edit", "Discard"]) assert.match(draft, new RegExp(`>${w}<`));
+  assert.ok(!draft.includes("Stop"));
+  const queued = render("actions", { ticket: "q1", state: "queued", agents: [] });
+  assert.match(queued, /Stop this ticket/);
+  assert.ok(!queued.includes(">Discard<"));
 });
 
 test("the questions waiting say how long, and open their ticket", () => {
