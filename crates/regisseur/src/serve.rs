@@ -693,6 +693,11 @@ impl Regisseur {
                 let via = req["via"].as_str();
                 let id = req["ticket"].as_str().unwrap_or_default().to_string();
                 match self.tickets.get(&id) {
+                    // Nothing runs in a draft: stopping it would burn its id.
+                    Some(Ok(t)) if t.state == State::Draft => json!({
+                        "ok": false,
+                        "error": format!("{id} is a draft: discard it, or queue it"),
+                    }),
                     Some(Ok(t)) if !t.state.finished() => {
                         let t = t.clone();
                         match self
@@ -1747,6 +1752,57 @@ fn finished_listing(
 mod tests {
     use super::*;
     use crate::events::Spent;
+
+    #[tokio::test]
+    async fn stop_refuses_a_draft_and_leaves_its_file() {
+        let dir = std::env::temp_dir().join(format!("regisseur-stop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let host = Host::default();
+        let (tx, _rx) = mpsc::unbounded_channel::<Event>();
+        let (reports, _rr) = mpsc::unbounded_channel::<Report>();
+        let (events, _) = broadcast::channel(16);
+        let mut r = Regisseur {
+            gh: GitHub::new("app", host.clone()),
+            host,
+            store: Store::new(&dir.join("state")).unwrap(),
+            instance_repo: Checkout::new("https://github.com/o/i", &dir.join("instance")),
+            work: None,
+            instance: None,
+            tickets: BTreeMap::new(),
+            known: BTreeMap::new(),
+            agents: BTreeMap::new(),
+            runners: HashMap::new(),
+            pulls: HashMap::new(),
+            lag: HashMap::new(),
+            wake: tx,
+            reviews: HashMap::new(),
+            heads: HashMap::new(),
+            vms: BTreeSet::new(),
+            refreshed: HashMap::new(),
+            bots: HashMap::new(),
+            polled: None,
+            dirty: false,
+            reports,
+            events,
+            record: Arc::new(Record::open(&dir.join("events")).unwrap()),
+            state_dir: dir.clone(),
+        };
+        let file = dir.join("d.md");
+        let text = "---\ntitle: d\nstate: draft\n---\nbody\n";
+        std::fs::write(&file, text).unwrap();
+        let t = crate::ticket::parse("d", text).unwrap();
+        assert_eq!(t.state, State::Draft);
+        r.tickets.insert("d".into(), Ok(t));
+        let a = r
+            .ask(&json!({"op": "stop", "ticket": "d", "via": "viewer"}))
+            .await;
+        assert_eq!(a["ok"], false, "{a}");
+        assert_eq!(a["error"], "d is a draft: discard it, or queue it");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+        assert_eq!(r.tickets["d"].as_ref().unwrap().state, State::Draft);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_stop_says_where_it_came_from() {

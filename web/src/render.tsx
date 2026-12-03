@@ -2,6 +2,7 @@
 import { renderToString } from "react-dom/server";
 import { Charts, Now } from "./components/Dashboard.tsx";
 import type { Metrics } from "./metrics.ts";
+import { TicketActions } from "./components/TicketView.tsx";
 import { Finished, Tickets } from "./components/Tickets.tsx";
 import { Chat } from "./components/Chat.tsx";
 import { Timeline } from "./components/Timeline.tsx";
@@ -10,7 +11,7 @@ import { StopButton, Waiting } from "./components/Actions.tsx";
 import type { TicketEvent, Ticket, FeedItem, Message, TicketList, Waiting as W } from "./model.ts";
 import { ApiError } from "./model.ts";
 
-export function render(which: "tickets" | "down" | "chat" | "answerable" | "stop" | "waiting" | "feed" | "now" | "charts" | "finished" | "timeline", data?: unknown): string {
+export function render(which: "tickets" | "down" | "chat" | "answerable" | "stop" | "actions" | "waiting" | "feed" | "now" | "charts" | "finished" | "timeline", data?: unknown): string {
   switch (which) {
     case "tickets":
       return renderToString(<Tickets state={{ data: data as TicketList, loading: false }} />);
@@ -20,6 +21,8 @@ export function render(which: "tickets" | "down" | "chat" | "answerable" | "stop
       return renderToString(<Chat messages={data as Message[]} />);
     case "answerable":
       return renderToString(<Chat messages={data as Message[]} answer={async () => {}} />);
+    case "actions":
+      return renderToString(<TicketActions ticket={data as Ticket} />);
     case "stop":
       return renderToString(<StopButton ticket={data as string} stop={async () => {}} />);
     case "waiting":

@@ -69,7 +69,10 @@ Each field is checked before anything is sent, with the same rules regisseur use
 **Drafts** are listed above the queue, whether you wrote them here or by hand in the work repo.
 Each has **Queue**, **Edit** (the form again, filled in, the id fixed) and **Discard** (after a
 confirmation: the file is deleted and the id isn't used again). The change shows up on its own, without
-a reload. Each is one commit to the work repo by regisseur's GitHub App, saying it was written,
+a reload. A draft's **ticket view** (`/tickets/<id>`) offers the same three in place of **Stop**,
+since nothing runs in a draft to stop: Edit opens the form there, and Discard, once done, goes back to
+the Tickets page. Queued and running tickets keep **Stop**; `regisseur stop` refuses a draft too
+("<id> is a draft: discard it, or queue it"). Each is one commit to the work repo by regisseur's GitHub App, saying it was written,
 edited, queued or discarded from the web app.
 
 A draft an agent proposed says so: "proposed by worker:cfb213e9", with a link to the ticket that

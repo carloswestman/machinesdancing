@@ -1,11 +1,13 @@
 import * as Tabs from "@radix-ui/react-tabs";
 import { useCallback, useMemo, useState } from "react";
 import { useEvents, useMessages, useTicket, type Live } from "../hooks.ts";
-import { askable, endpoints, isFinished, mergeMessages, related, type Message } from "../model.ts";
+import { askable, endpoints, isDraft, isFinished, mergeMessages, related, type Message, type Ticket } from "../model.ts";
 import * as write from "../write.ts";
+import type { Choices } from "../ticketForm.ts";
 import { AskUnder, StopButton } from "./Actions.tsx";
 import { Badge, Link, Notice, cn } from "./ui.tsx";
-import { AgentLine, ProposedBy } from "./Tickets.tsx";
+import { AgentLine, DraftActions, ProposedBy } from "./Tickets.tsx";
+import { TicketForm } from "./NewTicket.tsx";
 import { Chat } from "./Chat.tsx";
 import { Timeline } from "./Timeline.tsx";
 import { Feed } from "./Feed.tsx";
@@ -17,7 +19,25 @@ const tab = cn(
   "data-[state=active]:border-active data-[state=active]:text-fg",
 );
 
-export function TicketView({ id, live }: { id: string; live: Live }) {
+/** What the header offers: a draft's Queue, Edit and Discard; Stop for any other ticket that isn't finished. */
+export function TicketActions({ ticket, choices }: { ticket: Ticket; choices?: Choices }) {
+  const [editing, setEditing] = useState(false);
+  return (
+    <div className="mt-3 space-y-2">
+      {isDraft(ticket) ? (
+        editing ? (
+          <TicketForm choices={choices} draft={ticket} done={() => setEditing(false)} cancel={() => setEditing(false)} />
+        ) : (
+          <DraftActions ticket={ticket.ticket} edit={() => setEditing(true)} discarded={() => go("/tickets")} />
+        )
+      ) : (
+        <StopButton ticket={ticket.ticket} stop={async () => void (await write.stop(ticket.ticket))} />
+      )}
+    </div>
+  );
+}
+
+export function TicketView({ id, live, choices }: { id: string; live: Live; choices?: Choices }) {
   const t = useTicket(id, live.ticks.regisseur);
   const msgs = useMessages(id, live.ticks.mime);
   const timeline = useEvents(id, live.ticks.regisseur);
@@ -81,9 +101,7 @@ export function TicketView({ id, live }: { id: string; live: Live }) {
             </p>
           )}
           {!isFinished(ticket) && !ticket.error && (
-            <div className="mt-3">
-              <StopButton ticket={ticket.ticket} stop={async () => void (await write.stop(ticket.ticket))} />
-            </div>
+            <TicketActions ticket={ticket} choices={choices} />
           )}
         </header>
       )}
