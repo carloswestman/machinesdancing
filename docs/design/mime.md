@@ -164,6 +164,27 @@ mime sets the envelope; the sender gives the type, the recipient, references and
 evidence (principle 11): a `finding` without a source doesn't pass. Bodies are capped (64 KiB to
 start).
 
+### Message types
+
+A channel grants types, so **a type is the unit of permission**. That makes types the platform's
+API between sandboxed principals, and they grow slowly. A type earns its place when the platform
+must treat it differently: **code reads its fields, or it needs its own permission.** Anything
+else is text, with `refs`, in a type that exists.
+
+There are three kinds:
+
+| Kind | Types | Grows when |
+|---|---|---|
+| **Conversation**, between roles and the human | `question` → `answer` (blocks: the agent waits), `note` → `reply` (doesn't block; a reply names its note), `progress` (needs no answer) | Never: a new topic is text in one of these. |
+| **The work contract**, regisseur and a role | `task`, `ready-for-review`, `not-ready`, `review`, `conflict` | The lifecycle gains a step that code acts on. |
+| **Proposals**, an action only the human authorizes | `propose-ticket` → `proposed`; `propose-review` (L4, [lead.md](lead.md)) | A new action an agent may ask for: one type each, `propose-<action>`, so each can be granted on its own. |
+
+A new role adds channels, not types: the lead uses the types above
+([lead.md](lead.md#in-the-instance)). When the system has news for a role, it sends `progress`,
+as the `notify-proposer` rule does. regisseur's events (`ticket.state`, `turn.started`, …) are
+another layer: records of facts for the timeline and the dashboard. They grant nothing, and grow
+with what is worth recording.
+
 ## The CLI
 
 In the VM, `mime` talks to the bus over vsock:
