@@ -468,6 +468,7 @@ impl Regisseur {
                 a.in_turn = p.in_turn;
                 a.failures = p.failures;
                 a.note_turn = p.note_turn;
+                a.turn_for = p.turn_for;
                 // A note isn't an answer: a question it was waiting on stays
                 // open through a turn of notes.
                 if started && !a.note_turn {
@@ -2108,6 +2109,85 @@ mod tests {
         assert_eq!(a["error"], "d is a draft: discard it, or queue it");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
         assert_eq!(r.tickets["d"].as_ref().unwrap().state, State::Draft);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn turn_started_carries_what_the_turn_is_for() {
+        let dir = std::env::temp_dir().join(format!("regisseur-for-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let host = Host::default();
+        let (tx, _rx) = mpsc::unbounded_channel::<Event>();
+        let (reports, _rr) = mpsc::unbounded_channel::<Report>();
+        let (events, mut sub) = broadcast::channel(16);
+        let mut r = Regisseur {
+            gh: GitHub::new("app", host.clone()),
+            host,
+            store: Store::new(&dir.join("state")).unwrap(),
+            instance_repo: Checkout::new("https://github.com/o/i", &dir.join("instance")),
+            work: None,
+            instance: None,
+            tickets: BTreeMap::new(),
+            known: BTreeMap::new(),
+            agents: BTreeMap::new(),
+            runners: HashMap::new(),
+            pulls: HashMap::new(),
+            lag: HashMap::new(),
+            wake: tx,
+            reviews: HashMap::new(),
+            heads: HashMap::new(),
+            vms: BTreeSet::new(),
+            refreshed: HashMap::new(),
+            bots: HashMap::new(),
+            polled: None,
+            dirty: false,
+            notices: Default::default(),
+            reports,
+            events,
+            record: Arc::new(Record::open(&dir.join("events")).unwrap()),
+            state_dir: dir.clone(),
+        };
+        let a = Agent {
+            vm: "v".into(),
+            ticket: "t".into(),
+            role: "worker".into(),
+            repo: "o/r".into(),
+            branch: "ticket/t".into(),
+            workspace: "/w".into(),
+            harness: "claude-code".into(),
+            status: Status::Active,
+            session: None,
+            seen: None,
+            pending: vec![],
+            turns: 0,
+            tokens: 0,
+            in_turn: false,
+            failures: 0,
+            nudges: 0,
+            asked: None,
+            ready: None,
+            checked: None,
+            reviews_seen: 0,
+            main: None,
+            note_turn: false,
+            turn_for: vec![],
+            woken: false,
+            started: String::new(),
+        };
+        r.agents.insert("v".into(), a.clone());
+        let mut p = a;
+        p.in_turn = true;
+        p.turn_for = vec!["answer".into(), "note".into()];
+        r.report(Report::Progress(Box::new(p))).await;
+        let mut started = None;
+        while let Ok(e) = sub.try_recv() {
+            if e["event"] == "turn.started" {
+                started = Some(e);
+            }
+        }
+        let e = started.expect("a turn.started event");
+        assert_eq!(e["for"], json!(["answer", "note"]), "{e}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
