@@ -1,0 +1,100 @@
+// The lead in the web app: which ticket is the lead, what it says about itself, the ticket that
+// starts one. Pure: no DOM. A lead is a ticket underneath (a role that delivers `messages`), and a
+// conversation in the app.
+
+import { agentStatus, isDraft, isFinished, type Agent, type Ticket, type TicketList } from "./model.ts";
+import { LEAD_ROLE } from "./graph.ts";
+import { firstLines } from "./text.ts";
+
+type Choices = TicketList["choices"];
+
+/** The role that delivers messages in this instance (the lead's), or none. */
+export function leadRole(c: Choices): string | undefined {
+  return c?.roles.find((r) => r.delivers === "messages")?.role;
+}
+
+/** Whether a ticket is a lead's: its role delivers messages (or is `lead`, when the instance's roles aren't known). */
+export function isLeadTicket(t: Ticket, c?: Choices): boolean {
+  if (!t.role || t.error) return false;
+  const known = c?.roles.find((r) => r.role === t.role);
+  return known ? known.delivers === "messages" : t.role === LEAD_ROLE;
+}
+
+/** The lead that is running: queued or starting, or in flight (not finished, not a draft). One at a time. */
+export function runningLead(list: Ticket[], c?: Choices): Ticket | undefined {
+  return list.find((t) => isLeadTicket(t, c) && !isFinished(t) && !isDraft(t));
+}
+
+/** The list without the running lead (the Tickets page keeps it to its own line). */
+export function withoutRunningLead(list: Ticket[], c?: Choices): Ticket[] {
+  const lead = runningLead(list, c);
+  return lead ? list.filter((t) => t.ticket !== lead.ticket) : list;
+}
+
+const two = (n: number) => String(n).padStart(2, "0");
+
+/** `lead-1203-2031`: UTC month, day, hour, minute. */
+export function leadId(at: Date): string {
+  return `lead-${two(at.getUTCMonth() + 1)}${two(at.getUTCDate())}-${two(at.getUTCHours())}${two(at.getUTCMinutes())}`;
+}
+
+/** The title of a lead's ticket: the first line of what the human wrote, kept short. */
+export function leadTitle(text: string): string {
+  const line = firstLines(text, 1).trim();
+  return line.length > 80 ? `${line.slice(0, 79).trimEnd()}…` : line;
+}
+
+/** The request body that starts a lead: a queued ticket for the role, with the text as its task. Undefined if there's no text or no role to start. */
+export function startBody(text: string, c: Choices, at: Date = new Date()) {
+  const role = leadRole(c);
+  const t = text.trim();
+  if (!role || !t) return undefined;
+  return { id: leadId(at), title: leadTitle(t), text: t, role, state: "queued" as const };
+}
+
+/** The VM of the lead, once it has one. */
+export function leadAgent(t: Ticket): Agent | undefined {
+  return t.agents?.[0];
+}
+
+export type LeadStatus = "starting" | "thinking" | "asking" | "idle" | "blocked";
+
+export function leadStatus(t: Ticket): LeadStatus {
+  const a = leadAgent(t);
+  if (!a) return t.state === "blocked" ? "blocked" : "starting";
+  if (agentStatus(a).blocked || t.state === "blocked") return "blocked";
+  if (a.in_turn) return "thinking";
+  if (a.waiting_for_answer) return "asking";
+  return "idle";
+}
+
+const WORDS: Record<LeadStatus, string> = {
+  starting: "Starting the lead…",
+  thinking: "thinking",
+  asking: "waiting for you: a question is open",
+  idle: "idle: waiting for a note",
+  blocked: "blocked",
+};
+
+/** The quiet line under the title: its state, and its turns and tokens against its budget. */
+export function leadLine(t: Ticket): string {
+  const s = leadStatus(t);
+  const a = leadAgent(t);
+  const bits = [WORDS[s]];
+  if (s === "blocked" && (t.reason || (a && agentStatus(a).reason))) bits.push(t.reason || agentStatus(a!).reason!);
+  if (a) {
+    const of = (n: number, max?: number | null) => (max ? `${n.toLocaleString()} of ${max.toLocaleString()}` : n.toLocaleString());
+    bits.push(`turns ${of(a.turns, a.budget?.turns)}`, `tokens ${of(a.tokens, a.budget?.tokens)}`);
+  }
+  return bits.join(" · ");
+}
+
+/** The drafts this lead proposed (their `origin` is its `lead:<vm>`), in the order given. */
+export function leadDrafts(list: Ticket[], t: Ticket): Ticket[] {
+  const vm = leadAgent(t)?.vm;
+  if (!vm) return [];
+  return list.filter((d) => isDraft(d) && d.origin === `${t.role ?? LEAD_ROLE}:${vm}`);
+}
+
+/** More drafts than this get a count in the heading. */
+export const FEW_DRAFTS = 3;

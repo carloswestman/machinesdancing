@@ -14,7 +14,7 @@
 import { accents, lines as lineColours, surfaces, text } from "./style/tokens.ts";
 import { formatWait } from "./model.ts";
 import { detailAt, type Cam } from "./camera.ts";
-import { FADE_MS, FLIGHT_MS, HEAT_HALF_MS, HUB_H, HUB_W, NODE_H, NODE_W, REFUSAL_WINDOW_MS, REFUSED_AT, STATE_WORD, TRANSITION_MS, agentRect, centre, edgeEnds, hubRect, type AgentNode, type AgentState, type GraphStore, type Hub, type Selection } from "./graph.ts";
+import { agentLook, hubLabel, hubLines, FADE_MS, FLIGHT_MS, HEAT_HALF_MS, HUB_H, HUB_W, NODE_H, NODE_W, REFUSAL_WINDOW_MS, REFUSED_AT, STATE_WORD, TRANSITION_MS, agentRect, centre, edgeEnds, hubRect, type AgentNode, type AgentState, type GraphStore, type Hub, type Selection } from "./graph.ts";
 
 const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
 const SANS = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
@@ -191,7 +191,8 @@ function label(ctx: Ctx, n: AgentNode, r: Box, detail: "name" | "full", k: numbe
     ctx.fillStyle = text.muted;
     ctx.fillText(fit(ctx, WORD, "ticket unknown", room, WORDZ), r.x + r.w / 2, r.y + 24 * k);
   }
-  const word = n.state === "question" && n.question?.at !== undefined ? `? ${formatWait(Math.max(0, now - n.question.at))}` : `${STATE_WORD[n.state].glyph} ${n.state === "turn" ? "turn" : STATE_WORD[n.state].word}`;
+  const tag = agentLook(n).tag;
+  const word = (tag ? `${tag} · ` : "") + (n.state === "question" && n.question?.at !== undefined ? `? ${formatWait(Math.max(0, now - n.question.at))}` : `${STATE_WORD[n.state].glyph} ${n.state === "turn" ? "turn" : STATE_WORD[n.state].word}`);
   ctx.fillStyle = n.state === "waiting" || n.state === "gone" ? text.muted : c;
   ctx.fillText(fit(ctx, WORD, word, room, WORDZ), r.x + r.w / 2, r.y + (unknown ? 37 : 32) * k);
   if (n.checkFailedAt !== undefined && n.checkFailedAt > now - REFUSAL_WINDOW_MS) {
@@ -219,6 +220,18 @@ function body(ctx: Ctx, state: AgentState, r: Box, res: number, flat: boolean, a
   ctx.strokeStyle = stateColour[state];
   ctx.stroke();
   ctx.setLineDash([]);
+  ctx.globalAlpha = 1;
+}
+
+/** A lead's second outline, inside the body's, in the state's own colour. */
+function lead(ctx: Ctx, state: AgentState, r: Box, s: number) {
+  const d = 4 * s;
+  ctx.lineWidth = Math.max(1, Math.min(s, 1.5));
+  ctx.strokeStyle = stateColour[state];
+  ctx.globalAlpha = 0.8;
+  ctx.beginPath();
+  ctx.roundRect(r.x + d, r.y + d, r.w - 2 * d, r.h - 2 * d, 4 * s);
+  ctx.stroke();
   ctx.globalAlpha = 1;
 }
 
@@ -409,11 +422,12 @@ export function drawGraph(ctx: Ctx, g: GraphStore, sel: Selection | undefined, f
     ctx.stroke();
     ctx.fillStyle = text.fg;
     ctx.font = `600 ${12 * fs}px ${SANS}`;
-    ctx.fillText(h, r.x + r.w / 2, r.y + r.h / 2 - (h === "barre" ? 7 * fs : 0));
-    if (h === "barre") {
+    const [name, sub] = hubLines(h);
+    ctx.fillText(name, r.x + r.w / 2, r.y + r.h / 2 - (sub ? 7 * fs : 0));
+    if (sub) {
       ctx.font = `${MIN_FONT * fs}px ${SANS}`;
       ctx.fillStyle = text.muted;
-      ctx.fillText("egress", r.x + r.w / 2, r.y + r.h / 2 + 9 * fs);
+      ctx.fillText(sub, r.x + r.w / 2, r.y + r.h / 2 + 9 * fs);
     }
   }
   // Agents, as much as the zoom lets be read: a dot, its name, or the whole node (shape, light and a glyph with a word).
@@ -458,6 +472,7 @@ export function drawGraph(ctx: Ctx, g: GraphStore, sel: Selection | undefined, f
       continue;
     }
     body(ctx, n.state, r, res, flat, 1, k);
+    if (agentLook(n).doubleOutline) lead(ctx, n.state, r, k);
     if (selected) {
       ctx.lineWidth = 2;
       ctx.strokeStyle = text.fg;
@@ -651,9 +666,9 @@ export function drawMotion(ctx: Ctx, g: GraphStore, clock: number, w: number, h:
 /** What the screen reader says for a focused node. */
 export function describe(g: GraphStore, s: Selection, now = g.now()): string {
   if ("edge" in s) return `The channel between ${s.vm} and ${s.hub}`;
-  if (s.node === "human" || s.node === "system" || s.node === "barre") return `${s.node}`;
+  if (s.node === "human" || s.node === "system" || s.node === "barre") return s.node === "system" ? hubLabel("system") : `${s.node}`;
   const n = [...g.nodes.values()].find((x) => x.id === s.node);
   if (!n) return "";
   const q = n.state === "question" && n.question?.at !== undefined ? `, ${formatWait(Math.max(0, now - n.question.at))}` : "";
-  return `${n.ticket || n.vm + " (ticket unknown)"}, ${STATE_WORD[n.state].word}${q}`;
+  return `${agentLook(n).tag ? "lead, " : ""}${n.ticket || n.vm + " (ticket unknown)"}, ${STATE_WORD[n.state].word}${q}`;
 }

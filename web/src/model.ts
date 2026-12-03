@@ -45,7 +45,7 @@ export interface TicketList {
   slots?: { max: number | null; used: number };
   queue?: string[];
   /** What a ticket can be written for: the roles that deliver a pull request, and their repos. */
-  choices?: { roles: { role: string; repos: string[] }[] };
+  choices?: { roles: { role: string; repos: string[]; delivers?: string }[] };
 }
 
 export interface Message {
@@ -390,4 +390,9 @@ export function timelineRow(e: TicketEvent, index = 0): TimelineRow {
     default:
       return row("plain", e.event);
   }
+}
+
+/** What an endpoint is, for a hover and a screen reader: `system` stays what the record says, and this says who it is. */
+export function endpointTitle(name?: string): string | undefined {
+  return name === "system" ? "system: regisseur, the control plane" : undefined;
 }

@@ -1,0 +1,175 @@
+import { useState } from "react";
+import { type Live, type Loaded } from "../hooks.ts";
+import { askable, isFinished, type Message, type Ticket, type TicketList } from "../model.ts";
+import { FEW_DRAFTS, leadDrafts, leadLine, leadStatus, runningLead, startBody } from "../lead.ts";
+import * as write from "../write.ts";
+import { ApiError } from "../model.ts";
+import { AskBox, StopButton, WriteError } from "./Actions.tsx";
+import { Chat, type Answer } from "./Chat.tsx";
+import { Notice } from "./ui.tsx";
+import { useConversation } from "./useConversation.ts";
+import { go } from "../route.ts";
+
+type Choices = TicketList["choices"];
+
+/** With no lead: one box, and Start. `start` resolves when the ticket is written and queued. */
+export function LeadStart({ choices, start, starting }: { choices: Choices; start: (body: NonNullable<ReturnType<typeof startBody>>) => Promise<void>; starting?: boolean }) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ApiError>();
+  const body = startBody(text, choices);
+  const noRole = choices !== undefined && !choices.roles.some((r) => r.delivers === "messages");
+  const submit = async () => {
+    if (!body || busy) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      await start(body);
+    } catch (e) {
+      setError(e instanceof ApiError ? e : new ApiError(e instanceof Error ? e.message : String(e)));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (starting) return <p role="status" className="panel p-4 text-muted">Starting the lead…</p>;
+  return (
+    <form
+      className="panel max-w-2xl space-y-2 p-4"
+      aria-label="Start a lead"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void submit();
+      }}
+    >
+      <label className="block text-lg font-semibold" htmlFor="lead-start">
+        What do you want to work on?
+      </label>
+      <textarea
+        id="lead-start"
+        className="w-full rounded-md border border-line bg-raised p-2 text-sm text-fg"
+        rows={5}
+        value={text}
+        disabled={busy}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+            e.preventDefault();
+            void submit();
+          }
+        }}
+      />
+      {noRole && <p className="text-sm text-muted">This instance has no role that delivers messages, so there is no lead to start.</p>}
+      {error && <WriteError error={error} />}
+      <button type="submit" className="btn" disabled={!body || busy}>
+        {busy ? "Starting…" : "Start"}
+      </button>
+    </form>
+  );
+}
+
+/** The drafts this lead proposed: title and a link to the draft's reading view. */
+export function LeadDrafts({ drafts }: { drafts: Ticket[] }) {
+  return (
+    <section aria-labelledby="lead-drafts-h" className="min-w-0 space-y-2">
+      <h3 id="lead-drafts-h" className="text-lg font-semibold">
+        Drafts it proposed{drafts.length > FEW_DRAFTS && <span className="ml-2 text-sm font-normal text-muted">({drafts.length})</span>}
+      </h3>
+      {drafts.length === 0 ? (
+        <p className="text-sm text-muted">None yet. When it proposes a ticket, the draft is here to read, queue, edit or discard.</p>
+      ) : (
+        <ul className="space-y-2">
+          {drafts.map((d) => (
+            <li key={d.ticket} className="panel min-w-0 p-3 text-sm [overflow-wrap:anywhere]">
+              <a
+                href={`/tickets/${encodeURIComponent(d.ticket)}`}
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                  e.preventDefault();
+                  go(`/tickets/${encodeURIComponent(d.ticket)}`);
+                }}
+              >
+                {d.title || d.ticket}
+              </a>
+              <p className="font-mono text-xs text-muted">{d.ticket}</p>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/** A running lead: its state under the title, the Conversation, the note box, the drafts beside it, and Close. */
+export function LeadRunning({ lead, drafts, messages, notice, answer, ask, stop }: { lead: Ticket; drafts: Ticket[]; messages?: Message[]; notice?: React.ReactNode; answer?: Answer; ask: (text: string, to?: string) => Promise<void>; stop: () => Promise<void> }) {
+  const status = leadStatus(lead);
+  const agents = askable(lead);
+  return (
+    <div className="space-y-4">
+      <header className="min-w-0 space-y-1">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="min-w-0 text-xl font-semibold [overflow-wrap:anywhere]">{lead.title || lead.ticket}</h2>
+          <StopButton ticket={lead.ticket} stop={stop} close />
+        </div>
+        <p className="text-sm text-muted" role="status">
+          {leadLine(lead)}
+        </p>
+      </header>
+      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+        <section aria-labelledby="lead-chat-h" className="min-w-0 space-y-2">
+          <h3 id="lead-chat-h" className="sr-only">
+            Conversation
+          </h3>
+          {notice}
+          {messages ? <Chat messages={messages} answer={answer} className="h-[60vh] min-h-72 md:h-[calc(100vh-22rem)]" /> : !notice && <p className="text-muted">Loading…</p>}
+          {agents.length > 0 && status !== "starting" ? <AskBox send={ask} agents={agents} /> : <p className="text-sm text-muted">The lead has no VM yet: a note can be sent once it starts.</p>}
+        </section>
+        <LeadDrafts drafts={drafts} />
+      </div>
+    </div>
+  );
+}
+
+/** The Lead tab. */
+export function LeadPage({ live, list }: { live: Live; list: Loaded<TicketList> }) {
+  const tickets = list.data?.tickets ?? [];
+  const lead = runningLead(tickets, list.data?.choices);
+  // The ticket that Start just wrote: "Starting the lead…" until the list brings it, and no more once it is finished.
+  const [started, setStarted] = useState<string>();
+  const { msgs, all, answer, ask } = useConversation(lead?.ticket ?? "", lead, live);
+  const start = async (b: NonNullable<ReturnType<typeof startBody>>) => {
+    await write.writeTicket(b);
+    setStarted(b.id);
+  };
+  const body = !lead ? (
+    <LeadStart choices={list.data?.choices} start={start} starting={started !== undefined && !tickets.some((t) => t.ticket === started && isFinished(t))} />
+  ) : (
+    <LeadRunning
+      lead={lead}
+      drafts={leadDrafts(tickets, lead)}
+      ask={ask}
+      stop={async () => void (await write.stop(lead.ticket))}
+      messages={msgs.data ? all : undefined}
+      answer={answer}
+      notice={
+        msgs.error && (
+          <Notice kind={msgs.error.available ? "refused" : "blocked"} title={`${msgs.error.tool ?? "messages"} is ${msgs.error.available ? "failing" : "down"}`}>
+            {msgs.error.message}. The rest of the page keeps working.
+          </Notice>
+        )
+      }
+    />
+  );
+  return (
+    <section aria-labelledby="lead-h" className="space-y-4">
+      <h2 id="lead-h" className="sr-only">
+        Lead
+      </h2>
+      {list.error && !list.data && (
+        <Notice kind="refused" title="Tickets can't be read">
+          {list.error.message}. Retrying.
+        </Notice>
+      )}
+      {body}
+    </section>
+  );
+}

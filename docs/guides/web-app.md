@@ -6,7 +6,7 @@ regisseur record; it holds nothing of its own, so reloading the page or restarti
 nothing. This guide is for day to day use. Installing it is in
 [development.md](development.md#running-the-web-app).
 
-What it does today: three pages, **Graph** (the home page, `/`), **Tickets** (`/tickets`) and **Dashboard** (tabs under the header), with the graph, the tickets list, a ticket's conversation, answering, stopping, and a live
+What it does today: four pages, **Graph** (the home page, `/`), **Lead** (`/lead`), **Tickets** (`/tickets`) and **Dashboard** (tabs under the header), with the graph, the tickets list, a ticket's conversation, answering, stopping, and a live
 feed. The graph's travelling messages and a page for the egress alone are not built yet.
 
 ## Opening it
@@ -28,6 +28,7 @@ Below it, top to bottom:
 
 - **Waiting for you**: every question an agent has asked you and you haven't answered, with how
   long it has waited. Open the ticket to answer. This is the part to check first.
+- **Lead running · open**: one line, only while a [lead](#the-lead-tab-lead) runs, linking to its tab. The lead isn't among the tickets below.
 - **Tickets**: every ticket that isn't finished, the ones that need you first. Each card shows:
   - its name and title, and its **state** (`queued`, `in-flight`, `review`, `blocked`, …, as in
     [regisseur.md](regisseur.md#a-ticket)) with the reason, if there is one;
@@ -47,6 +48,39 @@ Below it, top to bottom:
   after the tickets that aren't finished and before the finished ones.
 
 Every time on the page is **UTC**, like the dashboard's days.
+
+## The Lead tab (`/lead`)
+
+A lead is an agent you talk with, which reads the code and the tickets, asks what it needs to, and
+proposes tickets as drafts ([lead.md](../design/lead.md)). It never queues a ticket: you do. Underneath
+it is a ticket like any other, so it holds a slot while it runs, and only one runs at a time.
+
+**Starting one.** With no lead running the tab is one box, **What do you want to work on?**, and
+**Start** (Ctrl or ⌘ + Enter does the same). Start writes and queues a ticket for the lead's role
+(the one that delivers messages), with an id like `lead-1203-2031` (UTC month, day, hour, minute),
+the first line of what you wrote as its title and all of it as its task. The tab says **Starting
+the lead…** while the ticket is queued and its VM boots; if the lead's role can't start (another
+lead's ticket is running, or no slot is free), the ticket waits like any other and the Tickets page
+says why.
+
+**Talking.** Once it runs, its **Conversation** fills the page, the same as on a ticket: its
+questions have an answer box in place, and a box at the bottom sends a **note**. A note costs a turn
+of its budget, which is why the page says so. Under the title, one quiet line says what it is doing:
+*thinking* (in a turn), *waiting for you* (a question is open), or *idle: waiting for a note*, and its
+turns and tokens against its budget. Beside the conversation (under it on a phone) are **the drafts
+it proposed**: a title and a link to the draft's page, where you read it, **Queue** it, **Edit** it or
+**Discard** it. Its messages to `system` show as `system`, with a hover that says it is regisseur, the
+control plane.
+
+**Closing.** **Close the lead** asks first: the lead ends and its VM is removed, and its conversation
+stays in the record. Confirming with **Close it** stops its ticket (`cancelled`, as in [Stopping a
+ticket](#stopping-a-ticket)); the drafts it proposed stay as they are. A closed lead is under
+**Finished** on the Tickets page with a `lead` mark, and opens on the ticket's page with its whole
+conversation. A lead whose budget is spent is `blocked`, as any ticket is, and the tab says why.
+
+On the **Graph** a lead is an agent with a second outline inside its box and the word `lead`; the
+colours still mean what they always mean. The hub on the right is **regisseur (control plane)**: it
+speaks as `system` on the bus, so that is the name in the Conversation and in the records.
 
 ## Writing a ticket from the app
 

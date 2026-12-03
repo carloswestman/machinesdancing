@@ -157,7 +157,7 @@ export function AskUnder({ ticket, ask }: { ticket?: Ticket; ask?: Ask }) {
 }
 
 /** Stop, behind a confirmation in the page that says what it does. */
-export function StopButton({ ticket, stop }: { ticket: string; stop: () => Promise<void> }) {
+export function StopButton({ ticket, stop, close }: { ticket: string; stop: () => Promise<void>; close?: boolean }) {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError>();
@@ -178,22 +178,26 @@ export function StopButton({ ticket, stop }: { ticket: string; stop: () => Promi
       {error && <WriteError error={error} />}
       {!asking ? (
         <button type="button" className={cn("btn", "btn-danger")} onClick={() => setAsking(true)}>
-          Stop this ticket
+          {close ? "Close the lead" : "Stop this ticket"}
         </button>
       ) : (
         <div role="alertdialog" aria-labelledby="stop-h" aria-describedby="stop-d" className="panel space-y-2 p-3">
           <p id="stop-h" className="font-semibold">
-            Stop <span className="font-mono">{ticket}</span>?
+            {close ? "Close the lead?" : <>Stop <span className="font-mono">{ticket}</span>?</>}
           </p>
           <p id="stop-d" className="text-sm text-muted">
-            The ticket becomes <strong className="text-fg">cancelled</strong> and its VM is removed. An agent in the middle of a turn loses that turn. This can't be undone from here.
+            {close ? (
+              <>The lead ends and its VM is removed; a turn in progress is lost. Its conversation stays in the record, and the drafts it proposed stay as they are. <span className="font-mono">{ticket}</span> becomes <strong className="text-fg">cancelled</strong>. This can't be undone from here.</>
+            ) : (
+              <>The ticket becomes <strong className="text-fg">cancelled</strong> and its VM is removed. An agent in the middle of a turn loses that turn. This can't be undone from here.</>
+            )}
           </p>
           <div className="flex gap-2">
             <button type="button" className={cn("btn", "btn-danger")} disabled={busy} onClick={() => void confirm()}>
-              {busy ? "Stopping…" : "Stop it"}
+              {busy ? (close ? "Closing…" : "Stopping…") : close ? "Close it" : "Stop it"}
             </button>
             <button type="button" className="btn" disabled={busy} onClick={() => setAsking(false)}>
-              Keep it running
+              {close ? "Keep it open" : "Keep it running"}
             </button>
           </div>
         </div>

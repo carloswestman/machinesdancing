@@ -375,3 +375,26 @@ test("an agent known only from lines leaves after 30 minutes with none naming it
   g.setTime(Date.parse(T(120)));
   assert.ok(!g.nodes.has("vm-old"));
 });
+
+test("the system hub is called regisseur (control plane), and its id stays system", async () => {
+  const { hubLabel, hubLines, HUBS } = await import("./graph.ts");
+  assert.equal(hubLabel("system"), "regisseur (control plane)");
+  assert.equal(hubLabel("barre"), "barre (egress)");
+  assert.equal(hubLabel("human"), "human");
+  assert.deepEqual(hubLines("system"), ["regisseur", "control plane"]);
+  assert.ok(HUBS.includes("system"));
+  const g = new GraphStore(true);
+  g.apply(spawn("a", "t-a"));
+  assert.ok(g.edges.has(edgeId("a", "system")), "edges still go to system");
+});
+
+test("a lead is an agent with its own look; its messages are edges", async () => {
+  const { agentLook } = await import("./graph.ts");
+  const g = new GraphStore(true);
+  g.apply(line("regisseur", "l1", { event: "agent.spawned", at: T(0), vm: "L", ticket: "lead-1203-2031", role: "lead" }));
+  g.apply(spawn("w", "t-w"));
+  g.apply(line("mime", "m1", { at: T(1), from: "lead:L", to: "human", type: "question", outcome: "accepted" }));
+  assert.deepEqual(agentLook(g.nodes.get("L")!), { doubleOutline: true, tag: "lead" });
+  assert.deepEqual(agentLook(g.nodes.get("w")!), { doubleOutline: false });
+  assert.ok(g.edges.has(edgeId("L", "human")));
+});

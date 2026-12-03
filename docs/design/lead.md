@@ -11,7 +11,7 @@ and queuing a ticket, and saying something to a running agent without waiting fo
 
 It has no ballet name: tools have those, roles have plain ones (`worker`, `planner`).
 
-Parts 1 and 2 are built (L1, L2), and so is the first piece of Part 3: an agent proposes a
+Parts 1 and 2 are built (L1, L2), and so is all of Part 3 (L3): an agent proposes a
 ticket. The rest of Part 3 is this design, revised after building those: **a lead is as
 ephemeral as a worker**, and it adds no message types ([Message types](mime.md#message-types)).
 
@@ -265,6 +265,33 @@ the design left open:
 - **Tests** are in `crates/regisseur/src/serve/lead_tests.rs`: the real `Regisseur` on a fake host
   (a script for `sudo`) and a work repo on disk in place of GitHub's.
 
+### Built (L3, part 3: the lead in the web app)
+
+The Lead tab, the Tickets line and the Graph, as the design above says. How, and what came out
+differently ([the guide](../guides/web-app.md#the-lead-tab-lead) is for using it):
+
+- **The tab** (`/lead`, between Graph and Tickets; `web/src/components/Lead.tsx`, pure parts in
+  `web/src/lead.ts`). The lead is the open ticket whose role delivers `messages` (`delivers` in
+  `ls`'s `choices`, which part 2 already gave). Start writes `{id: lead-MMDD-HHMM (UTC), title: the
+  first line, text, role, state: "queued"}` through the same `POST /api/tickets` the form uses; the
+  tab says "Starting the lead…" until the list has the ticket. The conversation is `Chat` with the
+  note box (`AskBox`, `POST /api/note` to the lead's `role:vm`), through a hook shared with the
+  ticket view (`useConversation`). Drafts are those whose `origin` is `<role>:<vm>` of the lead's
+  agent. Close is `StopButton` with its own words.
+- **The Tickets page** leaves the running lead (queued or in flight) out of the open list and
+  shows "Lead running · open". `finished` in `ls` now carries each ticket's `role` (it hadn't), so
+  a finished lead has its `lead` chip.
+- **The Graph.** The `system` hub reads "regisseur (control plane)" (two lines on the canvas, as
+  barre's is) and in the list and the panel, which says it speaks as `system`; its id is still
+  `system`. A lead has a second outline inside its box in its state's colour, and "lead" before its
+  state word; the list has a `lead` chip. **A fix on the way:** the graph took only `worker:<vm>`
+  for an agent's endpoint, so a lead's messages made no edges; any `ROLE:VM` is one now, and an
+  agent known only from its messages takes its role from them.
+- **Conversation**: `system` stays, with the title "system: regisseur, the control plane" (and
+  the words for a screen reader).
+- **Tests**: `web/src/lead.test.ts` and `web/scripts/lead.test.ts` (in a DOM), and two in
+  `graph.test.ts`. Screenshots are the reviewer's: a worker has no browser.
+
 ### What it does in a day
 
 1. The human opens the **Lead** tab and writes what they want ("the graph jumps in replay; fix
@@ -406,7 +433,7 @@ with the human's credentials. The lead has neither. This is a step down in reach
 |---|---|---|
 | L1 (done) | Tickets from the app | The human writes a ticket in the web app, saves it as a draft, edits it, and queues it; it runs and ends in a pull request. Each change is a commit by regisseur's App saying it came from the web app. A `write` with a used id, an unknown role, or a state other than `draft` and `queued` is refused, and so is a `POST` without the token. regisseur and the form check tickets against `ticket.json`, and a ticket file that doesn't match it gets `ticket.invalid`. |
 | L2 (done) | Notes | On a running ticket the human sends a note; the agent replies at the end of its turn and carries on. A note to an agent waiting for review wakes it. Both are in the Conversation and in mime's record with `via: "viewer"`. |
-| L3 | A lead that proposes | **Part 1 (done):** a worker's proposal is a draft with `origin: "worker:<vm>"`, its fourth open one is refused, and a proposal with a reserved field is refused. **Part 2 (done), regisseur:** a `role: lead` ticket runs with read-only clones and no branch, isn't nudged, stays `in-flight` until stopped, one at a time; its proposals are drafts with `origin: "lead:<vm>"`; `notify-proposer` tells it when they're queued and in review. **Part 3, the web app:** the human starts a lead from the Lead tab, describes a change, answers its questions, queues the draft it proposes, and closes it; the Graph shows it, and Tickets has one line for it. |
+| L3 (done) | A lead that proposes | **Part 1 (done):** a worker's proposal is a draft with `origin: "worker:<vm>"`, its fourth open one is refused, and a proposal with a reserved field is refused. **Part 2 (done), regisseur:** a `role: lead` ticket runs with read-only clones and no branch, isn't nudged, stays `in-flight` until stopped, one at a time; its proposals are drafts with `origin: "lead:<vm>"`; `notify-proposer` tells it when they're queued and in review. **Part 3, the web app (done):** the human starts a lead from the Lead tab, describes a change, answers its questions, queues the draft it proposes, and closes it; the Graph shows it, and Tickets has one line for it. |
 | L4 | A lead that reviews | On a real ticket reaching `review`, the lead sends `propose-review` with the tests' result, screenshots at two widths and a measurement, and the human posts it on GitHub. The worker gets it through `send-review` as from any review. |
 
 L1 and L2 stand alone and are worth doing first.
