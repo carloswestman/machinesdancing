@@ -277,8 +277,8 @@ differently ([the guide](../guides/web-app.md#the-lead-tab-lead) is for using it
   first line, text, role, state: "queued"}` through the same `POST /api/tickets` the form uses; the
   tab says "Starting the lead…" until the list has the ticket. The conversation is `Chat` with the
   note box (`AskBox`, `POST /api/note` to the lead's `role:vm`), through a hook shared with the
-  ticket view (`useConversation`). Drafts are those whose `origin` is `<role>:<vm>` of the lead's
-  agent. Close is `StopButton` with its own words.
+  ticket view (`useConversation`). The tickets it proposed are those whose `origin` is `<role>:<vm>` of the lead's
+  agent, in any state (drafts first, then open, then finished: `finished` in `ls` carries `origin`). Close is `StopButton` with its own words.
 - **The Tickets page** leaves the running lead (queued or in flight) out of the open list and
   shows "Lead running · open". `finished` in `ls` now carries each ticket's `role` (it hadn't), so
   a finished lead has its `lead` chip.

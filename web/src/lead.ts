@@ -89,12 +89,17 @@ export function leadLine(t: Ticket): string {
   return bits.join(" · ");
 }
 
-/** The drafts this lead proposed (their `origin` is its `lead:<vm>`), in the order given. */
-export function leadDrafts(list: Ticket[], t: Ticket): Ticket[] {
+const WEIGHT = (t: Ticket) => (isDraft(t) ? 0 : isFinished(t) ? 2 : 1);
+
+/** Every ticket this lead proposed (their `origin` is its `ROLE:VM`), in any state: the drafts first (they need the human), then the open ones, then the finished, newest first. */
+export function leadProposed(list: Ticket[], t: Ticket): Ticket[] {
   const vm = leadAgent(t)?.vm;
   if (!vm) return [];
-  return list.filter((d) => isDraft(d) && d.origin === `${t.role ?? LEAD_ROLE}:${vm}`);
+  const origin = `${t.role ?? LEAD_ROLE}:${vm}`;
+  return list
+    .filter((d) => d.origin === origin)
+    .sort((a, b) => WEIGHT(a) - WEIGHT(b) || (WEIGHT(a) === 2 ? (b.finished ?? "").localeCompare(a.finished ?? "") : 0) || a.ticket.localeCompare(b.ticket));
 }
 
-/** More drafts than this get a count in the heading. */
+/** More tickets than this get a count in the heading. */
 export const FEW_DRAFTS = 3;

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { type Live, type Loaded } from "../hooks.ts";
 import { askable, isFinished, type Message, type Ticket, type TicketList } from "../model.ts";
-import { FEW_DRAFTS, leadDrafts, leadLine, leadStatus, runningLead, startBody } from "../lead.ts";
+import { FEW_DRAFTS, leadProposed, leadLine, leadStatus, runningLead, startBody } from "../lead.ts";
 import * as write from "../write.ts";
 import { ApiError } from "../model.ts";
 import { AskBox, StopButton, WriteError } from "./Actions.tsx";
@@ -67,12 +67,12 @@ export function LeadStart({ choices, start, starting }: { choices: Choices; star
   );
 }
 
-/** The drafts this lead proposed: title and a link to the draft's reading view. */
+/** The tickets this lead proposed, drafts first: title, state and a link to the ticket's page (a draft's has Queue, Edit and Discard). */
 export function LeadDrafts({ drafts }: { drafts: Ticket[] }) {
   return (
     <section aria-labelledby="lead-drafts-h" className="min-w-0 space-y-2">
       <h3 id="lead-drafts-h" className="text-lg font-semibold">
-        Drafts it proposed{drafts.length > FEW_DRAFTS && <span className="ml-2 text-sm font-normal text-muted">({drafts.length})</span>}
+        Tickets it proposed{drafts.length > FEW_DRAFTS && <span className="ml-2 text-sm font-normal text-muted">({drafts.length})</span>}
       </h3>
       {drafts.length === 0 ? (
         <p className="text-sm text-muted">None yet. When it proposes a ticket, the draft is here to read, queue, edit or discard.</p>
@@ -80,16 +80,19 @@ export function LeadDrafts({ drafts }: { drafts: Ticket[] }) {
         <ul className="space-y-2">
           {drafts.map((d) => (
             <li key={d.ticket} className="panel min-w-0 p-3 text-sm [overflow-wrap:anywhere]">
-              <a
-                href={`/tickets/${encodeURIComponent(d.ticket)}`}
-                onClick={(e) => {
-                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-                  e.preventDefault();
-                  go(`/tickets/${encodeURIComponent(d.ticket)}`);
-                }}
-              >
-                {d.title || d.ticket}
-              </a>
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <a
+                  href={`/tickets/${encodeURIComponent(d.ticket)}`}
+                  onClick={(e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                    e.preventDefault();
+                    go(`/tickets/${encodeURIComponent(d.ticket)}`);
+                  }}
+                >
+                  {d.title || d.ticket}
+                </a>
+                <span className="chip">{d.state}</span>
+              </div>
               <p className="font-mono text-xs text-muted">{d.ticket}</p>
             </li>
           ))}
@@ -121,7 +124,8 @@ export function LeadRunning({ lead, drafts, messages, notice, answer, ask, stop 
           </h3>
           {notice}
           {messages ? <Chat messages={messages} answer={answer} className="h-[60vh] min-h-72 md:h-[calc(100vh-22rem)]" /> : !notice && <p className="text-muted">Loading…</p>}
-          {agents.length > 0 && status !== "starting" ? <AskBox send={ask} agents={agents} /> : <p className="text-sm text-muted">The lead has no VM yet: a note can be sent once it starts.</p>}
+          <AskBox send={ask} agents={agents} label="Write to the lead" disabled={agents.length === 0 || status === "starting"} />
+          {agents.length === 0 && <p className="text-sm text-muted">The lead has no VM yet: a note can be sent once it starts.</p>}
         </section>
         <LeadDrafts drafts={drafts} />
       </div>
@@ -145,7 +149,7 @@ export function LeadPage({ live, list }: { live: Live; list: Loaded<TicketList> 
   ) : (
     <LeadRunning
       lead={lead}
-      drafts={leadDrafts(tickets, lead)}
+      drafts={leadProposed(tickets, lead)}
       ask={ask}
       stop={async () => void (await write.stop(lead.ticket))}
       messages={msgs.data ? all : undefined}

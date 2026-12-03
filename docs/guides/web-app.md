@@ -67,9 +67,9 @@ says why.
 questions have an answer box in place, and a box at the bottom sends a **note**. A note costs a turn
 of its budget, which is why the page says so. Under the title, one quiet line says what it is doing:
 *thinking* (in a turn), *waiting for you* (a question is open), or *idle: waiting for a note*, and its
-turns and tokens against its budget. Beside the conversation (under it on a phone) are **the drafts
-it proposed**: a title and a link to the draft's page, where you read it, **Queue** it, **Edit** it or
-**Discard** it. Its messages to `system` show as `system`, with a hover that says it is regisseur, the
+turns and tokens against its budget. Beside the conversation (under it on a phone) are **the tickets
+it proposed**, in any state, drafts first: a title, a state and a link to the ticket's page, where a
+draft is read, **Queued**, **Edited** or **Discarded**. Its messages to `system` show as `system`, with a hover that says it is regisseur, the
 control plane.
 
 **Closing.** **Close the lead** asks first: the lead ends and its VM is removed, and its conversation

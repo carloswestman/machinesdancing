@@ -115,11 +115,13 @@ test("a note goes to the lead's VM, and Ctrl+Enter sends it", async () => {
   un();
 });
 
-test("the drafts it proposed are listed, each linking its reading view; a count when many", () => {
+test("the tickets it proposed are listed, each linking its reading view; a count when many", () => {
   const d = (n: number) => ({ ticket: `d${n}`, title: `Draft ${n}`, state: "draft", origin: "lead:vmL" });
   let un = m.mount("running", running({ drafts: [d(1), d(2)] }));
   const links = [...document.querySelectorAll("a")].map((a) => [a.textContent, a.getAttribute("href")]);
   assert.deepEqual(links, [["Draft 1", "/tickets/d1"], ["Draft 2", "/tickets/d2"]]);
+  assert.match(text(), /Tickets it proposed/);
+  assert.equal([...document.querySelectorAll(".chip")].filter((c) => c.textContent === "draft").length, 2, "each row has its state");
   assert.ok(!/\(2\)/.test(text()));
   un();
   un = m.mount("running", running({ drafts: [d(1), d(2), d(3), d(4), d(5)] }));
@@ -160,5 +162,13 @@ test("in the Conversation, system stays, with a title that says who it is", () =
   const sys = [...document.querySelectorAll("span")].find((s) => s.textContent?.startsWith("system"))!;
   assert.equal(sys.getAttribute("title"), "system: regisseur, the control plane");
   assert.match(sys.textContent ?? "", /^system/);
+  un();
+});
+
+test("the note box stays mounted while the lead has no VM yet, disabled", () => {
+  const un = m.mount("running", running({ lead: lead({ state: "queued", agents: [] }) }));
+  assert.ok(box());
+  assert.equal(box().disabled, true);
+  assert.match(text(), /Write to the lead/);
   un();
 });

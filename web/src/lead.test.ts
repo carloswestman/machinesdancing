@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { leadDrafts, leadId, leadLine, leadRole, leadStatus, isLeadTicket, runningLead, startBody, withoutRunningLead } from "./lead.ts";
+import { leadProposed, leadId, leadLine, leadRole, leadStatus, isLeadTicket, runningLead, startBody, withoutRunningLead } from "./lead.ts";
 import type { Agent, Ticket } from "./model.ts";
 
 const choices = { roles: [{ role: "worker", repos: ["o/r"], delivers: "pull-request" }, { role: "lead", repos: ["o/r"], delivers: "messages" }] };
@@ -50,9 +50,9 @@ test("its state in a line: starting, thinking, asking, idle, with turns and toke
   assert.match(leadLine(lead({ state: "blocked", reason: "budget-turns" })), /^blocked · budget-turns/);
 });
 
-test("its drafts are those whose origin is its role and VM", () => {
-  const d = (id: string, origin: string | null, state = "draft"): Ticket => ({ ticket: id, state, origin });
-  const list = [d("a", "lead:vm1"), d("b", "lead:vm2"), d("c", "worker:vm1"), d("e", null), d("f", "lead:vm1", "queued"), d("g", "lead:vm1")];
-  assert.deepEqual(leadDrafts(list, lead()).map((t) => t.ticket), ["a", "g"]);
-  assert.deepEqual(leadDrafts(list, lead({ agents: [] })), []);
+test("what it proposed is every ticket with its origin, in any state: drafts, then open, then finished", () => {
+  const d = (id: string, origin: string | null, state = "draft", finished?: string): Ticket => ({ ticket: id, state, origin, finished });
+  const list = [d("a", "lead:vm1", "done", "2026-01-01T00:00:00Z"), d("b", "lead:vm2"), d("c", "worker:vm1"), d("e", null), d("f", "lead:vm1", "queued"), d("g", "lead:vm1"), d("h", "lead:vm1", "cancelled", "2026-02-01T00:00:00Z")];
+  assert.deepEqual(leadProposed(list, lead()).map((t) => t.ticket), ["g", "f", "h", "a"]);
+  assert.deepEqual(leadProposed(list, lead({ agents: [] })), []);
 });

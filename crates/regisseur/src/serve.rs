@@ -1941,7 +1941,7 @@ fn finished_listing(
             let s = spent.get(id);
             json!({
                 "ticket": id, "title": t.title, "state": t.state,
-                "pull_request": t.pull_request, "reason": t.reason, "role": t.role,
+                "pull_request": t.pull_request, "reason": t.reason, "role": t.role, "origin": t.origin,
                 "finished": finished,
                 "turns": s.map_or(0, |s| s.turns), "tokens": s.map_or(0, |s| s.tokens),
                 "agents": [],
@@ -2339,7 +2339,7 @@ mod tests {
     fn lists_the_latest_finished_newest_first() {
         let t = |id: &str, state: &str| {
             let raw = format!(
-                "---\ntitle: T {id}\nrole: lead\nstate: {state}\npull_request: https://x/pull/1\n---\n"
+                "---\ntitle: T {id}\nrole: lead\norigin: \"lead:vm1\"\nstate: {state}\npull_request: https://x/pull/1\n---\n"
             );
             (id.to_string(), crate::ticket::parse(id, &raw))
         };
@@ -2372,6 +2372,8 @@ mod tests {
         assert_eq!(all[1]["title"], "T old");
         // The role comes with it: the web app marks a finished lead.
         assert_eq!(all[1]["role"], "lead");
+        // And its origin: a lead's trace includes the tickets it proposed, finished or not.
+        assert_eq!(all[1]["origin"], "lead:vm1");
         assert_eq!(all[2]["finished"], Value::Null);
         assert_eq!(finished_listing(&tickets, &spent, 1).len(), 1);
         assert!(finished_listing(&tickets, &spent, 0).is_empty());
