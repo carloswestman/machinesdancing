@@ -471,10 +471,11 @@ impl Regisseur {
                 }
                 let (vm, ticket, turns) = (a.vm.clone(), a.ticket.clone(), a.turns);
                 let note_turn = started && a.note_turn;
+                let turn_for = a.turn_for.clone();
                 let after = (a.turns, a.tokens);
                 self.save(&vm);
                 if started {
-                    self.event(json!({"event": "turn.started", "vm": vm, "ticket": ticket, "turn": turns + 1, "note": note_turn}));
+                    self.event(json!({"event": "turn.started", "vm": vm, "ticket": ticket, "turn": turns + 1, "note": note_turn, "for": turn_for}));
                 }
                 // A note wakes an agent in review: the ticket is in flight
                 // for the turn, and goes back after it unless it pushed.
@@ -1550,6 +1551,7 @@ impl Regisseur {
             reviews_seen: 0,
             main: None,
             note_turn: false,
+            turn_for: vec![],
             woken: false,
             started: crate::now(),
         };
@@ -1615,25 +1617,7 @@ impl Regisseur {
         let wait_after = inst.wait_after();
         let app = self.role_app(&a.role)?;
         let (_, email) = self.bot(&app).await?;
-        let preamble = format!(
-            "You're an agent in the {role} role, working on ticket {ticket}. Your workspace is {ws}, \
-a clone of https://github.com/{repo}, on the branch {branch}, with git and gh signed in for it.\n\n\
-- Deliver the work as a pull request from {branch}. You can't merge: the human does.\n\
-- You reach the human and the system with the mime command (the mime skill says how; `mime types` \
-says what you may send). If you're blocked on a decision that's the human's, ask with mime and end \
-your turn: the answer comes back as your next prompt.\n\
-- When the pull request is open and your last commit is pushed, send ready-for-review to system, \
-with the pull request's URL, the commit (`git rev-parse HEAD`) and a summary, and end your turn. \
-The system checks it; if something's missing, it says what.\n\
-- After that, the system may send you a review of your pull request (read it with `gh`) or a \
-conflict with main. Address it, push, and send ready-for-review again.\n\n\
-Your task is the message below.",
-            role = a.role,
-            ticket = a.ticket,
-            ws = a.workspace,
-            repo = a.repo,
-            branch = a.branch,
-        );
+        let preamble = preamble(&a);
         let (stop, stop_rx) = watch::channel(false);
         let runner = Runner {
             host: self.host.clone(),
@@ -1748,10 +1732,72 @@ fn finished_listing(
         .collect()
 }
 
+/// What an agent is told before its first message.
+fn preamble(a: &Agent) -> String {
+    format!(
+        "You're an agent in the {role} role, working on ticket {ticket}. Your workspace is {ws}, \
+    a clone of https://github.com/{repo}, on the branch {branch}, with git and gh signed in for it.\n\n\
+    - Deliver the work as a pull request from {branch}. You can't merge: the human does.\n\
+    - You reach the human and the system with the mime command (the mime skill says how; `mime types` \
+    says what you may send). If you're blocked on a decision that's the human's, ask with mime and end \
+    your turn: the answer comes back as your next prompt.\n\
+    - When the pull request is open and your last commit is pushed, send ready-for-review to system, \
+    with the pull request's URL, the commit (`git rev-parse HEAD`) and a summary, and end your turn. \
+    The system checks it; if something's missing, it says what.\n\
+    - After that, the system may send you a review of your pull request (read it with `gh`) or a \
+    conflict with main. Address it, push, and send ready-for-review again.\n\
+    - The human may send a note. It isn't a new task: answer it in that same turn with a `reply` to \
+    human naming it (`\"note\"` set to its id in the body), and then carry on.\n\
+    - If you find work outside your own ticket, propose a ticket (`propose-ticket`) as the mime skill \
+    says; don't do it in this pull request.\n\n\
+    Your task is the message below.",
+        role = a.role,
+        ticket = a.ticket,
+        ws = a.workspace,
+        repo = a.repo,
+        branch = a.branch,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::events::Spent;
+
+    #[test]
+    fn the_preamble_covers_notes_and_proposing() {
+        let a = Agent {
+            vm: "v".into(),
+            ticket: "t".into(),
+            role: "worker".into(),
+            repo: "o/r".into(),
+            branch: "ticket/t".into(),
+            workspace: "/w".into(),
+            harness: "claude-code".into(),
+            status: Status::Active,
+            session: None,
+            seen: None,
+            pending: vec![],
+            turns: 0,
+            tokens: 0,
+            in_turn: false,
+            failures: 0,
+            nudges: 0,
+            asked: None,
+            ready: None,
+            checked: None,
+            reviews_seen: 0,
+            main: None,
+            note_turn: false,
+            turn_for: vec![],
+            woken: false,
+            started: String::new(),
+        };
+        let p = preamble(&a);
+        assert!(p.contains("The human may send a note"), "{p}");
+        assert!(p.contains("`\"note\"` set to its id"), "{p}");
+        assert!(p.contains("`propose-ticket`"), "{p}");
+    }
 
     #[tokio::test]
     async fn stop_refuses_a_draft_and_leaves_its_file() {

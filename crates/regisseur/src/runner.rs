@@ -68,6 +68,17 @@ pub struct Runner {
     pub stop: watch::Receiver<bool>,
 }
 
+/// The types of the messages, in order, without repeats.
+pub fn turn_for(messages: &[Value]) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for t in messages.iter().filter_map(|m| m["type"].as_str()) {
+        if !out.iter().any(|o| o == t) {
+            out.push(t.to_string());
+        }
+    }
+    out
+}
+
 /// Messages as a prompt, as `claude-vm` gives them.
 pub fn render(messages: &[Value]) -> String {
     let mut out = String::from("Messages for you arrived on the bus:\n\n");
@@ -87,7 +98,14 @@ pub fn render(messages: &[Value]) -> String {
         let ty = m["type"].as_str().unwrap_or("?");
         // A note's id is what the reply names.
         let how = if ty == "note" {
-            format!(" (a note, not a new task: reply with note {id})")
+            let refs = if refs.is_empty() {
+                "the note's refs".to_string()
+            } else {
+                refs.join(" --ref ")
+            };
+            format!(
+                " (a note, not a new task: answer it with a reply to human, with \"note\": \"{id}\" in its body and --ref {refs}; the mime skill shows how)"
+            )
         } else {
             String::new()
         };
@@ -344,6 +362,7 @@ impl Runner {
             self.agent.seen = Some(id.to_string());
         }
         self.agent.note_turn = messages.iter().all(|m| m["type"] == "note");
+        self.agent.turn_for = turn_for(&messages);
         let mut prompt = render(&messages);
         if self.agent.session.is_none() {
             prompt = format!("{}\n\n{prompt}", self.preamble);
@@ -456,11 +475,26 @@ mod tests {
         let m = json!({"id": "01A", "from": "human", "type": "answer", "refs": ["https://x/1"],
                        "body": {"text": "Yes."}});
         let p = render(std::slice::from_ref(&m));
+        assert!(!p.contains("a note"), "{p}");
         assert!(
             p.contains("From human, answer 01A about https://x/1:"),
             "{p}"
         );
         assert!(p.contains("\"text\": \"Yes.\""), "{p}");
+
+        let n = json!({"id": "01N", "from": "human", "type": "note", "refs": ["https://x/1"],
+                       "body": {"text": "Hi."}});
+        let p = render(&[n]);
+        assert!(
+            p.contains("(a note, not a new task: answer it with a reply to human, with \"note\": \"01N\" in its body and --ref https://x/1; the mime skill shows how)"),
+            "{p}"
+        );
+
+        let ty = |t: &str| json!({"type": t});
+        assert_eq!(
+            turn_for(&[ty("answer"), ty("note"), ty("answer")]),
+            ["answer", "note"]
+        );
 
         let big = json!({"body": {"text": "x".repeat(60 << 10)}});
         assert_eq!(batch(&[m.clone(), m.clone()]), 2);
