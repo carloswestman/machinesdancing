@@ -11,7 +11,8 @@ export const surfaces = {
 } as const;
 
 export const text = {
-  fg: "#e8eef6", // body
+  fg: "#e8eef6", // headings, bold, UI text
+  body: "#cdd7e4", // running text of rendered Markdown: a softened fg, for reading
   muted: "#9aa9bd", // secondary
 } as const;
 

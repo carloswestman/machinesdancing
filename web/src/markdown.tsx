@@ -37,7 +37,7 @@ export function inline(s: string, key = "i"): ReactNode[] {
 function ListView({ list }: { list: List }) {
   const L = list.ordered ? "ol" : "ul";
   return (
-    <L start={list.ordered ? list.start : undefined} className={`${list.ordered ? "list-decimal" : "list-disc"} space-y-0.5 pl-5`}>
+    <L start={list.ordered ? list.start : undefined}>
       {list.items.map((it, j) => (
         <li key={j}>
           {inline(it.text)}
@@ -48,19 +48,25 @@ function ListView({ list }: { list: List }) {
   );
 }
 
+/** `#` and `##` are h2 (the page has its own h1), `###` h3, deeper ones h4. */
+function heading(level: number, key: number, children: ReactNode) {
+  const H = level <= 2 ? "h2" : level === 3 ? "h3" : "h4";
+  return <H key={key}>{children}</H>;
+}
+
 export function Markdown({ text }: { text: string }) {
   const bs = blocks(text);
   if (bs.length === 0) return <p className="text-sm text-muted">Nothing to preview yet.</p>;
   return (
-    <div className="space-y-2 text-sm [overflow-wrap:anywhere]">
+    <div className="prose prose-invert [overflow-wrap:anywhere]">
       {bs.map((b, i) => {
         switch (b.kind) {
           case "heading":
-            return <p key={i} className={b.level <= 2 ? "text-base font-semibold" : "font-semibold"}>{inline(b.text)}</p>;
+            return heading(b.level, i, inline(b.text));
           case "code":
-            return <pre key={i} className="overflow-x-auto rounded-md border border-line bg-raised p-2 font-mono text-xs">{b.text}</pre>;
+            return <pre key={i} className="overflow-x-auto font-mono">{b.text}</pre>;
           case "quote":
-            return <blockquote key={i} className="border-l-2 border-line pl-3 text-muted">{inline(b.text)}</blockquote>;
+            return <blockquote key={i}>{inline(b.text)}</blockquote>;
           case "list":
             return <ListView key={i} list={b} />;
           default:
