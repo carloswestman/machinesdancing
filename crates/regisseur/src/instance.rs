@@ -37,6 +37,10 @@ pub const RULES: &[(&str, &str, &str)] = &[
     ("ticket.state", "notify-proposer", "progress"),
 ];
 
+/// The rules that concern pull requests: a role that delivers messages never
+/// has one, so it needs no channel for them.
+pub const PULL_REQUEST_RULES: &[&str] = &["send-review", "update-branches"];
+
 /// The ways a role delivers: a pull request, or messages (it talks with the
 /// human and ends only when stopped).
 pub const DELIVERS: &[&str] = &["pull-request", "messages"];
@@ -318,6 +322,7 @@ impl Instance {
             for (_, action, ty) in RULES {
                 if settings.has_rule(action)
                     && (*action != "notify-proposer" || proposes)
+                    && !(role.delivers == "messages" && PULL_REQUEST_RULES.contains(action))
                     && !mime.channels.iter().any(|c| {
                         c.from == "system" && c.to == *name && c.types.iter().any(|t| t == ty)
                     })
@@ -645,6 +650,53 @@ types = ["propose-ticket"]
         let bad = "\n[[regisseur.rules]]\non = \"main.updated\"\ndo = \"notify-proposer\"\n";
         let e = with(&to_lead("\"task\", \"proposed\", \"progress\""), bad).unwrap_err();
         assert!(e.contains("no rule notify-proposer on main.updated"), "{e}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    const ALL_RULES: &str = "\n[[regisseur.rules]]\non = \"review.submitted\"\ndo = \"send-review\"\n\n[[regisseur.rules]]\non = \"main.updated\"\ndo = \"update-branches\"\n\n[[regisseur.rules]]\non = \"ticket.state\"\ndo = \"notify-proposer\"\n";
+
+    fn to_worker(types: &str) -> String {
+        format!("\n[[mime.channels]]\nfrom = \"system\"\nto = \"worker\"\ntypes = [{types}]\n")
+    }
+
+    #[test]
+    fn pull_request_rules_skip_roles_that_deliver_messages() {
+        let dir = std::env::temp_dir().join(format!("regisseur-skip-{}", std::process::id()));
+        let with = |worker: &str, lead: &str| {
+            sample(
+                &dir,
+                "progress = \"mime/question.json\"",
+                &format!(
+                    "{SYSTEM}{LEAD}{ALL_RULES}{}{}",
+                    to_worker(worker),
+                    to_lead(lead)
+                ),
+            )
+        };
+        let lead = "\"task\", \"proposed\", \"progress\"";
+        // The lead has no review or conflict channel: it passes.
+        with("\"review\", \"conflict\"", lead).unwrap();
+        // A pull request role still needs both.
+        let e = with("\"conflict\"", lead).unwrap_err();
+        assert!(
+            e.contains("send-review needs a mime channel from system to worker carrying review"),
+            "{e}"
+        );
+        let e = with("\"review\"", lead).unwrap_err();
+        assert!(
+            e.contains(
+                "update-branches needs a mime channel from system to worker carrying conflict"
+            ),
+            "{e}"
+        );
+        // A messages role that proposes still needs progress.
+        let e = with("\"review\", \"conflict\"", "\"task\", \"proposed\"").unwrap_err();
+        assert!(
+            e.contains(
+                "notify-proposer needs a mime channel from system to lead carrying progress"
+            ),
+            "{e}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

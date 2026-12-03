@@ -329,6 +329,8 @@ types, in `[mime.types]`, as for any role.
   workspace has read-only clones of the repos its role lists, on their default branch. A turn
   ends and it waits for its next message. The ticket stays `in-flight` until the human stops it.
   At most one ticket of a `messages` role is `in-flight`; a second waits.
+  `regisseur check` doesn't ask it for the `review` or `conflict` channels the pull request rules
+  (`send-review`, `update-branches`) use; only `notify-proposer` (`progress`) feeds it, when it proposes.
 - Its own preamble: it talks with the human and proposes tickets; it can't push, merge or change a
   ticket's state; it reads the repos and the work repo's tickets; it asks with `question` and
   answers a note with a `reply`.
