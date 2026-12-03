@@ -231,26 +231,38 @@ export function DraftActions({ ticket, edit, discarded }: { ticket: string; edit
   );
 }
 
-/** A draft: what it says, and what can be done with it. */
+/** The first `n` lines of a text that aren't blank. */
+export function firstLines(text: string | undefined, n = 2): string {
+  return (text ?? "")
+    .split("\n")
+    .filter((l) => l.trim())
+    .slice(0, n)
+    .join("\n");
+}
+
+/** A draft, short: who and what, the first two lines of its text, and what can be done with it. */
 export function DraftCard({ t, edit }: { t: Ticket; edit: () => void }) {
+  const lines = firstLines(t.text);
   return (
     <li className="panel arrive min-w-0 space-y-2 p-3 [overflow-wrap:anywhere]">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
-          <p className="font-mono text-sm font-semibold">{t.ticket}</p>
+          <a href={`/tickets/${encodeURIComponent(t.ticket)}`} onClick={go_(t.ticket)} className="font-mono text-sm font-semibold">
+            {t.ticket}
+          </a>
           {t.title && <p className="text-sm">{t.title}</p>}
           <ProposedBy t={t} />
         </div>
         <span className="chip">draft</span>
       </div>
+      {lines && <p className="line-clamp-2 whitespace-pre-line text-sm text-muted">{lines}</p>}
       <DraftActions ticket={t.ticket} edit={edit} />
     </li>
   );
 }
 
-/** The drafts, above the queue: those written in the app and those written by hand in the work repo. */
-export function Drafts({ drafts, choices }: { drafts: Ticket[]; choices: TicketList["choices"] }) {
-  const [editing, setEditing] = useState<string>();
+/** The drafts, above the queue: those written in the app and those written by hand in the work repo. Edit opens the ticket view in edit mode. */
+export function Drafts({ drafts }: { drafts: Ticket[] }) {
   if (drafts.length === 0) return null;
   return (
     <section aria-labelledby="drafts-h" className="min-w-0 space-y-2">
@@ -258,15 +270,9 @@ export function Drafts({ drafts, choices }: { drafts: Ticket[]; choices: TicketL
         Drafts <span className="font-normal">({drafts.length})</span>
       </h3>
       <ul className="space-y-3">
-        {drafts.map((t) =>
-          editing === t.ticket ? (
-            <li key={t.ticket} className="min-w-0">
-              <TicketForm choices={choices} draft={t} done={() => setEditing(undefined)} cancel={() => setEditing(undefined)} />
-            </li>
-          ) : (
-            <DraftCard key={t.ticket} t={t} edit={() => setEditing(t.ticket)} />
-          ),
-        )}
+        {drafts.map((t) => (
+          <DraftCard key={t.ticket} t={t} edit={() => go(`/tickets/${encodeURIComponent(t.ticket)}?edit`)} />
+        ))}
       </ul>
     </section>
   );
@@ -298,7 +304,7 @@ export function Tickets({ state }: { state: Loaded<TicketList> }) {
         </Notice>
       )}
       {loading && !data && <p className="text-muted">Loading…</p>}
-      <Drafts drafts={drafts} choices={data?.choices} />
+      <Drafts drafts={drafts} />
       {data && open.length === 0 && drafts.length === 0 && <p className="text-muted">No tickets that aren't finished.</p>}
       <ul className="space-y-3">{open.map((t) => <TicketCard key={t.ticket} t={t} />)}</ul>
     </section>
