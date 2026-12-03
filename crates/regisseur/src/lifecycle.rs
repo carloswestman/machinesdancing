@@ -55,6 +55,9 @@ pub struct Seen<'a> {
     pub pull: Option<&'a Pull>,
     /// Whether another agent may start.
     pub slot: bool,
+    /// The other ticket of a role that delivers messages that is running, if
+    /// this ticket's role does: at most one runs at a time, and this waits.
+    pub held_by: Option<&'a str>,
 }
 
 pub fn decide(s: &Seen) -> Vec<Do> {
@@ -62,6 +65,7 @@ pub fn decide(s: &Seen) -> Vec<Do> {
     let t = s.ticket;
     match (t.state, s.agent) {
         (Draft, _) => vec![],
+        (Queued, None) if s.held_by.is_some() => vec![],
         (Queued, None) if s.slot => vec![Do::Spawn],
         (Queued, None) => vec![],
         // Queued again after it was blocked: a fresh agent, on its branch.
@@ -109,7 +113,8 @@ pub fn decide(s: &Seen) -> Vec<Do> {
                     Do::Remove(a.vm.clone()),
                 ];
             }
-            if t.state == InFlight && a.ready.is_some() {
+            // A ticket that delivers messages has no pull request to check.
+            if t.state == InFlight && a.ready.is_some() && !a.delivers_messages() {
                 return vec![Do::CheckReady];
             }
             vec![]
@@ -321,6 +326,7 @@ mod tests {
             vm_alive: true,
             pull,
             slot: true,
+            held_by: None,
         }
     }
 

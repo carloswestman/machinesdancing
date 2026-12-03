@@ -99,6 +99,8 @@ struct Regisseur {
     polled: Option<Instant>,
     /// Commits made this pass, to push at its end.
     dirty: bool,
+    /// State changes of tickets, for `notify-proposer`: sent at the pass's end.
+    notices: std::sync::Mutex<Vec<Value>>,
     reports: mpsc::UnboundedSender<Report>,
     events: broadcast::Sender<Value>,
     /// Every event, kept: the history behind follow.
@@ -205,6 +207,7 @@ pub async fn serve(config: Config, paths: Paths) -> Result<(), String> {
         bots: HashMap::new(),
         polled: None,
         dirty: false,
+        notices: Default::default(),
         reports,
         events,
         record,
@@ -362,6 +365,7 @@ impl Regisseur {
     /// Records an event, and streams it to whoever follows.
     fn event(&self, mut e: Value) {
         e["at"] = json!(crate::now());
+        self.notice(&e);
         if let Err(err) = self.record.append(&mut e) {
             eprintln!("regisseur: couldn't record an event: {err}");
         }
@@ -550,6 +554,7 @@ impl Regisseur {
                     && a.ready.is_none()
                     && crate::runner::only_proposed(&a.pending)
                     && a.status == Status::Active
+                    && !a.delivers_messages()
                     && state == Some(State::InFlight)
                     && !back
                     && !excused
@@ -622,6 +627,125 @@ impl Regisseur {
         };
         if let Err(e) = attached {
             self.event(json!({"event": "error", "vm": vm, "error": format!("closing notes: {e}")}));
+        }
+    }
+
+    /// The ticket of the same role, running, that keeps `t` waiting, if the
+    /// role delivers messages: one at a time.
+    fn held_by(&self, t: &Ticket) -> Option<(String, String)> {
+        let inst = self.instance.as_ref()?;
+        let (role, _) = inst.assign(t.role.as_deref(), t.repo.as_deref()).ok()?;
+        if !inst.delivers_messages(&role) {
+            return None;
+        }
+        self.agents
+            .values()
+            .find(|a| a.role == role && a.ticket != t.id && a.status == Status::Active)
+            .map(|a| (role.clone(), a.ticket.clone()))
+    }
+
+    /// Notes a state change of a ticket that someone proposed, to tell them
+    /// once the pass is over (`notify-proposer`).
+    fn notice(&self, e: &Value) {
+        if !self
+            .instance
+            .as_ref()
+            .is_some_and(|i| i.settings().has_rule("notify-proposer"))
+        {
+            return;
+        }
+        let id = e["ticket"].as_str().unwrap_or_default();
+        let discarded = e["event"] == "ticket.discarded";
+        if e["event"] != "ticket.state" && !discarded {
+            return;
+        }
+        let origin = e["origin"]
+            .as_str()
+            .map(String::from)
+            .or_else(|| self.tickets.get(id)?.as_ref().ok()?.origin.clone());
+        let Some(origin) = origin else { return };
+        let to = if discarded {
+            "discarded"
+        } else {
+            e["to"].as_str().unwrap_or_default()
+        };
+        // The states worth telling: not in-flight, nor a draft written.
+        if ![
+            "queued",
+            "review",
+            "done",
+            "blocked",
+            "cancelled",
+            "discarded",
+        ]
+        .contains(&to)
+        {
+            return;
+        }
+        self.notices.lock().unwrap().push(json!({
+            "ticket": id, "to": to, "origin": origin, "why": e["why"],
+        }));
+    }
+
+    /// `notify-proposer`: tells each proposer still running what became of
+    /// their ticket, with `progress` from system.
+    async fn notify(&mut self) {
+        let notices = std::mem::take(&mut *self.notices.lock().unwrap());
+        for n in notices {
+            let (id, to) = (
+                n["ticket"].as_str().unwrap_or_default(),
+                n["to"].as_str().unwrap_or_default(),
+            );
+            let Some((role, vm)) = n["origin"].as_str().and_then(|o| o.split_once(':')) else {
+                continue;
+            };
+            // Still running: its VM is there, and it's not blocked or gone.
+            let running = self
+                .agents
+                .get(vm)
+                .is_some_and(|a| a.role == role && a.status == Status::Active)
+                && self.vms.contains(vm);
+            if !running {
+                continue;
+            }
+            let t = self.tickets.get(id).and_then(|t| t.as_ref().ok());
+            let pr = t.and_then(|t| t.pull_request.clone());
+            let number = pr
+                .as_deref()
+                .and_then(|p| p.rsplit('/').next())
+                .map(|n| format!("#{n}"));
+            let mut text = match to {
+                "discarded" => format!("{id} is discarded: the human threw the draft away"),
+                _ => format!("{id} is {}", if to == "review" { "in review" } else { to }),
+            };
+            match (to, &number) {
+                ("review", Some(n)) => text.push_str(&format!(": pull request {n}")),
+                ("done", Some(n)) => text.push_str(&format!(": pull request {n} was merged")),
+                ("blocked" | "cancelled", _) => {
+                    if let Some(why) = n["why"].as_str().filter(|w| !w.is_empty()) {
+                        text.push_str(&format!(": {why}"));
+                    }
+                }
+                _ => {}
+            }
+            let mut refs = Vec::new();
+            if to != "discarded"
+                && let Some(r) = self.work.as_ref().and_then(|w| github_repo(&w.url))
+            {
+                refs.push(format!("https://github.com/{r}/blob/HEAD/tickets/{id}.md"));
+            }
+            refs.extend(pr);
+            match self
+                .host
+                .send("progress", vm, &refs, &json!({"text": text}))
+                .await
+            {
+                Ok(_) => self
+                    .event(json!({"event": "proposer.notified", "ticket": id, "vm": vm, "to": to})),
+                Err(e) => self.event(
+                    json!({"event": "error", "vm": vm, "error": format!("sending progress: {e}")}),
+                ),
+            }
         }
     }
 
@@ -771,13 +895,23 @@ impl Regisseur {
         let change = author::run(work, &token, (&name, &email), op, inst, &seen).await?;
         let (id, why) = (change.id.clone(), change.why.clone());
         let Some(to) = change.to else {
+            let origin = self
+                .tickets
+                .get(&id)
+                .and_then(|t| t.as_ref().ok())
+                .and_then(|t| t.origin.clone());
             self.tickets.remove(&id);
             self.known.remove(&id);
             let _ = self.store.save_known(&self.known);
-            self.event(json!({
+            let mut e = json!({
                 "event": "ticket.discarded", "ticket": id, "why": why,
                 "by": "human", "via": "viewer",
-            }));
+            });
+            // Who proposed it, for notify-proposer: the file is gone.
+            if let Some(o) = origin {
+                e["origin"] = json!(o);
+            }
+            self.event(e);
             return Ok(change);
         };
         if change.unchanged {
@@ -812,8 +946,8 @@ impl Regisseur {
         Ok(change)
     }
 
-    /// What a ticket can be written for: each role that delivers a pull
-    /// request, with the repos it works on (for the web app's form).
+    /// What a ticket can be written for: each role, with how it delivers and
+    /// the repos it works on (for the web app's form).
     fn choices(&self) -> Value {
         let Some(inst) = self.instance.as_ref() else {
             return json!({"roles": []});
@@ -821,15 +955,8 @@ impl Regisseur {
         let roles: Vec<Value> = inst
             .roles
             .iter()
-            .filter(|(_, r)| r.delivers == "pull-request")
-            .map(|(name, _)| {
-                let repos: Vec<String> = inst
-                    .repos
-                    .iter()
-                    .filter(|r| r.roles.contains(name))
-                    .filter_map(|r| crate::instance::github_repo(&r.url))
-                    .collect();
-                json!({"role": name, "repos": repos})
+            .map(|(name, r)| {
+                json!({"role": name, "repos": inst.repos_of(name), "delivers": r.delivers})
             })
             .collect();
         json!({"roles": roles})
@@ -891,6 +1018,14 @@ impl Regisseur {
                         "ticket": id, "title": t.title, "state": t.state, "pull_request": t.pull_request,
                         "reason": t.reason, "agents": agents, "repo": t.repo, "role": t.role,
                     });
+                    // Why a queued ticket isn't starting, if it's that.
+                    if t.state == State::Queued
+                        && let Some((role, other)) = self.held_by(t)
+                    {
+                        v["waiting"] = json!(format!(
+                            "waits for {other}: one {role} ticket runs at a time"
+                        ));
+                    }
                     // A draft's text, for the web app's Edit.
                     if t.state == State::Draft {
                         v["text"] = json!(t.text);
@@ -910,6 +1045,11 @@ impl Regisseur {
     // ---- A pass ----
 
     async fn pass(&mut self) {
+        self.reconcile().await;
+        self.notify().await;
+    }
+
+    async fn reconcile(&mut self) {
         if self.polled.is_none_or(|p| p.elapsed() >= POLL) {
             self.polled = Some(Instant::now());
             self.poll().await;
@@ -940,12 +1080,14 @@ impl Regisseur {
             };
             let agent = self.agents.values().find(|a| a.ticket == id).cloned();
             let max = self.instance.as_ref().unwrap().settings().max_agents;
+            let held = self.held_by(&t);
             let seen = Seen {
                 ticket: &t,
                 agent: agent.as_ref(),
                 vm_alive: agent.as_ref().is_some_and(|a| self.vms.contains(&a.vm)),
                 pull: self.pulls.get(&id).and_then(|p| p.as_ref()),
                 slot: self.agents.len() < max,
+                held_by: held.as_ref().map(|h| h.1.as_str()),
             };
             for d in lifecycle::decide(&seen) {
                 if let Err(e) = self.act(&t, agent.as_ref(), d).await {
@@ -1006,7 +1148,7 @@ impl Regisseur {
             .filter_map(|t| {
                 self.agents
                     .values()
-                    .find(|a| a.ticket == t.id)
+                    .find(|a| a.ticket == t.id && !a.delivers_messages())
                     .map(|a| (t.id.clone(), a.repo.clone()))
             })
             .collect();
@@ -1348,6 +1490,25 @@ impl Regisseur {
         }
     }
 
+    /// The repos a role's GitHub token is narrowed to, and whether it's read
+    /// only: a worker's own repo, with write; a lead's repos and the work
+    /// repo, read only.
+    fn github_scope(&self, role: &str, repo: &str) -> (Vec<String>, bool) {
+        let Some(inst) = self.instance.as_ref() else {
+            return (vec![repo.to_string()], false);
+        };
+        if !inst.delivers_messages(role) {
+            return (vec![repo.to_string()], false);
+        }
+        let mut repos = inst.repos_of(role);
+        if let Some(w) = github_repo(&inst.settings().work)
+            && !repos.contains(&w)
+        {
+            repos.push(w);
+        }
+        (repos, true)
+    }
+
     fn role_app(&self, role: &str) -> Result<String, String> {
         self.instance
             .as_ref()
@@ -1427,7 +1588,14 @@ impl Regisseur {
         let mut changes = vec![("state", Some(state.as_str().to_string()))];
         if !agents.is_empty() {
             changes.push(("agents", Some(ticket::yaml_agents(&agents))));
-            changes.push(("branch", Some(ticket::yaml_str(&t.branch()))));
+            // A ticket that delivers messages has no branch.
+            if !self
+                .agents
+                .values()
+                .any(|a| a.ticket == t.id && a.delivers_messages())
+            {
+                changes.push(("branch", Some(ticket::yaml_str(&t.branch()))));
+            }
         }
         changes.push((
             "pull_request",
@@ -1517,6 +1685,15 @@ impl Regisseur {
         let config = inst.mime_config(&role)?;
         let rules = r.allow.clone();
         let work_url = inst.settings().work.clone();
+        // What a lead reads: the repos its role lists, cloned, and the work
+        // repo's tickets, through GitHub. Read only, the App's own limit too.
+        let messages = inst.delivers_messages(&role);
+        let clones = if messages {
+            inst.repos_of(&role)
+        } else {
+            Vec::new()
+        };
+        let (scope, read_only) = self.github_scope(&role, &repo);
 
         // A VM that won't boot blocks the ticket, with why, rather than
         // being tried again every pass.
@@ -1527,14 +1704,20 @@ impl Regisseur {
                 return self.set_blocked(t, "spawn-failed", None, reason).await;
             }
         };
-        let name = repo.split('/').nth(1).unwrap().to_string();
+        let name = repo.split('/').nth(1).unwrap_or_default().to_string();
+        let workspace = if messages {
+            format!("/home/{}/repos", harness.user)
+        } else {
+            format!("/home/{}/{name}", harness.user)
+        };
         let agent = Agent {
             vm: vm.clone(),
             ticket: t.id.clone(),
             role: role.clone(),
             repo: repo.clone(),
-            branch: t.branch(),
-            workspace: format!("/home/{}/{name}", harness.user),
+            // No branch: that is what says it delivers messages.
+            branch: if messages { String::new() } else { t.branch() },
+            workspace: workspace.clone(),
             harness: r.harness.clone(),
             status: Status::Active,
             session: None,
@@ -1562,8 +1745,33 @@ impl Regisseur {
         let prepared = async {
             self.host.attach(&vm, &role, &config).await?;
             self.host
-                .credentials(&vm, harness.credentials.iter().any(|c| c == "claude"), Some((&app, &repo)))
+                .credentials(
+                    &vm,
+                    harness.credentials.iter().any(|c| c == "claude"),
+                    Some((&app, &scope, read_only)),
+                )
                 .await?;
+            let url = format!("{}/blob/HEAD/tickets/{}.md", work_url.trim_end_matches('/'), t.id);
+            if messages {
+                // Read-only clones on the default branch, one per repo, and no branch.
+                let script = "cd && for r in \"$@\"; do git clone --quiet \"https://github.com/$r\" \"repos/$r\" || exit 1; done";
+                let mut argv: Vec<String> = [
+                    "runuser", "-u", &harness.user, "--", "bash", "-c", script, "prepare",
+                ]
+                .iter()
+                .map(|s| s.to_string())
+                .collect();
+                argv.extend(clones.iter().cloned());
+                let out = self.host.exec(&vm, &argv).await?;
+                if out.code != Some(0) {
+                    return Err(format!("preparing its clones: {}", out.stderr.trim()));
+                }
+                let body = json!({
+                    "ticket": t.id, "title": t.title, "text": t.text,
+                    "repos": clones, "workspace": workspace,
+                });
+                return self.host.send("task", &vm, &[url], &body).await.map(drop);
+            }
             // Its clone, on the ticket's branch: from the remote if it was
             // pushed before.
             let script = "cd && git clone --quiet \"https://github.com/$1\" \"$2\" && cd \"$2\" && \
@@ -1582,9 +1790,8 @@ impl Regisseur {
             }
             let body = json!({
                 "ticket": t.id, "title": t.title, "text": t.text, "repo": repo,
-                "branch": t.branch(), "workspace": format!("/home/{}/{name}", harness.user),
+                "branch": t.branch(), "workspace": workspace,
             });
-            let url = format!("{}/blob/HEAD/tickets/{}.md", work_url.trim_end_matches('/'), t.id);
             self.host.send("task", &vm, &[url], &body).await.map(drop)
         }
         .await;
@@ -1615,9 +1822,14 @@ impl Regisseur {
         let harness = Harness::get(&a.harness)?;
         let budget = role.budget.clone();
         let wait_after = inst.wait_after();
+        let (repos, work) = (inst.repos_of(&a.role), inst.settings().work.clone());
         let app = self.role_app(&a.role)?;
         let (_, email) = self.bot(&app).await?;
-        let preamble = preamble(&a);
+        let preamble = if a.delivers_messages() {
+            lead_preamble(&a, &repos, &work)
+        } else {
+            preamble(&a)
+        };
         let (stop, stop_rx) = watch::channel(false);
         let runner = Runner {
             host: self.host.clone(),
@@ -1665,7 +1877,12 @@ impl Regisseur {
                 };
                 // After a restart, barre may have lost the Claude token too
                 // (it keeps credentials in memory, under /run).
-                match self.host.credentials(&a.vm, first, Some((&app, &a.repo))).await {
+                let (scope, read_only) = self.github_scope(&a.role, &a.repo);
+                match self
+                    .host
+                    .credentials(&a.vm, first, Some((&app, &scope, read_only)))
+                    .await
+                {
                     Ok(()) => {
                         self.refreshed.insert(a.vm.clone(), Instant::now());
                     }
@@ -1732,6 +1949,46 @@ fn finished_listing(
         .collect()
 }
 
+/// What a lead is told before its first message: its own, as it delivers
+/// messages, not a pull request.
+fn lead_preamble(a: &Agent, repos: &[String], work: &str) -> String {
+    let clones = if repos.is_empty() {
+        "none".to_string()
+    } else {
+        repos
+            .iter()
+            .map(|r| format!("{}/{r}", a.workspace))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    format!(
+        "You're an agent in the {role} role, working on ticket {ticket}. You talk with the human, and \
+    propose tickets for others to do. There's no branch and no pull request: your ticket stays open \
+    until the human stops it.\n\n\
+    - Read-only clones of the repos you work with, on their default branch, are in {ws}: {clones}. You \
+    can't push, open a pull request, merge, or change a ticket's state; git and gh are signed in to read.\n\
+    - The work repo, {work}, has the tickets in `tickets/`: read them with `gh` to see what exists \
+    and what became of it.\n\
+    - You reach the human and the system with the mime command (the mime skill says how; `mime types` \
+    says what you may send). When you need a decision that's the human's, ask with `question` and end \
+    your turn: the answer comes back as your next prompt.\n\
+    - Propose each ticket with `propose-ticket` to system (the mime skill says how). It becomes a draft \
+    that only the human can queue, edit or discard; you never queue.\n\
+    - The system tells you what became of the tickets you proposed (queued, in review, done, blocked, \
+    cancelled, discarded) with `progress`.\n\
+    - The human may send a note. It isn't a new task: answer it in that same turn with a `reply` to \
+    human naming it (`\"note\"` set to its id in the body), and then carry on.\n\
+    - There's no ready-for-review for you. When you've said what you have to say, end your turn: the \
+    next message wakes you.\n\n\
+    Your task is the message below.",
+        role = a.role,
+        ticket = a.ticket,
+        ws = a.workspace,
+        clones = clones,
+        work = work,
+    )
+}
+
 /// What an agent is told before its first message.
 fn preamble(a: &Agent) -> String {
     format!(
@@ -1758,6 +2015,9 @@ fn preamble(a: &Agent) -> String {
         branch = a.branch,
     )
 }
+
+#[cfg(test)]
+mod lead_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1829,6 +2089,7 @@ mod tests {
             bots: HashMap::new(),
             polled: None,
             dirty: false,
+            notices: Default::default(),
             reports,
             events,
             record: Arc::new(Record::open(&dir.join("events")).unwrap()),

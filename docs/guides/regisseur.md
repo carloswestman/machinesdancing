@@ -120,11 +120,59 @@ do = "send-review"
 on = "main.updated"
 do = "update-branches"
 
+[[regisseur.rules]]
+on = "ticket.state"                 # a ticket someone proposed changed state
+do = "notify-proposer"              # `progress` to that agent, if it's still running
+
 [[mime.channels]]
 from = "system"
 to = "worker"
 types = ["task", "not-ready", "review", "conflict"]
 ```
+
+`notify-proposer` tells an agent what became of a ticket it proposed
+([lead.md](../design/lead.md#part-3-the-lead)): when the ticket is queued, in review (with its pull
+request), done, blocked, cancelled, or a draft discarded, the agent still running gets a `progress`
+from `system`, a sentence with the ticket's file and pull request in `refs`. It needs a channel
+`system → ROLE` carrying `progress` for each role that can propose, and the instance doesn't load
+without it. `progress` is the instance's own type; its schema has to accept `{"text": "..."}`.
+
+## A lead
+
+A role with `delivers = "messages"` is a lead: an agent the human talks with, that proposes tickets
+([lead.md](../design/lead.md#part-3-the-lead), and its [role and channels](../design/instances.md#the-lead)
+to paste into the instance). Until the web app has its Lead tab, you start one by writing a ticket
+in the New ticket form (or a file in the work repo) with `role: lead`, and queue it; its text is
+the first message. It gets a µVM, one of the slots, and read-only clones of the repos its role
+lists in `~/repos/OWNER/REPO`, on their default branch. There's no branch and no pull request: it
+isn't nudged for ending a turn, and the ticket stays `in-flight`, the lead waiting for its next
+message, until you stop it (**Stop this ticket**, or `regisseur stop ID`).
+
+- **One at a time.** A second lead ticket stays `queued`, and `regisseur ls` says `waits for
+  lead-1: one lead ticket runs at a time`; it starts when the first ends.
+- **Its budget** is the role's `[roles.lead.budget]` over the ticket's life, as a worker's. Spent,
+  the ticket is `blocked` and mime refuses a note, saying why.
+- **What it proposes** is a draft with `origin: lead:<vm>`, under the role's `drafts` cap. A lead
+  can't propose another lead ticket.
+- **Talk to it** with notes: `sudo mime send note --as human --to VM <<<'{"text": "..."}'`, and
+  answer its questions as for any agent.
+
+### The lead's GitHub App
+
+The lead only reads, so its App is read-only, and separate from the worker's. On the Mac:
+
+```bash
+scripts/create-github-app example-lead --permissions contents=read,pull_requests=read
+scripts/install-github-app example-lead
+```
+
+Install it on **every repo the lead's role lists** and on **the work repo** (it reads the tickets
+there), and nothing else. Grant exactly: *Contents: read* and *Pull requests: read* (GitHub adds
+*Metadata: read*). No write permission of any kind, no administration, no `workflows`. Name it as
+the role's `github_app`. For each lead, regisseur has `agent-credentials --read` mint one token
+narrowed to those repos (they must have one owner), read only, and barre sets it on the VM's
+requests to `github.com` and `api.github.com`; it never holds the key. Apply `site.yml` again after
+updating the repo: `github-token` and `agent-credentials` take several repos for this.
 
 ## Notes to an agent
 

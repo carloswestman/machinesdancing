@@ -211,6 +211,60 @@ the first design, `status`, `notes` and `ticket-event` were dropped (see below).
 - **The worker's skill** has a "Proposing a ticket" section.
 - **Instance**: the channels to add are in [instances.md](instances.md#format).
 
+### Built (L3, part 2: the lead in regisseur)
+
+A `role: lead` ticket is written, queued and run by regisseur as this design says: `delivers =
+"messages"`, one at a time, no nudge, the role's budget, its own preamble, `notify-proposer`. The
+Lead tab and the rest of the web app are part 3; until then a lead is started by writing a ticket
+with `role: lead` in the New ticket form, and closed with Stop. What came out differently, or that
+the design left open:
+
+- **The role's `allow` rules** in the sample above are corrected: the design had plain
+  `github.com:443` and `api.github.com:443`, and no Claude credential, so regisseur would block the
+  ticket (`role lead's allow rules give no credential claude`). They are the worker's, with the
+  `@claude`, `@github-git` and `@github-api` credentials (`delivers = "messages"` doesn't change
+  what the harness needs). The channels are as designed. `answer` and `progress` aren't regisseur's
+  own types: the instance defines them in `[mime.types]`, and `notify-proposer` sends `progress`
+  with a body of `{"text": "..."}`, so the instance's schema for it must accept that.
+- **What it needs to load.** A `messages` role needs `system → lead: task`, and nothing of the
+  pull request's channels (`not-ready`, `ready-for-review`). An instance that enables
+  `notify-proposer` needs `system → <role>: progress` for each role that may propose (that has
+  `propose-ticket` to `system`); one that doesn't has no use for it, and isn't asked.
+- **No branch** is how regisseur's own state says it: the agent's `branch` is empty, the ticket has
+  no `branch` or `pull_request` in its front matter, and the pull request poll skips it.
+- **Read-only clones** are of the repos its role lists in `[[repos]]`, each at
+  `~/repos/OWNER/REPO` on the default branch, made by regisseur through `jete exec` with the lead's
+  token. That token is narrowed to those repos **and the work repo**, read only: so the lead can
+  read the tickets with `gh` (the work repo isn't cloned for it). This took a change to the host's
+  scripts: `github-token` and `agent-credentials` take several repos of one owner, and
+  `agent-credentials --read` asks for the read-only token. The App's own permissions are what stop
+  a write, and `--read` is the second lock.
+- **`task` for a lead** has `repos` (the clones) and `workspace` (`~/repos`), and no `repo` or
+  `branch`: those two are optional now in `types/task.json`, and `repos` is new there. A worker's
+  task is unchanged.
+- **At most one** is counted by agents: a ticket of a `messages` role waits while another ticket of
+  that role has an active agent. `regisseur ls` and `show` say `waiting: "waits for lead-1: one
+  lead ticket runs at a time"`; a blocked lead (its VM kept for the human to look at) doesn't hold
+  the next one back, though it still holds a slot.
+- **A ticket with no `role`** goes to the one role that delivers a pull request, so adding a lead to
+  an instance doesn't make every old ticket ambiguous. A lead is only for `role: lead`. The role
+  choices the web app reads (`ls`'s `choices`) now list every role, each with `delivers`.
+- **Proposals for a lead.** A `propose-ticket` that names a `messages` role is refused (only the
+  human starts a lead): a lead that could start another lead would be a way round the one-at-a-time
+  and the human's click. The human's own `write` takes it.
+- **`notify-proposer`** is recorded as `proposer.notified` events. It runs at the end of each pass,
+  from the `ticket.state` events of that pass (and `ticket.discarded`, which carries the draft's
+  `origin` since the file is gone), so a restart between the change and the end of the pass loses
+  that one message: it isn't retried. A proposer that is blocked is told nothing either (its turns
+  are over). The sentences are `X is queued`, `X is in review: pull request #N`, `X is done: pull
+  request #N was merged`, `X is blocked: <reason>`, `X is cancelled: <why>` and `X is discarded: the
+  human threw the draft away`; `refs` has the ticket's file URL (not for a discard: there is none)
+  and its pull request.
+- **Its budget**: nothing new. A spent budget blocks it as a worker's, and mime refuses a `note`
+  with the reason (the `closed` attach of L2), so the lead's channels must carry `note`.
+- **Tests** are in `crates/regisseur/src/serve/lead_tests.rs`: the real `Regisseur` on a fake host
+  (a script for `sudo`) and a work repo on disk in place of GitHub's.
+
 ### What it does in a day
 
 1. The human opens the **Lead** tab and writes what they want ("the graph jumps in replay; fix
@@ -236,7 +290,7 @@ The lead is a role and channels, with types that exist already:
 harness = "claude-code"
 delivers = "messages"
 github_app = "example-lead"     # contents read, pull requests read
-allow = ["github.com:443", "api.github.com:443", "registry.npmjs.org:443", "static.crates.io:443"]
+allow = ["api.anthropic.com@claude", "github.com@github-git", "api.github.com@github-api", "registry.npmjs.org:443", "static.crates.io:443"]
 drafts = 20
 
 [roles.lead.budget]
@@ -266,7 +320,8 @@ types = ["task", "proposed", "progress"]
 ```
 
 and `notify-proposer` among `[regisseur]`'s rules. Instance configuration lives outside this repo,
-as always; this is the shape, not a file to copy.
+as always; this is the shape, not a file to copy. `answer` and `progress` are the instance's own
+types, in `[mime.types]`, as for any role.
 
 ### regisseur
 
@@ -349,7 +404,7 @@ with the human's credentials. The lead has neither. This is a step down in reach
 |---|---|---|
 | L1 (done) | Tickets from the app | The human writes a ticket in the web app, saves it as a draft, edits it, and queues it; it runs and ends in a pull request. Each change is a commit by regisseur's App saying it came from the web app. A `write` with a used id, an unknown role, or a state other than `draft` and `queued` is refused, and so is a `POST` without the token. regisseur and the form check tickets against `ticket.json`, and a ticket file that doesn't match it gets `ticket.invalid`. |
 | L2 (done) | Notes | On a running ticket the human sends a note; the agent replies at the end of its turn and carries on. A note to an agent waiting for review wakes it. Both are in the Conversation and in mime's record with `via: "viewer"`. |
-| L3 | A lead that proposes | **Part 1 (done):** a worker's proposal is a draft with `origin: "worker:<vm>"`, its fourth open one is refused, and a proposal with a reserved field is refused. **Part 2, regisseur:** a `role: lead` ticket runs with read-only clones and no branch, isn't nudged, stays `in-flight` until stopped, one at a time; its proposals are drafts with `origin: "lead:<vm>"`; `notify-proposer` tells it when they're queued and in review. **Part 3, the web app:** the human starts a lead from the Lead tab, describes a change, answers its questions, queues the draft it proposes, and closes it; the Graph shows it, and Tickets has one line for it. |
+| L3 | A lead that proposes | **Part 1 (done):** a worker's proposal is a draft with `origin: "worker:<vm>"`, its fourth open one is refused, and a proposal with a reserved field is refused. **Part 2 (done), regisseur:** a `role: lead` ticket runs with read-only clones and no branch, isn't nudged, stays `in-flight` until stopped, one at a time; its proposals are drafts with `origin: "lead:<vm>"`; `notify-proposer` tells it when they're queued and in review. **Part 3, the web app:** the human starts a lead from the Lead tab, describes a change, answers its questions, queues the draft it proposes, and closes it; the Graph shows it, and Tickets has one line for it. |
 | L4 | A lead that reviews | On a real ticket reaching `review`, the lead sends `propose-review` with the tests' result, screenshots at two widths and a measurement, and the human posts it on GitHub. The worker gets it through `send-review` as from any review. |
 
 L1 and L2 stand alone and are worth doing first.

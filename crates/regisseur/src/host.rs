@@ -131,19 +131,24 @@ impl Host {
     }
 
     /// Gives barre the VM's credentials, from the host's credentials
-    /// directory: they never pass through regisseur.
+    /// directory: they never pass through regisseur. GitHub's is the App's
+    /// (by name), narrowed to `repos`, read only if `read`.
     pub async fn credentials(
         &self,
         vm: &str,
         claude: bool,
-        github: Option<(&str, &str)>,
+        github: Option<(&str, &[String], bool)>,
     ) -> Result<(), String> {
         let mut argv = vec![AGENT_CREDENTIALS, vm];
         if claude {
             argv.push("--claude");
         }
-        if let Some((app, repo)) = github {
-            argv.extend(["--github", app, repo]);
+        if let Some((app, repos, read)) = github {
+            if read {
+                argv.push("--read");
+            }
+            argv.extend(["--github", app]);
+            argv.extend(repos.iter().map(String::as_str));
         }
         self.run(&argv, None).await.map(drop)
     }

@@ -180,6 +180,8 @@ fn print_ls(tickets: &Value) {
             format!("finished {at} {pr}")
         } else if let Some(q) = a.and_then(|a| a["waiting_for_answer"].as_str()) {
             format!("waiting for your answer to {q}")
+        } else if let Some(w) = t["waiting"].as_str() {
+            w.to_string()
         } else if a.is_some_and(|a| a["in_turn"] == true) {
             "working".to_string()
         } else if let Some(r) = t["reason"].as_str() {

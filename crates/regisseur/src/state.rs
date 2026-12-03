@@ -101,6 +101,14 @@ pub struct Agent {
     pub started: String,
 }
 
+impl Agent {
+    /// Whether it delivers messages (a lead), not a pull request: it has
+    /// no branch.
+    pub fn delivers_messages(&self) -> bool {
+        self.branch.is_empty()
+    }
+}
+
 pub struct Store {
     dir: PathBuf,
 }

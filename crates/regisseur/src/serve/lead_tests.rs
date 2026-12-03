@@ -1,0 +1,653 @@
+//! The lead, end to end: a `role: lead` ticket through the real
+//! `Regisseur`, against a fake host (a script standing in for `sudo`, that
+//! answers barre-vm, jete, mime and the credentials scripts from files) and
+//! a work repo on disk, in place of GitHub's.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+use super::*;
+
+const SCRIPT: &str = r#"#!/bin/bash
+d="$(dirname "$0")"
+cmd="$1"; shift
+next() { n=$(cat "$d/counter" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > "$d/counter"; echo $n; }
+case "$cmd" in
+  */barre-vm)
+    case "$1" in
+      run) id=$(printf 'aaaa%04d' "$(next)"); echo "$id" >> "$d/vms"; echo "$id"; exit 0 ;;
+      rm) grep -v "^$2" "$d/vms" > "$d/vms.new"; mv "$d/vms.new" "$d/vms"; echo "$2" >> "$d/rm.log"; exit 0 ;;
+    esac ;;
+  */github-token) echo "$*" >> "$d/token.log"; echo tok; exit 0 ;;
+  */agent-credentials) echo "$*" >> "$d/creds.log"; exit 0 ;;
+  */mime)
+    case "$1" in
+      log) exit 0 ;;
+      attach) cat > "$d/attach/$(next)"; exit 0 ;;
+      send)
+        shift 3; ty="$1"; shift; to=""; refs=""
+        while [ $# -gt 0 ]; do
+          case "$1" in
+            --to) to="$2"; shift 2 ;;
+            --ref) refs="$refs $2"; shift 2 ;;
+            *) shift ;;
+          esac
+        done
+        body=$(cat | tr -d '\n')
+        echo "$ty|$to|${refs# }|$body" >> "$d/sent.log"
+        id=$(printf '01M%023d' "$(next)")
+        if [ "$ty" = task ]; then
+          printf '{"id":"%s","from":"system","type":"task","body":%s}\n' "$id" "$body" > "$d/inbox/$id"
+        fi
+        echo "$id"; exit 0 ;;
+      wait)
+        for i in $(seq 1 30); do
+          f=$(ls "$d/inbox" 2>/dev/null | sort | head -n 1)
+          if [ -n "$f" ]; then cat "$d/inbox/$f"; rm "$d/inbox/$f"; exit 0; fi
+          sleep 0.1
+        done
+        echo "no message within the time" >&2; exit 1 ;;
+    esac ;;
+  */jete)
+    case "$1" in
+      ls) echo "ID STATUS"; cat "$d/vms" 2>/dev/null; exit 0 ;;
+    esac
+    case " $* " in
+      *" prepare "*) echo "$*" >> "$d/prepare.log"; exit 0 ;;
+      *" rev-parse "*) exit 1 ;;
+    esac
+    n=$(ls "$d/prompts" | wc -l)
+    printf '%s' "${@: -1}" > "$d/prompts/$((n + 1))"
+    echo '{"type":"result","is_error":false,"result":"ok","session_id":"s-1","usage":{"input_tokens":1,"output_tokens":1}}'
+    exit 0 ;;
+esac
+echo "fake host: unexpected $cmd $*" >&2
+exit 2
+"#;
+
+fn sh(dir: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .current_dir(dir)
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+const INSTANCE: &str = r#"
+name = "example"
+
+[roles.worker]
+github_app = "example-worker"
+allow = ["api.anthropic.com@claude", "github.com@github-git", "api.github.com@github-api"]
+
+[roles.lead]
+harness = "claude-code"
+delivers = "messages"
+github_app = "example-lead"
+allow = ["api.anthropic.com@claude", "github.com@github-git", "api.github.com@github-api"]
+drafts = 2
+
+[roles.lead.budget]
+turns = TURNS
+
+[[repos]]
+url = "https://github.com/o/r"
+roles = ["worker", "lead"]
+
+[[repos]]
+url = "https://github.com/o/s"
+roles = ["lead"]
+
+[regisseur]
+work = "https://github.com/o/work"
+github_app = "example-regisseur"
+max_agents = 3
+RULE
+[mime.types]
+question = "mime/q.json"
+progress = "mime/q.json"
+answer = "mime/q.json"
+
+[[mime.channels]]
+from = "worker"
+to = "human"
+types = ["question"]
+
+[[mime.channels]]
+from = "system"
+to = "worker"
+types = ["task", "not-ready"]
+
+[[mime.channels]]
+from = "worker"
+to = "system"
+types = ["ready-for-review"]
+
+[[mime.channels]]
+from = "human"
+to = "lead"
+types = ["answer", "note"]
+
+[[mime.channels]]
+from = "lead"
+to = "human"
+types = ["question", "reply", "progress"]
+
+[[mime.channels]]
+from = "lead"
+to = "system"
+types = ["propose-ticket"]
+
+[[mime.channels]]
+from = "system"
+to = "lead"
+types = ["task", "proposed", "progress"]
+"#;
+
+const RULE: &str = "\n[[regisseur.rules]]\non = \"ticket.state\"\ndo = \"notify-proposer\"\n";
+
+fn instance(dir: &Path, turns: u32, rule: bool) -> Result<Instance, String> {
+    std::fs::create_dir_all(dir.join("mime")).unwrap();
+    std::fs::write(dir.join("mime/q.json"), r#"{"type": "object"}"#).unwrap();
+    let text = INSTANCE
+        .replace("TURNS", &turns.to_string())
+        .replace("RULE", if rule { RULE } else { "" });
+    std::fs::write(dir.join("instance.toml"), text).unwrap();
+    Instance::load(dir)
+}
+
+struct Lab {
+    dir: PathBuf,
+    r: Regisseur,
+    reports: mpsc::UnboundedReceiver<Report>,
+}
+
+impl Lab {
+    async fn new(name: &str, turns: u32, rule: bool) -> Lab {
+        let dir =
+            std::env::temp_dir().join(format!("regisseur-lead-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for d in ["inbox", "prompts", "attach"] {
+            std::fs::create_dir_all(dir.join("fake").join(d)).unwrap();
+        }
+        let script = dir.join("fake/sudo");
+        std::fs::write(&script, SCRIPT).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let host = Host {
+            sudo: vec![script.to_string_lossy().into_owned()],
+        };
+
+        // The work repo: a bare one, which `https://github.com/o/work` is
+        // rewritten to, with a first commit.
+        let bare = dir.join("remote.git");
+        let seed = dir.join("seed");
+        std::fs::create_dir_all(&seed).unwrap();
+        sh(
+            &dir,
+            &["init", "--quiet", "--bare", "-b", "main", "remote.git"],
+        );
+        sh(&seed, &["init", "--quiet", "-b", "main"]);
+        std::fs::create_dir_all(seed.join("tickets")).unwrap();
+        std::fs::write(seed.join("tickets/.keep"), "").unwrap();
+        sh(&seed, &["add", "."]);
+        sh(&seed, &["commit", "--quiet", "-m", "first"]);
+        sh(&seed, &["push", "--quiet", bare.to_str().unwrap(), "main"]);
+        let mut work = Checkout::new("https://github.com/o/work", &dir.join("work"));
+        work.config = vec![(
+            format!("url.{}.insteadOf", bare.display()),
+            "https://github.com/o/work".into(),
+        )];
+
+        let (tx, _rx) = mpsc::unbounded_channel::<Event>();
+        let (reports_tx, reports) = mpsc::unbounded_channel::<Report>();
+        let (events, _) = broadcast::channel(256);
+        let inst_dir = dir.join("instance");
+        let inst = instance(&inst_dir, turns, rule).unwrap();
+        let mut r = Regisseur {
+            gh: GitHub::new("app", host.clone()),
+            host: host.clone(),
+            store: Store::new(&dir.join("state")).unwrap(),
+            instance_repo: Checkout::new("https://github.com/o/i", &dir.join("instance-clone")),
+            work: Some(work),
+            instance: Some(inst),
+            tickets: BTreeMap::new(),
+            known: BTreeMap::new(),
+            agents: BTreeMap::new(),
+            runners: HashMap::new(),
+            pulls: HashMap::new(),
+            lag: HashMap::new(),
+            wake: tx,
+            reviews: HashMap::new(),
+            heads: HashMap::new(),
+            vms: BTreeSet::new(),
+            refreshed: HashMap::new(),
+            bots: HashMap::new(),
+            // Nothing to poll: GitHub isn't there.
+            polled: Some(Instant::now()),
+            dirty: false,
+            notices: Default::default(),
+            reports: reports_tx,
+            events,
+            record: Arc::new(Record::open(&dir.join("events")).unwrap()),
+            state_dir: dir.clone(),
+        };
+        for app in ["app", "example-lead", "example-worker"] {
+            r.bots.insert(app.into(), 1);
+        }
+        Lab { dir, r, reports }
+    }
+
+    fn fake(&self, file: &str) -> String {
+        std::fs::read_to_string(self.dir.join("fake").join(file)).unwrap_or_default()
+    }
+
+    /// What system sent, of a type: `(to, refs, body)`.
+    fn sent(&self, ty: &str) -> Vec<(String, Vec<String>, Value)> {
+        self.fake("sent.log")
+            .lines()
+            .filter_map(|l| {
+                let mut p = l.splitn(4, '|');
+                let (t, to, refs, body) = (p.next()?, p.next()?, p.next()?, p.next()?);
+                (t == ty).then(|| {
+                    (
+                        to.to_string(),
+                        refs.split_whitespace().map(String::from).collect(),
+                        serde_json::from_str(body).unwrap(),
+                    )
+                })
+            })
+            .collect()
+    }
+
+    async fn write(&mut self, id: &str, role: &str, state: &str) {
+        let a = self
+            .r
+            .ask(
+                &json!({"op": "write", "via": "viewer", "id": id, "title": id,
+                "text": "Do it.", "role": role, "state": state}),
+            )
+            .await;
+        assert_eq!(a["ok"], true, "{a}");
+    }
+
+    async fn ask(&mut self, req: Value) -> Value {
+        self.r.ask(&req).await
+    }
+
+    fn state(&self, id: &str) -> State {
+        self.r.tickets[id].as_ref().unwrap().state
+    }
+
+    /// The ticket's file, as committed.
+    fn file(&self, id: &str) -> String {
+        std::fs::read_to_string(self.dir.join("work/tickets").join(format!("{id}.md"))).unwrap()
+    }
+
+    /// Passes until the lead's agent is there; its VM.
+    async fn lead(&mut self, id: &str) -> String {
+        self.write(id, "lead", "queued").await;
+        self.r.pass().await;
+        self.r.pass().await;
+        let a = self
+            .r
+            .agents
+            .values()
+            .find(|a| a.ticket == id)
+            .expect("an agent");
+        a.vm.clone()
+    }
+
+    /// Hands regisseur what the runner reports, up to the end of a turn
+    /// (or the budget's block).
+    async fn until_turn(&mut self) {
+        loop {
+            let rep = tokio::time::timeout(Duration::from_secs(10), self.reports.recv())
+                .await
+                .expect("no report within 10 s")
+                .expect("the runner ended");
+            let end = matches!(rep, Report::Turn { .. } | Report::Blocked { .. });
+            self.r.report(rep).await;
+            if end {
+                return;
+            }
+        }
+    }
+}
+
+impl Drop for Lab {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn propose(from: &str, id: &str, role: &str) -> Value {
+    json!({"id": "01M00000000000000000000099", "from": from, "type": "propose-ticket",
+        "body": {"id": id, "title": id, "text": "Do it.", "role": role}})
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lead_ticket_is_written_queued_and_started_with_read_only_clones_and_no_branch() {
+    let mut lab = Lab::new("start", 60, false).await;
+    let vm = lab.lead("lead-1").await;
+
+    // Written and queued: its file says so, with the role.
+    let file = lab.file("lead-1");
+    assert!(file.contains("role: \"lead\""), "{file}");
+    assert_eq!(lab.state("lead-1"), State::InFlight);
+    // In flight with its VM, and no branch.
+    assert!(
+        file.contains(&format!("agents: {{lead: {{vm: \"{vm}\"}}}}")),
+        "{file}"
+    );
+    assert!(!file.contains("branch"), "{file}");
+    assert!(!file.contains("pull_request"), "{file}");
+    let a = &lab.r.agents[&vm];
+    assert_eq!(a.role, "lead");
+    assert!(a.branch.is_empty() && a.delivers_messages());
+    assert_eq!(a.workspace, "/home/agent/repos");
+
+    // Read-only clones of the repos its role lists, nothing else, by the
+    // default branch: no checkout of a branch.
+    let prepared = lab.fake("prepare.log");
+    assert!(prepared.contains("prepare o/r o/s"), "{prepared}");
+    assert!(!prepared.contains("checkout"), "{prepared}");
+    // A token narrowed to those repos and the work repo, read only.
+    let creds = lab.fake("creds.log");
+    assert!(
+        creds.contains(&format!(
+            "{vm} --claude --read --github example-lead o/r o/s o/work"
+        )),
+        "{creds}"
+    );
+    // Its task: the repos, and no branch.
+    let task = &lab.sent("task")[0];
+    assert_eq!(task.0, vm);
+    assert_eq!(task.2["repos"], json!(["o/r", "o/s"]));
+    assert!(task.2.get("branch").is_none(), "{}", task.2);
+    // It's valid against the task schema, as is a worker's.
+    let schema: Value = serde_json::from_str(
+        crate::instance::BUILTIN
+            .iter()
+            .find(|(n, _)| *n == "task")
+            .unwrap()
+            .1,
+    )
+    .unwrap();
+    let v = jsonschema::validator_for(&schema).unwrap();
+    assert!(v.is_valid(&task.2), "{}", task.2);
+    // The runner starts a turn on it, with the lead's own preamble.
+    lab.until_turn().await;
+    let prompt = std::fs::read_to_string(lab.dir.join("fake/prompts/1")).unwrap();
+    assert!(prompt.contains("in the lead role"), "{prompt}");
+    assert!(prompt.contains("no branch and no pull request"), "{prompt}");
+    assert!(prompt.contains("Read-only clones"), "{prompt}");
+    assert!(
+        prompt.contains("/home/agent/repos/o/r, /home/agent/repos/o/s"),
+        "{prompt}"
+    );
+    assert!(prompt.contains("`propose-ticket`"), "{prompt}");
+    assert!(!prompt.contains("ready-for-review to system"), "{prompt}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_without_ready_for_review_isnt_nudged_and_the_ticket_stays_in_flight() {
+    let mut lab = Lab::new("nudge", 60, false).await;
+    let vm = lab.lead("lead-1").await;
+    // Two turns end without a question or a ready-for-review: a worker is
+    // blocked after the second nudge.
+    lab.until_turn().await;
+    lab.r.pass().await;
+    std::fs::write(
+        lab.dir.join("fake/inbox/01N00000000000000000000001"),
+        format!(
+            "{}\n",
+            json!({"id": "01N00000000000000000000001", "from": "human", "type": "note", "body": {"text": "hi"}})
+        ),
+    )
+    .unwrap();
+    lab.until_turn().await;
+    lab.r.pass().await;
+    lab.r.pass().await;
+    assert!(lab.sent("not-ready").is_empty(), "{}", lab.fake("sent.log"));
+    let a = &lab.r.agents[&vm];
+    assert_eq!(
+        (a.turns, a.nudges, a.status.clone()),
+        (2, 0, Status::Active)
+    );
+    assert_eq!(lab.state("lead-1"), State::InFlight);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_lead_ticket_waits_while_one_runs_and_ls_says_why() {
+    let mut lab = Lab::new("one", 60, false).await;
+    let _vm = lab.lead("lead-1").await;
+    lab.write("lead-2", "lead", "queued").await;
+    lab.r.pass().await;
+    lab.r.pass().await;
+    assert_eq!(lab.r.agents.len(), 1);
+    assert_eq!(lab.state("lead-2"), State::Queued);
+    let ls = lab.ask(json!({"op": "ls"})).await;
+    let two = ls["tickets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["ticket"] == "lead-2")
+        .unwrap();
+    assert_eq!(
+        two["waiting"],
+        "waits for lead-1: one lead ticket runs at a time"
+    );
+    // The first one's not waiting.
+    let one = ls["tickets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["ticket"] == "lead-1")
+        .unwrap();
+    assert!(one.get("waiting").is_none());
+    // The role's choices say it delivers messages.
+    let lead = ls["choices"]["roles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["role"] == "lead")
+        .unwrap();
+    assert_eq!(lead["delivers"], "messages");
+
+    // When the first is stopped, the second starts.
+    let a = lab
+        .ask(json!({"op": "stop", "ticket": "lead-1", "via": "viewer"}))
+        .await;
+    assert_eq!(a["ok"], true, "{a}");
+    lab.r.pass().await;
+    lab.r.pass().await;
+    assert_eq!(lab.state("lead-1"), State::Cancelled);
+    assert_eq!(lab.state("lead-2"), State::InFlight);
+    assert_eq!(lab.r.agents.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_cancels_a_lead_and_ends_its_vm() {
+    let mut lab = Lab::new("stop", 60, false).await;
+    let vm = lab.lead("lead-1").await;
+    assert!(lab.r.runners.contains_key(&vm));
+    let a = lab
+        .ask(json!({"op": "stop", "ticket": "lead-1", "via": "viewer"}))
+        .await;
+    assert_eq!(a["ok"], true, "{a}");
+    assert_eq!(lab.state("lead-1"), State::Cancelled);
+    lab.r.pass().await;
+    assert!(lab.r.agents.is_empty());
+    assert!(!lab.r.runners.contains_key(&vm));
+    assert!(lab.fake("rm.log").contains(&vm), "its VM was removed");
+    assert!(lab.fake("vms").trim().is_empty());
+    assert!(lab.file("lead-1").contains("state: cancelled"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_leads_proposal_is_a_draft_with_its_origin_under_its_cap() {
+    let mut lab = Lab::new("propose", 60, false).await;
+    let vm = lab.lead("lead-1").await;
+    let from = format!("lead:{vm}");
+    for id in ["p-1", "p-2"] {
+        lab.r.propose(&propose(&from, id, "worker")).await;
+    }
+    let file = lab.file("p-1");
+    assert!(file.contains("state: draft"), "{file}");
+    assert!(file.contains(&format!("origin: \"lead:{vm}\"")), "{file}");
+    assert_eq!(lab.state("p-1"), State::Draft);
+    assert_eq!(
+        lab.r.tickets["p-1"].as_ref().unwrap().origin.as_deref(),
+        Some(from.as_str())
+    );
+    // The lead's cap is 2: the third is refused, and told why.
+    lab.r.propose(&propose(&from, "p-3", "worker")).await;
+    assert!(!lab.dir.join("work/tickets/p-3.md").exists());
+    let told = lab.sent("proposed");
+    assert_eq!(told.len(), 3);
+    assert_eq!(told[0].2["outcome"], "draft");
+    assert_eq!(told[2].2["outcome"], "refused");
+    assert!(
+        told[2].2["reason"]
+            .as_str()
+            .unwrap()
+            .contains("2 open drafts"),
+        "{}",
+        told[2].2
+    );
+    assert!(told.iter().all(|t| t.0 == vm));
+    // It may not propose another lead ticket: starting a lead is the human's.
+    lab.ask(json!({"op": "discard", "via": "viewer", "ticket": "p-2"}))
+        .await;
+    lab.r.propose(&propose(&from, "p-4", "lead")).await;
+    let last = lab.sent("proposed").pop().unwrap();
+    assert_eq!(last.2["outcome"], "refused");
+    assert!(
+        last.2["reason"]
+            .as_str()
+            .unwrap()
+            .contains("only the human starts it"),
+        "{}",
+        last.2
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn notify_proposer_tells_a_running_proposer_what_became_of_its_ticket() {
+    let mut lab = Lab::new("notify", 60, true).await;
+    let vm = lab.lead("lead-1").await;
+    lab.r.vms.insert(vm.clone());
+    let from = format!("lead:{vm}");
+    lab.r.propose(&propose(&from, "p-1", "worker")).await;
+    // A draft written is not news: `proposed` said it.
+    lab.r.notify().await;
+    assert!(lab.sent("progress").is_empty());
+
+    // The human queues it.
+    let a = lab
+        .ask(json!({"op": "queue", "via": "viewer", "ticket": "p-1"}))
+        .await;
+    assert_eq!(a["ok"], true, "{a}");
+    lab.r.notify().await;
+    // Then it reaches review.
+    let t = lab.r.tickets["p-1"].as_ref().unwrap().clone();
+    let pr = "https://github.com/o/r/pull/109";
+    lab.r
+        .set(&t, State::Review, Some(pr.into()), None, "ready for review")
+        .await
+        .unwrap();
+    lab.r.notify().await;
+
+    let url = "https://github.com/o/work/blob/HEAD/tickets/p-1.md";
+    let told = lab.sent("progress");
+    assert_eq!(told.len(), 2, "{}", lab.fake("sent.log"));
+    assert_eq!(told[0].0, vm);
+    assert_eq!(told[0].2["text"], "p-1 is queued");
+    assert_eq!(told[0].1, vec![url.to_string()]);
+    assert_eq!(told[1].2["text"], "p-1 is in review: pull request #109");
+    assert_eq!(told[1].1, vec![url.to_string(), pr.to_string()]);
+
+    // A ticket without an origin sends none.
+    lab.write("h-1", "worker", "draft").await;
+    lab.ask(json!({"op": "queue", "via": "viewer", "ticket": "h-1"}))
+        .await;
+    lab.r.notify().await;
+    assert_eq!(lab.sent("progress").len(), 2);
+
+    // A draft discarded is told, with no file to point at.
+    lab.r.propose(&propose(&from, "p-2", "worker")).await;
+    lab.ask(json!({"op": "discard", "via": "viewer", "ticket": "p-2"}))
+        .await;
+    lab.r.notify().await;
+    let told = lab.sent("progress");
+    assert_eq!(told.len(), 3);
+    assert!(
+        told[2].2["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("p-2 is discarded"),
+        "{}",
+        told[2].2
+    );
+    assert!(told[2].1.is_empty());
+
+    // Neither does one whose proposer has ended.
+    lab.r.propose(&propose(&from, "p-3", "worker")).await;
+    lab.r.remove(&vm).await;
+    lab.ask(json!({"op": "queue", "via": "viewer", "ticket": "p-3"}))
+        .await;
+    lab.r.notify().await;
+    assert_eq!(lab.sent("progress").len(), 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_the_rule_nobody_is_told() {
+    let mut lab = Lab::new("norule", 60, false).await;
+    let vm = lab.lead("lead-1").await;
+    lab.r.vms.insert(vm.clone());
+    lab.r
+        .propose(&propose(&format!("lead:{vm}"), "p-1", "worker"))
+        .await;
+    lab.ask(json!({"op": "queue", "via": "viewer", "ticket": "p-1"}))
+        .await;
+    lab.r.notify().await;
+    assert!(lab.sent("progress").is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn with_its_budget_spent_the_ticket_is_blocked_and_a_note_is_refused() {
+    let mut lab = Lab::new("budget", 1, false).await;
+    let vm = lab.lead("lead-1").await;
+    // Its one turn, on the task. The budget's spent: notes are closed.
+    lab.until_turn().await;
+    let reason = "a note costs a turn, and this ticket's budget of 1 turns is spent";
+    let attached: Vec<Value> = (0..40)
+        .filter_map(|i| std::fs::read_to_string(lab.dir.join(format!("fake/attach/{i}"))).ok())
+        .map(|t| serde_json::from_str(&t).unwrap())
+        .collect();
+    let last = attached.last().unwrap();
+    assert_eq!(last["closed"]["note"], reason, "{last}");
+    // The next message finds no turn left: blocked.
+    std::fs::write(
+        lab.dir.join("fake/inbox/01N00000000000000000000001"),
+        format!(
+            "{}\n",
+            json!({"id": "01N00000000000000000000001", "from": "human", "type": "progress", "body": {"text": "hi"}})
+        ),
+    )
+    .unwrap();
+    lab.until_turn().await;
+    lab.r.pass().await;
+    assert_eq!(lab.state("lead-1"), State::Blocked);
+    let t = lab.r.tickets["lead-1"].as_ref().unwrap();
+    assert_eq!(t.reason.as_deref(), Some("its budget of 1 turns is spent"));
+    assert!(matches!(lab.r.agents[&vm].status, Status::Blocked { .. }));
+}
