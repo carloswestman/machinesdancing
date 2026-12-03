@@ -4,17 +4,18 @@ import { askable, isFinished, type Message, type Ticket, type TicketList } from 
 import { FEW_DRAFTS, leadProposed, leadLine, leadStatus, runningLead, startBody } from "../lead.ts";
 import * as write from "../write.ts";
 import { ApiError } from "../model.ts";
-import { AskBox, StopButton, WriteError } from "./Actions.tsx";
+import { AskBox, StopButton, WriteError, useDraft } from "./Actions.tsx";
 import { Chat, type Answer } from "./Chat.tsx";
 import { Notice } from "./ui.tsx";
 import { useConversation } from "./useConversation.ts";
+import { noteKey } from "../drafts.ts";
 import { go } from "../route.ts";
 
 type Choices = TicketList["choices"];
 
 /** With no lead: one box, and Start. `start` resolves when the ticket is written and queued. */
 export function LeadStart({ choices, start, starting }: { choices: Choices; start: (body: NonNullable<ReturnType<typeof startBody>>) => Promise<void>; starting?: boolean }) {
-  const [text, setText] = useState("");
+  const [text, setText, clearText] = useDraft("lead-start");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError>();
   const body = startBody(text, choices);
@@ -25,6 +26,7 @@ export function LeadStart({ choices, start, starting }: { choices: Choices; star
     setError(undefined);
     try {
       await start(body);
+      clearText();
     } catch (e) {
       setError(e instanceof ApiError ? e : new ApiError(e instanceof Error ? e.message : String(e)));
     } finally {
@@ -124,7 +126,7 @@ export function LeadRunning({ lead, drafts, messages, notice, answer, ask, stop 
           </h3>
           {notice}
           {messages ? <Chat messages={messages} answer={answer} className="h-[60vh] min-h-72 md:h-[calc(100vh-22rem)]" /> : !notice && <p className="text-muted">Loading…</p>}
-          <AskBox send={ask} agents={agents} label="Write to the lead" disabled={agents.length === 0 || status === "starting"} />
+          <AskBox send={ask} draftKey={noteKey(lead.ticket, "lead")} agents={agents} label="Write to the lead" disabled={agents.length === 0 || status === "starting"} />
           {agents.length === 0 && <p className="text-sm text-muted">The lead has no VM yet: a note can be sent once it starts.</p>}
         </section>
         <LeadDrafts drafts={drafts} />

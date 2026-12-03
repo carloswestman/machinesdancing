@@ -8,7 +8,7 @@ import type { Choices } from "../ticketForm.ts";
 import { AskUnder, StopButton } from "./Actions.tsx";
 import { Badge, Link, Notice, cn } from "./ui.tsx";
 import { AgentLine, DraftActions, ProposedBy } from "./Tickets.tsx";
-import { TicketForm } from "./NewTicket.tsx";
+import { TicketForm, keptFields } from "./NewTicket.tsx";
 import { Markdown } from "../markdown.tsx";
 import { Chat } from "./Chat.tsx";
 import { Timeline } from "./Timeline.tsx";
@@ -24,7 +24,7 @@ const tab = cn(
 /** What the header offers: a draft's Queue, Edit and Discard; Stop for any other ticket that isn't finished. */
 export function TicketActions({ ticket, choices }: { ticket: Ticket; choices?: Choices }) {
   // The Tickets page's Edit opens this view with ?edit.
-  const [editing, setEditing] = useState(() => typeof location !== "undefined" && new URLSearchParams(location.search).has("edit"));
+  const [editing, setEditing] = useState(() => (typeof location !== "undefined" && new URLSearchParams(location.search).has("edit")) || keptFields(ticket.ticket) !== undefined);
   const stop = () => {
     setEditing(false);
     if (location.search) history.replaceState(null, "", location.pathname);
