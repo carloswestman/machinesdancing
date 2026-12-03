@@ -6,6 +6,20 @@ import { asksWhere, body, isClean, problems, render, reposFor, suggestId, type C
 import * as write from "../write.ts";
 import { WriteError } from "./Actions.tsx";
 import { cn } from "./ui.tsx";
+import { clearDraft, formKey, getDraft, setDraft } from "../drafts.ts";
+
+const EMPTY: Fields = { id: "", title: "", text: "", repo: "", role: "" };
+
+/** The fields typed and not yet sent for this form (the new ticket, or this draft being edited), if any. */
+export function keptFields(ticket?: string): Fields | undefined {
+  const raw = getDraft(formKey(ticket));
+  if (!raw) return undefined;
+  try {
+    return { ...EMPTY, ...(JSON.parse(raw) as Partial<Fields>) };
+  } catch {
+    return undefined;
+  }
+}
 
 function Field({ id, label, error, children }: { id: string; label: string; error?: string; children: React.ReactNode }) {
   return (
@@ -46,9 +60,17 @@ const INPUT = "w-full rounded-md border border-line bg-raised p-2 text-sm text-f
 
 /** The form for a new ticket, or, with `draft`, for editing one (its id fixed). `done` is called after a write. */
 export function TicketForm({ choices, draft, done, cancel, send = write.writeTicket }: { choices?: Choices; draft?: Ticket; done: () => void; cancel: () => void; send?: typeof write.writeTicket }) {
-  const [f, setF] = useState<Fields>({ id: draft?.ticket ?? "", title: draft?.title ?? "", text: draft?.text ?? "", repo: draft?.repo ?? "", role: draft?.role ?? "" });
+  const key = formKey(draft?.ticket);
+  const [kept] = useState(() => keptFields(draft?.ticket));
+  const [f, setFields] = useState<Fields>(() => kept ?? { id: draft?.ticket ?? "", title: draft?.title ?? "", text: draft?.text ?? "", repo: draft?.repo ?? "", role: draft?.role ?? "" });
+  const setF = (up: (o: Fields) => Fields) =>
+    setFields((o) => {
+      const n = up(o);
+      setDraft(key, JSON.stringify(n));
+      return n;
+    });
   // Until the id is typed by hand, it follows the title.
-  const [idTouched, setIdTouched] = useState(!!draft);
+  const [idTouched, setIdTouched] = useState(() => !!draft || (!!kept && kept.id !== suggestId(kept.title)));
   const [shown, setShown] = useState(false); // problems are shown after a first try
   const [tab, setTab] = useState("write");
   const [confirming, setConfirming] = useState(false);
@@ -69,6 +91,7 @@ export function TicketForm({ choices, draft, done, cancel, send = write.writeTic
     setError(undefined);
     try {
       await send(body(f, state));
+      clearDraft(key);
       done();
     } catch (e) {
       setError(e instanceof ApiError ? e : new ApiError(e instanceof Error ? e.message : String(e)));
@@ -198,7 +221,10 @@ export function TicketForm({ choices, draft, done, cancel, send = write.writeTic
           <button type="submit" className="btn" disabled={busy}>
             Queue
           </button>
-          <button type="button" className="btn" disabled={busy} onClick={cancel}>
+          <button type="button" className="btn" disabled={busy} onClick={() => {
+              clearDraft(key);
+              cancel();
+            }}>
             Cancel
           </button>
         </div>

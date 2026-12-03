@@ -2,6 +2,28 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError, askable, formatWait, type Ask, type Ticket, type Waiting } from "../model.ts";
 import { Badge, Notice, cn } from "./ui.tsx";
 import { go } from "../route.ts";
+import { clearDraft, getDraft, noteKey, setDraft } from "../drafts.ts";
+
+/** `useState` for a text that is kept under `key` until it is sent (see drafts.ts). */
+export function useDraft(key: string | undefined): [string, (t: string) => void, () => void] {
+  const [text, set] = useState(() => (key ? getDraft(key) : ""));
+  const [at, setAt] = useState(key);
+  if (at !== key) {
+    setAt(key);
+    set(key ? getDraft(key) : "");
+  }
+  return [
+    text,
+    (t) => {
+      set(t);
+      if (key) setDraft(key, t);
+    },
+    () => {
+      set("");
+      if (key) clearDraft(key);
+    },
+  ];
+}
 
 /** A server's refusal or failure, shown as one: its words, and which tool said them. */
 export function WriteError({ error }: { error: ApiError }) {
@@ -17,8 +39,8 @@ function toError(e: unknown): ApiError {
 }
 
 /** The box under an open question. `send` resolves when the answer is in the record. */
-export function AnswerBox({ send }: { send: (text: string) => Promise<void> }) {
-  const [text, setText] = useState("");
+export function AnswerBox({ send, draftKey }: { send: (text: string) => Promise<void>; draftKey?: string }) {
+  const [text, setText, clearText] = useDraft(draftKey);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError>();
   const empty = text.trim() === "";
@@ -28,7 +50,7 @@ export function AnswerBox({ send }: { send: (text: string) => Promise<void> }) {
     setError(undefined);
     try {
       await send(text);
-      setText("");
+      clearText();
     } catch (e) {
       setError(toError(e));
     } finally {
@@ -73,8 +95,8 @@ export function AnswerBox({ send }: { send: (text: string) => Promise<void> }) {
  * The box under the Conversation, to say something to a ticket's agent. `send` resolves when the
  * note is in the record; with several agents, `agents` lists them and the human picks one.
  */
-export function AskBox({ send, agents = [], review = false, label = "Ask or tell the agent", disabled = false }: { send: Ask; agents?: string[]; review?: boolean; label?: string; disabled?: boolean }) {
-  const [text, setText] = useState("");
+export function AskBox({ send, agents = [], review = false, label = "Ask or tell the agent", disabled = false, draftKey }: { send: Ask; agents?: string[]; review?: boolean; label?: string; disabled?: boolean; draftKey?: string }) {
+  const [text, setText, clearText] = useDraft(draftKey);
   const [to, setTo] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError>();
@@ -95,7 +117,7 @@ export function AskBox({ send, agents = [], review = false, label = "Ask or tell
     setError(undefined);
     try {
       await send(text, target);
-      setText("");
+      clearText();
       refocus.current = true;
     } catch (e) {
       setError(toError(e));
@@ -153,7 +175,7 @@ export function AskUnder({ ticket, ask }: { ticket?: Ticket; ask?: Ask }) {
   if (!ticket || !ask) return null;
   const agents = askable(ticket);
   if (agents.length === 0) return null;
-  return <AskBox send={ask} agents={agents} review={ticket.state === "review"} />;
+  return <AskBox send={ask} draftKey={noteKey(ticket.ticket)} agents={agents} review={ticket.state === "review"} />;
 }
 
 /** Stop, behind a confirmation in the page that says what it does. */

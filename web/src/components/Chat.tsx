@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { bodyText, endpointTitle, isRefused, openQuestions, type Message } from "../model.ts";
 import { Link, Scroll, MEANING, cn, time } from "./ui.tsx";
+import { answerKey } from "../drafts.ts";
 import { AnswerBox } from "./Actions.tsx";
 
 function who(from: string): { name: string; side: "left" | "right" } {
@@ -78,7 +79,7 @@ export function Bubble({ m, open, answer, note }: { m: Message; open: boolean; a
             ))}
           </ul>
         )}
-        {open && answer && <AnswerBox send={(text) => answer(m, text)} />}
+        {open && answer && <AnswerBox send={(text) => answer(m, text)} draftKey={answerKey(m.id)} />}
       </article>
     </li>
   );

@@ -8,7 +8,7 @@ import { go } from "../route.ts";
 import { isLeadTicket, runningLead, withoutRunningLead } from "../lead.ts";
 import { firstLines } from "../text.ts";
 import * as write from "../write.ts";
-import { TicketForm } from "./NewTicket.tsx";
+import { TicketForm, keptFields } from "./NewTicket.tsx";
 import { WriteError } from "./Actions.tsx";
 
 function Meter({ label, used, max }: { label: string; used: number; max?: number | null }) {
@@ -280,7 +280,7 @@ export function Drafts({ drafts }: { drafts: Ticket[] }) {
 /** The tickets that aren't finished: the drafts first, then the rest. */
 export function Tickets({ state }: { state: Loaded<TicketList> }) {
   const { data, error, loading } = state;
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState(() => keptFields() !== undefined);
   const lead = runningLead(data?.tickets ?? [], data?.choices);
   const all = splitTickets(withoutRunningLead(data?.tickets ?? [], data?.choices)).open;
   const drafts = all.filter(isDraft);
