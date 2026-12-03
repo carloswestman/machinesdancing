@@ -16,7 +16,7 @@ export type Problems = Partial<Record<keyof Fields, string>>;
 
 /** What a role can be written for, as regisseur's `ls` says (`choices`). */
 export interface Choices {
-  roles: { role: string; repos: string[] }[];
+  roles: { role: string; repos: string[]; delivers?: string }[];
 }
 
 interface Rule {

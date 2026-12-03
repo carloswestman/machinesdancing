@@ -126,7 +126,7 @@ doesn't hard-code jete's jail layout.
 ### Endpoints and channels
 
 An endpoint is a sender or recipient: an agent (by its VM id, in a role), `human`, or `system`
-(regisseur, later). A channel allows message types from one kind of endpoint to another:
+(regisseur, the control plane; it speaks as `system` on the bus). A channel allows message types from one kind of endpoint to another:
 
 ```toml
 # In instance.toml, given to mime per VM when it's set up.

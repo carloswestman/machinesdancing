@@ -10,6 +10,24 @@ import { Camera, NAME_ZOOM } from "./camera.ts";
 
 export type Hub = "human" | "system" | "barre";
 export const HUBS: Hub[] = ["human", "system", "barre"];
+
+/** What a hub is called where it is shown. The ids stay `human`, `system` and `barre`: only the words change. */
+export function hubLabel(h: Hub): string {
+  return h === "system" ? "regisseur (control plane)" : h === "barre" ? "barre (egress)" : h;
+}
+
+/** The hub's name and, under it on the canvas, what it is. */
+export function hubLines(h: Hub): [string, string?] {
+  return h === "system" ? ["regisseur", "control plane"] : h === "barre" ? ["barre", "egress"] : [h];
+}
+
+/** The role of the lead: a conversation, not a pull request. */
+export const LEAD_ROLE = "lead";
+
+/** How an agent is drawn beyond its state: a lead has a second outline, inside the first, and the word "lead". No colour of its own: the accents keep their meanings. */
+export function agentLook(n: { role: string }): { doubleOutline: boolean; tag?: string } {
+  return n.role === LEAD_ROLE ? { doubleOutline: true, tag: LEAD_ROLE } : { doubleOutline: false };
+}
 /** What an agent node shows. `turn`: in a turn. `waiting`: between turns, or its work in review. */
 export type AgentState = "turn" | "waiting" | "blocked" | "question" | "gone";
 
@@ -213,7 +231,8 @@ export interface BarreLine {
 export const isBarreRefusal = (e: BarreLine) => e.decision !== undefined && e.decision !== "allow";
 
 const str = (v: unknown): string => (typeof v === "string" ? v : v == null ? "" : String(v));
-const vmOf = (s: string) => (s.startsWith("worker:") ? s.slice(7) : undefined);
+/** The VM of an agent endpoint, `ROLE:VM` (a worker, a lead): the hubs have no colon. */
+export const vmOf = (s: string) => (/^[a-z0-9][a-z0-9-]*:./.test(s) ? s.slice(s.indexOf(":") + 1) : undefined);
 
 export class GraphStore {
   nodes = new Map<string, AgentNode>();
@@ -462,10 +481,10 @@ export class GraphStore {
    * first line, or the record has no regisseur events): its node, its ticket unknown (empty)
    * until a line names it. Never one that was removed.
    */
-  private ensure(vm: string, at: number): AgentNode | undefined {
+  private ensure(vm: string, at: number, role = "worker"): AgentNode | undefined {
     const n = this.nodes.get(vm);
     if (n || this.removed.has(vm)) return n;
-    const made = this.spawn(vm, "", "worker", at);
+    const made = this.spawn(vm, "", role, at);
     made.inferred = true;
     return made;
   }
@@ -700,7 +719,7 @@ export class GraphStore {
       }
     }
     if (!vm) return;
-    this.ensure(vm, at);
+    this.ensure(vm, at, (fromVm ? from : to).split(":")[0]);
     const hub: Hub = (fromVm ? to : from) === "human" ? "human" : "system";
     const refused = isRefused(m);
     const dir = fromVm ? "out" : "in";

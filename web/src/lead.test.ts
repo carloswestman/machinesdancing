@@ -1,0 +1,58 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { leadProposed, leadId, leadLine, leadRole, leadStatus, isLeadTicket, runningLead, startBody, withoutRunningLead } from "./lead.ts";
+import type { Agent, Ticket } from "./model.ts";
+
+const choices = { roles: [{ role: "worker", repos: ["o/r"], delivers: "pull-request" }, { role: "lead", repos: ["o/r"], delivers: "messages" }] };
+const agent = (o: Partial<Agent> = {}): Agent => ({ role: "lead", vm: "vm1", status: "active", turns: 3, tokens: 1500, in_turn: false, budget: { turns: 60, tokens: 10_000_000 }, ...o });
+const lead = (o: Partial<Ticket> = {}): Ticket => ({ ticket: "lead-1203-2031", title: "Zoom", state: "in-flight", role: "lead", agents: [agent()], ...o });
+const work = (o: Partial<Ticket> = {}): Ticket => ({ ticket: "w1", state: "in-flight", role: "worker", agents: [], ...o });
+
+test("the lead's role is the one that delivers messages", () => {
+  assert.equal(leadRole(choices), "lead");
+  assert.equal(leadRole({ roles: [{ role: "worker", repos: [] }] }), undefined);
+  assert.equal(leadRole(undefined), undefined);
+});
+
+test("the id is UTC month, day, hour and minute", () => {
+  assert.equal(leadId(new Date(Date.UTC(2026, 11, 3, 20, 31))), "lead-1203-2031");
+  assert.equal(leadId(new Date(Date.UTC(2026, 0, 9, 5, 7))), "lead-0109-0507");
+});
+
+test("Start writes a queued ticket for the lead's role: title from the first line, text as the task", () => {
+  const b = startBody("\n  Fix the graph jumping in replay\nand let me zoom", choices, new Date(Date.UTC(2026, 11, 3, 20, 31)))!;
+  assert.deepEqual(b, { id: "lead-1203-2031", title: "Fix the graph jumping in replay", text: "Fix the graph jumping in replay\nand let me zoom", role: "lead", state: "queued" });
+  assert.match(b.id, /^[a-z0-9][a-z0-9-]*$/);
+  assert.equal(startBody("   ", choices), undefined, "nothing to say");
+  assert.equal(startBody("x", { roles: [{ role: "worker", repos: [] }] }), undefined, "no lead role");
+  assert.ok(startBody("a".repeat(300), choices)!.title.length <= 80);
+});
+
+test("the running lead is found by role, and left out of the open list", () => {
+  const list = [work(), lead(), lead({ ticket: "lead-old", state: "cancelled" }), lead({ ticket: "lead-draft", state: "draft" })];
+  assert.equal(runningLead(list, choices)?.ticket, "lead-1203-2031");
+  assert.deepEqual(withoutRunningLead(list, choices).map((t) => t.ticket), ["w1", "lead-old", "lead-draft"]);
+  assert.equal(runningLead([lead({ state: "queued", agents: [] })], choices)?.ticket, "lead-1203-2031", "queued is starting");
+  assert.equal(runningLead([work()], choices), undefined);
+  assert.equal(isLeadTicket(lead({ state: "done" }), choices), true, "a finished lead is still a lead");
+  assert.equal(isLeadTicket(work(), choices), false);
+  assert.equal(isLeadTicket(lead(), undefined), true, "by name when the roles aren't known");
+});
+
+test("its state in a line: starting, thinking, asking, idle, with turns and tokens against the budget", () => {
+  assert.equal(leadLine(lead({ state: "queued", agents: [] })), "Starting the lead…");
+  assert.equal(leadStatus(lead({ agents: [agent({ in_turn: true })] })), "thinking");
+  assert.equal(leadStatus(lead({ agents: [agent({ waiting_for_answer: "Q1" })] })), "asking");
+  assert.equal(leadStatus(lead()), "idle");
+  assert.equal(leadLine(lead()), "idle: waiting for a note · turns 3 of 60 · tokens 1,500 of 10,000,000");
+  assert.match(leadLine(lead({ agents: [agent({ waiting_for_answer: "Q1" })] })), /^waiting for you/);
+  assert.match(leadLine(lead({ agents: [agent({ in_turn: true })] })), /^thinking/);
+  assert.match(leadLine(lead({ state: "blocked", reason: "budget-turns" })), /^blocked · budget-turns/);
+});
+
+test("what it proposed is every ticket with its origin, in any state: drafts, then open, then finished", () => {
+  const d = (id: string, origin: string | null, state = "draft", finished?: string): Ticket => ({ ticket: id, state, origin, finished });
+  const list = [d("a", "lead:vm1", "done", "2026-01-01T00:00:00Z"), d("b", "lead:vm2"), d("c", "worker:vm1"), d("e", null), d("f", "lead:vm1", "queued"), d("g", "lead:vm1"), d("h", "lead:vm1", "cancelled", "2026-02-01T00:00:00Z")];
+  assert.deepEqual(leadProposed(list, lead()).map((t) => t.ticket), ["g", "f", "h", "a"]);
+  assert.deepEqual(leadProposed(list, lead({ agents: [] })), []);
+});

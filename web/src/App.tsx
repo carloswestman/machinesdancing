@@ -3,6 +3,7 @@ import { GraphPage } from "./components/GraphPage.tsx";
 import { useRoute, go } from "./route.ts";
 import { Finished, Slots, Tickets } from "./components/Tickets.tsx";
 import { TicketView } from "./components/TicketView.tsx";
+import { LeadPage } from "./components/Lead.tsx";
 import { Feed } from "./components/Feed.tsx";
 import { Badge } from "./components/ui.tsx";
 import { Now, OverTime } from "./components/Dashboard.tsx";
@@ -68,7 +69,7 @@ export function App() {
         </p>
       )}
       <nav aria-label="Pages" className="mb-5 flex gap-1 border-b border-line">
-        {([["/", "Graph", route.page === "home"], ["/tickets", "Tickets", route.page === "tickets"], ["/dashboard", "Dashboard", route.page === "dashboard"]] as const).map(([href, label, on]) => (
+        {([["/", "Graph", route.page === "home"], ["/lead", "Lead", route.page === "lead"], ["/tickets", "Tickets", route.page === "tickets"], ["/dashboard", "Dashboard", route.page === "dashboard"]] as const).map(([href, label, on]) => (
           <a
             key={href}
             href={href}
@@ -92,6 +93,8 @@ export function App() {
             <Now list={list.data} />
             <OverTime />
           </div>
+        ) : route.page === "lead" ? (
+          <LeadPage live={live} list={list} />
         ) : route.page === "home" ? (
           <GraphPage live={live} list={list} />
         ) : (
@@ -111,7 +114,7 @@ export function App() {
                   <Feed items={live.feed} className="h-72 lg:h-[calc(100vh-7rem)]" />
                 )}
               </section>
-              <Finished tickets={splitTickets(list.data?.tickets ?? []).finished} />
+              <Finished tickets={splitTickets(list.data?.tickets ?? []).finished} choices={list.data?.choices} />
             </div>
           </div>
         )}

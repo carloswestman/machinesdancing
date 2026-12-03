@@ -1,7 +1,8 @@
 import * as Tabs from "@radix-ui/react-tabs";
-import { useCallback, useMemo, useState } from "react";
-import { useEvents, useMessages, useTicket, type Live } from "../hooks.ts";
-import { askable, endpoints, isDraft, isFinished, mergeMessages, related, type Message, type Ticket } from "../model.ts";
+import { useState } from "react";
+import { useEvents, useTicket, type Live } from "../hooks.ts";
+import { isDraft, isFinished, type Ticket } from "../model.ts";
+import { useConversation } from "./useConversation.ts";
 import * as write from "../write.ts";
 import type { Choices } from "../ticketForm.ts";
 import { AskUnder, StopButton } from "./Actions.tsx";
@@ -50,32 +51,9 @@ export function TicketActions({ ticket, choices }: { ticket: Ticket; choices?: C
 
 export function TicketView({ id, live, choices }: { id: string; live: Live; choices?: Choices }) {
   const t = useTicket(id, live.ticks.regisseur);
-  const msgs = useMessages(id, live.ticks.mime);
   const timeline = useEvents(id, live.ticks.regisseur);
   const ticket = t.data?.ticket;
-  // What this page sent, shown at once as the human's; the record's own line replaces it (same id).
-  const [sent, setSent] = useState<Message[]>([]);
-  const answer = useCallback(
-    async (q: Message, text: string) => {
-      const r = await write.answer(id, q.id, text);
-      setSent((s) => [...s, { id: r.id, at: new Date().toISOString(), from: "human", to: q.from, type: "answer", refs: [q.id], body: { text } }]);
-    },
-    [id],
-  );
-  const ask = useCallback(
-    async (text: string, to?: string) => {
-      const r = await write.note(id, text, to);
-      const target = to ?? (ticket ? askable(ticket)[0] : undefined);
-      setSent((s) => [...s, { id: r.id, at: new Date().toISOString(), from: "human", to: target, type: "note", body: { text } }]);
-    },
-    [id, ticket],
-  );
-  const all = useMemo<Message[]>(() => {
-    const fetched = mergeMessages(msgs.data ?? [], sent);
-    const ends = ticket ? endpoints(ticket, fetched, live.mime) : new Set<string>();
-    const streamed = ticket ? live.mime.filter((m) => related(m, ticket, ends)) : [];
-    return mergeMessages(fetched, streamed);
-  }, [msgs.data, sent, live.mime, ticket]);
+  const { msgs, all, answer, ask } = useConversation(id, ticket, live);
   const events = live.feed.filter((f) => f.ticket === id);
 
   return (

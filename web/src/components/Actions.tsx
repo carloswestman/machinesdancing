@@ -73,7 +73,7 @@ export function AnswerBox({ send }: { send: (text: string) => Promise<void> }) {
  * The box under the Conversation, to say something to a ticket's agent. `send` resolves when the
  * note is in the record; with several agents, `agents` lists them and the human picks one.
  */
-export function AskBox({ send, agents = [], review = false }: { send: Ask; agents?: string[]; review?: boolean }) {
+export function AskBox({ send, agents = [], review = false, label = "Ask or tell the agent", disabled = false }: { send: Ask; agents?: string[]; review?: boolean; label?: string; disabled?: boolean }) {
   const [text, setText] = useState("");
   const [to, setTo] = useState("");
   const [busy, setBusy] = useState(false);
@@ -113,7 +113,7 @@ export function AskBox({ send, agents = [], review = false }: { send: Ask; agent
       }}
     >
       <label className="block text-sm font-semibold" htmlFor="ask-box">
-        Ask or tell the agent
+        {label}
       </label>
       {target !== undefined && (
         <select aria-label="To which agent" className="rounded-md border border-line bg-raised p-1 font-mono text-xs text-fg" value={target} disabled={busy} onChange={(e) => setTo(e.target.value)}>
@@ -128,7 +128,7 @@ export function AskBox({ send, agents = [], review = false }: { send: Ask; agent
         className="w-full rounded-md border border-line bg-raised p-2 text-sm text-fg"
         rows={3}
         value={text}
-        disabled={busy}
+        disabled={busy || disabled}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
@@ -141,7 +141,7 @@ export function AskBox({ send, agents = [], review = false }: { send: Ask; agent
         A note costs a turn of this ticket's budget. {review ? "It wakes the agent for a turn." : "The agent reads it when its current turn ends."}
       </p>
       {error && <WriteError error={error} />}
-      <button type="submit" className="btn" disabled={empty || busy}>
+      <button type="submit" className="btn" disabled={empty || busy || disabled}>
         {busy ? "Sending…" : "Send"}
       </button>
     </form>
@@ -157,7 +157,7 @@ export function AskUnder({ ticket, ask }: { ticket?: Ticket; ask?: Ask }) {
 }
 
 /** Stop, behind a confirmation in the page that says what it does. */
-export function StopButton({ ticket, stop }: { ticket: string; stop: () => Promise<void> }) {
+export function StopButton({ ticket, stop, close }: { ticket: string; stop: () => Promise<void>; close?: boolean }) {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError>();
@@ -178,22 +178,26 @@ export function StopButton({ ticket, stop }: { ticket: string; stop: () => Promi
       {error && <WriteError error={error} />}
       {!asking ? (
         <button type="button" className={cn("btn", "btn-danger")} onClick={() => setAsking(true)}>
-          Stop this ticket
+          {close ? "Close the lead" : "Stop this ticket"}
         </button>
       ) : (
         <div role="alertdialog" aria-labelledby="stop-h" aria-describedby="stop-d" className="panel space-y-2 p-3">
           <p id="stop-h" className="font-semibold">
-            Stop <span className="font-mono">{ticket}</span>?
+            {close ? "Close the lead?" : <>Stop <span className="font-mono">{ticket}</span>?</>}
           </p>
           <p id="stop-d" className="text-sm text-muted">
-            The ticket becomes <strong className="text-fg">cancelled</strong> and its VM is removed. An agent in the middle of a turn loses that turn. This can't be undone from here.
+            {close ? (
+              <>The lead ends and its VM is removed; a turn in progress is lost. Its conversation stays in the record, and the drafts it proposed stay as they are. <span className="font-mono">{ticket}</span> becomes <strong className="text-fg">cancelled</strong>. This can't be undone from here.</>
+            ) : (
+              <>The ticket becomes <strong className="text-fg">cancelled</strong> and its VM is removed. An agent in the middle of a turn loses that turn. This can't be undone from here.</>
+            )}
           </p>
           <div className="flex gap-2">
             <button type="button" className={cn("btn", "btn-danger")} disabled={busy} onClick={() => void confirm()}>
-              {busy ? "Stopping…" : "Stop it"}
+              {busy ? (close ? "Closing…" : "Stopping…") : close ? "Close it" : "Stop it"}
             </button>
             <button type="button" className="btn" disabled={busy} onClick={() => setAsking(false)}>
-              Keep it running
+              {close ? "Keep it open" : "Keep it running"}
             </button>
           </div>
         </div>

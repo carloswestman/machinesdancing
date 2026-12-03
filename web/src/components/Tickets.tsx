@@ -5,6 +5,8 @@ import type { Loaded } from "../hooks.ts";
 import { Badge, Link, MEANING, Notice, cn } from "./ui.tsx";
 import { inline } from "../markdown.tsx";
 import { go } from "../route.ts";
+import { isLeadTicket, runningLead, withoutRunningLead } from "../lead.ts";
+import { firstLines } from "../text.ts";
 import * as write from "../write.ts";
 import { TicketForm } from "./NewTicket.tsx";
 import { WriteError } from "./Actions.tsx";
@@ -95,14 +97,17 @@ function go_(id: string) {
 }
 
 /** A finished ticket: one quiet row, no glow, opening its ticket view. Every row has the same three lines. */
-export function FinishedRow({ t }: { t: Ticket }) {
+export function FinishedRow({ t, lead }: { t: Ticket; lead?: boolean }) {
   return (
     <li className="space-y-0.5 border-b border-line px-3 py-2 text-sm text-muted">
       <div className="flex items-baseline justify-between gap-3">
         <a href={`/tickets/${encodeURIComponent(t.ticket)}`} onClick={go_(t.ticket)} className="min-w-0 break-all font-mono">
           {t.ticket}
         </a>
-        <span className="chip shrink-0">{t.state}</span>
+        <span className="flex shrink-0 gap-1">
+          {lead && <span className="chip">lead</span>}
+          <span className="chip">{t.state}</span>
+        </span>
       </div>
       <p className="truncate" title={t.title ?? undefined}>
         {t.title || "\u00a0"}
@@ -128,7 +133,7 @@ export function Slots({ list }: { list?: TicketList }) {
 }
 
 /** The finished tickets, the latest few, with a way to show the rest. */
-export function Finished({ tickets, shown = FINISHED_SHOWN }: { tickets: Ticket[]; shown?: number }) {
+export function Finished({ tickets, shown = FINISHED_SHOWN, choices }: { tickets: Ticket[]; shown?: number; choices?: TicketList["choices"] }) {
   const [all, setAll] = useState(false);
   if (tickets.length === 0) return null;
   const rows = all ? tickets : tickets.slice(0, shown);
@@ -139,7 +144,7 @@ export function Finished({ tickets, shown = FINISHED_SHOWN }: { tickets: Ticket[
       </h3>
       <ul aria-labelledby="finished-h">
         {rows.map((t) => (
-          <FinishedRow key={t.ticket} t={t} />
+          <FinishedRow key={t.ticket} t={t} lead={isLeadTicket(t, choices)} />
         ))}
       </ul>
       {tickets.length > shown && (
@@ -232,14 +237,7 @@ export function DraftActions({ ticket, edit, discarded }: { ticket: string; edit
   );
 }
 
-/** The first `n` lines of a text that aren't blank. */
-export function firstLines(text: string | undefined, n = 2): string {
-  return (text ?? "")
-    .split("\n")
-    .filter((l) => l.trim())
-    .slice(0, n)
-    .join("\n");
-}
+export { firstLines };
 
 /** A draft, short: who and what, the first two lines of its text, and what can be done with it. */
 export function DraftCard({ t, edit }: { t: Ticket; edit: () => void }) {
@@ -283,7 +281,8 @@ export function Drafts({ drafts }: { drafts: Ticket[] }) {
 export function Tickets({ state }: { state: Loaded<TicketList> }) {
   const { data, error, loading } = state;
   const [creating, setCreating] = useState(false);
-  const all = splitTickets(data?.tickets ?? []).open;
+  const lead = runningLead(data?.tickets ?? [], data?.choices);
+  const all = splitTickets(withoutRunningLead(data?.tickets ?? [], data?.choices)).open;
   const drafts = all.filter(isDraft);
   const open = all.filter((t) => !isDraft(t));
   return (
@@ -298,6 +297,20 @@ export function Tickets({ state }: { state: Loaded<TicketList> }) {
           </button>
         )}
       </div>
+      {lead && (
+        <p className="text-sm">
+          <a
+            href="/lead"
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+              e.preventDefault();
+              go("/lead");
+            }}
+          >
+            Lead running · open
+          </a>
+        </p>
+      )}
       {creating && <TicketForm choices={data?.choices} done={() => setCreating(false)} cancel={() => setCreating(false)} />}
       {error && (
         <Notice kind="refused" title={error.tool ? `${error.tool} is down` : "Tickets can't be read"}>

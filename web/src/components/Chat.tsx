@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { bodyText, isRefused, openQuestions, type Message } from "../model.ts";
+import { bodyText, endpointTitle, isRefused, openQuestions, type Message } from "../model.ts";
 import { Link, Scroll, MEANING, cn, time } from "./ui.tsx";
 import { AnswerBox } from "./Actions.tsx";
 
@@ -28,10 +28,16 @@ export function Bubble({ m, open, answer, note }: { m: Message; open: boolean; a
         style={{ ["--glow" as string]: glow }}
       >
         <header className="flex flex-wrap items-baseline gap-x-2 text-xs text-muted">
-          <span className="font-mono font-semibold text-fg">{name}</span>
+          <span className="font-mono font-semibold text-fg" title={endpointTitle(name)}>
+            {name}
+            {name === "system" && <span className="sr-only"> (regisseur, the control plane)</span>}
+          </span>
           <span aria-hidden>→</span>
           <span className="sr-only">to</span>
-          <span className="font-mono">{m.to ?? "?"}</span>
+          <span className="font-mono" title={endpointTitle(m.to)}>
+            {m.to ?? "?"}
+            {m.to === "system" && <span className="sr-only"> (regisseur, the control plane)</span>}
+          </span>
           <span className="chip !py-0">{m.type}</span>
           {open && (
             <span className={cn("font-semibold", MEANING.question.text)}>

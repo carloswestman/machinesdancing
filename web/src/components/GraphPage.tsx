@@ -5,7 +5,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useEgress, useEvents, useGraphVersion, useMessages, useTicket, type Live, type Loaded } from "../hooks.ts";
 import { askable, endpoints, formatWait, isFinished, mergeMessages, related, type Message, type TicketEvent, type TicketList } from "../model.ts";
-import { STATE_WORD, isBarreRefusal, same, type AgentNode, type AgentState, type Attention, type BarreLine, type Edge, type GraphStore, type Hub, type Selection } from "../graph.ts";
+import { STATE_WORD, hubLabel, agentLook, isBarreRefusal, same, type AgentNode, type AgentState, type Attention, type BarreLine, type Edge, type GraphStore, type Hub, type Selection } from "../graph.ts";
 import { prLabel } from "../metrics.ts";
 import * as write from "../write.ts";
 import { go } from "../route.ts";
@@ -120,6 +120,7 @@ const NeedsList = memo(
 );
 
 interface RowData {
+  lead?: boolean;
   ticket: string;
   vm: string;
   id: string;
@@ -153,6 +154,7 @@ const AgentRow = memo(
               <span aria-hidden>✕ </span>refused: check failed
             </span>
           )}
+          {row.lead && <span className="chip">lead</span>}
           <span className="font-mono text-xs text-muted">{row.vm}</span>
         </div>
         {row.state === "blocked" && row.reason && <p className="text-xs text-muted [overflow-wrap:anywhere]">{row.reason}</p>}
@@ -190,8 +192,8 @@ function GraphList({ graph, selected, onSelect, now }: { graph: GraphStore; sele
   const nodes = graph.ordered(now);
   const hubs: { h: Hub; label: string }[] = [
     { h: "human", label: "human" },
-    { h: "system", label: "system" },
-    { h: "barre", label: "barre (egress)" },
+    { h: "system", label: hubLabel("system") },
+    { h: "barre", label: hubLabel("barre") },
   ];
   return (
     <section aria-labelledby="list-h" className="min-w-0 space-y-2">
@@ -220,7 +222,7 @@ function GraphList({ graph, selected, onSelect, now }: { graph: GraphStore; sele
                 .filter((e): e is Edge => !!e && (graph.count(e, now) > 0 || graph.marked(e.lastRefusal, now)))
                 .map((e) => ({ id: e.id, vm: e.vm, hub: e.hub, count: graph.count(e, now), refused: graph.marked(e.lastRefusal, now) }));
               const waited = n.state === "question" && n.question?.at !== undefined ? Math.max(0, now - n.question.at) : undefined;
-              const row: RowData = { ticket: n.ticket, vm: n.vm, id: n.id, state: n.state, waited: waited === undefined ? undefined : formatWait(waited), reason: n.reason, checked: graph.nodeRefusal(n, now), edges, selected: same(selected, sel) ? "node" : edges.find((e) => same(selected, { edge: e.id, vm: e.vm, hub: e.hub }))?.id };
+              const row: RowData = { lead: !!agentLook(n).tag, ticket: n.ticket, vm: n.vm, id: n.id, state: n.state, waited: waited === undefined ? undefined : formatWait(waited), reason: n.reason, checked: graph.nodeRefusal(n, now), edges, selected: same(selected, sel) ? "node" : edges.find((e) => same(selected, { edge: e.id, vm: e.vm, hub: e.hub }))?.id };
               return <AgentRow key={n.id} row={row} onSelect={onSelect} />;
             })}
           </ul>
@@ -459,6 +461,7 @@ function HubPanel({ hub, live }: { hub: Hub; live: Live }) {
   const messages = live.past ? g.hubMessagesOf(hub) : live.mime.filter((m) => m.from === hub || m.to === hub);
   return (
     <div className="space-y-2">
+      {hub === "system" && <p className="text-sm text-muted">regisseur is the control plane: it speaks as <span className="font-mono">system</span> on the bus.</p>}
       <p className="text-sm text-muted">{live.past ? `The messages to and from ${hub} up to the moment watched.` : `The messages to and from ${hub} since this page was opened.`}</p>
       <Chat messages={messages.slice(-100)} className="h-96" />
     </div>
@@ -473,7 +476,7 @@ function Panel({ sel, live, now, onClose, back, innerRef }: { sel: Selection; li
     title = sel.hub === "barre" ? `Egress of ${sel.vm}` : `Messages between ${sel.vm} and ${sel.hub}`;
     body = sel.hub === "barre" ? <EgressPanel vm={sel.vm} live={live} /> : <MessagesBetween vm={sel.vm} hub={sel.hub} live={live} />;
   } else if (sel.node === "human" || sel.node === "system" || sel.node === "barre") {
-    title = sel.node;
+    title = hubLabel(sel.node);
     body = <HubPanel hub={sel.node} live={live} />;
   } else {
     const node = [...g.nodes.values()].find((n) => n.id === sel.node);
