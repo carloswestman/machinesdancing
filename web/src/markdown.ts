@@ -5,7 +5,54 @@ export type Block =
   | { kind: "para"; text: string }
   | { kind: "code"; text: string }
   | { kind: "quote"; text: string }
-  | { kind: "list"; ordered: boolean; items: string[] };
+  | List;
+
+/** A list: each item's text (its wrapped lines joined by newlines) and the list nested under it. `start` is the first number of an ordered list. */
+export type List = { kind: "list"; ordered: boolean; start: number; items: { text: string; sub?: List }[] };
+
+const MARKER = /^(\s*)([-*+]|(\d+)\.)\s+(.*)$/;
+const indentOf = (l: string) => /^\s*/.exec(l)![0].length;
+
+/** The list whose first item is at line `i`, and the line after it. */
+function list(lines: string[], i: number): [List, number] {
+  const first = MARKER.exec(lines[i])!;
+  const base = first[1].length;
+  const out: List = { kind: "list", ordered: first[3] !== undefined, start: first[3] !== undefined ? Number(first[3]) : 1, items: [] };
+  while (i < lines.length) {
+    const m = MARKER.exec(lines[i]);
+    if (!m || m[1].length !== base) break;
+    const item: { text: string; sub?: List } = { text: m[4] };
+    i++;
+    while (i < lines.length) {
+      let j = i;
+      while (j < lines.length && lines[j].trim() === "") j++;
+      if (j >= lines.length) break;
+      const l = lines[j];
+      const n = indentOf(l);
+      if (j > i && n <= base) break; // a blank line, then something not under this item
+      const mm = MARKER.exec(l);
+      if (mm && n > base) {
+        const [sub, k] = list(lines, j);
+        item.sub = sub;
+        i = k;
+      } else if (mm || /^(#{1,6}\s|```|>)/.test(l.trimStart()) && n <= base) break;
+      else if (item.sub) break;
+      else {
+        item.text += "\n" + l.trim();
+        i = j + 1;
+      }
+    }
+    out.items.push(item);
+    // The next item may follow a blank line.
+    let j = i;
+    while (j < lines.length && lines[j].trim() === "") j++;
+    if (j < lines.length) {
+      const nm = MARKER.exec(lines[j]);
+      if (nm && nm[1].length === base) i = j;
+    }
+  }
+  return [out, i];
+}
 
 export function blocks(src: string): Block[] {
   const lines = src.replace(/\r\n?/g, "\n").split("\n");
@@ -31,10 +78,9 @@ export function blocks(src: string): Block[] {
       while (i < lines.length && /^>\s?/.test(lines[i])) q.push(lines[i++].replace(/^>\s?/, ""));
       out.push({ kind: "quote", text: q.join("\n") });
     } else if (/^\s*([-*+]|\d+\.)\s/.test(l)) {
-      const ordered = /^\s*\d+\./.test(l);
-      const items: string[] = [];
-      while (i < lines.length && /^\s*([-*+]|\d+\.)\s/.test(lines[i])) items.push(lines[i++].replace(/^\s*([-*+]|\d+\.)\s+/, ""));
-      out.push({ kind: "list", ordered, items });
+      const [l2, k] = list(lines, i);
+      out.push(l2);
+      i = k;
     } else {
       const p: string[] = [];
       while (i < lines.length && lines[i].trim() !== "" && (p.length === 0 || !startsBlock(lines[i]))) p.push(lines[i++]);

@@ -55,7 +55,9 @@ Every time on the page is **UTC**, like the dashboard's days.
 1. Write the **title**. The **id** (the file's name, `tickets/<id>.md`, and the branch `ticket/<id>`) is
    suggested from it, lowercase with dashes; change it if you like. An id is used once: not again,
    even after the ticket is gone.
-2. Write the **text** in Markdown. The preview is beside it, or under the *Preview* button on a phone.
+2. Write the **text** in Markdown, in one editor with two tabs: **Write**, a full-width box that
+   grows with its text, and **Preview**, the same rendering a draft's ticket view shows. Switching
+   tabs keeps the text. Ctrl or ⌘ + Enter saves it as a draft.
 3. **Repo** and **role** are asked only when the instance has more than one. Left as "any", regisseur
    picks the only one that fits.
 4. **Save as draft** writes it as a `draft`: nothing runs. **Queue** first shows the file exactly as
@@ -67,11 +69,13 @@ Each field is checked before anything is sent, with the same rules regisseur use
 (an id already used, a role the instance doesn't have), its reason is shown and nothing was written.
 
 **Drafts** are listed above the queue, whether you wrote them here or by hand in the work repo.
-Each has **Queue**, **Edit** (the form again, filled in, the id fixed) and **Discard** (after a
-confirmation: the file is deleted and the id isn't used again). The change shows up on its own, without
-a reload. A draft's **ticket view** (`/tickets/<id>`) offers the same three in place of **Stop**,
-since nothing runs in a draft to stop: Edit opens the form there, and Discard, once done, goes back to
-the Tickets page. Queued and running tickets keep **Stop**; `regisseur stop` refuses a draft too
+A draft's card is short: its id (a link to the ticket view), title, "proposed by", and the first two
+lines of its text, muted. Each has **Queue**, **Edit** (opens the ticket view in edit mode, the form
+filled in, the id fixed) and **Discard** (after a confirmation: the file is deleted and the id isn't
+used again). The change shows up on its own, without a reload. A draft's **ticket view**
+(`/tickets/<id>`) reads as a document: under the header, its text rendered in one readable column,
+then the same three in place of **Stop**, since nothing runs in a draft to stop. No editor is shown
+until Edit; Discard, once done, goes back to the Tickets page. Queued and running tickets keep **Stop**; `regisseur stop` refuses a draft too
 ("<id> is a draft: discard it, or queue it"). Each is one commit to the work repo by regisseur's GitHub App, saying it was written,
 edited, queued or discarded from the web app.
 

@@ -8,6 +8,7 @@ import { AskUnder, StopButton } from "./Actions.tsx";
 import { Badge, Link, Notice, cn } from "./ui.tsx";
 import { AgentLine, DraftActions, ProposedBy } from "./Tickets.tsx";
 import { TicketForm } from "./NewTicket.tsx";
+import { Markdown } from "../markdown.tsx";
 import { Chat } from "./Chat.tsx";
 import { Timeline } from "./Timeline.tsx";
 import { Feed } from "./Feed.tsx";
@@ -21,14 +22,24 @@ const tab = cn(
 
 /** What the header offers: a draft's Queue, Edit and Discard; Stop for any other ticket that isn't finished. */
 export function TicketActions({ ticket, choices }: { ticket: Ticket; choices?: Choices }) {
-  const [editing, setEditing] = useState(false);
+  // The Tickets page's Edit opens this view with ?edit.
+  const [editing, setEditing] = useState(() => typeof location !== "undefined" && new URLSearchParams(location.search).has("edit"));
+  const stop = () => {
+    setEditing(false);
+    if (location.search) history.replaceState(null, "", location.pathname);
+  };
   return (
     <div className="mt-3 space-y-2">
       {isDraft(ticket) ? (
         editing ? (
-          <TicketForm choices={choices} draft={ticket} done={() => setEditing(false)} cancel={() => setEditing(false)} />
+          <TicketForm choices={choices} draft={ticket} done={stop} cancel={stop} />
         ) : (
-          <DraftActions ticket={ticket.ticket} edit={() => setEditing(true)} discarded={() => go("/tickets")} />
+          <>
+            <div className="max-w-prose" aria-label="The draft's text">
+              <Markdown text={ticket.text ?? ""} />
+            </div>
+            <DraftActions ticket={ticket.ticket} edit={() => setEditing(true)} discarded={() => go("/tickets")} />
+          </>
         )
       ) : (
         <StopButton ticket={ticket.ticket} stop={async () => void (await write.stop(ticket.ticket))} />

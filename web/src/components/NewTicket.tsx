@@ -1,4 +1,5 @@
-import { useState } from "react";
+import * as Tabs from "@radix-ui/react-tabs";
+import { useLayoutEffect, useRef, useState } from "react";
 import { ApiError, type Ticket } from "../model.ts";
 import { Markdown } from "../markdown.tsx";
 import { asksWhere, body, isClean, problems, render, reposFor, suggestId, type Choices, type Fields } from "../ticketForm.ts";
@@ -22,6 +23,25 @@ function Field({ id, label, error, children }: { id: string; label: string; erro
   );
 }
 
+/** A textarea that is as tall as its text, so the page scrolls and the box doesn't. */
+function GrowingText(props: React.TextareaHTMLAttributes<HTMLTextAreaElement>) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const fit = () => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    if (el.scrollHeight) el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`; // the border is outside scrollHeight
+  };
+  useLayoutEffect(() => {
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  });
+  return <textarea ref={ref} {...props} />;
+}
+
+const TAB = cn("border-b-2 border-transparent px-3 py-1.5 text-sm text-muted", "data-[state=active]:border-active data-[state=active]:text-fg");
+
 const INPUT = "w-full rounded-md border border-line bg-raised p-2 text-sm text-fg";
 
 /** The form for a new ticket, or, with `draft`, for editing one (its id fixed). `done` is called after a write. */
@@ -30,7 +50,7 @@ export function TicketForm({ choices, draft, done, cancel, send = write.writeTic
   // Until the id is typed by hand, it follows the title.
   const [idTouched, setIdTouched] = useState(!!draft);
   const [shown, setShown] = useState(false); // problems are shown after a first try
-  const [tab, setTab] = useState<"write" | "preview">("write");
+  const [tab, setTab] = useState("write");
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError>();
@@ -69,6 +89,12 @@ export function TicketForm({ choices, draft, done, cancel, send = write.writeTic
       aria-labelledby="new-ticket-h"
       className="panel min-w-0 space-y-3 p-3"
       noValidate
+      onKeyDown={(e) => {
+        if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !busy) {
+          e.preventDefault();
+          attempt("draft");
+        }
+      }}
       onSubmit={(e) => {
         e.preventDefault();
         attempt("queued");
@@ -126,26 +152,27 @@ export function TicketForm({ choices, draft, done, cancel, send = write.writeTic
           </Field>
         )}
       </div>
-      <div role="group" aria-label="Text and preview" className="flex gap-1 md:hidden">
-        {(["write", "preview"] as const).map((t) => (
-          <button key={t} type="button" className="btn" aria-pressed={tab === t} onClick={() => setTab(t)}>
-            {t === "write" ? "Text" : "Preview"}
-          </button>
-        ))}
-      </div>
-      <div className="grid gap-3 md:grid-cols-2">
-        <div className={cn(tab !== "write" && "hidden md:block")}>
-          <Field id="nt-text" label="Text, in Markdown" error={err("text")}>
-            <textarea id="nt-text" className={cn(INPUT, "font-mono")} rows={14} value={f.text} aria-invalid={!!err("text")} onChange={(e) => set("text", e.target.value)} />
+      <Tabs.Root value={tab} onValueChange={setTab} className="space-y-2">
+        <Tabs.List className="flex border-b border-line" aria-label="Text and preview">
+          <Tabs.Trigger value="write" className={TAB}>
+            Write
+          </Tabs.Trigger>
+          <Tabs.Trigger value="preview" className={TAB}>
+            Preview
+          </Tabs.Trigger>
+        </Tabs.List>
+        <Tabs.Content value="write">
+          <Field id="nt-text" label="Text, in Markdown. Ctrl or ⌘ + Enter saves it as a draft." error={err("text")}>
+            <GrowingText id="nt-text" className={cn(INPUT, "block min-h-[12rem] resize-none overflow-hidden font-mono")} value={f.text} aria-invalid={!!err("text")} onChange={(e) => set("text", e.target.value)} />
           </Field>
-        </div>
-        <div className={cn("min-w-0", tab !== "preview" && "hidden md:block")}>
-          <p className="mb-1 text-xs text-muted">Preview</p>
-          <div className="min-h-[8rem] rounded-md border border-line p-2" aria-label="Preview of the text">
+        </Tabs.Content>
+        <Tabs.Content value="preview" className="min-h-[8rem] min-w-0" aria-label="Preview of the text">
+          <div className="max-w-prose">
             <Markdown text={f.text} />
           </div>
-        </div>
-      </div>
+          {err("text") && <p className="text-xs text-refused">✕ {err("text")}</p>}
+        </Tabs.Content>
+      </Tabs.Root>
       {error && <WriteError error={error} />}
       {confirming && (
         <div className="space-y-2" aria-label="The ticket as it will be written">
