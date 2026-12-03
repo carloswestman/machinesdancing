@@ -60,3 +60,15 @@ test("a draft an agent proposed keeps its origin through an edit", () => {
   assert.match(render(fields, "draft", draft.origin), /state: draft\norigin: "worker:cfb213e9"\n---\n/);
   assert.doesNotMatch(render(fields, "draft"), /origin/);
 });
+
+test("a list's items take their wrapped lines and nested bullets; a paragraph's lines are one", () => {
+  const [l] = blocks("1. **one** wraps\n   onto a second line\n   - nested a\n     wrapped\n   - nested b\n2. two\n\n3. three");
+  assert.equal(blocks("1. **one** wraps\n   onto a second line\n   - nested a\n     wrapped\n   - nested b\n2. two\n\n3. three").length, 1);
+  assert.ok(l.kind === "list" && l.ordered && l.start === 1);
+  if (l.kind !== "list") return;
+  assert.deepEqual(l.items.map((i) => i.text), ["**one** wraps\nonto a second line", "two", "three"]);
+  assert.deepEqual(l.items[0].sub?.items.map((i) => i.text), ["nested a\nwrapped", "nested b"]);
+  assert.equal(l.items[0].sub?.ordered, false);
+  const [p] = blocks("a wrapped\nparagraph\n");
+  assert.deepEqual(p, { kind: "para", text: "a wrapped\nparagraph" });
+});

@@ -111,3 +111,17 @@ test("a draft card shows two lines of text and links to the view", () => {
   assert.ok(!document.querySelector("textarea"));
   un();
 });
+
+test("a wrapped numbered list is one ol with its numbers; a wrapped paragraph flows; the card shows inline Markdown", () => {
+  const text = "Some wrapped\ntext here.\n\n1. first\n   wraps\n   - nested\n2. second\n3. third\n";
+  const un = m.mount("view", { ticket: draft({ text }), choices: undefined });
+  assert.equal(document.querySelectorAll("ol").length, 1);
+  assert.equal(document.querySelectorAll("ol > li").length, 3);
+  assert.equal(document.querySelectorAll("ol ul li").length, 1);
+  assert.ok(!document.querySelector("p.whitespace-pre-line"), "single newlines are spaces");
+  un();
+  const un2 = m.mount("card", { t: draft({ text: "use `lead` **now**" }), edit() {} });
+  assert.equal(document.querySelector("p.line-clamp-2 code")?.textContent, "lead");
+  assert.equal(document.querySelector("p.line-clamp-2 strong")?.textContent, "now");
+  un2();
+});

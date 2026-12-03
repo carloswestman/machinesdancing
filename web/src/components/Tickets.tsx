@@ -3,6 +3,7 @@ import { prLabel, plural, utc } from "../metrics.ts";
 import { agentStatus, attention, isDraft, proposedBy, splitTickets, ApiError, type Agent, type Ticket, type TicketList } from "../model.ts";
 import type { Loaded } from "../hooks.ts";
 import { Badge, Link, MEANING, Notice, cn } from "./ui.tsx";
+import { inline } from "../markdown.tsx";
 import { go } from "../route.ts";
 import * as write from "../write.ts";
 import { TicketForm } from "./NewTicket.tsx";
@@ -255,7 +256,7 @@ export function DraftCard({ t, edit }: { t: Ticket; edit: () => void }) {
         </div>
         <span className="chip">draft</span>
       </div>
-      {lines && <p className="line-clamp-2 whitespace-pre-line text-sm text-muted">{lines}</p>}
+      {lines && <p className="line-clamp-2 whitespace-pre-line text-sm text-muted">{inline(lines)}</p>}
       <DraftActions ticket={t.ticket} edit={edit} />
     </li>
   );

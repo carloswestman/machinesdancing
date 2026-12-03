@@ -3,7 +3,7 @@
 // in a ticket runs in the page.
 
 import type { ReactNode } from "react";
-import { blocks } from "./markdown.ts";
+import { blocks, type List } from "./markdown.ts";
 import { safeUrl } from "./model.ts";
 
 const INLINE = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\s][^*]*\*)|(\[[^\]]+\]\((?:[^()\s]|\([^()\s]*\))+\))/;
@@ -34,6 +34,20 @@ export function inline(s: string, key = "i"): ReactNode[] {
   return out;
 }
 
+function ListView({ list }: { list: List }) {
+  const L = list.ordered ? "ol" : "ul";
+  return (
+    <L start={list.ordered ? list.start : undefined} className={`${list.ordered ? "list-decimal" : "list-disc"} space-y-0.5 pl-5`}>
+      {list.items.map((it, j) => (
+        <li key={j}>
+          {inline(it.text)}
+          {it.sub && <ListView list={it.sub} />}
+        </li>
+      ))}
+    </L>
+  );
+}
+
 export function Markdown({ text }: { text: string }) {
   const bs = blocks(text);
   if (bs.length === 0) return <p className="text-sm text-muted">Nothing to preview yet.</p>;
@@ -47,16 +61,10 @@ export function Markdown({ text }: { text: string }) {
             return <pre key={i} className="overflow-x-auto rounded-md border border-line bg-raised p-2 font-mono text-xs">{b.text}</pre>;
           case "quote":
             return <blockquote key={i} className="border-l-2 border-line pl-3 text-muted">{inline(b.text)}</blockquote>;
-          case "list": {
-            const L = b.ordered ? "ol" : "ul";
-            return (
-              <L key={i} className={`${b.ordered ? "list-decimal" : "list-disc"} space-y-0.5 pl-5`}>
-                {b.items.map((it, j) => <li key={j}>{inline(it)}</li>)}
-              </L>
-            );
-          }
+          case "list":
+            return <ListView key={i} list={b} />;
           default:
-            return <p key={i} className="whitespace-pre-line">{inline(b.text)}</p>;
+            return <p key={i}>{inline(b.text)}</p>;
         }
       })}
     </div>

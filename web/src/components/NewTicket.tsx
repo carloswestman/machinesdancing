@@ -30,7 +30,7 @@ function GrowingText(props: React.TextareaHTMLAttributes<HTMLTextAreaElement>) {
     const el = ref.current;
     if (!el) return;
     el.style.height = "auto";
-    if (el.scrollHeight) el.style.height = `${el.scrollHeight}px`;
+    if (el.scrollHeight) el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`; // the border is outside scrollHeight
   };
   useLayoutEffect(() => {
     fit();
