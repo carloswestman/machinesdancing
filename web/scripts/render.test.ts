@@ -4,8 +4,9 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "vite";
+import { colors } from "../src/style/tokens.ts";
 
-type R = (which: "tickets" | "down" | "chat" | "answerable" | "stop" | "actions" | "waiting" | "feed" | "now" | "charts" | "finished" | "timeline", data?: unknown) => string;
+type R = (which: "tickets" | "down" | "chat" | "answerable" | "stop" | "actions" | "waiting" | "feed" | "now" | "charts" | "finished" | "timeline" | "markdown", data?: unknown) => string;
 let render: R;
 
 before(async () => {
@@ -213,4 +214,25 @@ test("a long URL in a message body or its refs wraps anywhere", () => {
   const html = render("chat", [{ id: "1", from: "worker:v", to: "system", type: "progress", body: { text: url }, refs: [url] }]);
   assert.match(html, /whitespace-pre-wrap text-sm \[overflow-wrap:anywhere\]/);
   assert.match(html, /min-w-0 \[overflow-wrap:anywhere\]/);
+});
+
+test("rendered Markdown has real headings h2 to h4 and the reading styles", () => {
+  const html = render("markdown", "# One\n\n## Two\n\n### Three\n\n#### Four\n\ntext with `code` and **bold**\n\n- a\n  - b");
+  assert.match(html, /^<div class="prose prose-invert [^"]*">/);
+  assert.match(html, /<h2>One<\/h2><h2>Two<\/h2><h3>Three<\/h3><h4>Four<\/h4>/);
+  assert.doesNotMatch(html, /text-sm|font-semibold/);
+  assert.match(html, /<ul><li>a<ul><li>b<\/li><\/ul><\/li><\/ul>/);
+});
+
+test("the reading styles are set from the tokens, not the plugin's grays", async () => {
+  const { default: config } = await import("../tailwind.config.ts");
+  const css = (config.theme.extend.typography.DEFAULT as { css: Record<string, unknown> }).css;
+  assert.equal(css["--tw-prose-body"], colors.body);
+  assert.equal(css["--tw-prose-invert-body"], colors.body);
+  assert.equal(css["--tw-prose-bold"], colors.fg);
+  assert.equal(css["--tw-prose-invert-quote-borders"], colors.line);
+  assert.equal(css["--tw-prose-invert-bullets"], colors.muted);
+  assert.equal(css.fontSize, "1rem");
+  assert.equal(css.lineHeight, "1.65");
+  assert.notEqual(colors.body, colors.fg);
 });

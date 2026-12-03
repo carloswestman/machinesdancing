@@ -239,3 +239,12 @@ move, Enter picks, Esc closes and gives focus back to the control, a press outsi
 are `muted`; the current choice, and focus, are `active`. No native `<select>` or date input: they
 can't be styled to match. Dates are written `Mon 30 Nov` (the year only when it isn't this year),
 never `yyyy-mm-dd`. No new colours.
+
+## Rendered Markdown
+
+Rendered Markdown (the draft's reading view and the editor's Preview, nowhere else) is set as an
+article: the `prose prose-invert` classes of `@tailwindcss/typography` on the container, with its
+colours and sizes in `tailwind.config.ts` from the tokens, not the plugin's grays. Body 16 px, line
+height 1.65, 0.75 em between paragraphs, text in `body` (a softened `fg`), bold and headings in
+`fg`, markers and quote borders in `muted`/`line`; headings are real `h2`–`h4`. Chat bubbles and
+the cards' two lines keep their UI sizing.

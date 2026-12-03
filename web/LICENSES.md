@@ -90,6 +90,7 @@ in the binary. Fonts: none, the page uses the system's.
 | @rollup/rollup-win32-x64-msvc | 4.69.0 | MIT | build only, optional platform build |
 | @standard-schema/spec | 1.1.0 | MIT | shipped |
 | @standard-schema/utils | 0.3.0 | MIT | shipped |
+| @tailwindcss/typography | 0.5.20 | MIT | build only |
 | @types/d3-array | 3.2.2 | MIT | shipped |
 | @types/d3-color | 3.1.3 | MIT | shipped |
 | @types/d3-drag | 3.0.7 | MIT | build only |
@@ -143,6 +144,7 @@ in the binary. Fonts: none, the page uses the system's.
 | chokidar | 3.6.0 | MIT | build only |
 | classcat | 5.0.5 | MIT | build only |
 | commander | 4.1.1 | MIT | build only |
+| cssesc | 3.0.0 | MIT | build only |
 | csstype | 3.2.4 | MIT | shipped |
 | d3-array | 3.2.5 | ISC | shipped |
 | d3-color | 3.1.1 | ISC | shipped |
@@ -218,6 +220,7 @@ in the binary. Fonts: none, the page uses the system's.
 | postcss-js | 4.1.0 | MIT | build only |
 | postcss-load-config | 6.0.1 | MIT | build only |
 | postcss-nested | 6.2.0 | MIT | build only |
+| postcss-selector-parser | 6.0.10 | MIT | build only |
 | postcss-selector-parser | 6.1.6 | MIT | build only |
 | postcss-value-parser | 4.2.0 | MIT | build only |
 | punycode | 2.3.1 | MIT | build only |
