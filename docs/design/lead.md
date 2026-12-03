@@ -12,7 +12,8 @@ and queuing a ticket, and saying something to a running agent without waiting fo
 It has no ballet name: tools have those, roles have plain ones (`worker`, `planner`).
 
 Parts 1 and 2 are built (L1, L2), and so is all of Part 3 (L3): an agent proposes a
-ticket. The rest of Part 3 is this design, revised after building those: **a lead is as
+ticket, the lead runs in regisseur, and the web app has its tab. The design below was revised
+after building them: **a lead is as
 ephemeral as a worker**, and it adds no message types ([Message types](mime.md#message-types)).
 
 ## Scope
