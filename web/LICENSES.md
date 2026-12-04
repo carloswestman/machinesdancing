@@ -6,6 +6,9 @@ file is out of date, or if a license is not one of: MIT, MIT-0, ISC, BSD-2-Claus
 "Shipped" means it is in the bundle in `web/dist`; "build only" runs on the build machine and is not
 in the binary. Fonts: none, the page uses the system's.
 
+`playwright-core` (Apache-2.0, build only) drives the browser for `scripts/shoot.mjs` and `spike/measure.mjs`.
+It is the library only: it downloads no browser. The guest image's headless Chromium (`CHROMIUM`) is the one it drives.
+
 | Package | Version | License | Use |
 |---|---|---|---|
 | @alloc/quick-lru | 5.3.0 | MIT | build only |
@@ -215,6 +218,7 @@ in the binary. Fonts: none, the page uses the system's.
 | picomatch | 2.3.2 | MIT | build only |
 | picomatch | 4.0.7 | MIT | build only |
 | pirates | 4.0.7 | MIT | build only |
+| playwright-core | 1.65.2 | Apache-2.0 | build only |
 | postcss | 8.5.34 | MIT | build only |
 | postcss-import | 15.1.0 | MIT | build only |
 | postcss-js | 4.1.0 | MIT | build only |

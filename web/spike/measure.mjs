@@ -1,6 +1,6 @@
 // Runs the spike's production build (web/dist-spike) in headless Chromium and prints each run's
 // numbers as JSON. Not part of `npm test` or the build, and not a dependency of the app: it needs
-// playwright-core and a Chromium, which you bring (see the pull request for what was used):
+// playwright-core (`npm ci`) and a Chromium: in a VM from the image it is $CHROMIUM already; elsewhere you bring one (see the pull request for what was used):
 //   CHROMIUM=/path/to/chromium node spike/measure.mjs [--runs 3] [--repeats N]
 // Each run: one renderer, a speed, a window of hours, a scale (tickets).
 //

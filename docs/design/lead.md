@@ -370,6 +370,16 @@ types, in `[mime.types]`, as for any role.
 
 ### The VM
 
+**Built (L4, part 1: the browser).** The image has `chrome-headless-shell` from Chrome for
+Testing, in `/opt/chromium`, from a pinned version and sha256 (`CHROMIUM_VERSION`, recorded in the
+manifest), with its libraries and `fonts-liberation`; `CHROMIUM` is set for the agent
+(`harnesses/claude-code.toml`). `web/` has `playwright-core` as a devDependency (the library, no
+download) and `scripts/shoot.mjs`, which serves `web/dist`, answers `/api/*` from a fixture file
+or the generated day, and writes PNGs at 1280 and 390. The `seeing-a-page` skill tells agents how
+to use it and `measure.mjs`. Workers get all of it: the image is shared. The image can't be built
+in a VM, so the human builds it and the reviewer runs `shoot.mjs` and `measure.mjs --steady` in a
+VM from it.
+
 Reviewing (L4) needs what a worker has (Rust, Node) and a headless browser for screenshots and the
 measure script. The browser goes in the guest image through `build-rootfs`, from a pinned
 package, so the VM doesn't download it, and barre doesn't need to allow a browser download site.
@@ -446,8 +456,10 @@ L1 and L2 stand alone and are worth doing first.
 2. **Posting its own reviews, later.** Its App could comment on a pull request as itself, so the
    worker hears from it without the human copying. That would make the lead's words reach a worker
    unseen by the human first, which this design avoids. Not without a reason.
-3. **The browser in the image.** Chromium's size in the rootfs, and whether workers get it too (a
-   worker could check its own screenshots before asking for review).
+3. ~~**The browser in the image.**~~ Answered (L4, part 1): `chrome-headless-shell` and
+   its libraries go in the image (the build prints the files' total, so the size is read off a
+   build), and workers get it too: the image is shared, and a worker can check its own page before asking for
+   review.
 4. **Documentation and skills for the lead.** What it should read first about the project, and
    whether that's a skill in the image or files in the repos.
 
