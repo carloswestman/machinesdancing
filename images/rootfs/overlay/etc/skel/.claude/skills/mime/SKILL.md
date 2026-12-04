@@ -101,6 +101,33 @@ You get a `proposed` message back: `outcome` `draft`, with the ticket file's URL
 `refused` with the reason (an id in use, an unknown repo, too many open drafts of yours). It is not
 a task and needs no answer; if it was refused and you still want it, fix it and propose again.
 
+## Reviewing a pull request
+
+Only if `mime types` lists `propose-review`. When the system tells you (`progress`) that a ticket
+you proposed is in review, with the pull request in its refs:
+
+1. Fetch the branch into your read-only clone and check it out (`git fetch origin ticket/ID`,
+   `git checkout FETCH_HEAD`). Note the commit (`git rev-parse HEAD`). If you've already sent a
+   review for that commit, stop: never review a commit twice.
+2. Read the ticket (in the work repo's `tickets/`) and the diff against main.
+3. Run what the ticket's done-when names: `cargo test` and clippy for the crates it touches,
+   `npm test`, `tsc`, the build.
+4. For a web change: `npm run build`, then `node scripts/shoot.mjs PATH` at 1280 and 390 (the
+   seeing-a-page skill), and look at the PNGs yourself.
+5. Send `propose-review` to `human`, with `--ref` the pull request and the ticket:
+
+   ```bash
+   mime send propose-review --to human --ref PR_URL --ref TICKET_URL <<'BODY'
+   {"pull_request": "PR_URL", "verdict": "approve|changes|comment", "text": "Markdown..."}
+   BODY
+   ```
+
+   The text is the review as the human would post it. Evidence stays text: say which commit you
+   reviewed, what you ran and its results, what you saw at 1280 and at 390, and **what you couldn't
+   check**. The screenshots themselves can't leave the VM.
+
+You never post on GitHub and never send to the worker: the human reads your proposal and decides.
+
 ## When it can't connect
 
 `can't reach the bus` means this VM isn't attached to it, or the bus isn't running. Say so; it

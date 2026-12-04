@@ -12,7 +12,8 @@ and queuing a ticket, and saying something to a running agent without waiting fo
 It has no ballet name: tools have those, roles have plain ones (`worker`, `planner`).
 
 Parts 1 and 2 are built (L1, L2), and so is all of Part 3 (L3): an agent proposes a
-ticket, the lead runs in regisseur, and the web app has its tab. The design below was revised
+ticket, the lead runs in regisseur, and the web app has its tab. L4 is built too: the lead reviews
+pull requests and proposes the review. The design below was revised
 after building them: **a lead is as
 ephemeral as a worker**, and it adds no message types ([Message types](mime.md#message-types)).
 
@@ -293,6 +294,40 @@ differently ([the guide](../guides/web-app.md#the-lead-tab-lead) is for using it
 - **Tests**: `web/src/lead.test.ts` and `web/scripts/lead.test.ts` (in a DOM), and two in
   `graph.test.ts`. Screenshots are the reviewer's: a worker has no browser.
 
+### Built (L4, part 2: the lead reviews)
+
+Part 1 (`l4-browser`) gave the image Chromium and `web/scripts/shoot.mjs`. Part 2, as built:
+
+- **`propose-review`** (`crates/regisseur/types/propose-review.json`, a regisseur type like
+  `propose-ticket`): lead → human, `pull_request` (a pull request URL), `verdict` (`approve`,
+  `changes`, `comment`), `text` (Markdown, 1 to 65536 characters) and nothing else: no `head`, the
+  text says which commit it reviewed. The refs are the pull request and the ticket's file URL. It's
+  a proposal: nothing is posted on GitHub, and nothing goes to the worker. An instance's channel
+  `lead → human` names it like any type; nothing else in regisseur changes.
+- **When it reviews.** The lead's preamble (`lead_preamble`) and the mime skill's "Reviewing a pull
+  request" say what to do on the `progress` that says a ticket it proposed is in review: fetch the
+  branch into its read-only clone and check it out, read the ticket and the diff, run what the
+  done-when names, for a web change `npm run build` and `scripts/shoot.mjs` at 1280 and 390 and look
+  at the PNGs, then send `propose-review` and say what it couldn't check. It doesn't review the same
+  commit twice. This is the lead's judgement, not a rule: regisseur doesn't track it.
+- **Evidence is text, for now.** The screenshots are for the lead's own eyes. The review's text says
+  what it ran and the results, what it saw at each width, and what it couldn't check. Moving images
+  from the VM to the human is a later ticket.
+- **The web app.** On the ticket view of a ticket in `review`, the lead's latest review of it (the
+  latest `propose-review` whose refs name the ticket's file, or whose pull request is the ticket's):
+  the verdict as a chip, the text rendered as Markdown, when it was sent and the commit if the
+  text names one, and **Copy and open the pull request** (copies the text, opens the page in a new
+  tab). It's also a Conversation line with the chip, and a line under the ticket in the Lead tab.
+  The conversation API (`/api/tickets/:id/messages`) includes a `propose-review` that names the
+  ticket's file in its refs, since the lead isn't one of the worker ticket's agents. Code:
+  `web/src/review.ts` (pure, with the button's `copyAndOpen`), `components/Review.tsx`.
+- **Type in screenshots.** The image gains `fonts-dejavu-core`, so `system-ui` and `sans-serif`
+  resolve to a proportional font with "✓" (before, every page rendered in Liberation Mono: check
+  with `fc-match system-ui`). `shoot.mjs` leaves the stream requests pending instead of aborting
+  them, so the header shows the app connected.
+- **The instance** gains `propose-review` in `lead → human`'s types (instances.md and the
+  guide say how); no instance's configuration is in this repo.
+
 ### What it does in a day
 
 1. The human opens the **Lead** tab and writes what they want ("the graph jumps in replay; fix
@@ -302,9 +337,9 @@ differently ([the guide](../guides/web-app.md#the-lead-tab-lead) is for using it
    "proposed by lead:<vm>". The human reads it, edits it if needed, and clicks **Queue**.
 3. `notify-proposer` tells the lead, with `progress`, when the ticket is queued, and again when it
    reaches `review` with its pull request. The lead clones the branch read-only, runs the tests
-   and the build, takes screenshots at a desktop width and at 390 wide, and measures what the
+   and the build, takes screenshots at a desktop width and at 390 wide (to look at itself), and runs what the
    ticket's done-when asks (L4).
-4. It sends `propose-review`. The human sees it on the ticket, with the evidence, and posts it on
+4. It sends `propose-review`. The human sees it on the ticket, with the evidence as text, and posts it on
    GitHub as is, edited, or not at all. If it asks for changes, `send-review` passes it to the
    worker as for any review.
 5. The human talks with it throughout with notes (each costs a turn), and closes it when done.
@@ -334,7 +369,7 @@ types = ["answer", "note"]
 [[mime.channels]]
 from = "lead"
 to = "human"
-types = ["question", "reply", "progress"]     # and "propose-review", with L4
+types = ["question", "reply", "progress", "propose-review"]
 
 [[mime.channels]]
 from = "lead"
@@ -445,7 +480,7 @@ with the human's credentials. The lead has neither. This is a step down in reach
 | L1 (done) | Tickets from the app | The human writes a ticket in the web app, saves it as a draft, edits it, and queues it; it runs and ends in a pull request. Each change is a commit by regisseur's App saying it came from the web app. A `write` with a used id, an unknown role, or a state other than `draft` and `queued` is refused, and so is a `POST` without the token. regisseur and the form check tickets against `ticket.json`, and a ticket file that doesn't match it gets `ticket.invalid`. |
 | L2 (done) | Notes | On a running ticket the human sends a note; the agent replies at the end of its turn and carries on. A note to an agent waiting for review wakes it. Both are in the Conversation and in mime's record with `via: "viewer"`. |
 | L3 (done) | A lead that proposes | **Part 1 (done):** a worker's proposal is a draft with `origin: "worker:<vm>"`, its fourth open one is refused, and a proposal with a reserved field is refused. **Part 2 (done), regisseur:** a `role: lead` ticket runs with read-only clones and no branch, isn't nudged, stays `in-flight` until stopped, one at a time; its proposals are drafts with `origin: "lead:<vm>"`; `notify-proposer` tells it when they're queued and in review. **Part 3, the web app (done):** the human starts a lead from the Lead tab, describes a change, answers its questions, queues the draft it proposes, and closes it; the Graph shows it, and Tickets has one line for it. |
-| L4 | A lead that reviews | On a real ticket reaching `review`, the lead sends `propose-review` with the tests' result, screenshots at two widths and a measurement, and the human posts it on GitHub. The worker gets it through `send-review` as from any review. |
+| L4 (done) | A lead that reviews | On a real ticket reaching `review`, the lead sends `propose-review` with the tests' result, screenshots at two widths and a measurement, and the human posts it on GitHub. The worker gets it through `send-review` as from any review. |
 
 L1 and L2 stand alone and are worth doing first.
 

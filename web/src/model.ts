@@ -193,7 +193,8 @@ export function endpoints(ticket: Ticket, ...logs: Message[][]): Set<string> {
 }
 
 export function related(m: Message, ticket: Ticket, ends: Set<string> = endpoints(ticket)): boolean {
-  return !!m.refs?.includes(ticket.ticket) || ends.has(m.from) || (!!m.to && ends.has(m.to));
+  const reviews = m.type === "propose-review" && !!m.refs?.some((r) => typeof r === "string" && r.endsWith(`/tickets/${ticket.ticket}.md`));
+  return reviews || !!m.refs?.includes(ticket.ticket) || ends.has(m.from) || (!!m.to && ends.has(m.to));
 }
 
 export interface FeedItem {

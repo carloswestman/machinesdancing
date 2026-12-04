@@ -138,7 +138,7 @@ types = ["answer", "note"]
 [[mime.channels]]
 from = "lead"
 to = "human"
-types = ["question", "reply", "progress"]
+types = ["question", "reply", "progress", "propose-review"]
 
 [[mime.channels]]
 from = "lead"
@@ -389,6 +389,7 @@ async fn a_lead_ticket_is_written_queued_and_started_with_read_only_clones_and_n
     assert!(prompt.contains("in the lead role"), "{prompt}");
     assert!(prompt.contains("no branch and no pull request"), "{prompt}");
     assert!(prompt.contains("Read-only clones"), "{prompt}");
+    assert!(prompt.contains("`propose-review`"), "{prompt}");
     assert!(
         prompt.contains("/home/agent/repos/o/r, /home/agent/repos/o/s"),
         "{prompt}"

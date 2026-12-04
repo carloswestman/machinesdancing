@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "propose-review",
+  "description": "From the lead, to the human: a review of a pull request, as the human would post it. A proposal: nothing is posted on GitHub. `verdict` is approve, changes or comment. `text` is Markdown, up to 64 KiB: say which commit it reviewed, what you ran and the results, what you saw at each width (for a web change), and what you couldn't check. `refs` name the pull request and the ticket.",
+  "type": "object",
+  "required": ["pull_request", "verdict", "text"],
+  "additionalProperties": false,
+  "properties": {
+    "pull_request": {"type": "string", "pattern": "^https://github\\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+$"},
+    "verdict": {"enum": ["approve", "changes", "comment"]},
+    "text": {"type": "string", "minLength": 1, "maxLength": 65536}
+  }
+}

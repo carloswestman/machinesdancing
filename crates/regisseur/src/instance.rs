@@ -26,6 +26,10 @@ pub const BUILTIN: &[(&str, &str)] = &[
         include_str!("../types/propose-ticket.json"),
     ),
     ("proposed", include_str!("../types/proposed.json")),
+    (
+        "propose-review",
+        include_str!("../types/propose-review.json"),
+    ),
 ];
 
 /// The rules there are: an event, and the built-in action it may trigger,

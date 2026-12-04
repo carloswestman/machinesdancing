@@ -5,7 +5,7 @@
 // DIR/<name>-<width>.png (DIR is ./shots by default; the page's full height unless --viewport-only),
 // printing each path. `/api/*` is answered from FILE, a JSON object keyed by request
 // (scripts/shoot-routes.ts says how), or from the generated day when there is none. The streams are
-// closed. It drives the Chromium in $CHROMIUM (the image sets it) through playwright-core, and
+// left pending (never answered), so the header shows the app as connected. It drives the Chromium in $CHROMIUM (the image sets it) through playwright-core, and
 // downloads nothing. The renders are that machine's, with its fonts.
 import { createServer } from "node:http";
 import { mkdirSync, readFileSync } from "node:fs";
@@ -57,7 +57,7 @@ const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, ar
 try {
   for (const w of widths) {
     const page = await browser.newPage({ viewport: { width: w, height: 800 } });
-    await page.route("**/api/**", (route) => (isStream(new URL(route.request().url()).pathname) ? route.abort() : route.fallback()));
+    await page.route("**/api/**", (route) => (isStream(new URL(route.request().url()).pathname) ? undefined : route.fallback()));
     await page.goto(`http://127.0.0.1:${port}${target}`, { waitUntil: "load" });
     await page.waitForTimeout(wait);
     const file = join(out, `${name}-${w}.png`);
