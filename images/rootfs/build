@@ -56,7 +56,8 @@ node_dist=https://nodejs.org/dist
 # publisher lists no checksums, so the version's sha256 is pinned here, from a
 # download checked by hand: curl -fsSL "$chromium_dist/<version>/linux64/chrome-headless-shell-linux64.zip" | sha256sum
 chromium_default_version=159.0.8154.6
-chromium_default_sha256=
+# 159.0.8154.6's zip was downloaded twice, on a Mac and on the VM host, on 2026-12-04, and the two agreed.
+chromium_default_sha256=77a6442fd3c8acd3bef9e1067fc26f5ef464277d22f0e8cb58dc3e4077a3e458
 chromium_version=${CHROMIUM_VERSION:-$chromium_default_version}
 chromium_sha256=${CHROMIUM_SHA256:-}
 if [[ -z $chromium_sha256 && $chromium_version == "$chromium_default_version" ]]; then
