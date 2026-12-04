@@ -211,8 +211,13 @@ export function TimeBar({ time, attached = false }: { time: TimeApi; attached?: 
       </div>
       <div className="mt-2 space-y-2">
       {trend.peak > 0 && <p className="text-xs text-muted">Up to {trend.peak} {trend.peak === 1 ? "agent" : "agents"} at once.</p>}
-      <p className="text-xs text-muted">
-        {byDay ? `The day ${byDay} (UTC).` : "The last 24 hours (UTC)."} Click or drag to go to a moment and watch from there; arrows step a minute (Shift: ten), Page Up and Down an hour, Home the start, End {viewingToday ? "live" : "the end"}.
+      {/* Both wordings share one cell, so it is as tall as the longer one and nothing moves when the view changes between a day and today. */}
+      <p className="grid text-xs text-muted">
+        {[byDay ? `The day ${byDay} (UTC).` : "The last 24 hours (UTC).", "The day 0000-00-00 (UTC)."].map((head, i) => (
+          <span key={i} className="[grid-area:1/1]" {...(i ? { "aria-hidden": true, style: { visibility: "hidden" } } : {})}>
+            {head} Click or drag to go to a moment and watch from there; arrows step a minute (Shift: ten), Page Up and Down an hour, Home the start, End {i === 0 && viewingToday ? "live" : "the end"}.
+          </span>
+        ))}
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <div className="ml-auto">
