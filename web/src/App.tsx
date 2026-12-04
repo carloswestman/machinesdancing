@@ -1,4 +1,3 @@
-import { useRef, type ReactNode } from "react";
 import { useLive, useTickets } from "./hooks.ts";
 import { GraphPage } from "./components/GraphPage.tsx";
 import { useRoute, go } from "./route.ts";
@@ -11,26 +10,13 @@ import { Now, OverTime } from "./components/Dashboard.tsx";
 import { Waiting } from "./components/Actions.tsx";
 import { useNow } from "./hooks.ts";
 import { splitTickets, waiting } from "./model.ts";
-import { stamp } from "./timebar.ts";
+import { NotLiveBanner } from "./components/NotLiveBanner.tsx";
 
 export function App() {
   const route = useRoute();
   const live = useLive();
   const list = useTickets(live.ticks.regisseur);
   const now = useNow(1000);
-  // The "Not live" banner keeps its place (invisible, with its last text) when playback reaches live, so nothing below it moves.
-  const notLive = useRef<ReactNode>(null);
-  if (live.time && live.past) {
-    notLive.current = (
-      <>
-        <strong className="text-fg">Not live</strong>: the graph is at {stamp(live.time.state.at)}
-        {live.time.state.playing ? `, playing at ${live.time.state.speed}×` : ", paused"}. The graph, its list, its panel and the feed on the graph page show that moment; the Tickets page, Now, Finished and the dashboard are the instance as it is now.{" "}
-        <button type="button" className="btn !py-0.5" onClick={live.time.goLive}>
-          Go live
-        </button>
-      </>
-    );
-  }
   return (
     <div className="mx-auto max-w-7xl overflow-x-clip px-4 py-4">
       <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
@@ -73,11 +59,7 @@ export function App() {
           )}
         </p>
       )}
-      {live.time && notLive.current && (
-        <p className={`mb-4 rounded border border-line px-3 py-2 text-muted${live.past ? "" : " invisible"}`} aria-live="off" aria-hidden={!live.past}>
-          {notLive.current}
-        </p>
-      )}
+      {live.time && live.past && <NotLiveBanner at={live.time.state.at} playing={live.time.state.playing} speed={live.time.state.speed} goLive={live.time.goLive} />}
       <nav aria-label="Pages" className="mb-5 flex gap-1 border-b border-line">
         {([["/", "Graph", route.page === "home"], ["/lead", "Lead", route.page === "lead"], ["/tickets", "Tickets", route.page === "tickets"], ["/dashboard", "Dashboard", route.page === "dashboard"]] as const).map(([href, label, on]) => (
           <a
