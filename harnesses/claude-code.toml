@@ -34,3 +34,6 @@ CLAUDE_CODE_OAUTH_TOKEN = "sk-ant-oat01-placeholder-barre-sets-the-real-one"
 NODE_EXTRA_CA_CERTS = "/usr/local/share/ca-certificates/barre.crt"
 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1"
 DISABLE_AUTOUPDATER = "1"
+# The image's headless Chromium (images/rootfs/build), which web/scripts/shoot.mjs and
+# web/spike/measure.mjs launch through playwright-core.
+CHROMIUM = "/opt/chromium/chrome-headless-shell"

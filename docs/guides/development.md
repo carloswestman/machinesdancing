@@ -432,7 +432,21 @@ scripts/build-rootfs
 The image has what agents need to build and test the workspace: Rust at `rust-toolchain.toml`'s
 version with the musl target, zig (`ZIG_VERSION`, 0.17.1 by default) for `scripts/zig-cc`, gcc for
 build scripts, and Node.js LTS with npm for the web app's front end, each checked against its
-release's checksum and listed in the image's `.manifest`. So crates that build C (barre, regisseur,
+release's checksum and listed in the image's `.manifest`. It also has a headless browser, so an
+agent can look at the web app: Chrome for Testing's `chrome-headless-shell` (linux64, no display;
+Ubuntu's `chromium` is a snap and snaps don't run in the image) in `/opt/chromium`, readable by
+`agent`, with the libraries it needs from the archive (Playwright's list for 26.04) and
+`fonts-liberation`. `CHROMIUM_VERSION` sets its version (the one `playwright-core` in
+`web/package.json` drives, 159.0.8154.6); the publisher gives no checksums, so the build script
+pins the sha256 of the default version, and a different version needs `CHROMIUM_SHA256` too (the
+comment by `chromium_default_sha256` says how to get it from a download you trust). The manifest
+records the version and sha256, `CHROMIUM` in the agent's environment
+(`harnesses/claude-code.toml`) is the binary's path, and the `seeing-a-page` skill tells an agent
+to `npm run build` and `node scripts/shoot.mjs /tickets` in `web/` (PNGs at 1280 and 390 wide).
+The VM downloads nothing for it, and barre's allowlists don't change. The build prints the
+size of the files in the image at its end (`build: files in the image: …`); the Chromium part
+adds the browser and its libraries to the image's files, and
+the image file itself stays `ROOTFS_SIZE`, sparse. So crates that build C (barre, regisseur,
 through `ring`) test in a VM with the repo's default target. In a VM, `cargo test` runs the
 tests in place (`scripts/hemlock-run` does that on Linux without `JETE_HOST`), so tests that need
 KVM or root fail there. The crates come from `index.crates.io` and `static.crates.io` and npm's

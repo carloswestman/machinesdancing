@@ -25,6 +25,11 @@
 #                  rust-toolchain.toml's)
 #   NODE_VERSION   Node.js release to include, with npm: lts or a version
 #                  number (default: lts)
+#   CHROMIUM_VERSION  Chrome for Testing version of chrome-headless-shell to
+#                  include (default: the one pinned below, with its sha256;
+#                  another version needs CHROMIUM_SHA256 too: the publisher
+#                  gives no checksum, so you take it from a download you trust,
+#                  as scripts/build-rootfs's comment says; it forwards both)
 #   ZIG_VERSION    Zig release to include, as the C compiler for the musl
 #                  target (default: 0.17.1, the version the Mac uses;
 #                  scripts/build-rootfs forwards it)
@@ -46,6 +51,19 @@ rust_version=${RUST_VERSION:-}
 rust_dist=https://static.rust-lang.org/dist
 node_version=${NODE_VERSION:-lts}
 node_dist=https://nodejs.org/dist
+# chrome-headless-shell, Chrome for Testing's headless build (no display, no
+# snap), at the version playwright-core in web/package.json drives. The
+# publisher lists no checksums, so the version's sha256 is pinned here, from a
+# download checked by hand: curl -fsSL "$chromium_dist/<version>/linux64/chrome-headless-shell-linux64.zip" | sha256sum
+chromium_default_version=159.0.8154.6
+# 159.0.8154.6's zip was downloaded twice, on a Mac and on the VM host, on 2026-12-04, and the two agreed.
+chromium_default_sha256=77a6442fd3c8acd3bef9e1067fc26f5ef464277d22f0e8cb58dc3e4077a3e458
+chromium_version=${CHROMIUM_VERSION:-$chromium_default_version}
+chromium_sha256=${CHROMIUM_SHA256:-}
+if [[ -z $chromium_sha256 && $chromium_version == "$chromium_default_version" ]]; then
+  chromium_sha256=$chromium_default_sha256
+fi
+chromium_dist=https://storage.googleapis.com/chrome-for-testing-public
 zig_version=${ZIG_VERSION:-0.17.1}
 zig_index=https://ziglang.org/download/index.json
 barre_ca=${BARRE_CA:-/etc/barre/ca.crt}
@@ -56,7 +74,10 @@ barre_ca=${BARRE_CA:-/etc/barre/ca.crt}
 # A C compiler and libc's headers for Rust's build scripts and proc macros,
 # which link for the guest itself. Everything else is added when something in
 # the guest needs it.
-packages=systemd-sysv,udev,ca-certificates,curl,git,python3,gcc,libc6-dev
+# Chromium's libraries (Playwright's list for Ubuntu 26.04) and fonts for pages
+# to render legibly: Liberation (Arial, Times and Courier's metrics) and no more.
+chromium_packages=libasound2t64,libatk-bridge2.0-0t64,libatk1.0-0t64,libatspi2.0-0t64,libcairo2,libcups2t64,libdbus-1-3,libdrm2,libgbm1,libglib2.0-0t64,libnspr4,libnss3,libpango-1.0-0,libx11-6,libxcb1,libxcomposite1,libxdamage1,libxext6,libxfixes3,libxkbcommon0,libxrandr2,libfontconfig1,libfreetype6,fonts-liberation
+packages=systemd-sysv,udev,ca-certificates,curl,git,python3,gcc,libc6-dev,$chromium_packages
 
 here=$(cd "$(dirname "$0")" && pwd)
 
@@ -69,6 +90,10 @@ fi
 # trusts it, and programs in it hold no credentials.
 if [[ ! $rust_version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   echo "build: RUST_VERSION must be a version number; run scripts/build-rootfs, which sets it" >&2
+  exit 1
+fi
+if [[ ! $chromium_version =~ ^[0-9]+(\.[0-9]+){3}$ || ! $chromium_sha256 =~ ^[0-9a-f]{64}$ ]]; then
+  echo "build: CHROMIUM_VERSION must be a four-part version and its sha256 known (CHROMIUM_SHA256, or the pin in this script); see the comment by chromium_default_sha256" >&2
   exit 1
 fi
 if [[ ! -r $barre_ca ]]; then
@@ -148,6 +173,34 @@ echo "$node_sum  $work/$node_tar" | sha256sum --check --quiet
 mkdir "$work/node"
 tar -C "$work/node" --strip-components=1 -xJf "$work/$node_tar"
 
+# Chromium for screenshots and the frame-rate script: chrome-headless-shell,
+# checked against the pinned sha256, installed in /opt/chromium (readable by
+# all; the zip's modes are dropped, so they are set here) with the binary at
+# /opt/chromium/chrome-headless-shell; harnesses/claude-code.toml sets CHROMIUM
+# to it. Nothing is downloaded when a VM runs.
+chromium_zip=chrome-headless-shell-linux64.zip
+curl -fsS -o "$work/$chromium_zip" "$chromium_dist/$chromium_version/linux64/$chromium_zip"
+echo "$chromium_sha256  $work/$chromium_zip" | sha256sum --check --quiet
+mkdir "$work/chromium"
+python3 - "$work/$chromium_zip" "$work/chromium" <<'PY'
+import os, sys, zipfile
+zf, dest = sys.argv[1:]
+with zipfile.ZipFile(zf) as z:
+    for m in z.infolist():
+        rel = m.filename.split("/", 1)[1] if "/" in m.filename else ""
+        if not rel or m.is_dir():
+            continue
+        target = os.path.normpath(os.path.join(dest, rel))
+        if not target.startswith(dest + os.sep):
+            sys.exit("unexpected path in zip: " + m.filename)
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with z.open(m) as src, open(target, "wb") as out:
+            out.write(src.read())
+        os.chmod(target, 0o755 if (m.external_attr >> 16) & 0o111 else 0o644)
+PY
+[[ -x $work/chromium/chrome-headless-shell ]] || { echo "build: no chrome-headless-shell in $chromium_zip" >&2; exit 1; }
+chmod -R a+rX,go-w "$work/chromium"
+
 # Zig, the C compiler for the musl target (scripts/zig-cc, which
 # .cargo/config.toml points at; ring, through rustls, builds C): the release's
 # x86_64-linux tarball, checked against the shasum in ziglang.org's
@@ -184,6 +237,7 @@ mmdebstrap \
   --customize-hook='for d in "$1"/tmp/rust/*/; do chroot "$1" bash "/tmp/rust/$(basename "$d")/install.sh" --prefix=/usr/local --without=rust-docs >/dev/null; done; rm -rf "$1/tmp/rust"' \
   --customize-hook="copy-in '$work/node' /usr/local/lib" \
   --customize-hook='for b in node npm npx; do ln -s ../lib/node/bin/$b "$1/usr/local/bin/$b"; done' \
+  --customize-hook="copy-in '$work/chromium' /opt" \
   --customize-hook="copy-in '$work/zig' /usr/local/lib" \
   --customize-hook='ln -s ../lib/zig/zig "$1/usr/local/bin/zig"' \
   --customize-hook="upload '$barre_ca' /usr/local/share/ca-certificates/barre.crt" \
@@ -200,6 +254,7 @@ echo "claude-code $claude_version sha256:$claude_sum" >> "$work/$name.manifest"
 echo "gh $gh_version sha256:$gh_sum" >> "$work/$name.manifest"
 cat "$work/rust.manifest" >> "$work/$name.manifest"
 echo "node $node_version sha256:$node_sum" >> "$work/$name.manifest"
+echo "chrome-headless-shell $chromium_version sha256:$chromium_sha256" >> "$work/$name.manifest"
 echo "zig $zig_version sha256:$zig_sum" >> "$work/$name.manifest"
 echo "barre-ca sha256:$(sha256sum "$barre_ca" | cut -d' ' -f1)" >> "$work/$name.manifest"
 
@@ -207,6 +262,9 @@ echo "barre-ca sha256:$(sha256sum "$barre_ca" | cut -d' ' -f1)" >> "$work/$name.
 # writes the resolver it was given to /proc/net/pnp, in resolv.conf format.
 # Set after mmdebstrap, which manages resolv.conf itself while it builds.
 ln -sfn /proc/net/pnp "$work/rootfs/etc/resolv.conf"
+
+# What the files take (the image itself is sparse and sized by ROOTFS_SIZE).
+echo "build: files in the image: $(du -sh --apparent-size "$work/rootfs" | cut -f1)" >&2
 
 # mke2fs copies the tree into the new filesystem, keeping ownership and
 # modes, without mounting anything.
