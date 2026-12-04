@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { asReview, copyAndOpen, latestReview, reviewedCommit } from "./review.ts";
+import { GITHUB_CHOICE, asReview, copyAndOpen, copyText, latestReview, reviewedCommit } from "./review.ts";
 import type { Message, Ticket } from "./model.ts";
 
 const PR = "https://github.com/o/r/pull/3";
@@ -42,4 +42,25 @@ test("a copy that fails still opens the page, and says so", async () => {
   const got = await copyAndOpen(r, { writeText: async () => { throw new Error("denied"); }, open: (u) => void done.push(u) });
   assert.equal(got, "copy-failed");
   assert.deepEqual(done, [PR]);
+});
+
+test("with no navigator.clipboard (plain http) the text is copied the old way", async () => {
+  const copied: string[] = [];
+  await copyText("the review", { execCopy: (t) => (copied.push(t), true) });
+  assert.deepEqual(copied, ["the review"]);
+});
+
+test("a clipboard comes first, and one that throws falls back", async () => {
+  const log: string[] = [];
+  await copyText("a", { clipboard: { writeText: async (t) => void log.push(`clip:${t}`) }, execCopy: () => (log.push("exec"), true) });
+  await copyText("b", { clipboard: { writeText: async () => { throw new Error("denied"); } }, execCopy: (t) => (log.push(`exec:${t}`), true) });
+  assert.deepEqual(log, ["clip:a", "exec:b"]);
+});
+
+test("nothing to copy with fails, so the button says so", async () => {
+  await assert.rejects(copyText("x", { execCopy: () => false }));
+});
+
+test("the message says which review to choose on GitHub", () => {
+  assert.deepEqual(GITHUB_CHOICE, { approve: "Approve", changes: "Request changes", comment: "Comment" });
 });

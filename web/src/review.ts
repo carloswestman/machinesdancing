@@ -66,3 +66,26 @@ export async function copyAndOpen(r: Review, hands: Hands): Promise<"copied" | "
   if (url) hands.open(url);
   return result;
 }
+
+/** What a browser offers for copying: the clipboard (only on a secure origin, so not over plain http) and the old way, a selected textarea and `execCommand("copy")`. */
+export interface Copier {
+  clipboard?: { writeText: (text: string) => Promise<void> };
+  /** Puts the text in an off-screen textarea, selects it, runs `execCommand("copy")` and removes it; says whether it worked. */
+  execCopy: (text: string) => boolean;
+}
+
+/** Copies with the clipboard where there is one, and with `execCopy` when there isn't or it throws. */
+export async function copyText(text: string, c: Copier): Promise<void> {
+  if (c.clipboard?.writeText) {
+    try {
+      await c.clipboard.writeText(text);
+      return;
+    } catch {
+      // fall through to the old way
+    }
+  }
+  if (!c.execCopy(text)) throw new Error("copy is not available");
+}
+
+/** What to pick on GitHub: the verdict isn't in the text that's pasted. */
+export const GITHUB_CHOICE: Record<Verdict, string> = { approve: "Approve", changes: "Request changes", comment: "Comment" };

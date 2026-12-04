@@ -1,13 +1,30 @@
 import { useState } from "react";
 import { Markdown } from "../markdown.tsx";
 import { Badge, time } from "./ui.tsx";
-import { VERDICT_WORDS, copyAndOpen, type Hands, type Review } from "../review.ts";
+import { GITHUB_CHOICE, VERDICT_WORDS, copyAndOpen, copyText, type Hands, type Review } from "../review.ts";
 
 const KIND = { approve: "allowed", changes: "refused", comment: "told" } as const;
 
+/** `execCommand("copy")` on a selected, off-screen textarea, inside the click: it works over plain http, where `navigator.clipboard` doesn't exist. */
+function execCopy(text: string): boolean {
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.setAttribute("readonly", "");
+  area.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
+  document.body.appendChild(area);
+  area.select();
+  try {
+    return document.execCommand("copy");
+  } catch {
+    return false;
+  } finally {
+    area.remove();
+  }
+}
+
 /** The real clipboard and window. */
 const browser: Hands = {
-  writeText: (t) => navigator.clipboard.writeText(t),
+  writeText: (t) => copyText(t, { clipboard: navigator.clipboard, execCopy }),
   open: (url) => void window.open(url, "_blank", "noopener,noreferrer"),
 };
 
@@ -43,7 +60,7 @@ export function ProposedReview({ review, hands = browser }: { review: Review; ha
         <button
           type="button"
           className="btn"
-          onClick={async () => setSaid((await copyAndOpen(review, hands)) === "copied" ? "Copied; paste it into the review." : "Couldn't copy: select the text above.")}
+          onClick={async () => setSaid((await copyAndOpen(review, hands)) === "copied" ? `Copied. On GitHub, choose ${GITHUB_CHOICE[review.verdict]}.` : "Couldn't copy: select the text above.")}
         >
           Copy and open the pull request
         </button>
