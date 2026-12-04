@@ -177,7 +177,7 @@ There are three kinds:
 |---|---|---|
 | **Conversation**, between roles and the human | `question` → `answer` (blocks: the agent waits), `note` → `reply` (doesn't block; a reply names its note), `progress` (needs no answer) | Never: a new topic is text in one of these. |
 | **The work contract**, regisseur and a role | `task`, `ready-for-review`, `not-ready`, `review`, `conflict` | The lifecycle gains a step that code acts on. |
-| **Proposals**, an action only the human authorizes | `propose-ticket` → `proposed`; `propose-review` (L4, [lead.md](lead.md)) | A new action an agent may ask for: one type each, `propose-<action>`, so each can be granted on its own. |
+| **Proposals**, an action only the human authorizes | `propose-ticket` → `proposed`; `propose-review` (no answer; [lead.md](lead.md#built-l4-part-2-the-lead-reviews)) | A new action an agent may ask for: one type each, `propose-<action>`, so each can be granted on its own. |
 
 A new role adds channels, not types: the lead uses the types above
 ([lead.md](lead.md#in-the-instance)). When the system has news for a role, it sends `progress`,

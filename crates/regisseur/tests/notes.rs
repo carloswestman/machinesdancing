@@ -388,3 +388,30 @@ async fn a_turn_says_the_types_of_the_messages_it_started_on() {
     assert_eq!(sorted, got);
     run.stop.send(true).unwrap();
 }
+
+#[test]
+fn the_schema_of_a_proposed_review() {
+    let review = schema("propose-review");
+    let pr = "https://github.com/o/r/pull/12";
+    for verdict in ["approve", "changes", "comment"] {
+        assert!(review.is_valid(&json!({"pull_request": pr, "verdict": verdict, "text": "Fine."})));
+    }
+    assert!(!review.is_valid(&json!({"pull_request": pr, "verdict": "merge", "text": "x"})));
+    assert!(!review.is_valid(&json!({"verdict": "approve", "text": "x"})));
+    assert!(!review.is_valid(&json!({"pull_request": pr, "verdict": "approve", "text": ""})));
+    assert!(
+        review.is_valid(
+            &json!({"pull_request": pr, "verdict": "approve", "text": "x".repeat(65536)})
+        )
+    );
+    assert!(
+        !review.is_valid(
+            &json!({"pull_request": pr, "verdict": "approve", "text": "x".repeat(65537)})
+        )
+    );
+    assert!(
+        !review.is_valid(
+            &json!({"pull_request": pr, "verdict": "approve", "text": "x", "head": "abc"})
+        )
+    );
+}

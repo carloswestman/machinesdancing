@@ -565,6 +565,48 @@ async fn a_finished_tickets_agents_are_found_by_its_task() {
 }
 
 #[tokio::test]
+async fn a_review_the_lead_proposed_is_in_the_conversation_of_its_ticket() {
+    let s = start("proposed-review", &[]).await;
+    fake(&s.sock("regisseur"), |_| {
+        Reply::Lines(vec![
+            json!({"ok": true, "ticket": {"ticket": "t1", "state": "review", "agents": []}}),
+        ])
+    });
+    let line = |id: &str, ty: &str, refs: Value| json!({"id": id, "from": "lead:v1", "to": "human", "type": ty, "refs": refs, "body": {}});
+    let record = vec![
+        line(
+            "01",
+            "propose-review",
+            json!([
+                "https://github.com/o/r/pull/3",
+                "https://github.com/o/work/blob/HEAD/tickets/t1.md"
+            ]),
+        ),
+        line(
+            "02",
+            "propose-review",
+            json!(["https://github.com/o/work/blob/HEAD/tickets/t2.md"]),
+        ),
+        line(
+            "03",
+            "reply",
+            json!(["https://github.com/o/work/blob/HEAD/tickets/t1.md"]),
+        ),
+    ];
+    fake(&s.sock("mime"), move |_| {
+        Reply::Lines(vec![json!({"ok": true, "lines": record})])
+    });
+    let r = s.get("/api/tickets/t1/messages", &[]).await;
+    let ids: Vec<String> = r.json()["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(ids, ["01"]);
+}
+
+#[tokio::test]
 async fn a_missing_socket_is_said_and_the_rest_work() {
     let s = start("missing", &[]).await;
     // Only mime is up.

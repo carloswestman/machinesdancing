@@ -30,9 +30,9 @@ request to put data on the page, for example the tickets list:
 A key is `"/api/tickets?finished=20"` (exactly as the page asks) or `"/api/tickets"` (any query); a
 path with no key is a 404, which the page shows as its error state. `scripts/shoot-routes.ts` is
 the rule. Without `--fixture FILE` the replay's generated day answers `/api/history`, and
-`/api/tickets` is empty. The live streams are closed.
+`/api/tickets` is empty. The live streams are left pending, so the header shows the app as connected.
 
-Say what you looked at: these are **this VM's renders, with the image's fonts** (Liberation), not
+Say what you looked at: these are **this VM's renders, with the image's fonts** (DejaVu Sans, Liberation), not
 the human's browser. Spacing and wrapping are good evidence; exact glyph shapes are not.
 
 ## Frame rates

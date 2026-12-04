@@ -95,7 +95,7 @@ schemas of the types they carry. Without a `[mime]` section, VMs aren't on the b
 
 For regisseur ([regisseur.md](regisseur.md#configuration)), the work repo, regisseur's App, and
 channels with `system`, which carry regisseur's own types (`task`, `not-ready`,
-`ready-for-review`, `propose-ticket`, `proposed`, and `note` and `reply` above): they're named in channels, never in `[mime.types]`. `claude-vm` leaves
+`ready-for-review`, `propose-ticket`, `propose-review`, `proposed`, and `note` and `reply` above): they're named in channels, never in `[mime.types]`. `claude-vm` leaves
 channels with `system` out, since nothing answers there without regisseur.
 
 ```toml
@@ -147,7 +147,7 @@ The lead ([lead.md](lead.md#part-3-the-lead)) is a role that delivers messages, 
 it talks with the human and proposes tickets. Its GitHub App is read-only
 ([the guide](../guides/regisseur.md#the-leads-github-app)). For the human to paste into the
 instance (nothing of any instance is committed here); `question`, `answer` and `progress` are the
-instance's own types, and `reply`, `note`, `propose-ticket`, `proposed` and `task` are regisseur's:
+instance's own types, and `reply`, `note`, `propose-ticket`, `propose-review`, `proposed` and `task` are regisseur's:
 
 ```toml
 [roles.lead]
@@ -170,7 +170,7 @@ types = ["answer", "note"]
 [[mime.channels]]
 from = "lead"
 to = "human"
-types = ["question", "reply", "progress"]     # and "propose-review", with L4
+types = ["question", "reply", "progress", "propose-review"]
 
 [[mime.channels]]
 from = "lead"
@@ -182,6 +182,11 @@ from = "system"
 to = "lead"
 types = ["task", "proposed", "progress"]
 ```
+
+**For an instance that has a lead already (L4):** the only change is `propose-review` in the types of
+`lead → human`, as above (add to the line; don't replace the others), then push the instance and
+rebuild the image (the skill, and fonts for screenshots, are in it). `regisseur check` accepts it.
+Without it the lead's `propose-review` is refused by the bus and it says so.
 
 and, to tell it what became of the tickets it proposed, the rule (any proposer may be told: it
 needs `system → <role>: progress`, or the instance doesn't load):

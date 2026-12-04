@@ -232,9 +232,16 @@ async fn conversation(app: &App, id: &str) -> Result<Conversation, Box<Resp>> {
             {
                 endpoints.insert(to.to_string());
             }
-            let related = m["refs"]
-                .as_array()
-                .is_some_and(|r| r.iter().any(|r| r == id))
+            // A review the lead proposed names the ticket by its URL.
+            let reviews_it = m["type"] == "propose-review"
+                && m["refs"].as_array().is_some_and(|r| {
+                    r.iter()
+                        .any(|r| r.as_str().is_some_and(|r| r.ends_with(&task_url)))
+                });
+            let related = reviews_it
+                || m["refs"]
+                    .as_array()
+                    .is_some_and(|r| r.iter().any(|r| r == id))
                 || [&m["from"], &m["to"]]
                     .iter()
                     .any(|e| e.as_str().is_some_and(|e| endpoints.contains(e)));

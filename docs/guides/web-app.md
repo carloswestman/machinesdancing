@@ -230,6 +230,14 @@ Click a ticket's name. The page shows:
   `! error`. It updates as events arrive. Events from before regisseur's #84 lack some fields
   (who and why, the token split, the budget); the timeline leaves those out. Only the newest 2000
   events of a ticket are kept, and the page says so if some were dropped.
+- **The lead's review**, on a ticket in `review` when a lead proposed one (the latest, if there are
+  several): a chip for its verdict (`approve`, `changes requested`, `comment`), the review as
+  Markdown, when it was sent and the commit it says it reviewed (only if its text names one), and
+  **Copy and open the pull request**: it copies the text and opens the pull request in a new tab,
+  so you paste it into GitHub's review as is or edited. It is a proposal; nothing was posted. Its
+  evidence is text (what the lead ran, what it saw at 1280 and 390 wide, what it couldn't check):
+  the screenshots stay in the lead's VM. The review is also a line in the Conversation, and the Lead
+  tab shows it under the ticket it concerns. If the copy is refused by the browser the button says so.
 - **Agents**: each agent's turns, tokens and budget, as on the list.
 - **Events**: the feed for this ticket only, since you opened the page.
 - The ticket's state, reason and pull request on top.

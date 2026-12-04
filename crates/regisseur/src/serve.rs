@@ -1977,6 +1977,12 @@ fn lead_preamble(a: &Agent, repos: &[String], work: &str) -> String {
     that only the human can queue, edit or discard; you never queue.\n\
     - The system tells you what became of the tickets you proposed (queued, in review, done, blocked, \
     cancelled, discarded) with `progress`.\n\
+    - When the system tells you a ticket you proposed is in review, review its pull request (the \
+    mime skill's \"Reviewing a pull request\" says how): fetch the branch into your clone and check it \
+    out, read the ticket and the diff, run what the ticket's done-when names, and for a web change \
+    build it and look at it at 1280 and 390 wide. Then send `propose-review` to the human, saying \
+    what you couldn't check. Never review the same commit twice. You never post on GitHub, and never \
+    send to the worker.\n\
     - The human may send a note. It isn't a new task: answer it in that same turn with a `reply` to \
     human naming it (`\"note\"` set to its id in the body), and then carry on.\n\
     - There's no ready-for-review for you. When you've said what you have to say, end your turn: the \

@@ -46,7 +46,7 @@ GitHub App and a `[mime]` section. Then, once:
    types = ["ready-for-review"]
    ```
 
-   `task`, `ready-for-review`, `not-ready`, `propose-ticket` and `proposed` are regisseur's own types: name them in channels,
+   `task`, `ready-for-review`, `not-ready`, `propose-ticket`, `propose-review` and `proposed` are regisseur's own types: name them in channels,
    don't define them. To let a worker propose tickets, add `proposed` to the types of the existing
    `system → worker` channel and `propose-ticket` to the existing `worker → system` one; don't replace
    them ([instances.md](../design/instances.md#format)). Push the instance: regisseur reads it from GitHub, not from your Mac. Check it
@@ -156,6 +156,11 @@ message, until you stop it (**Stop this ticket**, or `regisseur stop ID`).
   can't propose another lead ticket.
 - **Talk to it** with notes: `sudo mime send note --as human --to VM <<<'{"text": "..."}'`, and
   answer its questions as for any agent.
+- **It reviews** the pull requests of the tickets it proposed, when `notify-proposer` tells it they're
+  in review: it checks the branch out in its read-only clone, runs what the ticket's done-when
+  names, looks at a web change at 1280 and 390 wide, and sends you `propose-review` (the web app
+  shows it on the ticket with a button that copies it and opens the pull request). It never posts
+  on GitHub. Needs `propose-review` in the instance's `lead → human` types.
 
 ### The lead's GitHub App
 

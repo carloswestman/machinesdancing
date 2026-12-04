@@ -3,6 +3,8 @@ import { bodyText, endpointTitle, isRefused, openQuestions, type Message } from 
 import { Link, Scroll, MEANING, cn, time } from "./ui.tsx";
 import { answerKey } from "../drafts.ts";
 import { AnswerBox } from "./Actions.tsx";
+import { asReview } from "../review.ts";
+import { VerdictChip } from "./Review.tsx";
 
 function who(from: string): { name: string; side: "left" | "right" } {
   return { name: from, side: from === "human" ? "right" : "left" };
@@ -40,6 +42,7 @@ export function Bubble({ m, open, answer, note }: { m: Message; open: boolean; a
             {m.to === "system" && <span className="sr-only"> (regisseur, the control plane)</span>}
           </span>
           <span className="chip !py-0">{m.type}</span>
+          {asReview(m) && <VerdictChip verdict={asReview(m)!.verdict} />}
           {open && (
             <span className={cn("font-semibold", MEANING.question.text)}>
               <span aria-hidden>? </span>waiting for an answer

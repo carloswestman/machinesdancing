@@ -11,6 +11,8 @@ import { AgentLine, DraftActions, ProposedBy } from "./Tickets.tsx";
 import { TicketForm, keptFields } from "./NewTicket.tsx";
 import { Markdown } from "../markdown.tsx";
 import { Chat } from "./Chat.tsx";
+import { ProposedReview } from "./Review.tsx";
+import { latestReview } from "../review.ts";
 import { Timeline } from "./Timeline.tsx";
 import { Feed } from "./Feed.tsx";
 import { prLabel } from "../metrics.ts";
@@ -55,6 +57,7 @@ export function TicketView({ id, live, choices }: { id: string; live: Live; choi
   const ticket = t.data?.ticket;
   const { msgs, all, answer, ask } = useConversation(id, ticket, live);
   const events = live.feed.filter((f) => f.ticket === id);
+  const review = ticket ? latestReview(all, ticket) : undefined;
 
   return (
     <div className="space-y-4">
@@ -94,6 +97,7 @@ export function TicketView({ id, live, choices }: { id: string; live: Live; choi
           )}
         </header>
       )}
+      {review && <ProposedReview review={review} />}
       <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <section aria-labelledby="chat-h" className="space-y-2">
           <h3 id="chat-h" className="text-lg font-semibold">

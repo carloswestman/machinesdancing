@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { build } from "vite";
 import { colors } from "../src/style/tokens.ts";
 
-type R = (which: "tickets" | "down" | "chat" | "answerable" | "stop" | "actions" | "waiting" | "feed" | "now" | "charts" | "finished" | "timeline" | "markdown", data?: unknown) => string;
+type R = (which: "tickets" | "down" | "chat" | "answerable" | "stop" | "actions" | "waiting" | "feed" | "now" | "charts" | "finished" | "timeline" | "markdown" | "review", data?: unknown) => string;
 let render: R;
 
 before(async () => {
@@ -235,4 +235,20 @@ test("the reading styles are set from the tokens, not the plugin's grays", async
   assert.equal(css.fontSize, "1rem");
   assert.equal(css.lineHeight, "1.65");
   assert.notEqual(colors.body, colors.fg);
+});
+
+test("a ticket in review shows the lead's proposed review: chip, text, commit and the button", () => {
+  const ticket = { ticket: "t1", state: "review", pull_request: "https://github.com/o/r/pull/3" };
+  const messages = [
+    { id: "01", at: "2026-12-04T10:00:00Z", from: "lead:v1", to: "human", type: "propose-review", refs: ["https://github.com/o/work/blob/HEAD/tickets/t1.md"], body: { pull_request: "https://github.com/o/r/pull/3", verdict: "changes", text: "Reviewed commit abc1234.\n\n- `cargo test` **passed**\n\n" + hostile } },
+  ];
+  const html = render("review", { ticket, messages });
+  assert.match(html, /changes requested/);
+  assert.match(html, /<strong>passed<\/strong>/);
+  assert.match(html, /for commit <span class="font-mono">abc1234<\/span>/);
+  assert.match(html, /Copy and open the pull request/);
+  assert.ok(!html.includes("<script"), html);
+  assert.ok(!html.includes("<img"), html);
+  // Not in review: nothing.
+  assert.equal(render("review", { ticket: { ...ticket, state: "in-flight" }, messages }), "");
 });

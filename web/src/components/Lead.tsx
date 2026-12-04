@@ -10,6 +10,8 @@ import { Notice } from "./ui.tsx";
 import { useConversation } from "./useConversation.ts";
 import { noteKey } from "../drafts.ts";
 import { go } from "../route.ts";
+import { latestReview } from "../review.ts";
+import { VerdictChip } from "./Review.tsx";
 
 type Choices = TicketList["choices"];
 
@@ -70,7 +72,7 @@ export function LeadStart({ choices, start, starting }: { choices: Choices; star
 }
 
 /** The tickets this lead proposed, drafts first: title, state and a link to the ticket's page (a draft's has Queue, Edit and Discard). */
-export function LeadDrafts({ drafts }: { drafts: Ticket[] }) {
+export function LeadDrafts({ drafts, messages = [] }: { drafts: Ticket[]; messages?: Message[] }) {
   return (
     <section aria-labelledby="lead-drafts-h" className="min-w-0 space-y-2">
       <h3 id="lead-drafts-h" className="text-lg font-semibold">
@@ -96,11 +98,34 @@ export function LeadDrafts({ drafts }: { drafts: Ticket[] }) {
                 <span className="chip">{d.state}</span>
               </div>
               <p className="font-mono text-xs text-muted">{d.ticket}</p>
+              <ReviewLine ticket={d} messages={messages} />
             </li>
           ))}
         </ul>
       )}
     </section>
+  );
+}
+
+/** Under a ticket in review, the lead's proposed review: its verdict, and a link to the ticket's page where it is shown in full. */
+function ReviewLine({ ticket, messages }: { ticket: Ticket; messages: Message[] }) {
+  const r = latestReview(messages, ticket);
+  if (!r) return null;
+  return (
+    <p className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+      <span className="text-muted">review proposed</span>
+      <VerdictChip verdict={r.verdict} />
+      <a
+        href={`/tickets/${encodeURIComponent(ticket.ticket)}`}
+        onClick={(e) => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+          e.preventDefault();
+          go(`/tickets/${encodeURIComponent(ticket.ticket)}`);
+        }}
+      >
+        read it and open the pull request
+      </a>
+    </p>
   );
 }
 
@@ -129,7 +154,7 @@ export function LeadRunning({ lead, drafts, messages, notice, answer, ask, stop 
           <AskBox send={ask} draftKey={noteKey(lead.ticket, "lead")} agents={agents} label="Write to the lead" disabled={agents.length === 0 || status === "starting"} />
           {agents.length === 0 && <p className="text-sm text-muted">The lead has no VM yet: a note can be sent once it starts.</p>}
         </section>
-        <LeadDrafts drafts={drafts} />
+        <LeadDrafts drafts={drafts} messages={messages} />
       </div>
     </div>
   );
