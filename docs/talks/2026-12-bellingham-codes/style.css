@@ -1,0 +1,194 @@
+/* Code is shown as typed: no ligatures turning != into ≠ or <id> into arrows. */
+code, pre, .slidev-code {
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0;
+}
+
+/* A diagram as wide as the slide, whatever its natural size. */
+.fit-width svg {
+  width: 100% !important;
+  max-width: 100% !important;
+  height: auto !important;
+}
+
+/* Long output lines wrap instead of running off the slide. */
+.wrap-code pre, .wrap-code code {
+  white-space: pre-wrap !important;
+  word-break: break-word;
+}
+
+/* Boxes for the "today vs. should" and stack slides. */
+.bx { border: 1px solid #9ca3af; border-radius: 6px; padding: 0.3rem 0.6rem; background: #fff; }
+.bx-host { background: #f9fafb; padding: 0.6rem; }
+.bx-label { font-size: 0.75rem; opacity: 0.7; padding-bottom: 0.4rem; }
+.bx-risk { background: #fee2e2; border-color: #dc2626; color: #7f1d1d; }
+.bx-built { background: #d1fae5; border-color: #059669; color: #064e3b; }
+.bx-planned { background: #f3f4f6; border-color: #9ca3af; border-style: dashed; color: #6b7280; }
+.bx-row { display: flex; gap: 0.4rem; flex-wrap: wrap; margin-top: 0.4rem; }
+.bx-row > .bx { flex: 1; text-align: center; }
+.chip { display: inline-block; border-radius: 999px; padding: 0.05rem 0.55rem; margin: 0.15rem 0.1rem; font-size: 0.75rem; }
+.stack .bx { text-align: center; margin-top: 0.3rem; }
+.bx-arrow { text-align: center; font-size: 0.7rem; color: #4b5563; line-height: 1.2; padding: 0.15rem 0; }
+.bx-prompt { font-family: ui-monospace, monospace; font-size: 0.68rem; background: #fff; border: 1px solid #fca5a5; border-radius: 4px; padding: 0.2rem 0.4rem; color: #7f1d1d; }
+
+/* A compact two-column table without a header row. */
+.tight table { margin: 0; }
+.tight thead { display: none; }
+.tight td { padding: 0.35rem 0.6rem; line-height: 1.3; }
+.tight td:first-child { white-space: nowrap; }
+
+/* The agenda: one block per part of the talk. */
+.agenda-part { border-left: 4px solid #059669; padding: 0.5rem 0 0.5rem 1rem; margin-bottom: 1.6rem; font-size: 1.1rem; }
+.agenda-title { font-weight: 700; font-size: 1.5rem; padding-bottom: 0.3rem; }
+
+/* A compact table that keeps its header row. */
+.compact table { margin: 0; }
+.compact td, .compact th { padding: 0.35rem 0.6rem; line-height: 1.3; }
+
+/* The cast: one row per tool, a small line icon (components/ToolIcon.vue) for its ballet name. */
+.cast { display: grid; grid-template-columns: auto 12rem 10rem 1fr auto; column-gap: 1.2rem; row-gap: 0.9rem; align-items: center; }
+.tool-icon { width: 3rem; height: 3rem; border-radius: 999px; background: #ecfdf5; color: #047857; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.tool-icon svg { width: 1.9rem; height: 1.9rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.tool-icon-planned { background: #f3f4f6; color: #9ca3af; border: 1px dashed #9ca3af; }
+/* In a slide title: the tool's icon before its name. */
+h1 .tool-icon { width: 1.25em; height: 1.25em; vertical-align: -0.22em; margin-right: 0.3em; }
+h1 .tool-icon svg { width: 0.8em; height: 0.8em; }
+.cast-name { font-weight: 700; font-size: 1.15rem; line-height: 1.2; }
+.cast-name-planned { color: #9ca3af; }
+.cast-meaning { font-size: 0.8rem; font-style: italic; opacity: 0.7; }
+.cast-status { font-size: 0.75rem; border-radius: 999px; padding: 0.1rem 0.6rem; white-space: nowrap; }
+.cast-built { background: #d1fae5; color: #064e3b; }
+.cast-planned { background: #f3f4f6; color: #6b7280; border: 1px dashed #9ca3af; }
+.cast > div:nth-child(5n+4) { font-size: 1rem; }
+.cast-role { font-weight: 600; font-size: 0.95rem; color: #047857; line-height: 1.25; }
+.cast-role-planned { color: #9ca3af; }
+
+/* Title slide: the ballet photo (Pexels, pexels-olivia-3216244-27509169), darkened behind the text */
+.slidev-layout.cover.cover-photo {
+  background:
+    linear-gradient(90deg, rgba(8, 10, 14, 0.92) 0%, rgba(8, 10, 14, 0.78) 45%, rgba(8, 10, 14, 0.35) 100%),
+    url('/cover-ballet.jpg') center / cover no-repeat;
+  color: #f4f4f2;
+}
+.slidev-layout.cover.cover-photo h1,
+.slidev-layout.cover.cover-photo strong { color: #ffffff; }
+.slidev-layout.cover.cover-photo .note { color: rgba(244, 244, 242, 0.75); }
+
+/* Full-bleed photo slide, before Thank you */
+.slidev-layout.full-photo {
+  background: #000 url('/dancing-machines.jpg') center / cover no-repeat;
+  padding: 0;
+}
+.slidev-layout.full-photo .photo-credit {
+  position: absolute;
+  left: 1rem;
+  bottom: 0.6rem;
+  font-size: 0.6rem;
+  color: rgba(255, 255, 255, 0.85);
+  text-shadow: 0 0 4px #000, 0 0 2px #000;
+}
+
+/* nft output, long lines: small enough to show whole rules. */
+.nft-code .slidev-code { font-size: 0.6rem !important; line-height: 1.4 !important; }
+
+/* Terminal output and config files: black, like a terminal (themes in setup/shiki.ts). */
+.slidev-layout pre.slidev-code, .slidev-layout .slidev-code-wrapper pre {
+  background: #0d1117 !important;
+  color: #e6edf3;
+}
+
+/* The instance.toml slide: a whole config file beside its notes. */
+.cfg-code .slidev-code { font-size: 0.5rem !important; line-height: 1.4 !important; }
+
+/* What we may say: the three endpoints on a circle, the messages along its arcs. */
+.mg-circle { position: relative; margin-top: 2.2rem; }
+.mg-ring { position: absolute; left: 0; top: 0; overflow: visible; }
+.mg-track { fill: none; stroke: #d1fae5; stroke-width: 18; }
+.mg-arc { fill: none; stroke: #059669; stroke-width: 2; }
+.mg-arc-no { fill: none; stroke: #f87171; stroke-width: 1.6; stroke-dasharray: 5 4; }
+.mg-at { position: absolute; transform: translate(-50%, -50%); text-align: center; }
+.mg-node { border: 2px solid #059669; border-radius: 999px; background: #ecfdf5; color: #064e3b; font-weight: 700; font-size: 1rem; padding: 0.35rem 0.9rem; line-height: 1.1; white-space: nowrap; box-shadow: 0 2px 6px rgba(5, 150, 105, 0.18); }
+.mg-worker { background: #d1fae5; }
+.mg-sub { font-weight: 400; font-size: 0.6rem; opacity: 0.75; }
+.mg-group { width: 9.5rem; line-height: 1.15; }
+.mg-dir { font-size: 0.55rem; color: #6b7280; }
+.mg-chip { white-space: nowrap; display: inline-block; font-family: ui-monospace, monospace; font-size: 0.6rem; background: #fff; border: 1px solid #9ca3af; border-radius: 999px; padding: 0 0.4rem; margin: 0.08rem; }
+.mg-no { font-size: 0.6rem; white-space: nowrap; background: #fee2e2; color: #7f1d1d; border: 1px solid #fca5a5; border-radius: 999px; padding: 0.05rem 0.5rem; }
+.mg-list table { margin: 0; }
+.mg-list thead { display: none; }
+.mg-list td { padding: 0.18rem 0.5rem; line-height: 1.25; }
+.mg-list td:first-child { white-space: nowrap; }
+
+/* Next: the lead. Its channels are designed, not built: amber. */
+.ld-track { stroke: #fef3c7; }
+.ld-arc { fill: none; stroke: #d97706; stroke-width: 2; }
+.ld-node { border-color: #d97706; background: #fef3c7; color: #78350f; box-shadow: 0 2px 6px rgba(217, 119, 6, 0.2); }
+.ld-chip { border-color: #d97706; background: #fffbeb; }
+.ld-worker { font-size: 0.75rem; padding: 0.2rem 0.6rem; opacity: 0.7; }
+.ld-steps { border-left: 2px solid #d1d5db; margin-left: 0.4rem; }
+.ld-step { position: relative; padding: 0.25rem 0 0.25rem 1.1rem; color: #6b7280; }
+.ld-step::before { content: ""; position: absolute; left: -0.45rem; top: 0.55rem; width: 0.8rem; height: 0.8rem; border-radius: 999px; background: #fff; border: 2px solid #d1d5db; }
+.ld-done { color: #064e3b; }
+.ld-done::before { background: #059669; border-color: #059669; }
+.ld-now { color: #78350f; font-weight: 600; }
+.ld-now::before { background: #fbbf24; border-color: #d97706; box-shadow: 0 0 0 4px #fef3c7; }
+.lc-group { width: 8.6rem; }
+.lc-group-s { width: 7.4rem; }
+.lc-ring { width: 8rem; }
+.lc-asis { font-size: 0.6rem; color: #059669; font-style: italic; }
+.lc-new { border-color: #059669; background: #ecfdf5; }
+.lc-circle { margin-top: 0.6rem; }
+.lc-two { stroke-width: 2.4; }
+.lc-up { width: 8rem; }
+.lc-low { width: 6.6rem; }
+.lc-spoke { width: 7.6rem; }
+/* The bus in the middle of the circle: every arrow goes through it. */
+.mg-hub { background: #0f172a; color: #f8fafc; border-radius: 0.6rem; padding: 0.3rem 0.7rem; font-family: ui-monospace, monospace; font-weight: 700; font-size: 0.95rem; line-height: 1.1; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.3); width: 7.4rem; }
+.mg-hub .mg-sub { font-family: ui-sans-serif, system-ui, sans-serif; opacity: 0.8; }
+/* Sequence numbers on the message chips: one ticket, in the ideal order. */
+.mg-n { display: inline-block; min-width: 0.85rem; height: 0.85rem; line-height: 0.85rem; padding: 0 0.15rem; margin-right: 0.25rem; border-radius: 999px; background: #059669; color: #fff; font-family: ui-sans-serif, system-ui, sans-serif; font-size: 0.5rem; font-weight: 700; text-align: center; vertical-align: 0.05rem; }
+.ld-chip .mg-n, .lc-chain .mg-n { background: #d97706; }
+.mg-list .mg-n { font-size: 0.55rem; }
+/* GitHub: outside the bus, polled by regisseur. */
+.mg-circle-gh { margin-top: 0.4rem; }
+.mg-ext { border: 2px solid #475569; border-radius: 0.5rem; background: #f8fafc; color: #0f172a; font-weight: 700; font-size: 0.9rem; padding: 0.2rem 0.8rem; line-height: 1.1; white-space: nowrap; }
+.gh-line { fill: none; stroke: #475569; stroke-width: 1.6; stroke-dasharray: 2 4; stroke-linecap: round; }
+.gh-label { font-size: 0.55rem; color: #475569; line-height: 1.35; white-space: nowrap; }
+.gh-label code { font-size: 0.5rem; padding: 0 0.15rem; }
+.lc-chain { font-size: 0.6rem; line-height: 1.6; padding-top: 0.2rem; }
+.lc-pill { display: inline-block; border: 1.5px solid #9ca3af; border-radius: 999px; padding: 0 0.4rem; background: #fff; font-weight: 600; font-size: 0.6rem; box-shadow: none; }
+.lc-chain .mg-worker { border-color: #059669; background: #d1fae5; color: #064e3b; }
+.mg-hub-s { width: 5.6rem; padding: 0.25rem 0.5rem; font-size: 0.85rem; }
+.ld-key { color: #b45309; font-weight: 600; }
+/* Don't prompt compliance: the platform on one box. */
+.ar-box { text-align: center; font-size: 0.8rem; line-height: 1.3; }
+.ar-fn { font-size: 0.68rem; opacity: 0.85; }
+.ar-vms { display: flex; gap: 0.4rem; margin-top: 0.4rem; padding: 0.35rem; border: 1.5px dashed #059669; border-radius: 6px; }
+.ar-vm { flex: 1; text-align: center; font-size: 0.68rem; line-height: 1.3; }
+.ar-did-h { font-weight: 700; font-size: 1rem; padding-bottom: 0.2rem; }
+.ar-did li { margin: 0.35rem 0; line-height: 1.35; }
+/* What we may say, two levels: the sandbox inside, the human and the control plane outside. */
+.tl-outer { fill: none; stroke: #e2e8f0; stroke-width: 16; }
+.tl-sandbox { fill: #f0fdf4; stroke: #059669; stroke-width: 2.5; stroke-dasharray: 8 5; }
+.tl-label { font-size: 0.55rem; color: #047857; font-style: italic; white-space: nowrap; }
+.tl-in { font-size: 0.85rem; padding: 0.25rem 0.8rem; }
+.tl-mime { width: auto; white-space: nowrap; font-size: 0.6rem; padding: 0.15rem 0.6rem; border-radius: 999px; }
+.tl-label-b { font-size: 0.65rem; font-weight: 600; }
+/* What we may say: the channels, listed beside the drawing. */
+.ch-list { font-size: 0.75rem; }
+.ch-pair { border-left: 3px solid #059669; padding: 0.2rem 0 0.3rem 0.6rem; margin-bottom: 0.55rem; }
+.ch-lead { border-left-color: #d97706; }
+.ch-none { border-left-color: #f87171; }
+.ch-head { font-weight: 700; font-size: 0.85rem; line-height: 1.3; }
+.ch-why { font-weight: 400; font-size: 0.7rem; opacity: 0.65; padding-left: 0.3rem; }
+.ch-dir { line-height: 1.5; }
+.ch-arrow { display: inline-block; width: 6.4rem; font-size: 0.65rem; color: #6b7280; }
+.ch-list .mg-chip { font-size: 0.62rem; }
+/* What we may say: GitHub, under the rings. */
+.gh-box { border: 2px solid #475569; border-radius: 0.5rem; background: #f8fafc; padding: 0.15rem 0.4rem 0.3rem; white-space: nowrap; }
+.gh-title { font-weight: 700; font-size: 0.8rem; text-align: center; line-height: 1.3; }
+.gh-title span { font-weight: 400; font-size: 0.55rem; color: #475569; padding-left: 0.3rem; }
+.gh-repos { display: flex; gap: 0.6rem; }
+.gh-repo { border: 1px solid #cbd5e1; border-radius: 0.35rem; background: #fff; font-size: 0.6rem; line-height: 1.25; padding: 0.1rem 0.6rem; text-align: center; width: 6.2rem; }
+.ch-list { align-self: start; padding-top: 0.6rem; }
+.ch-pair { margin-bottom: 0.4rem; }
