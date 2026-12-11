@@ -211,6 +211,15 @@ export function TimeBar({ time, attached = false }: { time: TimeApi; attached?: 
       </div>
       <div className="mt-2 space-y-2">
       {trend.peak > 0 && <p className="text-xs text-muted">Up to {trend.peak} {trend.peak === 1 ? "agent" : "agents"} at once.</p>}
+      {/* The "not live" notice: its place is always here, so it comes and goes without moving anything or covering a control. */}
+      <p className="grid text-xs text-muted" aria-live="off">
+        {[s.live ? "" : `Not live: the graph is at ${stamp(s.at)}${s.playing ? `, playing at ${s.speed}×` : ", paused"}.`, "Not live: the graph is at 0000-00-00 00:00:00 UTC, playing at 14400×."].map((text, i) => (
+          <span key={i} className="[grid-area:1/1]" {...(i ? { "aria-hidden": true, style: { visibility: "hidden" } } : { title: "The graph, its list, its panel and the feed on the graph page show that moment; the Tickets page, Now, Finished and the dashboard are the instance as it is now." })}>
+            {i === 0 && !s.live && <strong className="text-fg">Not live</strong>}
+            {i === 0 ? text.replace(/^Not live/, "") : text}
+          </span>
+        ))}
+      </p>
       {/* Both wordings share one cell, so it is as tall as the longer one and nothing moves when the view changes between a day and today. */}
       <p className="grid text-xs text-muted">
         {[byDay ? `The day ${byDay} (UTC).` : "The last 24 hours (UTC).", "The day 0000-00-00 (UTC)."].map((head, i) => (

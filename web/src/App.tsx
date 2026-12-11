@@ -10,7 +10,6 @@ import { Now, OverTime } from "./components/Dashboard.tsx";
 import { Waiting } from "./components/Actions.tsx";
 import { useNow } from "./hooks.ts";
 import { splitTickets, waiting } from "./model.ts";
-import { NotLiveBanner } from "./components/NotLiveBanner.tsx";
 
 export function App() {
   const route = useRoute();
@@ -45,7 +44,17 @@ export function App() {
               </span>
             ),
           )}
-          {live.connected ? <Badge kind="active">{live.replay ? "replay" : live.past ? "not live" : "live"}</Badge> : <span className="flex" title={live.why ?? undefined}><Badge kind="blocked">{live.why ? (live.replay ? live.why : "stream lost") : "connecting…"}</Badge></span>}
+          {live.connected ? (
+            // As wide as its longest word, so the badges' line doesn't wrap when it turns "live" <-> "not live".
+            <span className="inline-grid">
+              <span className="flex [grid-area:1/1]">
+                <Badge kind="active">{live.replay ? "replay" : live.past ? "not live" : "live"}</Badge>
+              </span>
+              <span aria-hidden className="invisible flex [grid-area:1/1]">
+                <Badge kind="active">not live</Badge>
+              </span>
+            </span>
+          ) : <span className="flex" title={live.why ?? undefined}><Badge kind="blocked">{live.why ? (live.replay ? live.why : "stream lost") : "connecting…"}</Badge></span>}
         </div>
       </header>
       {live.replay && (
@@ -59,7 +68,6 @@ export function App() {
           )}
         </p>
       )}
-      {live.time && live.past && <NotLiveBanner at={live.time.state.at} playing={live.time.state.playing} speed={live.time.state.speed} goLive={live.time.goLive} />}
       <nav aria-label="Pages" className="mb-5 flex gap-1 border-b border-line">
         {([["/", "Graph", route.page === "home"], ["/lead", "Lead", route.page === "lead"], ["/tickets", "Tickets", route.page === "tickets"], ["/dashboard", "Dashboard", route.page === "dashboard"]] as const).map(([href, label, on]) => (
           <a
