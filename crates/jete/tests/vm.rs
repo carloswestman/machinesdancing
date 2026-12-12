@@ -200,3 +200,199 @@ async fn the_guest_reaches_a_listener_at_its_vsock_path() {
     assert_eq!((code, out.trim()), (0, "pong"));
     assert_eq!(served.await.unwrap(), b"ping");
 }
+
+// Stop and start (parking): a stopped VM keeps its disk, id, user and address.
+
+use jete::net::NetSpec;
+use jete::vm::State;
+
+fn networked() -> Spec {
+    Spec {
+        network: Some(NetSpec {
+            egress_proxy: Some(47031),
+            ..NetSpec::default()
+        }),
+        ..Spec::default()
+    }
+}
+
+async fn start_networked() -> Cleanup {
+    let vm = Vm::start(&Host::default(), &networked()).await.unwrap();
+    eprintln!("{}: time-to-ready {} ms", vm.id, vm.ready_ms.unwrap());
+    Cleanup(vm)
+}
+
+async fn stop(vm: &mut Vm) {
+    let out = vm.stop().await.unwrap();
+    eprintln!(
+        "{}: stop took {} ms, clean: {}, {:?}",
+        vm.id,
+        out.took.as_millis(),
+        out.clean,
+        out.warnings
+    );
+    assert!(!out.already_stopped);
+    assert!(out.clean, "fell back to the kill: {:?}", out.warnings);
+}
+
+async fn restart(vm: &mut Vm) {
+    vm.restart(&Host::default()).await.unwrap();
+    eprintln!(
+        "{}: start, time-to-ready {} ms",
+        vm.id,
+        vm.ready_ms.unwrap()
+    );
+}
+
+fn listed_state(id: &str) -> State {
+    let vms = vm::list(&Host::default()).unwrap();
+    // As `jete ls` does: the process decides, not the record.
+    vms.iter().find(|v| v.id == id).unwrap().state()
+}
+
+/// The guest has `addr` configured on its interface, as its kernel reports
+/// it in /proc/net/fib_trie (the image has no `ip`).
+async fn assert_guest_address(vm: &Vm, addr: &str) {
+    let (_, trie) = exec(vm, &["cat", "/proc/net/fib_trie"], None).await;
+    let local = trie.lines().any(|l| l.trim() == format!("|-- {addr}"));
+    assert!(local, "{addr} not configured in the guest:\n{trie}");
+}
+
+/// Nothing of a running VM is left: process, cgroup, tap and rules.
+fn assert_not_running(vm: &Vm, pid: u32) {
+    assert!(!alive(pid), "process {pid} survived");
+    assert!(!vm.cgroup.exists(), "cgroup left behind");
+    if let Some(net) = &vm.network {
+        assert!(!net.exists().unwrap(), "tap or rules left behind");
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs root and an image with jete-agent; see the file comment"]
+async fn a_stopped_vm_keeps_its_disk_and_starts_again_as_it_was() {
+    let mut guard = start_networked().await;
+    let vm = &mut guard.0;
+    let (id, uid, net, pid) = (
+        vm.id.clone(),
+        vm.uid,
+        vm.network.clone().unwrap(),
+        vm.pid.unwrap(),
+    );
+    assert_eq!(listed_state(&id), State::Running);
+    assert_guest_address(vm, &net.guest.to_string()).await;
+    let (code, _) = exec(vm, &["sh", "-c", "echo kept > /root/file && sync"], None).await;
+    assert_eq!(code, 0);
+
+    stop(vm).await;
+    assert_not_running(vm, pid);
+    assert_eq!(listed_state(&id), State::Stopped);
+    // The jail, state and record stay.
+    assert!(vm.chroot.join("rootfs.ext4").exists(), "disk gone");
+    let record = Vm::load(&Host::default(), &id).unwrap();
+    assert_eq!((record.state, record.uid), (State::Stopped, uid));
+    assert!(record.stopped_unix_ms.is_some());
+    // Stopping again is a no-op that says so.
+    assert!(vm.stop().await.unwrap().already_stopped);
+
+    restart(vm).await;
+    assert_eq!(listed_state(&id), State::Running);
+    assert_eq!((vm.id.as_str(), vm.uid), (id.as_str(), uid));
+    assert_eq!(vm.network.as_ref().unwrap(), &net);
+    let (_, out) = exec(vm, &["cat", "/root/file"], None).await;
+    assert_eq!(out, "kept\n", "the disk didn't survive");
+    assert_guest_address(vm, &net.guest.to_string()).await;
+    let uid_now = proc_status(vm.pid.unwrap(), "Uid");
+    assert!(uid_now.starts_with(&format!("{uid}\t{uid}")), "{uid_now}");
+    assert!(net.exists().unwrap(), "no tap or rules after start");
+    // Starting a running VM is an error that says so.
+    let err = vm.restart(&Host::default()).await.unwrap_err();
+    assert!(err.to_string().contains("already running"), "{err}");
+}
+
+#[tokio::test]
+#[ignore = "needs root and an image with jete-agent; see the file comment"]
+async fn a_stopped_vms_address_and_user_stay_reserved() {
+    let mut a = start_networked().await;
+    let (uid, net) = (a.0.uid, a.0.network.clone().unwrap());
+    stop(&mut a.0).await;
+
+    let b = start_networked().await;
+    assert_ne!(b.0.uid, uid, "a new VM took the stopped VM's user");
+    assert_ne!(
+        b.0.network.as_ref().unwrap().guest,
+        net.guest,
+        "a new VM took the stopped VM's address"
+    );
+    restart(&mut a.0).await;
+    assert_eq!(a.0.uid, uid);
+}
+
+#[tokio::test]
+#[ignore = "needs root and an image with jete-agent; see the file comment"]
+async fn stop_flushes_the_disk_without_the_guest_syncing() {
+    let mut guard = start().await;
+    let vm = &mut guard.0;
+    // No sync here: the write sits in the guest's page cache.
+    let (code, _) = exec(
+        vm,
+        &[
+            "sh",
+            "-c",
+            "head -c 4000000 /dev/urandom > /root/big && cksum < /root/big > /root/sum",
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(code, 0);
+    let (_, before) = exec(vm, &["cat", "/root/sum"], None).await;
+    stop(vm).await;
+    restart(vm).await;
+    let (_, after) = exec(vm, &["sh", "-c", "cksum < /root/big"], None).await;
+    assert_eq!(before, after);
+}
+
+#[tokio::test]
+#[ignore = "needs root and an image with jete-agent; see the file comment"]
+async fn a_vm_left_by_a_reboot_is_stopped_and_starts_again() {
+    let mut guard = start_networked().await;
+    let vm = &mut guard.0;
+    let (id, net, pid) = (vm.id.clone(), vm.network.clone().unwrap(), vm.pid.unwrap());
+    let (code, _) = exec(vm, &["sh", "-c", "echo kept > /root/file && sync"], None).await;
+    assert_eq!(code, 0);
+
+    // As a reboot leaves it: no process, no tap; the record, jail and the
+    // rest of the host state as they were.
+    let status = std::process::Command::new("kill")
+        .args(["-KILL", &pid.to_string()])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    while alive(pid) {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let status = std::process::Command::new("/usr/sbin/ip")
+        .args(["link", "delete", &net.tap])
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    assert_eq!(listed_state(&id), State::Stopped);
+    restart(vm).await;
+    assert_eq!(listed_state(&id), State::Running);
+    let (_, out) = exec(vm, &["cat", "/root/file"], None).await;
+    assert_eq!(out, "kept\n");
+}
+
+#[tokio::test]
+#[ignore = "needs root and an image with jete-agent; see the file comment"]
+async fn removing_a_stopped_vm_leaves_nothing() {
+    let mut guard = start_networked().await;
+    let vm = &mut guard.0;
+    let pid = vm.pid.unwrap();
+    stop(vm).await;
+    vm.remove().unwrap();
+    assert_not_running(vm, pid);
+    assert!(!vm.chroot.parent().unwrap().exists(), "jail left behind");
+    let gone = Vm::load(&Host::default(), &vm.id).unwrap_err();
+    assert_eq!(gone.kind(), std::io::ErrorKind::NotFound);
+}

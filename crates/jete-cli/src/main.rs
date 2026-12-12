@@ -81,6 +81,16 @@ enum Command {
     },
     /// Open an interactive shell in a VM.
     Shell { id: String },
+    /// Shut a VM down cleanly and keep its disk, id, user and address. Start
+    /// it again with `start`; `rm` removes it for good.
+    Stop { id: String },
+    /// Boot a stopped VM again from its disk. Prints its id.
+    Start {
+        id: String,
+        /// Print the VM's record as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Stop VMs and delete them, with everything they used.
     Rm {
         #[arg(required = true)]
@@ -160,7 +170,11 @@ async fn run(command: Command) -> io::Result<i32> {
             Ok(0)
         }
         Command::Ls { json } => {
-            let vms = vm::list(&host)?;
+            let mut vms = vm::list(&host)?;
+            // The record says what jete last did; the process says what is.
+            for vm in &mut vms {
+                vm.state = vm.state();
+            }
             if json {
                 println!(
                     "{}",
@@ -173,11 +187,7 @@ async fn run(command: Command) -> io::Result<i32> {
                 "ID", "STATE", "VCPUS", "MEM MiB", "READY ms"
             );
             for vm in vms {
-                let state = if vm.is_running() {
-                    "running"
-                } else {
-                    "stopped"
-                };
+                let state = vm.state.as_str();
                 let ready = vm.ready_ms.map_or("-".into(), |ms| ms.to_string());
                 let address = vm
                     .network
@@ -187,6 +197,39 @@ async fn run(command: Command) -> io::Result<i32> {
                     "{:<10} {:<8} {:>5} {:>8} {:>9}  {}",
                     vm.id, state, vm.vcpus, vm.mem_mib, ready, address
                 );
+            }
+            Ok(0)
+        }
+        Command::Stop { id } => {
+            let mut vm = Vm::load(&host, &id)?;
+            let out = vm.stop().await?;
+            for warning in &out.warnings {
+                eprintln!("jete: {id}: {warning}");
+            }
+            if out.already_stopped {
+                eprintln!("jete: VM {id} is already stopped");
+            } else if out.clean {
+                eprintln!("shut down cleanly in {} ms", out.took.as_millis());
+            } else {
+                eprintln!(
+                    "killed after {} ms (no clean shutdown)",
+                    out.took.as_millis()
+                );
+            }
+            println!("{id}");
+            Ok(0)
+        }
+        Command::Start { id, json } => {
+            let mut vm = Vm::load(&host, &id)?;
+            vm.restart(&host).await?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&vm).map_err(io::Error::other)?
+                );
+            } else {
+                println!("{}", vm.id);
+                eprintln!("ready in {} ms", vm.ready_ms.unwrap_or_default());
             }
             Ok(0)
         }

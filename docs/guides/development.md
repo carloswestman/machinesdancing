@@ -85,8 +85,16 @@ id=$(sudo jete run)              # boots a VM; prints its id, and "ready in N ms
 sudo jete ls
 sudo jete exec $id -- uname -a   # stdin, stdout, stderr and the exit code pass through
 sudo jete shell $id              # interactive; exit the shell to leave
-sudo jete rm $id
+sudo jete stop $id               # syncs the guest's disk, shuts it down cleanly (kill after 10 s, and it says so);
+                                 # keeps its disk, id, user and address; the tap, rules and cgroup go
+sudo jete start $id              # boots it again from its disk; prints "ready in N ms"
+sudo jete rm $id                 # removes a running or a stopped VM
 ```
+
+`jete ls` shows `running` or `stopped` for each VM (`--json` too); a VM whose process is gone, as after a
+host reboot, is `stopped`, and `jete start` brings it back. Stopping a stopped VM does nothing; starting a
+running one is an error. Files in the jail that the caller made, such as vsock listener sockets, don't
+survive a stop: make them again after `start`.
 
 To install or update it, build a release on the Mac and copy it over with Ansible:
 
@@ -114,6 +122,8 @@ id=$(sudo barre-vm run example.com github.com:22)   # jete run --egress-proxy 15
 sudo jete exec $id -- curl -sI https://example.com
 sudo barre ls                                       # policies: address, VM, rules
 journalctl -u barre -o cat -f                       # every query and connection, with its decision
+sudo barre-vm stop $id                              # barre revoke, mime detach, then jete stop
+sudo barre-vm start $id example.com github.com:22   # jete start, then barre allow with the same rules
 sudo barre-vm rm $id                                # barre revoke, then jete rm
 ```
 

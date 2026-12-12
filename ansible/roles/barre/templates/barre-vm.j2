@@ -6,6 +6,13 @@
 #
 #   barre-vm run RULE...   boot a VM allowed to reach RULEs; prints its id
 #                          once barre has its policy loaded
+#   barre-vm stop ID       revoke the VM's policy, detach it from mime and
+#                          stop it, keeping its disk (jete stop)
+#   barre-vm start ID RULE...
+#                          boot a stopped VM again (jete start) and allow it
+#                          RULEs, as run does; prints its id. If that fails
+#                          it stops the VM again and exits 1. The caller
+#                          attaches mime and sets credentials, as after run.
 #   barre-vm rm ID         remove the VM and its policy, and detach it from
 #                          mime, the message bus, if it's installed
 #
@@ -17,7 +24,7 @@ set -euo pipefail
 port={{ barre_port }}
 
 usage() {
-  echo "usage: barre-vm run RULE... | barre-vm rm ID" >&2
+  echo "usage: barre-vm run RULE... | barre-vm stop ID | barre-vm start ID RULE... | barre-vm rm ID" >&2
   exit 2
 }
 
@@ -50,6 +57,31 @@ case ${1:-} in
     if ! barre allow "$addr" --vm "$id" "$@" || ! wait_listening "$addr"; then
       barre revoke "$addr" >/dev/null 2>&1 || true
       jete rm "$id" >/dev/null
+      exit 1
+    fi
+    echo "$id"
+    ;;
+  stop)
+    [[ $# -eq 2 ]] || usage
+    addr=$(host_addr "$2")
+    if [[ -n $addr ]]; then
+      barre revoke "$addr"
+    fi
+    # Its messages wait in its inbox, which outlives the attachment.
+    if command -v mime >/dev/null; then
+      mime detach "$2" || true
+    fi
+    jete stop "$2"
+    ;;
+  start)
+    [[ $# -ge 2 ]] || usage
+    id=$2
+    shift 2
+    jete start "$id" >/dev/null
+    addr=$(host_addr "$id")
+    if [[ -z $addr ]] || ! barre allow "$addr" --vm "$id" "$@" || ! wait_listening "$addr"; then
+      [[ -z $addr ]] || barre revoke "$addr" >/dev/null 2>&1 || true
+      jete stop "$id" >/dev/null || true
       exit 1
     fi
     echo "$id"

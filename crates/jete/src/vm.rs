@@ -16,6 +16,13 @@
 //!   and its console and Firecracker log (`console.log`).
 //!
 //! Removing a VM kills it and deletes all of the above.
+//!
+//! Stopping a VM ([`Vm::stop`]) shuts it down and removes what only a running
+//! VM needs (process, cgroup, tap device and firewall rules), and keeps the
+//! rest: the jail with the disk, the state directory and the record, with its
+//! id, user id and network slot, so no other VM takes them meanwhile.
+//! [`Vm::restart`] boots it again from that disk. A host reboot leaves every
+//! VM in the same state: the record and the jail are on disk, the rest is gone.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom};
@@ -47,6 +54,8 @@ const MEMORY_OVERHEAD_MIB: u64 = 128;
 const BOOT_ARGS: &str = "console=ttyS0 reboot=k panic=1 pci=off root=/dev/vda rw quiet";
 const GUEST_CID: u32 = 3;
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a stopping VM gets to shut down cleanly before it is killed.
+pub const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Where things live on the host. [`Host::default`] matches the Ansible
 /// setup.
@@ -92,6 +101,37 @@ impl Default for Spec {
     }
 }
 
+/// Whether a VM's process exists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum State {
+    #[default]
+    Running,
+    Stopped,
+}
+
+impl State {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            State::Running => "running",
+            State::Stopped => "stopped",
+        }
+    }
+}
+
+/// How [`Vm::stop`] went.
+#[derive(Debug, Clone, Default)]
+pub struct StopOutcome {
+    /// It was stopped already: nothing was done.
+    pub already_stopped: bool,
+    /// The guest shut itself down; if false, it was killed.
+    pub clean: bool,
+    /// What went wrong on the way, short of failing: a `sync` that failed,
+    /// a shutdown that timed out.
+    pub warnings: Vec<String>,
+    pub took: Duration,
+}
+
 /// A VM's record, kept in its state directory.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Vm {
@@ -117,6 +157,14 @@ pub struct Vm {
     pub network: Option<Network>,
     /// Time from the start request until the agent answered.
     pub ready_ms: Option<u64>,
+    /// What jete last did with it: [`Vm::stop`] records `Stopped`. A VM whose
+    /// process is gone without a stop (a host reboot) still says `Running`
+    /// here; [`Vm::state`] is the truth.
+    #[serde(default)]
+    pub state: State,
+    /// When it was stopped, while it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped_unix_ms: Option<u64>,
     #[serde(skip)]
     state_dir: PathBuf,
     #[serde(skip)]
@@ -203,12 +251,21 @@ impl Vm {
     /// Safe to repeat, and works on half-created VMs.
     pub fn remove(&self) -> io::Result<()> {
         self.kill()?;
-        // The cgroup empties as the process exits; only then can it go.
+        self.remove_cgroup()?;
+        if let Some(network) = &self.network {
+            network.destroy()?;
+        }
+        remove_dir_all_if_exists(&self.jail_dir)?;
+        remove_dir_all_if_exists(&self.state_dir)
+    }
+
+    /// Deletes the VM's cgroup, once it has emptied as the process exits.
+    fn remove_cgroup(&self) -> io::Result<()> {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             match fs::remove_dir(&self.cgroup) {
-                Ok(()) => break,
-                Err(e) if e.kind() == io::ErrorKind::NotFound => break,
+                Ok(()) => return Ok(()),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
                 Err(e) if Instant::now() > deadline => {
                     return Err(io::Error::new(
                         e.kind(),
@@ -218,11 +275,236 @@ impl Vm {
                 Err(_) => std::thread::sleep(Duration::from_millis(10)),
             }
         }
+    }
+
+    /// The VM's state now: stopped if its process is gone, whatever the
+    /// record says.
+    pub fn state(&self) -> State {
+        if self.is_running() {
+            State::Running
+        } else {
+            State::Stopped
+        }
+    }
+
+    /// Shuts the VM down and keeps its disk. The guest first flushes its
+    /// disk (`sync`, through the agent) and is then told to shut down
+    /// cleanly; if it hasn't exited after [`SHUTDOWN_TIMEOUT`] it is killed,
+    /// as `remove` kills it, and the outcome says so. Then its tap device,
+    /// firewall rules and cgroup go; the jail, state directory and record stay.
+    /// Stopping a stopped VM does nothing.
+    pub async fn stop(&mut self) -> io::Result<StopOutcome> {
+        let started = Instant::now();
+        let mut out = StopOutcome::default();
+        if !self.is_running() && self.state == State::Stopped {
+            out.already_stopped = true;
+            return Ok(out);
+        }
+        if self.is_running() {
+            let deadline = started + SHUTDOWN_TIMEOUT;
+            out.clean = self.shutdown(deadline, &mut out.warnings).await;
+            if !out.clean {
+                out.warnings.push(format!(
+                    "VM {} did not shut down within {} s; killed it",
+                    self.id,
+                    SHUTDOWN_TIMEOUT.as_secs()
+                ));
+                self.kill()?;
+            }
+        } else {
+            // Its process went without a stop, as after a host reboot.
+            out.clean = true;
+        }
+        self.park()?;
+        out.took = started.elapsed();
+        Ok(out)
+    }
+
+    /// Removes what only a running VM has and records it as stopped.
+    fn park(&mut self) -> io::Result<()> {
+        self.remove_cgroup()?;
         if let Some(network) = &self.network {
             network.destroy()?;
         }
-        remove_dir_all_if_exists(&self.jail_dir)?;
-        remove_dir_all_if_exists(&self.state_dir)
+        self.pid = None;
+        self.state = State::Stopped;
+        self.stopped_unix_ms = Some(now_ms());
+        self.save()
+    }
+
+    /// Flushes the guest's disk and asks it to shut down; true if the
+    /// process exited by `deadline`.
+    async fn shutdown(&self, deadline: Instant, warnings: &mut Vec<String>) -> bool {
+        let left = || deadline.saturating_duration_since(Instant::now());
+        match tokio::time::timeout(left(), self.guest_run(&["sync"])).await {
+            Ok(Ok(0)) => {}
+            Ok(Ok(code)) => warnings.push(format!("sync in the guest exited with {code}")),
+            Ok(Err(e)) => warnings.push(format!("cannot run sync in the guest: {e}")),
+            Err(_) => warnings.push("sync in the guest timed out".into()),
+        }
+        // Ctrl-Alt-Del: the guest's init shuts down and reboots, and with
+        // `reboot=k` on its command line the reboot ends the VM's process.
+        if let Err(e) = self.send_ctrl_alt_del().await {
+            warnings.push(format!("cannot send Ctrl-Alt-Del: {e}"));
+            // The same through the guest, if it is reachable.
+            let reboot = tokio::time::timeout(left(), self.guest_run(&["systemctl", "reboot"]));
+            let _ = reboot.await;
+        }
+        self.wait_exit(deadline).await
+    }
+
+    /// Runs a command in the guest; its exit code.
+    async fn guest_run(&self, argv: &[&str]) -> io::Result<i32> {
+        let stream = agent::connect(&self.vsock, AGENT_PORT).await?;
+        let exec = jete_protocol::Exec {
+            argv: argv.iter().map(|s| s.to_string()).collect(),
+            env: Vec::new(),
+            cwd: None,
+            tty: None,
+        };
+        let status = agent::exec(
+            stream,
+            exec,
+            tokio::io::empty(),
+            tokio::io::sink(),
+            tokio::io::sink(),
+            None,
+        )
+        .await?;
+        Ok(status.code.unwrap_or(1))
+    }
+
+    /// Firecracker's `SendCtrlAltDel` action, through its API socket.
+    async fn send_ctrl_alt_del(&self) -> io::Result<()> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let body = r#"{"action_type":"SendCtrlAltDel"}"#;
+        let mut stream = tokio::net::UnixStream::connect(self.chroot.join("api.sock")).await?;
+        let request = format!(
+            "PUT /actions HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n\
+             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(request.as_bytes()).await?;
+        let mut reply = Vec::new();
+        let _ = tokio::time::timeout(Duration::from_secs(2), stream.read_to_end(&mut reply)).await;
+        let reply = String::from_utf8_lossy(&reply);
+        let status = reply.lines().next().unwrap_or_default();
+        if status.contains(" 204") {
+            Ok(())
+        } else {
+            Err(io::Error::other(format!("Firecracker answered {status:?}")))
+        }
+    }
+
+    /// Waits until the VM's process has exited; false at `deadline`.
+    async fn wait_exit(&self, deadline: Instant) -> bool {
+        use rustix::event::{PollFd, PollFlags, Timespec};
+        use rustix::process::{Pid, PidfdFlags};
+
+        let Some(pid) = self.pid.and_then(|pid| Pid::from_raw(pid as i32)) else {
+            return true;
+        };
+        let Ok(pidfd) = rustix::process::pidfd_open(pid, PidfdFlags::empty()) else {
+            return true;
+        };
+        if !self.is_running() {
+            return true;
+        }
+        loop {
+            // A pidfd becomes readable when its process exits.
+            let mut fds = [PollFd::new(&pidfd, PollFlags::IN)];
+            let now = Timespec {
+                tv_sec: 0,
+                tv_nsec: 0,
+            };
+            if rustix::event::poll(&mut fds, Some(&now)).is_ok_and(|n| n > 0) {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    /// Boots a stopped VM again from its kept disk, with the same id, user,
+    /// address, vCPUs and memory, and waits until its agent answers. Fails if
+    /// it runs. A VM that fails to boot is left stopped, with its disk.
+    pub async fn restart(&mut self, host: &Host) -> io::Result<()> {
+        if self.is_running() {
+            return Err(io::Error::other(format!(
+                "VM {} is already running",
+                self.id
+            )));
+        }
+        let started = Instant::now();
+        let booted = async {
+            self.reset_runtime()?;
+            self.reset_jail()?;
+            self.state = State::Running;
+            self.stopped_unix_ms = None;
+            if let Some(network) = &self.network {
+                // Creating the network may create the base table: take the
+                // allocation lock, as `prepare` does.
+                fs::create_dir_all(&host.state_root)?;
+                let lock = File::open(&host.state_root)?;
+                rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive)?;
+                network.create(self.uid)?;
+            }
+            self.fill_jail()?;
+            self.launch(host)?;
+            self.wait_ready(started).await
+        }
+        .await;
+        match booted {
+            Ok(ready) => {
+                self.ready_ms = Some(ready.as_millis() as u64);
+                self.save()
+            }
+            Err(e) => {
+                let console = self.console_tail();
+                let _ = self.kill();
+                let _ = self.park();
+                Err(io::Error::new(
+                    e.kind(),
+                    format!("{e}\nlast console output:\n{console}"),
+                ))
+            }
+        }
+    }
+
+    /// Clears what a VM that went without a stop (a reboot, a crash) may have
+    /// left of its running state: its process, cgroup, tap and rules.
+    fn reset_runtime(&self) -> io::Result<()> {
+        self.kill()?;
+        self.remove_cgroup()?;
+        if let Some(network) = &self.network {
+            network.destroy()?;
+        }
+        Ok(())
+    }
+
+    /// Empties the jail of everything a previous run made (the jailer's
+    /// device nodes and copy of Firecracker, the sockets, the pid file, the
+    /// config) except the disk, which is set aside for [`Vm::fill_jail`].
+    fn reset_jail(&self) -> io::Result<()> {
+        let disk = self.chroot.join("rootfs.ext4");
+        let kept = self.kept_disk();
+        if disk.exists() {
+            fs::rename(&disk, &kept)?;
+        }
+        if !kept.exists() {
+            return Err(io::Error::other(format!(
+                "VM {} has no disk to start from",
+                self.id
+            )));
+        }
+        remove_dir_all_if_exists(&self.chroot)
+    }
+
+    /// Where the disk waits while the jail is rebuilt.
+    fn kept_disk(&self) -> PathBuf {
+        self.jail_dir.join("rootfs.ext4")
     }
 
     /// Kills the Firecracker process, if it runs, and waits until it has
@@ -314,12 +596,11 @@ impl Vm {
             rootfs,
             vcpus: spec.vcpus,
             mem_mib: spec.mem_mib,
-            created_unix_ms: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis() as u64,
+            created_unix_ms: now_ms(),
             network,
             ready_ms: None,
+            state: State::Running,
+            stopped_unix_ms: None,
             id,
             state_dir,
             jail_dir,
@@ -346,7 +627,12 @@ impl Vm {
     fn fill_jail(&mut self) -> io::Result<()> {
         fs::create_dir_all(&self.chroot)?;
         link_or_copy(&self.kernel, &self.chroot.join("vmlinux"))?;
-        reflink(&self.rootfs, &self.chroot.join("rootfs.ext4"), self.uid)?;
+        let disk = self.chroot.join("rootfs.ext4");
+        if self.kept_disk().exists() {
+            fs::rename(self.kept_disk(), disk)?;
+        } else {
+            reflink(&self.rootfs, &disk, self.uid)?;
+        }
         let mut boot_args = BOOT_ARGS.to_string();
         let mut interfaces = Vec::new();
         if let Some(network) = &self.network {
@@ -517,6 +803,13 @@ fn free_uid(existing: &[Vm]) -> io::Result<u32> {
         .ok_or_else(|| io::Error::other("no free VM user ids"))
 }
 
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
 fn random_id() -> io::Result<String> {
     let mut bytes = [0u8; 4];
     rustix::rand::getrandom(&mut bytes, rustix::rand::GetRandomFlags::empty())?;
@@ -596,6 +889,42 @@ mod tests {
     fn ids_are_eight_hex_characters() {
         let id = random_id().unwrap();
         assert!(validate_id(&id).is_ok(), "{id}");
+    }
+
+    #[test]
+    fn records_without_a_state_read_as_running_and_stopped_ones_round_trip() {
+        assert_eq!(State::default(), State::Running);
+        assert_eq!(
+            serde_json::to_string(&State::Stopped).unwrap(),
+            "\"stopped\""
+        );
+        assert_eq!(State::Stopped.as_str(), "stopped");
+        let s: State = serde_json::from_str("\"running\"").unwrap();
+        assert_eq!(s, State::Running);
+    }
+
+    #[test]
+    fn a_vm_without_a_process_is_stopped() {
+        let vm = Vm {
+            id: "0000000a".into(),
+            uid: UID_BASE,
+            pid: None,
+            chroot: "/nonexistent/j/root".into(),
+            vsock: PathBuf::new(),
+            cgroup: "/nonexistent/cg".into(),
+            kernel: PathBuf::new(),
+            rootfs: PathBuf::new(),
+            vcpus: 1,
+            mem_mib: 128,
+            created_unix_ms: 0,
+            network: None,
+            ready_ms: None,
+            state: State::Running,
+            stopped_unix_ms: None,
+            state_dir: PathBuf::new(),
+            jail_dir: PathBuf::new(),
+        };
+        assert_eq!(vm.state(), State::Stopped);
     }
 
     #[test]

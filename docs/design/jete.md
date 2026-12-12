@@ -64,7 +64,7 @@ Three layers. Each is usable on its own:
 | M0 ✓ | Host bootstrap | An Ansible playbook takes a fresh Ubuntu Server to "can run jailed Firecracker." |
 | M1 ✓ | One VM | `jete` boots a jailed VM from a kernel and root filesystem, and the host runs a command and opens a shell in it over vsock. |
 | M2 ✓ | Network | `jete run --allow <address>` gives a VM a network link that reaches only the addresses and host ports it is given, and nothing else: not the host, the LAN, the tailnet or other VMs. Teardown leaves nothing behind. |
-| M3 | Stop, start, and a daemon | First, for [parking](parking.md): `jete stop` keeps a VM's jail and disk, and `jete start` boots it again with the same id, user and address. Then, for [the pool](pool.md): the daemon owns VM lifecycles and takes requests over the tailnet; the CLI becomes its client. |
+| M3 | Stop, start, and a daemon | First (**done**, see [M3, first part](#m3-first-part-stop-and-start)), for [parking](parking.md): `jete stop` keeps a VM's jail and disk, and `jete start` boots it again with the same id, user and address. Then, for [the pool](pool.md): the daemon owns VM lifecycles and takes requests over the tailnet; the CLI becomes its client. |
 | M4 | Speed | Snapshot and restore, plus a warm pool. Not needed by parking (an agent lives on its disk between turns); see [parking.md](parking.md#prewarming-is-a-separate-question). |
 
 M1 also delivered most of what was first planned as M2, "Many VMs": copy-on-write disks, many VMs
@@ -73,6 +73,24 @@ VM, are left for when something needs them.
 
 From M1 on, every milestone reports **time-to-ready**: how long from the create request until the
 guest answers on vsock.
+
+## M3, first part: stop and start
+
+Done: `jete stop ID` and `jete start ID`, for [parking](parking.md).
+
+| Concern | Decision |
+|---|---|
+| Stop | Runs `sync` in the guest through jete-agent, then sends Firecracker's `SendCtrlAltDel`; the guest's init shuts down and reboots, and `reboot=k` on the command line makes the reboot end Firecracker's process (if the API call fails, `systemctl reboot` through the agent). After 10 s without an exit it kills the process as `rm` does and says so. Then the tap, firewall rules and cgroup go, and `vm.json` records `"state": "stopped"` and `stopped_unix_ms`. The jail, state directory, id, user id and network slot stay, so no other VM gets them. Stopping a stopped VM is a no-op that says so. |
+| Start | Clears what a VM that went without a stop may have left (process, cgroup, tap, rules), sets the disk aside and empties the jail of what the jailer made, then rebuilds the jail around the same disk, makes the tap and rules again, launches and waits for the agent, and prints time-to-ready. Same id, user, address, vCPUs and memory. A start that fails leaves the VM stopped, with its disk. Starting a running VM is an error. |
+| State | `jete ls` (and `--json`) reports `running` or `stopped` from the process, not the record, so a VM left by a host reboot is `stopped`. |
+| Not kept | What the caller put in the jail, such as vsock listener sockets, goes with the jailer's files; make it again after `start`. |
+| barre-vm | `stop ID`: revoke, `mime detach`, `jete stop`. `start ID RULES…`: `jete start`, `barre allow`, wait for barre; on failure it stops the VM again and exits 1. |
+
+Checked: `cargo build`, `cargo test -p jete --lib` and clippy pass in a VM without KVM. The VM tests in
+`crates/jete/tests/vm.rs` (the disk survives; the address and user stay reserved; a flush without the guest's
+`sync`; a VM as a reboot leaves it; `rm` of a stopped VM) and `crates/barre/tests/barre_vm.rs` are written
+but **not yet run on hemlock**; the reviewer's run on hemlock fills in time-to-ready for `start` against `run`,
+how long `stop` takes, and whether the clean shutdown or the fallback was used.
 
 ## M1 plan
 
