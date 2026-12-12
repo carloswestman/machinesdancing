@@ -776,7 +776,7 @@ impl State {
             .filter(|p| p.at >= start && p.at <= now)
             .collect();
         problems.sort_by_key(|p| std::cmp::Reverse(p.at));
-        let problems: Vec<Value> = problems
+        let mut problems: Vec<(i64, Value)> = problems
             .into_iter()
             .map(|p| {
                 let ticket = p.ticket.clone().or_else(|| {
@@ -785,9 +785,32 @@ impl State {
                         .map(|a| a.ticket.clone())
                         .filter(|t| !t.is_empty())
                 });
-                json!({"kind": p.kind, "reason": p.reason, "ticket": ticket, "day": day_of(p.at)})
+                (
+                    p.at,
+                    json!({"kind": p.kind, "reason": p.reason, "ticket": ticket, "day": day_of(p.at)}),
+                )
             })
             .collect();
+        // Each refusal barre still keeps, with the ticket of its µVM.
+        for r in barre["list"].as_array().into_iter().flatten() {
+            let Some(at) = s(r, "at").and_then(parse_time) else {
+                continue;
+            };
+            if at < start || at > now {
+                continue;
+            }
+            let ticket = s(r, "vm")
+                .and_then(|vm| self.agents.get(vm))
+                .map(|a| a.ticket.clone())
+                .filter(|t| !t.is_empty());
+            let reason = s(r, "reason").unwrap_or_default();
+            problems.push((
+                at,
+                json!({"kind": "barre-refused", "reason": reason, "ticket": ticket, "day": day_of(at)}),
+            ));
+        }
+        problems.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+        let problems: Vec<Value> = problems.into_iter().map(|(_, v)| v).collect();
 
         // Failed ready-for-review.
         let failed: Vec<Value> = days
@@ -919,10 +942,77 @@ pub fn barre_section(lines: &[Value], days: &[String], now: i64) -> Value {
         .collect();
     json!({
         "available": true, "needs": ["barre"], "unavailable": [],
+        "list": refusal_list(&refused),
         "since": since, "now": iso(now), "kept_lines": lines.len(),
         "total": refused.len(), "per_day": per_day,
         "note": "barre keeps no record yet: its viewer holds the last few thousand lines in memory, so this covers only the time since `since`, and a restart of barre empties it",
     })
+}
+
+/// What barre's line was headed for, as the web app words it: the name (with
+/// its port unless a lookup), else the address and what the client asked for.
+fn barre_target(l: &Value) -> String {
+    let text = |k: &str| match &l[k] {
+        Value::String(x) => x.clone(),
+        Value::Null => String::new(),
+        v => v.to_string(),
+    };
+    let name = text("name");
+    if !name.is_empty() {
+        let port = text("port");
+        return if !port.is_empty() && port != "0" && l["event"] != "dns" {
+            format!("{name}:{port}")
+        } else {
+            name
+        };
+    }
+    let asked = Some(text("sni"))
+        .filter(|x| !x.is_empty())
+        .unwrap_or_else(|| text("host"));
+    let dest = text("dest");
+    if asked.is_empty() || asked == dest {
+        dest
+    } else if dest.is_empty() {
+        format!("({asked})")
+    } else {
+        format!("{dest} ({asked})")
+    }
+}
+
+/// Each refusal once, oldest first: a lookup is asked twice (A and AAAA), and
+/// lines from one µVM for one name and reason within 2 s are one refusal.
+fn refusal_list(refused: &[&Value]) -> Vec<Value> {
+    let mut last: BTreeMap<String, i64> = BTreeMap::new();
+    let mut out = Vec::new();
+    for l in refused {
+        let Some(at) = s(l, "at").and_then(parse_time) else {
+            continue;
+        };
+        let reason = s(l, "reason").unwrap_or(if l["event"] == "dns" {
+            "name not allowed"
+        } else {
+            ""
+        });
+        let target = barre_target(l);
+        if l["event"] == "dns" {
+            let key = format!(
+                "{}\0{}\0{reason}",
+                s(l, "vm").unwrap_or(""),
+                s(l, "name").unwrap_or("")
+            );
+            let before = last.insert(key, at);
+            if before.is_some_and(|b| (at - b).abs() <= 2000) {
+                continue;
+            }
+        }
+        let text = if reason.is_empty() {
+            target
+        } else {
+            format!("{target}: {reason}")
+        };
+        out.push(json!({"at": s(l, "at"), "vm": s(l, "vm"), "reason": text}));
+    }
+    out
 }
 
 fn barre_down(error: &str) -> Value {

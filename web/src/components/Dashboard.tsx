@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import type { Loaded } from "../hooks.ts";
 import { useMetrics } from "../hooks.ts";
+import { oneLine } from "../text.ts";
 import {
   DEFAULT_RANGE,
   RANGES,
@@ -14,6 +15,7 @@ import {
   gaps,
   unavailable,
   nowSummary,
+  NOW_GRID,
   ready,
   type Metrics,
   type Range,
@@ -22,7 +24,7 @@ import type { TicketList } from "../model.ts";
 import { chart } from "../style/tokens.ts";
 import { go } from "../route.ts";
 import { Badge, Notice, cn } from "./ui.tsx";
-import { ChartFrame, DayBars, NameBars } from "./Charts.tsx";
+import { ChartFrame, DayBars, NameBars, type Cell } from "./Charts.tsx";
 
 function TicketLink({ id }: { id: string }) {
   return (
@@ -49,7 +51,7 @@ function Card({ title, value, href, children, glow }: { title: string; value: Re
         e.preventDefault();
         go(href);
       }}
-      className={cn("panel block p-3 text-inherit no-underline", glow && "glow")}
+      className={cn("panel block min-w-0 break-words p-3 text-inherit no-underline", glow && "glow")}
       style={glow ? { ["--glow" as string]: glow } : undefined}
     >
       <p className="text-sm text-muted">{title}</p>
@@ -69,7 +71,7 @@ export function Now({ list }: { list?: TicketList }) {
       </h2>
       {!list && <p className="text-muted">Loading…</p>}
       {list && (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className={NOW_GRID}>
           <Card title="Agents" value={n.agents} href="/">
             <p className="text-muted">{n.inTurn} in a turn</p>
             {n.slots && (
@@ -200,7 +202,7 @@ function TimeGoes({ m }: { m: Metrics }) {
   );
 }
 
-const PROBLEM_LABEL: Record<string, string> = { block: "block", "failed-ready": "failed ready-for-review", "mime-refused": "mime refused" };
+const PROBLEM_LABEL: Record<string, string> = { block: "block", "failed-ready": "failed ready-for-review", "mime-refused": "mime refused", "barre-refused": "barre refused" };
 const KIND_LABEL = { blocks: "blocks", failed: "failed ready-for-review", mime: "messages mime refused", barre: "connections barre refused" } as const;
 
 /** What went wrong: four kinds of problem per day, or one line when there were none. */
@@ -211,8 +213,7 @@ function Problems({ m }: { m: Metrics }) {
   const table = {
     head: ["problem", "reason", "ticket", "count", "day"],
     rows: [
-      ...(m.problems.list ?? []).map((p): (string | number)[] => [PROBLEM_LABEL[p.kind] ?? p.kind, p.reason, p.ticket ?? "not recorded", 1, p.day]),
-      ...(barre.per_day ?? []).filter((d) => d.refused).map((d): (string | number)[] => ["barre refused", "connection", "not recorded", d.refused, d.day]),
+      ...(m.problems.list ?? []).map((p): Cell[] => [PROBLEM_LABEL[p.kind] ?? p.kind, { text: oneLine(p.reason), title: p.reason }, p.ticket ?? "not recorded", 1, p.day]),
     ],
   };
   return (
@@ -290,7 +291,7 @@ export function Charts({ m }: { m: Metrics }) {
         </details>
       )}
 
-      <div className="grid items-start gap-3 lg:grid-cols-2">
+      <div className="grid items-stretch gap-3 lg:grid-cols-2">
         {ready(m.throughput) && (
           <ChartFrame id="throughput" title="Tickets done per day" table={{ head: ["day", "done"], rows: (m.throughput.per_day ?? []).map((d) => [d.day, d.done]) }}>
             <DayBars data={m.throughput.per_day ?? []} series={[{ key: "done", label: "tickets done", color: chart.done }]} />

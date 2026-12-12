@@ -453,3 +453,43 @@ fn problems_list_with_tickets_and_blocks_per_day() {
     );
     assert_eq!(of("mime-refused").len(), 3);
 }
+
+#[test]
+fn barre_refusals_are_problems_one_per_row_with_their_ticket() {
+    let dns = |at: &str, qtype: &str| {
+        json!({"event": "dns", "at": at, "vm": "vm-new", "name": "www.cnn.com", "qtype": qtype,
+            "decision": "refuse", "reason": "name not allowed", "answer": "NXDOMAIN"})
+    };
+    let lines = vec![
+        dns("2026-11-28T10:00:00.100Z", "A"),
+        dns("2026-11-28T10:00:00.130Z", "AAAA"),
+        json!({"event": "connection", "at": "2026-11-28T11:00:00Z", "vm": "vm-old", "dest": "203.0.113.5", "port": 443,
+            "decision": "refuse", "reason": "no rule for this address and port"}),
+        json!({"event": "dns", "at": "2026-11-28T12:00:00Z", "vm": "vm-new", "name": "ok.example", "decision": "allow"}),
+    ];
+    let days: Vec<String> = ["2026-11-27", "2026-11-28", "2026-11-29"]
+        .map(String::from)
+        .to_vec();
+    let barre = webapp::metrics::barre_section(&lines, &days, now());
+    let r = loaded().report(Range::Week, now(), barre);
+    assert_eq!(
+        r["refusals"]["barre"]["per_day"][1]["refused"], 3,
+        "the chart keeps counting lines"
+    );
+    let list = r["problems"]["list"].as_array().unwrap();
+    let barre: Vec<&Value> = list
+        .iter()
+        .filter(|p| p["kind"] == "barre-refused")
+        .collect();
+    assert_eq!(barre.len(), 2);
+    let cnn = barre
+        .iter()
+        .find(|p| p["reason"] == "www.cnn.com: name not allowed")
+        .unwrap();
+    assert_eq!(cnn["day"], "2026-11-28");
+    assert!(cnn["ticket"].is_string());
+    let conn = barre
+        .iter()
+        .find(|p| p["reason"] == "203.0.113.5: no rule for this address and port");
+    assert!(conn.is_some_and(|p| p["ticket"].is_string()), "{barre:?}");
+}
