@@ -385,7 +385,7 @@ export function closeToBudget(rows: UsageTicket[] | undefined, at = 50): { ticke
 
 /** One thing that went wrong. `ticket` is null when the record doesn't say. */
 export interface Problem {
-  kind: "block" | "failed-ready" | "mime-refused";
+  kind: "block" | "failed-ready" | "mime-refused" | "barre-refused";
   reason: string;
   ticket: string | null;
   day: string;
@@ -420,3 +420,6 @@ export function problemDays(m: Metrics): ProblemDay[] {
 export function problemTotal(rows: ProblemDay[]): number {
   return rows.reduce((n, d) => n + d.blocks + d.failed + d.mime + d.barre, 0);
 }
+
+/** The Now cards: two by two from the smallest width, four across on a wide one. */
+export const NOW_GRID = "grid grid-cols-2 gap-3 lg:grid-cols-4";

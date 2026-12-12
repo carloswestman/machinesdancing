@@ -21,8 +21,11 @@ export interface Series {
   color: string;
 }
 
+/** A table cell: text, or shortened text whose full form is the title. */
+export type Cell = string | number | { text: string; title: string };
+
 /** A chart with its title, what it says, and its numbers as a table: the picture is never the only way in. */
-export function ChartFrame({ id, title, note, children, table }: { id: string; title: string; note?: ReactNode; children: ReactNode; table?: { head: string[]; rows: (string | number)[][] } }) {
+export function ChartFrame({ id, title, note, children, table }: { id: string; title: string; note?: ReactNode; children: ReactNode; table?: { head: string[]; rows: Cell[][] } }) {
   return (
     <section aria-labelledby={`${id}-h`} className="panel p-3">
       <h3 id={`${id}-h`} className="text-base font-semibold">
@@ -50,8 +53,8 @@ export function ChartFrame({ id, title, note, children, table }: { id: string; t
                 {table.rows.map((r, i) => (
                   <tr key={i}>
                     {r.map((c, j) => (
-                      <td key={j} className="border-b border-line px-2 py-1">
-                        {c}
+                      <td key={j} className="border-b border-line px-2 py-1" title={typeof c === "object" ? c.title : undefined}>
+                        {typeof c === "object" ? c.text : c}
                       </td>
                     ))}
                   </tr>
