@@ -78,7 +78,7 @@ export function TimeBar({ time, attached = false }: { time: TimeApi; attached?: 
   const key = (e: React.KeyboardEvent) => {
     if (e.key !== " ") return;
     e.preventDefault();
-    if (s.live) return time.seek(wall);
+    if (s.live) return time.pause();
     if (s.playing) time.pause();
     else if (!s.busy) time.play();
   };
@@ -167,12 +167,12 @@ export function TimeBar({ time, attached = false }: { time: TimeApi; attached?: 
       </div>
       {/* Always this tall, live or not, so nothing moves when the bar changes what it offers. */}
       <div className="mt-2 flex h-9 min-w-0 items-center gap-2 overflow-x-auto overflow-y-hidden">
-        <button type="button" className="ctl shrink-0" aria-label={s.playing || s.live ? "Pause" : "Play"} onClick={s.live ? () => time.seek(wall) : s.playing ? time.pause : time.play} disabled={s.busy && !s.playing && !s.live}>
+        <button type="button" className="ctl shrink-0" aria-label={s.playing || s.live ? "Pause" : "Play"} onClick={s.playing || s.live ? time.pause : time.play} disabled={s.busy && !s.playing && !s.live}>
           <span aria-hidden className="inline-block w-6 text-center">
             {s.playing || s.live ? "❚❚" : "▶"}
           </span>
         </button>
-        <SpeedMenu speed={s.speed} onPick={time.setSpeed} />
+        <SpeedMenu speed={s.live ? 1 : s.speed} onPick={time.setSpeed} disabled={s.live} />
         <span className={cn("ml-auto shrink-0 whitespace-nowrap font-mono text-xs", s.live ? "text-muted" : "text-human")} aria-live="off">
           <span className="sr-only">{stamp(shownAt)}</span>
           <span aria-hidden className="sm:hidden">◷ {stamp(shownAt).slice(11, 19)}</span>

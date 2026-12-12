@@ -8,7 +8,8 @@ import { MONDAY_FIRST, SPEED_MEANING, addMonths, dateLabel, dayLabel, moveDay, m
 import { cn } from "./ui.tsx";
 
 /** The speed pill, `600×`; opens a menu of the speeds with what each means. */
-export function SpeedMenu({ speed, onPick }: { speed: Speed; onPick: (s: Speed) => void }) {
+/** `disabled`: live runs in real time, so the menu says 1× and stays shut until the graph is in the past. */
+export function SpeedMenu({ speed, onPick, disabled = false }: { speed: Speed; onPick: (s: Speed) => void; disabled?: boolean }) {
   const [open, setOpen] = useState(false);
   const pill = useRef<HTMLButtonElement>(null);
   const items = useRef<(HTMLButtonElement | null)[]>([]);
@@ -38,6 +39,7 @@ export function SpeedMenu({ speed, onPick }: { speed: Speed; onPick: (s: Speed) 
         type="button"
         className="ctl shrink-0 font-mono tabular-nums"
         aria-haspopup="menu"
+        disabled={disabled}
         aria-expanded={open}
         aria-label={`Speed, ${speedLabel(speed)}, ${SPEED_MEANING[speed]}`}
         onClick={() => (open ? close(false) : openAt(SPEEDS.indexOf(speed)))}

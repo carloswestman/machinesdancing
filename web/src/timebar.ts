@@ -24,6 +24,8 @@ export const BUDGET_MS = 8;
 /** Today's day is fetched again when what is kept is older than this. */
 export const TODAY_FRESH_MS = 30_000;
 /** While dragging, the lines are applied once the pointer has been still this long. */
+/** Pause while live stops this far before now, so that it is not taken for live. */
+export const PAUSE_LIVE_MS = 1500;
 export const SCRUB_PAUSE_MS = 120;
 const MAX_MARKS = 2000;
 
@@ -524,6 +526,8 @@ export class Travel {
 
   pause() {
     this.want = false;
+    // Live: stop the graph at this moment (a hair back, since `go` takes anything within a second of now for live).
+    if (this.s.live) return this.go(this.d.wall() - PAUSE_LIVE_MS, false);
     if (!this.s.playing) return;
     this.gen++;
     this.d.clock.clearTimeout(this.timer);

@@ -102,8 +102,10 @@ test("the time bar: Space plays and pauses; arrows, Home and End do nothing; no 
   live.state = { ...live.state, live: true };
   un = m.mountBar("bar", { time: live });
   key(q('[role="slider"]'), " ");
-  assert.equal(calls.length, 1);
-  assert.match(calls[0], /^seek /, "pausing while live stops the graph at that moment");
+  assert.deepEqual(calls, ["pause"], "pausing while live is the player's pause");
+  const speed = [...document.querySelectorAll("button")].find((b) => b.getAttribute("aria-haspopup") === "menu") as HTMLButtonElement;
+  assert.match(speed.textContent ?? "", /^1×/, "live runs in real time");
+  assert.equal(speed.disabled, true);
   assert.ok(document.body.textContent?.includes("◷"), "the time is shown live too");
   un();
 });
