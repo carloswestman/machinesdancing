@@ -498,9 +498,9 @@ export const GraphPage = memo(function GraphPage({ live, list }: { live: Live; l
   const listItems = useMemo(() => g.attention(now), [now, g]); // eslint-disable-line react-hooks/exhaustive-deps
   const showCanvas = wide || showGraph;
   const side = useRef<HTMLDivElement>(null);
+  // The needs box is as tall as its content. While the graph is in the past, or catching up to live, it
+  // keeps the height it had in the present, so playing moves nothing; the past's needs scroll in it.
   const box = useRef<HTMLDivElement>(null);
-  // The needs box is as tall as its content; while the graph is in the past it keeps the height it had
-  // when it left the present, so playing or catching up moves nothing (the past's needs scroll in it).
   const [held, setHeld] = useState<number | undefined>();
   const past = !!live.past;
   const catching = !!live.time?.state.busy;
@@ -544,11 +544,6 @@ export const GraphPage = memo(function GraphPage({ live, list }: { live: Live; l
   );
   return (
     <div className="space-y-3">
-      {!wide && (
-        <div ref={box} className="max-h-56 overflow-auto" style={held === undefined ? undefined : { height: held, maxHeight: "none" }} tabIndex={-1}>
-          <NeedsList items={listItems} onSelect={pickStable} graph={g} sig={sig} />
-        </div>
-      )}
       <div className="grid items-start gap-x-6 gap-y-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:[grid-template-areas:'graph_panel''list_panel']">
         <div className="order-3 min-w-0 lg:order-none lg:[grid-area:list]">
           <GraphList graph={g} selected={sel} onSelect={select} now={now} />
@@ -576,6 +571,12 @@ export const GraphPage = memo(function GraphPage({ live, list }: { live: Live; l
           </div>
           {wide && activity}
         </div>
+        {!wide && (
+          // On a phone Needs you is under the time bar and the panel, so what it gains on catching up to live moves only what is below it (the list, Activity).
+          <div ref={box} className="order-2 max-h-56 min-w-0 overflow-auto" style={held === undefined ? undefined : { height: held, maxHeight: "none" }} tabIndex={-1}>
+            <NeedsList items={listItems} onSelect={pickStable} graph={g} sig={sig} />
+          </div>
+        )}
         {!wide && activity}
       </div>
     </div>

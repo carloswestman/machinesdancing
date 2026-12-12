@@ -97,7 +97,9 @@ export function useLive(): Live {
         // barre's lines: only its refusals are told; all of them are the graph's egress.
         if (feed && isBarreRefusal(event as BarreLine) && !lookups.repeats(event)) pending.feed.push(feedItem("barre", id, event)!);
       } else {
-        const item = feed ? feedItem(source, id, event) : undefined;
+        // A state change names its pull request when the ticket has one (the graph learned it from the ready-for-review).
+        const pr = source === "regisseur" && event.event === "ticket.state" && typeof event.ticket === "string" && event.pull_request === undefined ? graph.ticket(event.ticket)?.pull_request : undefined;
+        const item = feed ? feedItem(source, id, pr ? { ...event, pull_request: pr } : event) : undefined;
         if (item) pending.feed.push(item);
         if (!past) pending.ticks[source]++;
         if (source === "mime" && feed) pending.mime.push(event as unknown as Message);

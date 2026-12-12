@@ -137,6 +137,15 @@ test("timeline rows say who and why, and don't invent fields an old event lacks"
   assert.equal(timelineRow({ event: "agent.spawned", role: "worker", vm: "v1", budget: { turns: 10, tokens: 200000 } }).detail, "v1 · budget 10 turns, 200.0k tokens");
 });
 
+test("the timeline words an edit and a queueing without saying who twice", () => {
+  const edited = timelineRow({ event: "ticket.state", from: "draft", to: "draft", by: "human", via: "viewer", why: "edited by the human, from the web app" });
+  assert.equal(edited.title, "edited");
+  assert.equal(edited.detail, "by you, from the web app");
+  const queued = timelineRow({ event: "ticket.state", from: "draft", to: "queued", by: "human", via: "viewer", why: "queued by the human, from the web app" });
+  assert.equal(queued.title, "draft → queued");
+  assert.equal(queued.detail, "by you, from the web app");
+});
+
 test("a failed check and a conflict are told, an error is a fault, a review links https only", () => {
   assert.equal(timelineRow({ event: "not-ready", kind: "check", reason: "head moved" }).kind, "told");
   assert.equal(timelineRow({ event: "not-ready", reason: "head moved" }).title, "told: check failed (before kinds)");
@@ -187,15 +196,27 @@ test("the timeline merges a turn's start and end, drops ticket seen, and says wr
 });
 
 test("feed rows: a turn is one row, a mime message says its text, regisseur's message rows are dropped", () => {
-  const started = feedItem("regisseur", "1", { event: "turn.started", ticket: "t", vm: "lead-1212-0515", turn: 1, at: "2026-12-12T05:15:00Z" });
+  const started = feedItem("regisseur", "1", { event: "turn.started", ticket: "lead-1212-0515", vm: "v", turn: 1, at: "2026-12-12T05:15:00Z" });
   assert.equal(started.text, "lead-1212-0515 is taking a turn");
-  const ended = feedItem("regisseur", "2", { event: "turn.ended", ticket: "t", vm: "lead-1212-0515", turn: 1, seconds: 3, tokens: 954 });
+  const ended = feedItem("regisseur", "2", { event: "turn.ended", ticket: "lead-1212-0515", vm: "v", turn: 1, seconds: 3, tokens: 954 });
   assert.equal(ended.text, "lead-1212-0515 took a turn · 3 s · 954 tokens");
   assert.deepEqual(addFeed(addFeed([], [started]), [ended]).map((f) => f.key), [ended.key]);
   assert.equal(addFeed([], [started, feedItem("regisseur", "3", { event: "turn.started", ticket: "t", vm: "other", turn: 1 })]).length, 2);
   assert.equal(feedItemOrNone("regisseur", "4", { event: "message", ticket: "gui-calm-1" }), undefined);
   assert.equal(feedItem("mime", "5", { from: "human", to: "lead:b6dcda8a", type: "note", body: { text: "try again curl to www.cnn.com" } }).text, "human → lead: try again curl to www.cnn.com");
   assert.equal(feedItem("mime", "6", { from: "a", to: "human", type: "question", body: { text: "x".repeat(200) } }).text, `a → human: question · ${"x".repeat(80)}…`);
+  // Shapes from the live instance.
+  assert.equal(feedItem("regisseur", "r1", { event: "turn.ended", ticket: "gui-calm-2", vm: "7a9559d4", turn: 1, seconds: 1260, tokens: 142100 }).text, "gui-calm-2 took a turn · 21m 0s · 142.1k tokens");
+  assert.equal(feedItemOrNone("regisseur", "r2", { event: "ticket.seen", ticket: "gui-calm-2", state: "draft" }), undefined);
+  const rv = feedItem("regisseur", "r3", { event: "review", ticket: "gui-calm-1", review: "https://github.com/carloswestman/machinesdancing/pull/130#pullrequestreview-6311755756", state: "commented" });
+  assert.equal(rv.text, "gui-calm-1: review on #130 · commented");
+  assert.equal(rv.url, "https://github.com/carloswestman/machinesdancing/pull/130#pullrequestreview-6311755756");
+  const rfr = feedItem("mime", "m1", { from: "worker:7a9559d4", to: "system", type: "ready-for-review", body: { head: "f26b4a1", pull_request: "https://github.com/carloswestman/machinesdancing/pull/131", summary: "x" } });
+  assert.equal(rfr.text, "worker → system: ready-for-review · PR #131");
+  assert.equal(feedItem("mime", "m2", { from: "system", to: "worker:7a9559d4", type: "task", body: { text: "**GUI** clean-up\n# part 2" } }).text, "system → worker: task · GUI clean-up part 2");
+  assert.equal(feedItem("mime", "m3", { from: "system", to: "w", type: "review", body: { by: "c", pull_request: "https://github.com/o/r/pull/130", review: "https://github.com/o/r/pull/130#r", state: "changes_requested" } }).text, "system → w: review on #130 · changes requested");
+  assert.equal(feedItem("mime", "m4", { from: "system", to: "w", type: "conflict", body: { files: ["a", "b"] } }).text, "system → w: conflict · 2 files");
+  assert.ok(!feedItem("mime", "m5", { from: "a", to: "b", type: "odd", body: { x: 1 } }).text.includes("{"));
   assert.equal(feedItem("regisseur", "7", { event: "ticket.state", ticket: "gui-calm-1", from: "in-flight", to: "review", pull_request: "https://github.com/o/r/pull/130" }).text, "gui-calm-1 → review · PR #130");
   assert.equal(feedItem("regisseur", "8", { event: "agent.spawned", ticket: "gui-calm-1", role: "worker" }).text, "gui-calm-1: worker started");
   assert.equal(feedItem("regisseur", "9", { event: "agent.removed", ticket: "gui-calm-1", role: "worker" }).text, "gui-calm-1: worker finished");

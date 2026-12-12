@@ -204,6 +204,8 @@ export interface FeedItem {
   text: string;
   kind: "refused" | "human" | "blocked" | "fault" | "told" | "plain";
   ticket?: string;
+  /** Where the row leads, when it does (a review). */
+  url?: string;
   /** A turn's row: which turn, and whether it is still running (its end replaces this row). */
   turn?: { id: string; running: boolean };
 }
@@ -277,6 +279,31 @@ function feedSeconds(secs: number): string {
 /** What an endpoint is called in the feed: "lead:b6dcda8a" is "lead". */
 const endpointWord = (v: string) => v.replace(/:.*$/, "");
 
+/** Markdown's markers taken out of a line of text: `**`, `#`, backticks, list dashes. */
+function plain(text: string): string {
+  return text.replace(/^[\s>#*-]+/gm, "").replace(/[*_`]{1,3}/g, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1");
+}
+
+/** A mime message in a few words: a short form for the structured types, else the first ~80 characters of its text or summary; never a raw JSON object. */
+function messageWords(type: string, e: Record<string, unknown>): string {
+  const b = e.body && typeof e.body === "object" && !Array.isArray(e.body) ? (e.body as Record<string, unknown>) : undefined;
+  const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
+  const pr = str(b?.pull_request);
+  if (type === "ready-for-review") return `ready-for-review${pr ? ` · PR ${prNo(pr)}` : ""}`;
+  if (type === "review") {
+    const link = str(b?.review) ?? pr;
+    const state = str(b?.state)?.replace(/_/g, " ");
+    return `review${link ? ` on ${prNo(pr ?? link)}` : ""}${state ? ` · ${state}` : ""}`;
+  }
+  if (type === "conflict") {
+    const n = Array.isArray(b?.files) ? b.files.length : undefined;
+    return `conflict${n === undefined ? "" : ` · ${n} file${n === 1 ? "" : "s"}`}`;
+  }
+  const text = str(e.body) ?? str(b?.text) ?? str(b?.summary);
+  const words = text ? snippet(plain(text)) : "";
+  return words ? (type === "note" ? words : `${type} · ${words}`) : type;
+}
+
 /** The first ~80 characters of a message's text, on one line. */
 function snippet(text: string): string {
   const one = text.replace(/\s+/g, " ").trim();
@@ -294,18 +321,17 @@ export function feedItem(source: Source | "barre", id: string | null, e: Record<
   if (source === "mime") {
     const refused = typeof e.outcome === "string" && e.outcome !== "accepted";
     const type = s(e.type);
-    const text = snippet(bodyText(e as unknown as Message));
-    const said = text ? (type === "note" ? text : `${type} · ${text}`) : type;
+    const said = messageWords(type, e);
     const line = `${endpointWord(s(e.from))} → ${endpointWord(s(e.to))}: ${said}${refused ? ` refused${e.reason ? `: ${s(e.reason)}` : ""}` : ""}`;
     return { key, source, at: s(e.at) || undefined, text: line, kind: refused ? "refused" : e.to === "human" && e.type === "question" ? "human" : "plain" };
   }
   const name = s(e.event);
-  if (name === "message") return undefined;
+  if (name === "message" || name === "ticket.seen") return undefined;
   const at = s(e.at) || undefined;
   const ticket = s(e.ticket) || undefined;
   const item = (text: string, kind: FeedItem["kind"] = "plain", turn?: FeedItem["turn"]): FeedItem => ({ key, source, at, text, kind, ticket, turn });
   if (name === "turn.started" || name === "turn.ended") {
-    const who = s(e.vm) || ticket || "an agent";
+    const who = ticket || s(e.vm) || "an agent";
     const turn = { id: `${s(e.vm)}|${s(e.ticket)}|${s(e.turn)}`, running: name === "turn.started" };
     if (turn.running) return item(`${who} is taking a turn`, "plain", turn);
     const secs = typeof e.seconds === "number" ? feedSeconds(e.seconds) : "";
@@ -315,6 +341,11 @@ export function feedItem(source: Source | "barre", id: string | null, e: Record<
   if (name === "ticket.state") {
     const pr = typeof e.pull_request === "string" ? safeUrl(e.pull_request) : undefined;
     return item([`${ticket ?? "?"} → ${s(e.to)}`, pr && `PR ${prNo(pr)}`].filter(Boolean).join(" · "), e.to === "blocked" ? "blocked" : "plain");
+  }
+  if (name === "review") {
+    const url = safeUrl(e.review);
+    const state = s(e.state);
+    return { ...item(`${ticket ?? "?"}: review${url ? ` on ${prNo(url)}` : ""}${state ? ` · ${state.replace(/_/g, " ")}` : ""}`), url };
   }
   if (name === "agent.spawned" || name === "agent.removed") {
     return item(`${ticket ?? s(e.vm)}: ${s(e.role) || "agent"} ${name === "agent.spawned" ? "started" : "finished"}`);
@@ -450,7 +481,7 @@ function stateDetail(e: TicketEvent): string | undefined {
   const parts: string[] = [];
   if (by === "human") {
     parts.push(`by you${via === "viewer" ? ", from the web app" : via ? `, via ${via}` : ""}`);
-    if (why && !/^written by the human/i.test(why)) parts.push(why);
+    if (why && !/by the human/i.test(why)) parts.push(why);
   } else {
     if (by && by !== "regisseur") parts.push(`by ${by}`);
     if (kind) parts.push(`(${kind})`);
@@ -480,6 +511,7 @@ export function timelineRow(e: TicketEvent, index = 0): TimelineRow {
       const from = str(e.from);
       const kind = to === "blocked" ? "blocked" : "plain";
       if (!from && to === "draft") return row(kind, "written", stateDetail(e));
+      if (from === "draft" && to === "draft") return row(kind, "edited", stateDetail(e));
       if (from === "review" && to === "in-flight" && /reviewed it/i.test(str(e.why) ?? "")) return row(kind, "back to work: a review", stateDetail({ ...e, why: undefined }));
       return row(kind, `${from ?? "?"} → ${to}`, stateDetail(e));
     }
@@ -501,7 +533,7 @@ export function timelineRow(e: TicketEvent, index = 0): TimelineRow {
     }
     case "review": {
       const url = safeUrl(e.review);
-      const state = str(e.state);
+      const state = str(e.state)?.replace(/_/g, " ");
       return row("plain", `review${url ? ` on ${prNo(url)}` : ""}${state ? ` · ${state}` : ""}`, undefined, url);
     }
     case "conflict": {
