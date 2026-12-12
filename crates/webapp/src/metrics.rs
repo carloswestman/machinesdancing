@@ -502,8 +502,7 @@ impl State {
         self.folded += 1;
         if s(l, "outcome") == Some("refused") {
             let reason = s(l, "reason").unwrap_or("no reason given").to_string();
-            let vm = s(l, "from")
-                .map(|f| f.split_once(':').map_or(f, |(_, vm)| vm).to_string());
+            let vm = s(l, "from").map(|f| f.split_once(':').map_or(f, |(_, vm)| vm).to_string());
             self.problem(Problem {
                 at,
                 kind: "mime-refused",
