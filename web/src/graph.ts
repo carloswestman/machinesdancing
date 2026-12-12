@@ -481,10 +481,12 @@ export class GraphStore {
    * first line, or the record has no regisseur events): its node, its ticket unknown (empty)
    * until a line names it. Never one that was removed.
    */
-  private ensure(vm: string, at: number, role = "worker"): AgentNode | undefined {
+  private ensure(vm: string, at: number, role?: string): AgentNode | undefined {
     const n = this.nodes.get(vm);
+    // A node made by inference takes its role from what names it; agent.spawned and the ticket list still win.
+    if (n?.inferred && role) n.role = role;
     if (n || this.removed.has(vm)) return n;
-    const made = this.spawn(vm, "", role, at);
+    const made = this.spawn(vm, "", role || "worker", at);
     made.inferred = true;
     return made;
   }
@@ -629,7 +631,9 @@ export class GraphStore {
       if (r.events.length > MAX_KEPT) r.events.shift();
     }
     let n = vm ? this.nodes.get(vm) : undefined;
-    if (vm && !n && name !== "agent.removed" && name !== "agent.spawned") n = this.ensure(vm, at);
+    // proposer.notified / proposal.refused name the proposer's vm, whose role they don't say.
+    const proposer = name === "proposer.notified" || name === "proposal.refused";
+    if (vm && name !== "agent.removed" && name !== "agent.spawned") n = this.ensure(vm, at, proposer ? undefined : str(e.role) || undefined);
     // These two name the proposer's VM beside the proposed ticket, so the ticket isn't that agent's.
     if (n && ticket && name !== "proposer.notified" && name !== "proposal.refused") this.learn(n, ticket);
     switch (name) {
