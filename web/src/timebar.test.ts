@@ -319,3 +319,19 @@ test("a refused lookup is one mark naming the name, A and AAAA together", () => 
   const day = makeDay([e(1), e(28), e(1, "2026-11-29T10:00:09Z")], undefined, 0);
   assert.equal(day.marks.length, 2);
 });
+
+test("pause while live stops the graph at about now: not live, not playing; Play then plays on from there", async () => {
+  const r = rig({ "2026-11-29": [mime("a", "2026-11-29T11:59:00")] });
+  assert.equal(r.state().live, true);
+  r.travel.pause();
+  await r.advance(0);
+  const s = r.state();
+  assert.equal(s.live, false);
+  assert.equal(s.playing, false);
+  assert.ok(Math.abs(s.at - T0) < 5_000, "at about the current time");
+  r.travel.setSpeed(60);
+  r.travel.play();
+  assert.equal(r.state().playing, true);
+  assert.equal(r.state().speed, 60);
+  assert.equal(r.state().play?.at, s.at);
+});

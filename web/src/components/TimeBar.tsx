@@ -1,6 +1,7 @@
 // The time bar under the graph: the page is live, and the bar goes back to any moment in the last
-// 24 hours (or a day picked) and plays from there. Its right end is Live. Everything it does is also
-// on the keyboard: arrows step, Home and End jump, and the marks are a list of buttons beside it.
+// 24 hours (or a day picked) and plays from there. Its right end is live. It is a plain player: click
+// or drag to move, play and pause (Space, with the bar focused), speed, the day. Whether the page is
+// live is said in the header only. The marks are a list of buttons, `Marks`, under the graph's legend.
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNow, type TimeApi } from "../hooks.ts";
@@ -9,9 +10,6 @@ import { MEANING, Notice, cn } from "./ui.tsx";
 import { areaPath, trendOf, STEP_MS as TREND_STEP } from "../trend.ts";
 import { MARK_LEAD_MS, group, hourLabels, playheadFrac, stamp, windowOf, type Group } from "../timebar.ts";
 
-const STEP_MS = 60_000;
-const BIG_STEP_MS = 10 * 60_000;
-const HOUR_STEP_MS = 3600_000;
 /** A click within this many pixels of a mark is on the mark. */
 const REACH = 7;
 
@@ -76,31 +74,20 @@ export function TimeBar({ time, attached = false }: { time: TimeApi; attached?: 
     return best;
   };
   const here = s.live ? wall : s.at;
+  const shownAt = s.live ? (viewingToday ? wall : end) : s.at;
   const key = (e: React.KeyboardEvent) => {
-    const step = e.shiftKey ? BIG_STEP_MS : STEP_MS;
-    let to: number | undefined;
-    if (e.key === "ArrowLeft" || e.key === "ArrowDown") to = here - step;
-    else if (e.key === "ArrowRight" || e.key === "ArrowUp") to = here + step;
-    else if (e.key === "PageDown") to = here - HOUR_STEP_MS;
-    else if (e.key === "PageUp") to = here + HOUR_STEP_MS;
-    else if (e.key === "Home") to = start;
-    else if (e.key === "End") to = end;
-    if (to === undefined) return;
+    if (e.key !== " ") return;
     e.preventDefault();
-    if (s.live && to >= wall - 1000) return;
-    // A step keeps playing if it was playing (and from live, plays on from there); paused, it stays paused.
-    time.seek(Math.max(start, Math.min(end, to)), s.live || s.playing);
+    if (s.live) return time.pause();
+    if (s.playing) time.pause();
+    else if (!s.busy) time.play();
   };
   const byDay = s.view.day;
-  const sorted = [...marks].reverse();
   return (
     <section data-steady="timebar" aria-labelledby="bar-h" className={cn("panel min-w-0 p-3", attached && "!rounded-t-none")}>
       <h2 id="bar-h" className="sr-only">
         Time
       </h2>
-      <span role="status" className="sr-only">
-        {s.live ? "Live" : "Not live"}
-      </span>
       <div className="flex min-w-0 items-stretch gap-2">
         <div
           ref={track}
@@ -180,54 +167,20 @@ export function TimeBar({ time, attached = false }: { time: TimeApi; attached?: 
       </div>
       {/* Always this tall, live or not, so nothing moves when the bar changes what it offers. */}
       <div className="mt-2 flex h-9 min-w-0 items-center gap-2 overflow-x-auto overflow-y-hidden">
-        {!s.live && (
-          <>
-            <button type="button" className="ctl shrink-0" aria-label={s.playing ? "Pause" : "Play"} onClick={s.playing ? time.pause : time.play} disabled={s.busy && !s.playing}>
-              <span aria-hidden className="inline-block w-6 text-center">
-                {s.playing ? "❚❚" : "▶"}
-              </span>
-            </button>
-            <SpeedMenu speed={s.speed} onPick={time.setSpeed} />
-          </>
-        )}
+        <button type="button" className="ctl shrink-0" aria-label={s.playing || s.live ? "Pause" : "Play"} onClick={s.playing || s.live ? time.pause : time.play} disabled={s.busy && !s.playing && !s.live}>
+          <span aria-hidden className="inline-block w-6 text-center">
+            {s.playing || s.live ? "❚❚" : "▶"}
+          </span>
+        </button>
+        <SpeedMenu speed={s.live ? 1 : s.speed} onPick={time.setSpeed} disabled={s.live} />
         <span className={cn("ml-auto shrink-0 whitespace-nowrap font-mono text-xs", s.live ? "text-muted" : "text-human")} aria-live="off">
-          {s.live ? (viewingToday ? "Drag the bar to go back" : stamp(end).slice(5, 16)) : <>
-              <span className="sr-only">{stamp(s.at)}</span>
-              <span aria-hidden className="sm:hidden">◷ {stamp(s.at).slice(11, 19)}</span>
-              <span aria-hidden className="hidden sm:inline">◷ {stamp(s.at)}</span>
-            </>}
+          <span className="sr-only">{stamp(shownAt)}</span>
+          <span aria-hidden className="sm:hidden">◷ {stamp(shownAt).slice(11, 19)}</span>
+          <span aria-hidden className="hidden sm:inline">◷ {stamp(shownAt)}</span>
         </span>
-        {viewingToday ? (
-          <button type="button" className={cn("ctl shrink-0 font-semibold", s.live ? "text-active" : "")} aria-pressed={s.live} onClick={time.goLive}>
-            <span aria-hidden className={s.live ? "pulse" : undefined}>●</span> Live
-          </button>
-        ) : (
-          !s.live && (
-            <button type="button" className="ctl shrink-0" onClick={time.goLive}>
-              Go live
-            </button>
-          )
-        )}
       </div>
       <div className="mt-2 space-y-2">
       {trend.peak > 0 && <p className="text-xs text-muted">Up to {trend.peak} {trend.peak === 1 ? "agent" : "agents"} at once.</p>}
-      {/* The "not live" notice: its place is always here, so it comes and goes without moving anything or covering a control. */}
-      <p className="grid text-xs text-muted" aria-live="off">
-        {[s.live ? "" : `Not live: the graph is at ${stamp(s.at)}${s.playing ? `, playing at ${s.speed}×` : ", paused"}.`, "Not live: the graph is at 0000-00-00 00:00:00 UTC, playing at 14400×."].map((text, i) => (
-          <span key={i} className="[grid-area:1/1]" {...(i ? { "aria-hidden": true, style: { visibility: "hidden" } } : { title: "The graph, its list, its panel and the feed on the graph page show that moment; the Tickets page, Now, Finished and the dashboard are the instance as it is now." })}>
-            {i === 0 && !s.live && <strong className="text-fg">Not live</strong>}
-            {i === 0 ? text.replace(/^Not live/, "") : text}
-          </span>
-        ))}
-      </p>
-      {/* Both wordings share one cell, so it is as tall as the longer one and nothing moves when the view changes between a day and today. */}
-      <p className="grid text-xs text-muted">
-        {[byDay ? `The day ${byDay} (UTC).` : "The last 24 hours (UTC).", "The day 0000-00-00 (UTC)."].map((head, i) => (
-          <span key={i} className="[grid-area:1/1]" {...(i ? { "aria-hidden": true, style: { visibility: "hidden" } } : {})}>
-            {head} Click or drag to go to a moment and watch from there; arrows step a minute (Shift: ten), Page Up and Down an hour, Home the start, End {i === 0 && viewingToday ? "live" : "the end"}.
-          </span>
-        ))}
-      </p>
       <div className="flex flex-wrap items-center gap-2">
         <div className="ml-auto">
           <DayControl day={byDay} wall={wall} onPick={(day) => time.setView({ day })} />
@@ -240,34 +193,42 @@ export function TimeBar({ time, attached = false }: { time: TimeApi; attached?: 
         </Notice>
       )}
       {byDay && marks.length === 0 && <p className="text-xs text-muted">Nothing is marked on this day (no question, block or refusal), or nothing was recorded.</p>}
-      <details className="text-sm">
-        <summary className="cursor-pointer text-muted">Marks on the bar ({marks.length}): questions, blocks and refusals</summary>
-        {/* In here, not in the page's flow: a line that comes and goes with live would move what is below the bar. */}
-        {s.note && <p className="mt-1 text-xs text-muted">{s.note}.</p>}
-        {marks.length === 0 ? (
-          <p className="mt-1 text-xs text-muted">None in this stretch.</p>
-        ) : (
-          <ul className="mt-1 max-h-48 space-y-0.5 overflow-auto" aria-label="Marks">
-            {sorted.slice(0, 300).map((m, i) => {
-              const meaning = MEANING[m.kind];
-              return (
-                <li key={i}>
-                  <button type="button" className="flex w-full min-w-0 items-baseline gap-2 rounded px-1 py-0.5 text-left hover:bg-line/40" onClick={() => time.seek(m.at - MARK_LEAD_MS)}>
-                    <span className={cn("shrink-0 font-semibold", meaning.text)}>
-                      <span aria-hidden>{meaning.glyph} </span>
-                      {meaning.label}
-                    </span>
-                    <span className="shrink-0 font-mono text-xs text-muted">{stamp(m.at).slice(5, 19)}</span>
-                    {m.ticket && <span className="shrink-0 font-mono text-xs">{m.ticket}</span>}
-                    <span className="min-w-0 truncate text-xs text-muted">{m.text}</span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </details>
       </div>
     </section>
+  );
+}
+
+/** The marks on the bar as a list of buttons, collapsed; it sits under the graph's legend. */
+export function Marks({ time }: { time: TimeApi }) {
+  const { state: s, marks } = time;
+  const sorted = [...marks].reverse();
+  return (
+    <details className="text-sm">
+      <summary className="cursor-pointer text-muted">Marks on the bar ({marks.length}): questions, blocks and refusals</summary>
+      {/* In here, not in the page's flow: a line that comes and goes with live would move what is below the bar. */}
+      {s.note && <p className="mt-1 text-xs text-muted">{s.note}.</p>}
+      {marks.length === 0 ? (
+        <p className="mt-1 text-xs text-muted">None in this stretch.</p>
+      ) : (
+        <ul className="mt-1 max-h-48 space-y-0.5 overflow-auto" aria-label="Marks">
+          {sorted.slice(0, 300).map((m, i) => {
+            const meaning = MEANING[m.kind];
+            return (
+              <li key={i}>
+                <button type="button" className="flex w-full min-w-0 items-baseline gap-2 rounded px-1 py-0.5 text-left hover:bg-line/40" onClick={() => time.seek(m.at - MARK_LEAD_MS)}>
+                  <span className={cn("shrink-0 font-semibold", meaning.text)}>
+                    <span aria-hidden>{meaning.glyph} </span>
+                    {meaning.label}
+                  </span>
+                  <span className="shrink-0 font-mono text-xs text-muted">{stamp(m.at).slice(5, 19)}</span>
+                  {m.ticket && <span className="shrink-0 font-mono text-xs">{m.ticket}</span>}
+                  <span className="min-w-0 truncate text-xs text-muted">{m.text}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </details>
   );
 }

@@ -21,7 +21,7 @@ export function render(which: "tickets" | "down" | "chat" | "answerable" | "stop
     case "down":
       return renderToString(<Tickets state={{ error: new ApiError("socket missing", "regisseur", false), loading: false }} />);
     case "chat":
-      return renderToString(<Chat messages={data as Message[]} />);
+      return Array.isArray(data) ? renderToString(<Chat messages={data as Message[]} />) : renderToString(<Chat {...(data as { messages: Message[]; ticket?: string })} />);
     case "answerable":
       return renderToString(<Chat messages={data as Message[]} answer={async () => {}} />);
     case "actions":

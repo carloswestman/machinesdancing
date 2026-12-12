@@ -3,6 +3,7 @@ import { bodyText, endpointTitle, isRefused, openQuestions, type Message } from 
 import { Link, Scroll, MEANING, cn, time } from "./ui.tsx";
 import { answerKey } from "../drafts.ts";
 import { AnswerBox } from "./Actions.tsx";
+import { prLabel } from "../metrics.ts";
 import { asReview } from "../review.ts";
 import { VerdictChip } from "./Review.tsx";
 
@@ -20,7 +21,42 @@ function noteOf(m: Message, ids: ReadonlySet<string>): string | undefined {
   return typeof n === "string" && ids.has(n) ? n : undefined;
 }
 
-export function Bubble({ m, open, answer, note }: { m: Message; open: boolean; answer?: Answer; note?: string }) {
+/** Whether a ref is the page of the ticket this conversation is on: noise there. */
+function isOwnTicket(ref: string, ticket?: string): boolean {
+  if (!ticket) return false;
+  try {
+    return decodeURIComponent(new URL(ref).pathname).endsWith(`/tickets/${ticket}.md`);
+  } catch {
+    return false;
+  }
+}
+
+/** A ready-for-review body as its three fields; undefined for any other body. */
+function readyFields(m: Message): { pull_request?: string; head?: string; summary?: string } | undefined {
+  const b = m.body;
+  if (m.type !== "ready-for-review" || !b || typeof b !== "object" || Array.isArray(b)) return undefined;
+  const o = b as Record<string, unknown>;
+  const s = (v: unknown) => (typeof v === "string" ? v : undefined);
+  return { pull_request: s(o.pull_request), head: s(o.head), summary: s(o.summary) };
+}
+
+function ReadyFields({ f }: { f: NonNullable<ReturnType<typeof readyFields>> }) {
+  const pr = f.pull_request;
+  return (
+    <dl className="mt-1 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-sm">
+      <dt className="text-muted">Pull request</dt>
+      <dd className="min-w-0 [overflow-wrap:anywhere]">{pr ? <Link href={pr}>{prLabel(pr)}</Link> : "—"}</dd>
+      <dt className="text-muted">Commit</dt>
+      <dd className="min-w-0 font-mono">{f.head ? f.head.slice(0, 7) : "—"}</dd>
+      <dt className="text-muted">Summary</dt>
+      <dd className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{f.summary ?? "—"}</dd>
+    </dl>
+  );
+}
+
+export function Bubble({ m, open, answer, note, ticket }: { m: Message; open: boolean; answer?: Answer; note?: string; ticket?: string }) {
+  const fields = readyFields(m);
+  const refs = (m.refs ?? []).filter((r) => !isOwnTicket(r, ticket));
   const { name, side } = who(m.from);
   const refused = isRefused(m);
   const glow = refused ? MEANING.refused.glow : open ? MEANING.question.glow : "transparent";
@@ -56,7 +92,7 @@ export function Bubble({ m, open, answer, note }: { m: Message; open: boolean; a
           <span className="ml-auto font-mono">{time(m.at)}</span>
         </header>
         {/* Agent text, as text: no markup, no style. */}
-        <p className="mt-1 whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{bodyText(m)}</p>
+        {fields ? <ReadyFields f={fields} /> : <p className="mt-1 whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{bodyText(m)}</p>}
         {note && (
           <p className="mt-1 text-xs">
             <a
@@ -72,9 +108,9 @@ export function Bubble({ m, open, answer, note }: { m: Message; open: boolean; a
             </a>
           </p>
         )}
-        {m.refs && m.refs.length > 0 && (
+        {refs.length > 0 && (
           <ul className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs">
-            {m.refs.map((r) => (
+            {refs.map((r) => (
               <li key={r} className="min-w-0 [overflow-wrap:anywhere]">
                 <span className="text-muted">ref </span>
                 <Link href={r}>{r}</Link>
@@ -88,7 +124,8 @@ export function Bubble({ m, open, answer, note }: { m: Message; open: boolean; a
   );
 }
 
-export function Chat({ messages, answer, className }: { messages: Message[]; answer?: Answer; className?: string }) {
+/** `ticket`: the ticket this is the conversation of; a ref to its own page isn't shown. */
+export function Chat({ messages, answer, className, ticket }: { messages: Message[]; answer?: Answer; className?: string; ticket?: string }) {
   const open = openQuestions(messages);
   const ids = new Set(messages.map((m) => m.id));
   const end = useRef<HTMLLIElement>(null);
@@ -101,7 +138,7 @@ export function Chat({ messages, answer, className }: { messages: Message[]; ans
     <Scroll className={className ?? "h-[60vh] min-h-72"}>
       <ol className="space-y-3 p-3" aria-label="Conversation">
         {messages.map((m) => (
-          <Bubble key={m.id} m={m} open={open.has(m.id)} answer={answer} note={noteOf(m, ids)} />
+          <Bubble key={m.id} m={m} open={open.has(m.id)} answer={answer} note={noteOf(m, ids)} ticket={ticket} />
         ))}
         <li ref={end} aria-hidden />
       </ol>

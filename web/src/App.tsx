@@ -5,6 +5,7 @@ import { Finished, Slots, Tickets } from "./components/Tickets.tsx";
 import { TicketView } from "./components/TicketView.tsx";
 import { LeadPage } from "./components/Lead.tsx";
 import { Feed } from "./components/Feed.tsx";
+import { LiveStatus } from "./components/LiveStatus.tsx";
 import { Badge } from "./components/ui.tsx";
 import { Now, OverTime } from "./components/Dashboard.tsx";
 import { Waiting } from "./components/Actions.tsx";
@@ -45,15 +46,7 @@ export function App() {
             ),
           )}
           {live.connected ? (
-            // As wide as its longest word, so the badges' line doesn't wrap when it turns "live" <-> "not live".
-            <span className="inline-grid">
-              <span className="flex [grid-area:1/1]">
-                <Badge kind="active">{live.replay ? "replay" : live.past ? "not live" : "live"}</Badge>
-              </span>
-              <span aria-hidden className="invisible flex [grid-area:1/1]">
-                <Badge kind="active">not live</Badge>
-              </span>
-            </span>
+            <LiveStatus replay={!!live.replay} past={live.past} goLive={live.time?.goLive} />
           ) : <span className="flex" title={live.why ?? undefined}><Badge kind="blocked">{live.why ? (live.replay ? live.why : "stream lost") : "connecting…"}</Badge></span>}
         </div>
       </header>

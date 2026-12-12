@@ -156,7 +156,7 @@ export function LeadRunning({ lead, drafts, slots, queue, messages, notice, answ
             Conversation
           </h3>
           {notice}
-          {messages ? <Chat messages={messages} answer={answer} className="h-[60vh] min-h-72 md:h-[calc(100vh-22rem)]" /> : !notice && <p className="text-muted">Loading…</p>}
+          {messages ? <Chat messages={messages} answer={answer} ticket={lead.ticket} className="h-[60vh] min-h-72 md:h-[calc(100vh-22rem)]" /> : !notice && <p className="text-muted">Loading…</p>}
           <AskBox send={ask} draftKey={noteKey(lead.ticket, "lead")} agents={agents} label="Write to the lead" disabled={agents.length === 0 || status === "starting"} />
           {agents.length === 0 && <p className="text-sm text-muted">The lead has no VM yet: a note can be sent once it starts.</p>}
         </section>
