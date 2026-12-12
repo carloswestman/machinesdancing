@@ -4,7 +4,7 @@
 // events, a VM's egress), so a replay never reads the live instance. Positions are in the graph's
 // CSS pixels (the graph is as wide as its container), and a node keeps its place for as long as it exists.
 
-import { barreReason, barreTarget, isDnsRefusal, isRefused, LookupRefusals, ulidTime, type Agent, type Message, type Ticket, type TicketEvent } from "./model.ts";
+import { barreReason, barreTarget, isDnsRefusal, isRefused, LookupRefusals, ulidTime, waitOf, type Agent, type Message, type Ticket, type TicketEvent } from "./model.ts";
 import type { ReplayLine } from "./replay.ts";
 import { Camera, NAME_ZOOM } from "./camera.ts";
 
@@ -29,7 +29,16 @@ export function agentLook(n: { role: string }): { doubleOutline: boolean; tag?: 
   return n.role === LEAD_ROLE ? { doubleOutline: true, tag: LEAD_ROLE } : { doubleOutline: false };
 }
 /** What an agent node shows. `turn`: in a turn. `waiting`: between turns, or its work in review. */
-export type AgentState = "turn" | "waiting" | "blocked" | "question" | "gone";
+export type AgentState = "turn" | "waiting" | "blocked" | "question" | "review" | "gone";
+
+/** A pull request an agent waits on the human to review. */
+export interface ReviewWait {
+  /** The id of its ready-for-review. */
+  id: string;
+  /** When it was sent (ms), if known. */
+  at?: number;
+  pull_request?: string;
+}
 
 export interface Question {
   id: string;
@@ -59,6 +68,7 @@ export interface AgentNode {
   state: AgentState;
   reason?: string;
   question?: Question;
+  review?: ReviewWait;
   turns: number;
   tokens: number;
   slot: number;
@@ -207,7 +217,7 @@ interface TicketRec {
 
 /** An item of "what needs the human", in the order of weight. */
 export interface Attention {
-  kind: "question" | "blocked" | "refused";
+  kind: "question" | "review" | "blocked" | "refused";
   /** What it's on: an agent node or an edge. */
   target: { node: string } | { edge: string };
   ticket?: string;
@@ -216,6 +226,9 @@ export interface Attention {
   /** For a question: how long it has waited (ms), if known. */
   waited?: number;
   at?: number;
+  /** For a review: its pull request, and whether a lead proposed a review of the ticket. */
+  pull_request?: string;
+  proposed?: boolean;
 }
 
 export interface BarreLine {
@@ -272,6 +285,8 @@ export class GraphStore {
   private synced = false;
   private tickets = new Map<string, TicketRec>();
   private vmTicket = new Map<string, string>();
+  /** The tickets a lead sent a `propose-review` on. */
+  private proposedReviews = new Set<string>();
   /** The ticket a VM works on, when known (its node's, or the last one seen for it). */
   ticketOfVm(vm: string): string | undefined {
     return this.nodes.get(vm)?.ticket ?? this.vmTicket.get(vm);
@@ -304,6 +319,7 @@ export class GraphStore {
     this.synced = false;
     this.tickets.clear();
     this.vmTicket.clear();
+    this.proposedReviews.clear();
     this.egress.clear();
     this.lookups = new LookupRefusals();
     this.hubMessages = { human: [], system: [] };
@@ -443,15 +459,16 @@ export class GraphStore {
     return HUBS.map((h) => hubRect(this, h));
   }
 
-  private needsAt = { version: -1, at: 0, map: new Map<string, "question" | "blocked" | "refused">() };
+  private needsAt = { version: -1, at: 0, map: new Map<string, "question" | "review" | "blocked" | "refused">() };
   /** The agents that need the human and why, by weight (kept for a second: every frame asks). */
-  needs(now = this.now()): Map<string, "question" | "blocked" | "refused"> {
+  needs(now = this.now()): Map<string, "question" | "review" | "blocked" | "refused"> {
     const c = this.needsAt;
     if (c.version === this.version && Math.abs(now - c.at) < 1000) return c.map;
-    const m = new Map<string, "question" | "blocked" | "refused">();
+    const m = new Map<string, "question" | "review" | "blocked" | "refused">();
     for (const f of this.refusals) if (this.marked(f, now) && this.nodes.has(f.vm)) m.set(f.vm, "refused");
     for (const n of this.nodes.values()) {
       if (n.state === "question" && n.question) m.set(n.vm, "question");
+      else if (n.state === "review" && n.review) m.set(n.vm, "review");
       else if (n.state === "blocked") m.set(n.vm, "blocked");
       else if (this.nodeRefusal(n, now)) m.set(n.vm, "refused");
     }
@@ -670,7 +687,20 @@ export class GraphStore {
         if (n) {
           n.turns = typeof e.turn === "number" ? e.turn : n.turns + 1;
           n.tokens += typeof e.tokens === "number" ? e.tokens : 0;
-          this.to(n, n.question ? "question" : "waiting");
+          this.to(n, n.question ? "question" : n.review ? "review" : "waiting");
+        }
+        break;
+      case "wait.started":
+        if (n && str(e.type) === "ready-for-review") {
+          const id = str(e.message);
+          n.review = { id, at: ulidTime(id) ?? at, pull_request: (ticket && this.tickets.get(ticket)?.pull_request) || undefined };
+          if (n.state !== "turn") this.to(n, "review");
+        }
+        break;
+      case "wait.ended":
+        if (n && str(e.type) === "ready-for-review") {
+          n.review = undefined;
+          if (n.state === "review") this.to(n, "waiting");
         }
         break;
       case "agent.blocked":
@@ -690,7 +720,7 @@ export class GraphStore {
           if (e.to === "blocked") {
             this.to(on, "blocked");
             on.reason = str(e.why) || on.reason;
-          } else if (on.state === "blocked") this.to(on, on.question ? "question" : "waiting");
+          } else if (on.state === "blocked") this.to(on, on.question ? "question" : on.review ? "review" : "waiting");
         }
         break;
       }
@@ -730,6 +760,13 @@ export class GraphStore {
           this.hubMessages[h].push(msg);
           if (this.hubMessages[h].length > MAX_KEPT) this.hubMessages[h].shift();
         }
+      }
+    }
+    if (m.type === "propose-review" && !isRefused(m)) {
+      const refs = (m as { refs?: unknown }).refs;
+      for (const r of Array.isArray(refs) ? refs : []) {
+        const t = typeof r === "string" ? /\/tickets\/([^/]+?)\.md$/.exec(r)?.[1] : undefined;
+        if (t) this.proposedReviews.add(t);
       }
     }
     if (!vm) return;
@@ -785,7 +822,7 @@ export class GraphStore {
     const seen = new Set<string>();
     let structural = false;
     // The page's first list places the agents that need the human first (they are what Fit shows first); a place is kept after.
-    const need = (a: { waiting_for_answer?: unknown; status?: unknown }, t: Ticket) => (a.waiting_for_answer ? 0 : (typeof a.status === "object" && a.status !== null && "blocked" in a.status) || t.state === "blocked" ? 1 : 2);
+    const need = (a: Agent, t: Ticket) => (waitOf(a)?.kind === "question" ? 0 : waitOf(a) ? 1 : (typeof a.status === "object" && a.status !== null && "blocked" in a.status) || t.state === "blocked" ? 2 : 3);
     const agents = list.flatMap((t) => (t.agents ?? []).map((a) => ({ t, a })));
     if (first) agents.sort((x, y) => need(x.a, x.t) - need(y.a, y.t));
     for (const { t, a } of agents) {
@@ -805,11 +842,19 @@ export class GraphStore {
       } else n.role = a.role;
       const blocked = typeof a.status === "object" && a.status !== null && "blocked" in a.status;
       const gone = a.status === "gone";
-      if (a.waiting_for_answer) {
-        if (n.question?.id !== a.waiting_for_answer) n.question = { id: a.waiting_for_answer, at: ulidTime(a.waiting_for_answer), text: "" };
+      const w = waitOf(a);
+      if (w?.kind === "question") {
+        if (n.question?.id !== w.message) n.question = { id: w.message, at: ulidTime(w.message), text: "" };
+        n.review = undefined;
         this.to(n, "question");
+      } else if (w?.kind === "review") {
+        n.question = undefined;
+        if (n.review?.id !== w.message) n.review = { id: w.message, at: ulidTime(w.message) };
+        n.review.pull_request = t.pull_request ?? undefined;
+        this.to(n, a.in_turn ? "turn" : "review");
       } else {
         if (n.question) n.question = undefined;
+        n.review = undefined;
         this.to(n, gone ? "gone" : blocked || t.state === "blocked" ? "blocked" : a.in_turn ? "turn" : "waiting");
       }
       if (blocked) n.reason = (a.status as { blocked?: { reason?: string } }).blocked?.reason;
@@ -834,6 +879,7 @@ export class GraphStore {
         tokens: n.tokens,
         in_turn: n.state === "turn",
         waiting_for_answer: n.question?.id ?? null,
+        waiting_for_human: n.question ? { message: n.question.id, type: "question" } : n.review ? { message: n.review.id, type: "ready-for-review" } : null,
       }));
     return { ticket: id, title: r.title, state: r.state, reason: r.reason, pull_request: r.pull_request, agents };
   }
@@ -857,15 +903,20 @@ export class GraphStore {
   /** What needs the human, in the order of weight: questions (the longest wait first), blocked tickets, refusals (the newest first). */
   attention(now = this.now()): Attention[] {
     const q: Attention[] = [];
+    const rv: Attention[] = [];
     const b: Attention[] = [];
     for (const n of this.nodes.values()) {
       if (n.state === "question" && n.question) {
         q.push({ kind: "question", target: { node: n.id }, ticket: n.ticket, vm: n.vm, text: n.question.text, waited: n.question.at === undefined ? undefined : Math.max(0, now - n.question.at), at: n.question.at });
+      } else if (n.state === "review" && n.review) {
+        const pull_request = n.review.pull_request ?? this.tickets.get(n.ticket)?.pull_request;
+        rv.push({ kind: "review", target: { node: n.id }, ticket: n.ticket, vm: n.vm, text: "", waited: n.review.at === undefined ? undefined : Math.max(0, now - n.review.at), at: n.review.at, pull_request, proposed: this.proposedReviews.has(n.ticket) });
       } else if (n.state === "blocked") {
         b.push({ kind: "blocked", target: { node: n.id }, ticket: n.ticket, vm: n.vm, text: n.reason ?? "blocked" });
       }
     }
     q.sort((x, y) => (y.waited ?? -1) - (x.waited ?? -1) || (x.ticket ?? "").localeCompare(y.ticket ?? ""));
+    rv.sort((x, y) => (y.waited ?? -1) - (x.waited ?? -1) || (x.ticket ?? "").localeCompare(y.ticket ?? ""));
     b.sort((x, y) => (x.ticket ?? "").localeCompare(y.ticket ?? ""));
     const r: Attention[] = [];
     for (const f of this.refusals) {
@@ -873,18 +924,19 @@ export class GraphStore {
       if (!this.nodes.has(f.vm)) continue;
       r.push({ kind: "refused", target: f.edge ? { edge: f.edge } : { node: nodeId(f.vm) }, ticket: f.ticket, vm: f.vm, text: f.text, at: f.at });
     }
-    return [...q, ...b, ...r];
+    return [...q, ...rv, ...b, ...r];
   }
 
   /** Agents in the order of weight: the same order as the list. */
   ordered(now = this.now()): AgentNode[] {
-    const w = (n: AgentNode) => (n.state === "question" ? 0 : n.state === "blocked" ? 1 : this.nodeRefusal(n, now) ? 2 : n.state === "turn" ? 3 : 4);
+    const w = (n: AgentNode) => (n.state === "question" ? 0 : n.state === "review" ? 1 : n.state === "blocked" ? 2 : this.nodeRefusal(n, now) ? 3 : n.state === "turn" ? 4 : 5);
     return [...this.nodes.values()].sort((a, b) => w(a) - w(b) || a.ticket.localeCompare(b.ticket));
   }
 }
 
 export const STATE_WORD: Record<AgentState, { glyph: string; word: string }> = {
   question: { glyph: "?", word: "question waiting" },
+  review: { glyph: "?", word: "review" },
   blocked: { glyph: "■", word: "blocked" },
   turn: { glyph: "●", word: "in a turn" },
   waiting: { glyph: "○", word: "waiting" },

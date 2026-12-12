@@ -228,7 +228,7 @@ export function hidden(g: GraphStore, c: Cam, v: View): Record<Side, Hidden> {
     const side: Side = y + r.h * c.k < 0 ? "above" : y > v.h ? "below" : x + r.w * c.k < 0 ? "left" : "right";
     out[side].count++;
     const dist = side === "above" ? -(y + r.h * c.k) : side === "below" ? y - v.h : side === "left" ? -(x + r.w * c.k) : x - v.w;
-    const weight = need.get(n.vm) === "question" ? 0 : need.get(n.vm) === "blocked" ? 1 : need.get(n.vm) === "refused" ? 2 : 3;
+    const weight = need.get(n.vm) === "question" ? 0 : need.get(n.vm) === "review" ? 1 : need.get(n.vm) === "blocked" ? 2 : need.get(n.vm) === "refused" ? 3 : 4;
     const score = weight * 1e6 + dist;
     if (score < (best.get(side) ?? Infinity)) {
       best.set(side, score);

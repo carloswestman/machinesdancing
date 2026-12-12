@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useEvents, useTicket, type Live } from "../hooks.ts";
-import { isDraft, isFinished, type Ticket } from "../model.ts";
+import { isDraft, isFinished, waitOf, type Ticket } from "../model.ts";
 import { useConversation } from "./useConversation.ts";
 import * as write from "../write.ts";
 import type { Choices } from "../ticketForm.ts";
@@ -56,7 +56,8 @@ export function TicketAgents({ ticket }: { ticket?: Ticket }) {
       {agents.map((a) => (
         <AgentLine key={a.vm} a={a} />
       ))}
-      {agents.some((a) => a.waiting_for_answer) && <Badge kind="question" />}
+      {agents.some((a) => waitOf(a)?.kind === "question") && <Badge kind="question" />}
+      {!agents.some((a) => waitOf(a)?.kind === "question") && agents.some((a) => waitOf(a)?.kind === "review") && <Badge kind="review" />}
     </section>
   );
 }

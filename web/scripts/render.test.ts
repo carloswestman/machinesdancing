@@ -100,11 +100,21 @@ test("a draft's ticket view has Queue, Edit and Discard and no Stop; a queued ti
 });
 
 test("the questions waiting say how long, and open their ticket", () => {
-  const html = render("waiting", [{ ticket: "t1", title: hostile, agent: "worker vm1", question: "Q", waited: 5 * 60_000 }]);
+  const html = render("waiting", [{ ticket: "t1", title: hostile, agent: "worker vm1", question: "Q", kind: "question", waited: 5 * 60_000 }]);
   assert.match(html, /waiting 5m/);
   assert.ok(html.includes('href="/tickets/t1"'));
   assert.ok(!html.includes("<img"));
-  assert.match(render("waiting", []), /No agent is waiting/);
+  assert.match(render("waiting", []), /Nothing is waiting for you\./);
+});
+
+test("a review waiting links to its pull request", () => {
+  const html = render("waiting", [
+    { ticket: "t1", agent: "worker vm1", question: "Q", kind: "question", waited: 60_000 },
+    { ticket: "t2", agent: "worker vm2", question: "R", kind: "review", pull_request: "https://github.com/o/r/pull/132", waited: 12 * 60_000 },
+  ]);
+  assert.ok(html.indexOf("t1") < html.indexOf("t2"));
+  assert.ok(html.includes('href="https://github.com/o/r/pull/132"'));
+  assert.match(html, /PR #132(<!-- -->)? to review/);
 });
 
 const sec = { needs: [], available: true, unavailable: [] as string[] };
