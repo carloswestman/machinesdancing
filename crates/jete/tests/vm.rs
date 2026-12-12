@@ -250,6 +250,14 @@ fn listed_state(id: &str) -> State {
     vms.iter().find(|v| v.id == id).unwrap().state()
 }
 
+/// The guest has `addr` configured on its interface, as its kernel reports
+/// it in /proc/net/fib_trie (the image has no `ip`).
+async fn assert_guest_address(vm: &Vm, addr: &str) {
+    let (_, trie) = exec(vm, &["cat", "/proc/net/fib_trie"], None).await;
+    let local = trie.lines().any(|l| l.trim() == format!("|-- {addr}"));
+    assert!(local, "{addr} not configured in the guest:\n{trie}");
+}
+
 /// Nothing of a running VM is left: process, cgroup, tap and rules.
 fn assert_not_running(vm: &Vm, pid: u32) {
     assert!(!alive(pid), "process {pid} survived");
@@ -271,6 +279,7 @@ async fn a_stopped_vm_keeps_its_disk_and_starts_again_as_it_was() {
         vm.pid.unwrap(),
     );
     assert_eq!(listed_state(&id), State::Running);
+    assert_guest_address(vm, &net.guest.to_string()).await;
     let (code, _) = exec(vm, &["sh", "-c", "echo kept > /root/file && sync"], None).await;
     assert_eq!(code, 0);
 
@@ -291,8 +300,7 @@ async fn a_stopped_vm_keeps_its_disk_and_starts_again_as_it_was() {
     assert_eq!(vm.network.as_ref().unwrap(), &net);
     let (_, out) = exec(vm, &["cat", "/root/file"], None).await;
     assert_eq!(out, "kept\n", "the disk didn't survive");
-    let (_, out) = exec(vm, &["ip", "-4", "-br", "addr", "show", "eth0"], None).await;
-    assert!(out.contains(&net.guest.to_string()), "{out}");
+    assert_guest_address(vm, &net.guest.to_string()).await;
     let uid_now = proc_status(vm.pid.unwrap(), "Uid");
     assert!(uid_now.starts_with(&format!("{uid}\t{uid}")), "{uid_now}");
     assert!(net.exists().unwrap(), "no tap or rules after start");
