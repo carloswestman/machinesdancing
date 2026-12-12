@@ -272,6 +272,10 @@ export class GraphStore {
   private synced = false;
   private tickets = new Map<string, TicketRec>();
   private vmTicket = new Map<string, string>();
+  /** The ticket a VM works on, when known (its node's, or the last one seen for it). */
+  ticketOfVm(vm: string): string | undefined {
+    return this.nodes.get(vm)?.ticket ?? this.vmTicket.get(vm);
+  }
   private egress = new Map<string, BarreLine[]>();
   private lookups = new LookupRefusals();
   private hubMessages: Record<"human" | "system", Message[]> = { human: [], system: [] };

@@ -304,6 +304,15 @@ function messageWords(type: string, e: Record<string, unknown>): string {
   return words ? (type === "note" ? words : `${type} · ${words}`) : type;
 }
 
+/** The refs of a message worth showing: not one that is the link its fields already show (the pull request of a ready-for-review, review or conflict; the review's URL). */
+export function visibleRefs(m: { type?: string; body?: unknown; refs?: string[] }): string[] {
+  const b = m.body && typeof m.body === "object" && !Array.isArray(m.body) ? (m.body as Record<string, unknown>) : undefined;
+  const shown = new Set<string>();
+  if (b && (m.type === "ready-for-review" || m.type === "conflict") && typeof b.pull_request === "string") shown.add(b.pull_request);
+  if (b && m.type === "review" && typeof b.review === "string") shown.add(b.review);
+  return (m.refs ?? []).filter((r) => !shown.has(r));
+}
+
 /** The first ~80 characters of a message's text, on one line. */
 function snippet(text: string): string {
   const one = text.replace(/\s+/g, " ").trim();
@@ -311,11 +320,11 @@ function snippet(text: string): string {
 }
 
 /** One line of the activity feed from a stream event; undefined for a line that adds nothing (regisseur's `message` rows: the mime line for the same message is the one shown). */
-export function feedItem(source: Source | "barre", id: string | null, e: Record<string, unknown>): FeedItem | undefined {
+export function feedItem(source: Source | "barre", id: string | null, e: Record<string, unknown>, ticketOf?: (vm: string) => string | undefined): FeedItem | undefined {
   const s = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : JSON.stringify(v));
   const key = `${source}:${id ?? Math.random()}`;
   if (source === "barre") {
-    const text = `barre refused ${s(e.vm)} → ${barreTarget(e)}${barreReason(e) ? `: ${barreReason(e)}` : ""}`;
+    const text = `barre refused ${(typeof e.ticket === "string" && e.ticket) || ticketOf?.(s(e.vm)) || s(e.vm)} → ${barreTarget(e)}${barreReason(e) ? `: ${barreReason(e)}` : ""}`;
     return { key, source, at: s(e.at) || undefined, text, kind: "refused" };
   }
   if (source === "mime") {
