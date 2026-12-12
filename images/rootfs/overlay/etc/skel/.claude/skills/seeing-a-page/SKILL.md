@@ -35,6 +35,11 @@ the rule. Without `--fixture FILE` the replay's generated day answers `/api/hist
 Say what you looked at: these are **this VM's renders, with the image's fonts** (DejaVu Sans, Liberation), not
 the human's browser. Spacing and wrapping are good evidence; exact glyph shapes are not.
 
+The screenshots are for your own eyes: **don't commit them**, to the ticket's branch or anywhere
+else, and don't send them. Say in words, in the pull request or your review, what you saw at each
+width and what you couldn't check. `web/shots/`, the default `--out`, is ignored by git; with
+another `--out`, put it outside the repo (`--out /tmp/shots`).
+
 ## Frame rates
 
 `node spike/measure.mjs --steady` (and `--app`, `--seek`; the file's header says what each does)
