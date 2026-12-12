@@ -211,8 +211,22 @@ export function TimeBar({ time, attached = false }: { time: TimeApi; attached?: 
       </div>
       <div className="mt-2 space-y-2">
       {trend.peak > 0 && <p className="text-xs text-muted">Up to {trend.peak} {trend.peak === 1 ? "agent" : "agents"} at once.</p>}
-      <p className="text-xs text-muted">
-        {byDay ? `The day ${byDay} (UTC).` : "The last 24 hours (UTC)."} Click or drag to go to a moment and watch from there; arrows step a minute (Shift: ten), Page Up and Down an hour, Home the start, End {viewingToday ? "live" : "the end"}.
+      {/* The "not live" notice: its place is always here, so it comes and goes without moving anything or covering a control. */}
+      <p className="grid text-xs text-muted" aria-live="off">
+        {[s.live ? "" : `Not live: the graph is at ${stamp(s.at)}${s.playing ? `, playing at ${s.speed}×` : ", paused"}.`, "Not live: the graph is at 0000-00-00 00:00:00 UTC, playing at 14400×."].map((text, i) => (
+          <span key={i} className="[grid-area:1/1]" {...(i ? { "aria-hidden": true, style: { visibility: "hidden" } } : { title: "The graph, its list, its panel and the feed on the graph page show that moment; the Tickets page, Now, Finished and the dashboard are the instance as it is now." })}>
+            {i === 0 && !s.live && <strong className="text-fg">Not live</strong>}
+            {i === 0 ? text.replace(/^Not live/, "") : text}
+          </span>
+        ))}
+      </p>
+      {/* Both wordings share one cell, so it is as tall as the longer one and nothing moves when the view changes between a day and today. */}
+      <p className="grid text-xs text-muted">
+        {[byDay ? `The day ${byDay} (UTC).` : "The last 24 hours (UTC).", "The day 0000-00-00 (UTC)."].map((head, i) => (
+          <span key={i} className="[grid-area:1/1]" {...(i ? { "aria-hidden": true, style: { visibility: "hidden" } } : {})}>
+            {head} Click or drag to go to a moment and watch from there; arrows step a minute (Shift: ten), Page Up and Down an hour, Home the start, End {i === 0 && viewingToday ? "live" : "the end"}.
+          </span>
+        ))}
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <div className="ml-auto">
@@ -225,10 +239,11 @@ export function TimeBar({ time, attached = false }: { time: TimeApi; attached?: 
           The graph still shows what it showed. Pick another moment, or go live.
         </Notice>
       )}
-      {s.note && !s.live && <p className="text-xs text-muted">{s.note}.</p>}
       {byDay && marks.length === 0 && <p className="text-xs text-muted">Nothing is marked on this day (no question, block or refusal), or nothing was recorded.</p>}
       <details className="text-sm">
         <summary className="cursor-pointer text-muted">Marks on the bar ({marks.length}): questions, blocks and refusals</summary>
+        {/* In here, not in the page's flow: a line that comes and goes with live would move what is below the bar. */}
+        {s.note && <p className="mt-1 text-xs text-muted">{s.note}.</p>}
         {marks.length === 0 ? (
           <p className="mt-1 text-xs text-muted">None in this stretch.</p>
         ) : (
