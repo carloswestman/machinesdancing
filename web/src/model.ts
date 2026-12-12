@@ -601,3 +601,11 @@ export function timelineRows(events: TicketEvent[]): TimelineRow[] {
 export function endpointTitle(name?: string): string | undefined {
   return name === "system" ? "system: regisseur, the control plane" : undefined;
 }
+
+/** What the header says of regisseur and mime: which are down, in words, and their errors. */
+export function health(tools: Record<Source, ToolState>): { down: Source[]; text: string; title?: string } {
+  const down = (["regisseur", "mime"] as const).filter((s) => !tools[s].available);
+  if (down.length === 0) return { down, text: "regisseur and mime up" };
+  const errors = down.map((s) => tools[s].error).filter((e): e is string => !!e);
+  return { down, text: `${down.join(" and ")} down`, title: errors.length ? errors.join("; ") : undefined };
+}

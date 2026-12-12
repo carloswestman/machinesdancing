@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { timelineRow, formatSeconds, turnTokens, formatWait, ulidTime, waiting, attention, bodyText, feedItem as feedItemOrNone, addFeed, timelineRows, barreTarget, endpoints, mergeMessages, visibleRefs, openQuestions, related, safeUrl, sortTickets, splitTickets, type Message, type Ticket } from "./model.ts";
+import { timelineRow, formatSeconds, turnTokens, formatWait, ulidTime, waiting, attention, bodyText, feedItem as feedItemOrNone, addFeed, timelineRows, barreTarget, endpoints, mergeMessages, visibleRefs, health, openQuestions, related, safeUrl, sortTickets, splitTickets, type Message, type Ticket } from "./model.ts";
 
 const feedItem = (...a: Parameters<typeof feedItemOrNone>) => feedItemOrNone(...a)!;
 const agent = (o: object = {}) => ({ role: "worker", vm: "vmA", status: "active", turns: 1, tokens: 10, in_turn: false, ...o });
@@ -241,4 +241,14 @@ test("a review message shows its link once; other refs stay", () => {
   assert.deepEqual(visibleRefs({ type: "ready-for-review", body: { pull_request: pr }, refs: [pr] }), []);
   assert.deepEqual(visibleRefs({ type: "conflict", body: { pull_request: pr }, refs: [pr] }), []);
   assert.deepEqual(visibleRefs({ type: "note", body: { pull_request: pr }, refs: [pr] }), [pr]);
+});
+
+test("the header's health: a dot when both are up, else one pill naming what is down", () => {
+  const up = { available: true };
+  const down = (error: string) => ({ available: false, error });
+  const both = health({ regisseur: up, mime: up });
+  assert.deepEqual(both.down, []);
+  assert.ok(!/\bup\b/.test(both.text.replace("regisseur and mime up", "")), "the words are only the accessible name");
+  assert.deepEqual(health({ regisseur: up, mime: down("refused") }), { down: ["mime"], text: "mime down", title: "refused" });
+  assert.deepEqual(health({ regisseur: down("a"), mime: down("b") }), { down: ["regisseur", "mime"], text: "regisseur and mime down", title: "a; b" });
 });
