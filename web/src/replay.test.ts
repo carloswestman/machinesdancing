@@ -110,7 +110,7 @@ test("a day from the server is played through the same handlers as the live stre
   assert.deepEqual(conn, [true]);
   assert.deepEqual(events, ["status", "status", "regisseur", "barre", "mime"]);
   assert.match(note ?? "", /more than 50000/);
-  assert.match(note ?? "", /since 2026-11-27T09:00:00Z/);
+  assert.match(note ?? "", /since 2026-11-27 09:00:00 UTC/);
 });
 
 test("a day the server refuses is said, not played", async () => {
