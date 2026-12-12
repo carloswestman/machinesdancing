@@ -1,16 +1,13 @@
 import { useLive, useTickets } from "./hooks.ts";
 import { GraphPage } from "./components/GraphPage.tsx";
 import { useRoute, go } from "./route.ts";
-import { Finished, Slots, Tickets } from "./components/Tickets.tsx";
+import { Slots, TicketsPage } from "./components/Tickets.tsx";
 import { TicketView } from "./components/TicketView.tsx";
 import { LeadPage } from "./components/Lead.tsx";
-import { Feed } from "./components/Feed.tsx";
 import { LiveStatus } from "./components/LiveStatus.tsx";
 import { Badge } from "./components/ui.tsx";
 import { Now, OverTime } from "./components/Dashboard.tsx";
-import { Waiting } from "./components/Actions.tsx";
 import { useNow } from "./hooks.ts";
-import { splitTickets, waiting } from "./model.ts";
 
 export function App() {
   const route = useRoute();
@@ -56,7 +53,7 @@ export function App() {
             <>This is a replay, and it can't start: {live.replay.error}.</>
           ) : (
             <>
-              <strong className="text-fg">A replay</strong>, not live: {live.replay.config.day === "generated" ? "a made-up day" : `the day ${live.replay.config.day} (UTC)`} at {live.replay.config.speed}× speed. The graph, its list, its panel and the Live feed are the replay's; the Tickets page, Now, Finished and the dashboard are the instance as it is now, and the live stream isn't open{live.replay.note ? `; ${live.replay.note}` : ""}.
+              <strong className="text-fg">A replay</strong>, not live: {live.replay.config.day === "generated" ? "a made-up day" : `the day ${live.replay.config.day} (UTC)`} at {live.replay.config.speed}× speed. The graph, its list, its panel and its Activity feed are the replay's; the Tickets page, Now, Finished and the dashboard are the instance as it is now, and the live stream isn't open{live.replay.note ? `; ${live.replay.note}` : ""}.
             </>
           )}
         </p>
@@ -91,25 +88,7 @@ export function App() {
         ) : route.page === "home" ? (
           <GraphPage live={live} list={list} />
         ) : (
-          <div className="space-y-6">
-            <Waiting items={waiting(list.data?.tickets ?? [], now)} />
-            <div className="grid items-start gap-x-6 gap-y-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-              <Tickets state={list} />
-              <section aria-labelledby="live-h" className="min-w-0 space-y-3 lg:sticky lg:top-4 lg:col-start-2 lg:row-span-2 lg:row-start-1">
-                <h2 id="live-h" className="text-lg font-semibold">
-                  Live
-                </h2>
-                {live.time && live.past ? (
-                  <p className="panel p-3 text-sm text-muted">
-                    The live feed is paused while the graph shows a moment of the past. Go live to see it again.
-                  </p>
-                ) : (
-                  <Feed items={live.feed} className="h-72 lg:h-[calc(100vh-7rem)]" />
-                )}
-              </section>
-              <Finished tickets={splitTickets(list.data?.tickets ?? []).finished} choices={list.data?.choices} />
-            </div>
-          </div>
+          <TicketsPage state={list} now={now} />
         )}
       </main>
     </div>

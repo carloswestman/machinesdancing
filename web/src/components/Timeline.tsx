@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { timelineRow, type TicketEvent } from "../model.ts";
+import { timelineRows, type TicketEvent } from "../model.ts";
 import { prLabel } from "../metrics.ts";
 import { MEANING, Link, cn, time } from "./ui.tsx";
 
@@ -10,7 +10,7 @@ const day = (at?: string) => (at ? at.slice(0, 10) : "");
 
 /** A ticket's state changes, turns and checks, oldest first, as a rail with a row for each. */
 export function Timeline({ events, pullRequest, truncated, finished }: { events: TicketEvent[]; pullRequest?: string | null; truncated?: boolean; finished?: boolean }) {
-  const rows = useMemo(() => events.map((e, i) => timelineRow(e, i)), [events]);
+  const rows = useMemo(() => timelineRows(events), [events]);
   return (
     <div className="panel p-3">
       {truncated && <p className="mb-2 text-xs text-muted">Only the newest events are kept: the oldest of them are not shown.</p>}
@@ -36,9 +36,8 @@ export function Timeline({ events, pullRequest, truncated, finished }: { events:
                   <span className="font-mono text-xs text-muted">{time(r.at)}</span>
                   <span className={cn("min-w-0 [overflow-wrap:anywhere]", r.kind !== "plain" && cn("font-semibold", m.text))}>
                     {r.kind === "blocked" && <span className="sr-only">blocked: </span>}
-                    {r.title}
+                    {r.url ? <Link href={r.url}>{r.title}</Link> : r.title}
                   </span>
-                  {r.url && <Link href={r.url}>{prLabel(r.url)}</Link>}
                 </p>
                 {r.detail && <p className="min-w-0 text-xs text-muted [overflow-wrap:anywhere]">{r.detail}</p>}
               </li>

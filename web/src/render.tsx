@@ -2,8 +2,8 @@
 import { renderToString } from "react-dom/server";
 import { Charts, Now } from "./components/Dashboard.tsx";
 import type { Metrics } from "./metrics.ts";
-import { TicketActions } from "./components/TicketView.tsx";
-import { Finished, Tickets } from "./components/Tickets.tsx";
+import { TicketActions, TicketAgents } from "./components/TicketView.tsx";
+import { Finished, Tickets, TicketsPage } from "./components/Tickets.tsx";
 import { Chat } from "./components/Chat.tsx";
 import { Timeline } from "./components/Timeline.tsx";
 import { ProposedReview } from "./components/Review.tsx";
@@ -14,7 +14,7 @@ import { StopButton, Waiting } from "./components/Actions.tsx";
 import type { TicketEvent, Ticket, FeedItem, Message, TicketList, Waiting as W } from "./model.ts";
 import { ApiError } from "./model.ts";
 
-export function render(which: "tickets" | "down" | "chat" | "answerable" | "stop" | "actions" | "waiting" | "feed" | "now" | "charts" | "finished" | "timeline" | "markdown" | "review", data?: unknown): string {
+export function render(which: "tickets" | "down" | "chat" | "answerable" | "stop" | "actions" | "waiting" | "feed" | "now" | "charts" | "finished" | "timeline" | "markdown" | "review" | "agents" | "ticketspage", data?: unknown): string {
   switch (which) {
     case "tickets":
       return renderToString(<Tickets state={{ data: data as TicketList, loading: false }} />);
@@ -45,6 +45,10 @@ export function render(which: "tickets" | "down" | "chat" | "answerable" | "stop
       const r = latestReview(messages, ticket);
       return r ? renderToString(<ProposedReview review={r} />) : "";
     }
+    case "agents":
+      return renderToString(<TicketAgents ticket={data as Ticket} />);
+    case "ticketspage":
+      return renderToString(<TicketsPage state={{ data: data as TicketList, loading: false }} now={Date.now()} />);
     case "feed":
       return renderToString(<Feed items={data as FeedItem[]} />);
   }

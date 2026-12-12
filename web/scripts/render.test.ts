@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { build } from "vite";
 import { colors } from "../src/style/tokens.ts";
 
-type R = (which: "tickets" | "down" | "chat" | "answerable" | "stop" | "actions" | "waiting" | "feed" | "now" | "charts" | "finished" | "timeline" | "markdown" | "review", data?: unknown) => string;
+type R = (which: "tickets" | "down" | "chat" | "answerable" | "stop" | "actions" | "waiting" | "feed" | "now" | "charts" | "finished" | "timeline" | "markdown" | "review" | "agents" | "ticketspage", data?: unknown) => string;
 let render: R;
 
 before(async () => {
@@ -280,4 +280,47 @@ test("an error row says error once", () => {
   const html = render("feed", [{ key: "k", source: "regisseur", kind: "fault", text: "error · GitHub GET /x · 502" }]);
   assert.equal(html.match(/error/g)?.length, 1);
   assert.ok(html.includes("error · GitHub GET"));
+});
+
+test("a ticket with no agent shows no Agents section, and a ticket page has no Events tab", async () => {
+  assert.equal(render("agents", { ticket: "t", state: "queued" }), "");
+  assert.doesNotMatch(render("agents", { ticket: "t", state: "review", agents: [] }), /No agent|Agents/);
+  const html = render("agents", { ticket: "t", state: "in-flight", agents: [{ role: "worker", vm: "vm1", status: "active", turns: 1, tokens: 5, in_turn: false }] });
+  assert.match(html, /Agents/);
+  assert.doesNotMatch(html, /role="tab"|Events/);
+  const { readFile } = await import("node:fs/promises");
+  const src = await readFile(new URL("../src/components/TicketView.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /Tabs\.|value="events"|\n\s*Events\n|No agent is running for it/);
+});
+
+test("the Tickets page is the tickets: no feed, no Live or Activity section", () => {
+  const html = render("ticketspage", { tickets: [{ ticket: "open", state: "queued", title: "later" }, { ticket: "done", state: "merged" }] });
+  assert.match(html, /open/);
+  assert.doesNotMatch(html, /Activity|id="live-h"|>Live</);
+});
+
+test("the timeline has one entry for a turn, no \"ticket seen\", and \"written\" for the first state", () => {
+  const html = render("timeline", {
+    events: [
+      { id: "1", at: "2026-11-29T10:00:00Z", event: "ticket.seen", ticket: "t" },
+      { id: "2", at: "2026-11-29T10:00:01Z", event: "ticket.state", to: "draft", by: "human", via: "viewer", why: "written by the human, from the web app" },
+      { id: "3", at: "2026-11-29T10:01:00Z", event: "turn.started", turn: 1, vm: "v", for: ["task"] },
+      { id: "4", at: "2026-11-29T10:05:01Z", event: "turn.ended", turn: 1, vm: "v", seconds: 241, tokens: 86700, tokens_in: 100, tokens_out: 200 },
+    ],
+  });
+  assert.doesNotMatch(html, /ticket seen|started|ended|\? →/);
+  assert.match(html, /written/);
+  assert.match(html, /by you, from the web app/);
+  assert.match(html, /turn 1 · the task · 4m 1s · 86\.7k tokens/);
+  assert.equal((html.match(/turn 1/g) ?? []).length, 1);
+});
+
+test("a review message to the worker shows its fields, not JSON", () => {
+  const html = render("chat", [{ id: "1", at: "2026-12-12T10:00:00Z", from: "system", to: "worker:v", type: "review", body: { by: "carloswestman", pull_request: "https://github.com/o/r/pull/130", review: "https://github.com/o/r/pull/130#pullrequestreview-9", state: "changes_requested" } }]);
+  assert.match(html, /Review/);
+  assert.match(html, /on #130/);
+  assert.match(html, /href="https:\/\/github.com\/o\/r\/pull\/130#pullrequestreview-9"/);
+  assert.match(html, /carloswestman/);
+  assert.match(html, /changes requested/);
+  assert.doesNotMatch(html, /changes_requested|&quot;by&quot;/);
 });

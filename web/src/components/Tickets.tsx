@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { prLabel, plural, utc } from "../metrics.ts";
-import { agentStatus, attention, isDraft, proposedBy, splitTickets, ApiError, type Agent, type Ticket, type TicketList } from "../model.ts";
+import { agentStatus, attention, isDraft, proposedBy, splitTickets, waiting, ApiError, type Agent, type Ticket, type TicketList } from "../model.ts";
 import type { Loaded } from "../hooks.ts";
 import { Badge, Link, MEANING, Notice, cn } from "./ui.tsx";
 import { inline } from "../markdown.tsx";
@@ -9,7 +9,7 @@ import { isLeadTicket, runningLead, withoutRunningLead } from "../lead.ts";
 import { firstLines } from "../text.ts";
 import * as write from "../write.ts";
 import { TicketForm, keptFields } from "./NewTicket.tsx";
-import { WriteError } from "./Actions.tsx";
+import { Waiting, WriteError } from "./Actions.tsx";
 
 function Meter({ label, used, max }: { label: string; used: number; max?: number | null }) {
   const over = max ? used / max : 0;
@@ -322,5 +322,18 @@ export function Tickets({ state }: { state: Loaded<TicketList> }) {
       {data && open.length === 0 && drafts.length === 0 && <p className="text-muted">No open tickets.</p>}
       <ul className="space-y-3">{open.map((t) => <TicketCard key={t.ticket} t={t} />)}</ul>
     </section>
+  );
+}
+
+/** The Tickets page: what waits for you, the open tickets, the finished ones. Not the feed: that is the Graph page's Activity. */
+export function TicketsPage({ state, now }: { state: Loaded<TicketList>; now: number }) {
+  return (
+    <div className="space-y-6">
+      <Waiting items={waiting(state.data?.tickets ?? [], now)} />
+      <div className="space-y-6">
+        <Tickets state={state} />
+        <Finished tickets={splitTickets(state.data?.tickets ?? []).finished} choices={state.data?.choices} />
+      </div>
+    </div>
   );
 }

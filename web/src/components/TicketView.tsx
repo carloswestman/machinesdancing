@@ -1,4 +1,3 @@
-import * as Tabs from "@radix-ui/react-tabs";
 import { useState } from "react";
 import { useEvents, useTicket, type Live } from "../hooks.ts";
 import { isDraft, isFinished, type Ticket } from "../model.ts";
@@ -6,7 +5,7 @@ import { useConversation } from "./useConversation.ts";
 import * as write from "../write.ts";
 import type { Choices } from "../ticketForm.ts";
 import { AskUnder, StopButton } from "./Actions.tsx";
-import { Badge, Link, Notice, cn } from "./ui.tsx";
+import { Badge, Link, Notice } from "./ui.tsx";
 import { AgentLine, DraftActions, ProposedBy } from "./Tickets.tsx";
 import { TicketForm, keptFields } from "./NewTicket.tsx";
 import { Markdown } from "../markdown.tsx";
@@ -14,14 +13,8 @@ import { Chat } from "./Chat.tsx";
 import { ProposedReview } from "./Review.tsx";
 import { latestReview } from "../review.ts";
 import { Timeline } from "./Timeline.tsx";
-import { Feed } from "./Feed.tsx";
 import { prLabel } from "../metrics.ts";
 import { go } from "../route.ts";
-
-const tab = cn(
-  "border-b-2 border-transparent px-3 py-1.5 text-sm text-muted",
-  "data-[state=active]:border-active data-[state=active]:text-fg",
-);
 
 /** What the header offers: a draft's Queue, Edit and Discard; Stop for any other ticket that isn't finished. */
 export function TicketActions({ ticket, choices }: { ticket: Ticket; choices?: Choices }) {
@@ -51,12 +44,28 @@ export function TicketActions({ ticket, choices }: { ticket: Ticket; choices?: C
   );
 }
 
+/** The agents of a ticket, as a section under its Timeline; nothing when it has none. */
+export function TicketAgents({ ticket }: { ticket?: Ticket }) {
+  const agents = ticket?.agents ?? [];
+  if (agents.length === 0) return null;
+  return (
+    <section aria-labelledby="agents-h" className="panel space-y-2 p-3">
+      <h3 id="agents-h" className="text-lg font-semibold">
+        Agents
+      </h3>
+      {agents.map((a) => (
+        <AgentLine key={a.vm} a={a} />
+      ))}
+      {agents.some((a) => a.waiting_for_answer) && <Badge kind="question" />}
+    </section>
+  );
+}
+
 export function TicketView({ id, live, choices }: { id: string; live: Live; choices?: Choices }) {
   const t = useTicket(id, live.ticks.regisseur);
   const timeline = useEvents(id, live.ticks.regisseur);
   const ticket = t.data?.ticket;
   const { msgs, all, answer, ask } = useConversation(id, ticket, live);
-  const events = live.feed.filter((f) => f.ticket === id);
   const review = ticket ? latestReview(all, ticket) : undefined;
 
   return (
@@ -128,26 +137,7 @@ export function TicketView({ id, live, choices }: { id: string; live: Live; choi
           {timeline.loading && !timeline.data && <p className="text-muted">Loading…</p>}
           {timeline.data && <Timeline events={timeline.data.events} pullRequest={ticket?.pull_request} finished={ticket ? isFinished(ticket) : false} truncated={timeline.data.truncated} />}
         </section>
-        <Tabs.Root defaultValue="agents" className="space-y-2">
-          <Tabs.List className="flex border-b border-line" aria-label="Ticket details">
-            <Tabs.Trigger value="agents" className={tab}>
-              Agents
-            </Tabs.Trigger>
-            <Tabs.Trigger value="events" className={tab}>
-              Events
-            </Tabs.Trigger>
-          </Tabs.List>
-          <Tabs.Content value="agents" className="panel space-y-2 p-3">
-            {(ticket?.agents ?? []).map((a) => (
-              <AgentLine key={a.vm} a={a} />
-            ))}
-            {ticket && (ticket.agents ?? []).length === 0 && <p className="text-sm text-muted">No agent is running for it.</p>}
-            {ticket?.agents?.some((a) => a.waiting_for_answer) && <Badge kind="question" />}
-          </Tabs.Content>
-          <Tabs.Content value="events">
-            <Feed items={events} empty="No events for this ticket since this page was opened." className="h-72" />
-          </Tabs.Content>
-        </Tabs.Root>
+        <TicketAgents ticket={ticket} />
         </div>
       </div>
     </div>
