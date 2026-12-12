@@ -29,12 +29,14 @@ person, ends in a pull request that the human reviews and merges. That needs ste
 The steps above are built. The design docs describe more than that; this is all of it, so "what's
 left" has one place to look. Not all of it will be built: each waits for a need.
 
-**Next candidates**
+**Next, in this order**
 
 | Design | Where | What it is | Notes |
 |---|---|---|---|
-| Several instances | [instances.md](design/instances.md#several-instances) | regisseur once per instance (`regisseur@<instance>`), slots as a pool on the host with a cap per instance, mime's endpoints and messages tagged with their instance, an instance picker in the web app | Important. To be discussed before building: what the second instance is, whether it shares hemlock, its model account, and who else uses it. |
-| Parking | [regisseur.md](design/regisseur.md#open-questions), questions 1 and 2 | Stop an idle VM keeping its disk, and boot it again from that disk when a message for it arrives. Frees the slots of workers waiting for review, and lets work survive a reboot | Two separate things: the **ability** to park (jete stops and starts a VM with its disk, mime attaches it again) and the **policy** of when to park (in review, waiting for an answer, idle for a while; which roles). Build the ability first; the policy is the instance's. |
+| Parking | [parking.md](design/parking.md) | Stop an idle agent's VM keeping its disk, wake it on a message. Frees the slots of agents waiting for review or an answer, and keeps work through a reboot | The **ability** first (jete stop and start, regisseur's parked state); the **policy** of when to park is the instance's. Needs jete's M3, first part. |
+| The pool | [pool.md](design/pool.md) | One owner's machines as one capacity: slots per host, a daemon per host, placement by regisseur, one web app over all of them | Starts with a second host (a 32 GB Ubuntu machine that also serves a local model). Needs jete's M3, second part. |
+| Several instances | [instances.md](design/instances.md#several-instances), on the pool | regisseur once per instance, an instance picker in the web app | After the pool. All instances on a pool are the same owner's. |
+| Local models | [pool.md](design/pool.md#local-models-later) | Roles on a model served by a host (llama.cpp), through an OpenCode adapter and a narrow barre rule | Later. |
 
 **In question**
 
@@ -47,7 +49,7 @@ left" has one place to look. Not all of it will be built: each waits for a need.
 
 | Design | Where |
 |---|---|
-| jete M3 (a daemon) and M4 (snapshots, a warm pool) | [jete.md](design/jete.md#milestones). M3 may come with parking. |
+| jete M4 (snapshots, a warm pool), and a cache disk per repo for faster first turns | [jete.md](design/jete.md#milestones), [parking.md](design/parking.md#prewarming-is-a-separate-question). M3 comes with parking and the pool, above. |
 | Skills on a read-only disk per role, and agents proposing skills | [architecture.md](architecture.md#knowledge-skills) |
 | Signed commits, by the host per VM | [repo-access.md](design/repo-access.md#later-signed-commits) |
 | *Before* rules, such as checking that tests pass before `ready-for-review` is accepted | [architecture.md](architecture.md#workflows-events-rules-and-actions) |

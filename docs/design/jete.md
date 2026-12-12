@@ -64,8 +64,8 @@ Three layers. Each is usable on its own:
 | M0 ✓ | Host bootstrap | An Ansible playbook takes a fresh Ubuntu Server to "can run jailed Firecracker." |
 | M1 ✓ | One VM | `jete` boots a jailed VM from a kernel and root filesystem, and the host runs a command and opens a shell in it over vsock. |
 | M2 ✓ | Network | `jete run --allow <address>` gives a VM a network link that reaches only the addresses and host ports it is given, and nothing else: not the host, the LAN, the tailnet or other VMs. Teardown leaves nothing behind. |
-| M3 | Daemon and API | The daemon owns VM lifecycles; the CLI becomes its client. |
-| M4 | Speed | Snapshot and restore, plus a warm pool. |
+| M3 | Stop, start, and a daemon | First, for [parking](parking.md): `jete stop` keeps a VM's jail and disk, and `jete start` boots it again with the same id, user and address. Then, for [the pool](pool.md): the daemon owns VM lifecycles and takes requests over the tailnet; the CLI becomes its client. |
+| M4 | Speed | Snapshot and restore, plus a warm pool. Not needed by parking (an agent lives on its disk between turns); see [parking.md](parking.md#prewarming-is-a-separate-question). |
 
 M1 also delivered most of what was first planned as M2, "Many VMs": copy-on-write disks, many VMs
 at once, `ls` and `rm` with no leftovers. Stopping a VM while keeping its disk, and a disk size per
