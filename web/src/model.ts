@@ -206,11 +206,47 @@ export interface FeedItem {
   ticket?: string;
 }
 
+/** A `dns` line barre refused: `decision: refuse`, or, from before lookups carried one, an NXDOMAIN (barre never forwards a lookup, so NXDOMAIN is always its refusal). */
+export function isDnsRefusal(e: Record<string, unknown>): boolean {
+  return e.event === "dns" && (e.decision === "refuse" || (e.decision === undefined && e.answer === "NXDOMAIN"));
+}
+
+/** Why barre refused a line; a lookup recorded before reasons existed was a name the rules don't allow. */
+export function barreReason(e: Record<string, unknown>): string {
+  const r = e.reason ? String(e.reason) : "";
+  return r || (isDnsRefusal(e) && e.decision === undefined ? "name not allowed" : "");
+}
+
+/**
+ * Tells the second line of one refused lookup: a name is asked for twice (A and AAAA), and lines
+ * from the same VM, for the same name and reason, within 2 s are one refusal.
+ */
+export class LookupRefusals {
+  private last = new Map<string, number>();
+  /** True when `e` repeats a refusal already seen; otherwise remembers it. Not a DNS refusal: false. */
+  repeats(e: Record<string, unknown>): boolean {
+    if (!isDnsRefusal(e)) return false;
+    const at = Date.parse(String(e.at ?? ""));
+    const key = `${String(e.vm)}\0${String(e.name)}\0${barreReason(e)}`;
+    const before = this.last.get(key);
+    if (Number.isNaN(at)) return false;
+    if (this.last.size > 500) this.last.clear();
+    this.last.set(key, at);
+    return before !== undefined && Math.abs(at - before) <= 2000;
+  }
+}
+
+/** The lines with the repeats of a refused lookup taken out (in the order given, oldest first). */
+export function collapseLookups<T extends Record<string, unknown>>(lines: T[]): T[] {
+  const seen = new LookupRefusals();
+  return lines.filter((l) => !seen.repeats(l));
+}
+
 /** What a barre line was headed for: the name barre handed out and its port, else the address (ip:port) and the sni/host the client asked for. */
 export function barreTarget(e: Record<string, unknown>): string {
   const str = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : String(v));
   const name = str(e.name);
-  if (name) return `${name}${e.port ? `:${str(e.port)}` : ""}`;
+  if (name) return `${name}${e.port && e.event !== "dns" ? `:${str(e.port)}` : ""}`;
   const asked = str(e.sni) || str(e.host);
   const dest = str(e.dest);
   return [dest, asked && asked !== dest ? `(${asked})` : ""].filter(Boolean).join(" ");
@@ -221,7 +257,7 @@ export function feedItem(source: Source | "barre", id: string | null, e: Record<
   const s = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : JSON.stringify(v));
   const key = `${source}:${id ?? Math.random()}`;
   if (source === "barre") {
-    const text = `barre refused ${s(e.vm)} → ${barreTarget(e)}${e.reason ? `: ${s(e.reason)}` : ""}`;
+    const text = `barre refused ${s(e.vm)} → ${barreTarget(e)}${barreReason(e) ? `: ${barreReason(e)}` : ""}`;
     return { key, source, at: s(e.at) || undefined, text, kind: "refused" };
   }
   if (source === "mime") {

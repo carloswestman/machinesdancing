@@ -553,17 +553,8 @@ async fn answer_dns(
         }
         let response = match dns::parse(&buf[..n]) {
             Ok(query) => {
-                let answer = dns_answer(&vm, &query);
-                vm.log(
-                    &config,
-                    json!({"event": "dns", "name": query.name, "type": query.qtype,
-                    "answer": match answer {
-                        Answer::A(ip) => json!(ip),
-                        Answer::Empty => json!("empty"),
-                        Answer::NxDomain => json!("NXDOMAIN"),
-                        Answer::ServFail => json!("SERVFAIL"),
-                    }}),
-                );
+                let (answer, reason) = dns_decide(&vm, &query);
+                vm.log(&config, dns_line(&query, answer, reason));
                 dns::respond(&query, answer)
             }
             Err(Some(error)) => error,
@@ -573,20 +564,43 @@ async fn answer_dns(
     }
 }
 
+#[cfg(test)]
 fn dns_answer(vm: &Vm, query: &dns::Query) -> Answer {
+    dns_decide(vm, query).0
+}
+
+/// The answer to a lookup and, when barre refuses it, why. barre never
+/// forwards a lookup, so NXDOMAIN and SERVFAIL are always its refusals.
+fn dns_decide(vm: &Vm, query: &dns::Query) -> (Answer, Option<&'static str>) {
     let Some(name) = rules::normalize(&query.name) else {
-        return Answer::NxDomain;
+        return (Answer::NxDomain, Some("not a valid name"));
     };
     if !vm.rules.read().unwrap().allows_name(&name) {
-        return Answer::NxDomain;
+        return (Answer::NxDomain, Some("name not allowed"));
     }
     if !query.wants_a() {
-        return Answer::Empty;
+        return (Answer::Empty, None);
     }
     match vm.names.lock().unwrap().address(&name) {
-        Some(ip) => Answer::A(ip),
-        None => Answer::ServFail,
+        Some(ip) => (Answer::A(ip), None),
+        None => (Answer::ServFail, Some("no address left")),
     }
+}
+
+/// The log line of a lookup: a refusal carries `decision` and `reason`, an allowed name neither.
+fn dns_line(query: &dns::Query, answer: Answer, reason: Option<&str>) -> serde_json::Value {
+    let mut line = json!({"event": "dns", "name": query.name, "type": query.qtype,
+    "answer": match answer {
+        Answer::A(ip) => json!(ip),
+        Answer::Empty => json!("empty"),
+        Answer::NxDomain => json!("NXDOMAIN"),
+        Answer::ServFail => json!("SERVFAIL"),
+    }});
+    if let Some(reason) = reason {
+        line["decision"] = json!("refuse");
+        line["reason"] = json!(reason);
+    }
+    line
 }
 
 fn in_synthetic(ip: Ipv4Addr) -> bool {
@@ -687,5 +701,50 @@ mod tests {
             Answer::NxDomain
         );
         assert_eq!(vm.guest(), Ipv4Addr::new(10, 200, 0, 6));
+    }
+
+    #[test]
+    fn dns_refusals_are_logged_with_a_reason() {
+        let vm = vm(&["github.com:22"]);
+        let line = |name: &str, qtype| {
+            let packet = query(name, qtype);
+            let q = dns::parse(&packet).unwrap();
+            let (answer, reason) = dns_decide(&vm, &q);
+            dns_line(&q, answer, reason)
+        };
+        for qtype in [1, 28] {
+            let l = line("www.apple.com", qtype);
+            assert_eq!(l["decision"], "refuse");
+            assert_eq!(l["reason"], "name not allowed");
+            assert_eq!(l["answer"], "NXDOMAIN");
+            assert_eq!(l["name"], "www.apple.com");
+            assert_eq!(l["type"], qtype);
+        }
+        let l = line("bad!name.com", 1);
+        assert_eq!(
+            (l["decision"].as_str(), l["reason"].as_str()),
+            (Some("refuse"), Some("not a valid name"))
+        );
+        let packet = query("github.com", 1);
+        let q = dns::parse(&packet).unwrap();
+        let l = dns_line(&q, Answer::ServFail, Some("no address left"));
+        assert_eq!(l["answer"], "SERVFAIL");
+        assert_eq!(
+            (l["decision"].as_str(), l["reason"].as_str()),
+            (Some("refuse"), Some("no address left"))
+        );
+    }
+
+    #[test]
+    fn an_allowed_name_has_no_decision() {
+        let vm = vm(&["github.com:22"]);
+        for (qtype, answer) in [(1, "198.18.0.1"), (28, "empty")] {
+            let packet = query("github.com", qtype);
+            let q = dns::parse(&packet).unwrap();
+            let (a, reason) = dns_decide(&vm, &q);
+            let l = dns_line(&q, a, reason);
+            assert_eq!(l["answer"], answer);
+            assert!(l.get("decision").is_none() && l.get("reason").is_none());
+        }
     }
 }

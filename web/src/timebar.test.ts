@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MAX_DAYS, group, playheadAt, playheadFrac, hourLabels, Travel, countUpTo, dayOf, markOf, stamp, windowOf, type Mark, type TravelDeps, type TravelState } from "./timebar.ts";
+import { MAX_DAYS, makeDay, group, playheadAt, playheadFrac, hourLabels, Travel, countUpTo, dayOf, markOf, stamp, windowOf, type Mark, type TravelDeps, type TravelState } from "./timebar.ts";
 import type { Presence } from "./trend.ts";
 import type { Clock, ReplayLine } from "./replay.ts";
 
@@ -311,4 +311,11 @@ test("a day picked while playing takes the moment watched with it, at the same t
   assert.equal(r.state().playing, false);
   assert.equal(r.state().at, at0 - 86_400_000);
   assert.deepEqual(r.state().view, { day: "2026-11-26" });
+});
+
+test("a refused lookup is one mark naming the name, A and AAAA together", () => {
+  const e = (type: number, at = "2026-11-29T10:00:00Z") => ({ source: "barre" as const, id: String(type), event: { at, event: "dns", name: "www.apple.com", type, answer: "NXDOMAIN", vm: "a" } });
+  assert.equal(markOf(e(1))?.text, "barre refused www.apple.com: name not allowed");
+  const day = makeDay([e(1), e(28), e(1, "2026-11-29T10:00:09Z")], undefined, 0);
+  assert.equal(day.marks.length, 2);
 });

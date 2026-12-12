@@ -4,7 +4,7 @@
 // events, a VM's egress), so a replay never reads the live instance. Positions are in the graph's
 // CSS pixels (the graph is as wide as its container), and a node keeps its place for as long as it exists.
 
-import { barreTarget, isRefused, ulidTime, type Agent, type Message, type Ticket, type TicketEvent } from "./model.ts";
+import { barreReason, barreTarget, isDnsRefusal, isRefused, LookupRefusals, ulidTime, type Agent, type Message, type Ticket, type TicketEvent } from "./model.ts";
 import type { ReplayLine } from "./replay.ts";
 import { Camera, NAME_ZOOM } from "./camera.ts";
 
@@ -231,7 +231,7 @@ export interface BarreLine {
   [k: string]: unknown;
 }
 
-export const isBarreRefusal = (e: BarreLine) => e.decision !== undefined && e.decision !== "allow";
+export const isBarreRefusal = (e: BarreLine) => (e.decision !== undefined && e.decision !== "allow") || isDnsRefusal(e);
 
 const str = (v: unknown): string => (typeof v === "string" ? v : v == null ? "" : String(v));
 /** The VM of an agent endpoint, `ROLE:VM` (a worker, a lead): the hubs have no colon. */
@@ -273,6 +273,7 @@ export class GraphStore {
   private tickets = new Map<string, TicketRec>();
   private vmTicket = new Map<string, string>();
   private egress = new Map<string, BarreLine[]>();
+  private lookups = new LookupRefusals();
   private hubMessages: Record<"human" | "system", Message[]> = { human: [], system: [] };
   private listeners = new Set<() => void>();
   /** `replay`: keep what the panel shows, and tell time by the lines, not by the clock. Also on while the time bar shows a moment of the past. */
@@ -300,6 +301,7 @@ export class GraphStore {
     this.tickets.clear();
     this.vmTicket.clear();
     this.egress.clear();
+    this.lookups = new LookupRefusals();
     this.hubMessages = { human: [], system: [] };
     this.replay = replay;
     this.watched = undefined;
@@ -756,9 +758,10 @@ export class GraphStore {
     if (list.length > MAX_KEPT) list.shift();
     this.egress.set(vm, list);
     let refusal: Refusal | undefined;
-    if (isBarreRefusal(b)) {
+    // The A and AAAA lines of one refused lookup are one refusal.
+    if (isBarreRefusal(b) && !this.lookups.repeats(b)) {
       const n = this.nodes.get(vm);
-      refusal = { at, kind: "barre", vm, ticket: n?.ticket ?? this.vmTicket.get(vm), dir: "out", text: `barre refused ${barreTarget(b)}${b.reason ? `: ${b.reason}` : ""}`, edge: edgeId(vm, "barre") };
+      refusal = { at, kind: "barre", vm, ticket: n?.ticket ?? this.vmTicket.get(vm), dir: "out", text: `barre refused ${barreTarget(b)}${barreReason(b) ? `: ${barreReason(b)}` : ""}`, edge: edgeId(vm, "barre") };
       this.refuse(refusal);
     }
     // Only a refusal travels (and stops on the egress edge); an allowed connection bumps the count.

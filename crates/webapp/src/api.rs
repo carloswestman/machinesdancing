@@ -825,6 +825,13 @@ fn at_ms(l: &Value) -> i64 {
         .unwrap_or(0)
 }
 
+/// A barre line that is a refusal: `decision: refuse`, or a `dns` line from before
+/// lookups carried a decision, whose NXDOMAIN was always barre's refusal.
+fn is_refusal(l: &Value) -> bool {
+    l["decision"] == "refuse"
+        || (l["event"] == "dns" && l["decision"].is_null() && l["answer"] == "NXDOMAIN")
+}
+
 /// `GET /api/history?day=YYYY-MM-DD`: that UTC day of regisseur's events and
 /// mime's lines, as `/api/stream` sends them (`{source, id, event}`), merged
 /// by time (regisseur's first at a tie), at most [`HISTORY_CAP`] of them
@@ -866,7 +873,7 @@ async fn history(app: &App, query: &[(String, String)]) -> Resp {
         Ok(kept) => {
             let refused: Vec<Value> = kept
                 .iter()
-                .filter(|l| l["decision"] == "refuse" && (bounds.0..bounds.1).contains(&at_ms(l)))
+                .filter(|l| is_refusal(l) && (bounds.0..bounds.1).contains(&at_ms(l)))
                 .map(|l| item("barre", l.clone()))
                 .collect();
             json!({

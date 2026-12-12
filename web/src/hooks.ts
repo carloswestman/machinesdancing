@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as api from "./api.ts";
-import { ApiError, feedItem, mergeMessages, type FeedItem, type Message, type Source, type Ticket, type TicketEvent, type TicketList, type ToolState } from "./model.ts";
+import { ApiError, LookupRefusals, feedItem, mergeMessages, type FeedItem, type Message, type Source, type Ticket, type TicketEvent, type TicketList, type ToolState } from "./model.ts";
 import { follow, type StreamHandlers } from "./sse.ts";
 import { load, parseReplay, playReplay, type ReplayConfig, type ReplayLine } from "./replay.ts";
 import { saveSpeed, readSpeed } from "./controls.ts";
@@ -90,11 +90,12 @@ export function useLive(): Live {
     };
     // Whether the lines are the instance's (live) or a moment of the past: only live lines make views refetch.
     let past = replay !== null;
+    const lookups = new LookupRefusals();
     const apply = (source: Source | "barre", id: string, event: Record<string, unknown>, feed = true) => {
       graph.apply({ source, id, event });
       if (source === "barre") {
         // barre's lines: only its refusals are told; all of them are the graph's egress.
-        if (feed && isBarreRefusal(event as BarreLine)) pending.feed.push(feedItem("barre", id, event));
+        if (feed && isBarreRefusal(event as BarreLine) && !lookups.repeats(event)) pending.feed.push(feedItem("barre", id, event));
       } else {
         if (feed) pending.feed.push(feedItem(source, id, event));
         if (!past) pending.ticks[source]++;

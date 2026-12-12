@@ -4,7 +4,7 @@
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useEgress, useEvents, useGraphVersion, useMessages, useTicket, type Live, type Loaded } from "../hooks.ts";
-import { askable, barreTarget, endpoints, formatWait, isFinished, mergeMessages, related, type Message, type TicketEvent, type TicketList } from "../model.ts";
+import { askable, barreReason, barreTarget, collapseLookups, endpoints, formatWait, isFinished, mergeMessages, related, type Message, type TicketEvent, type TicketList } from "../model.ts";
 import { STATE_WORD, hubLabel, agentLook, isBarreRefusal, same, type AgentNode, type AgentState, type Attention, type BarreLine, type Edge, type GraphStore, type Hub, type Selection } from "../graph.ts";
 import { prLabel } from "../metrics.ts";
 import * as write from "../write.ts";
@@ -377,7 +377,7 @@ export function EgressList({ lines, empty }: { lines: BarreLine[]; empty: string
                 <span className="font-mono">
                   {barreTarget(l)}
                 </span>
-                {l.reason ? <span className="text-muted"> · {String(l.reason)}</span> : null}
+                {barreReason(l) ? <span className="text-muted"> · {barreReason(l)}</span> : null}
               </span>
               <span className="shrink-0 font-mono text-xs text-muted">{time(typeof l.at === "string" ? l.at : undefined)}</span>
             </li>
@@ -402,7 +402,7 @@ function EgressBody({ vm, fetched, g }: { vm: string; fetched?: Loaded<{ lines: 
   const lines = useMemo(() => {
     const byId = new Map<string, BarreLine>();
     for (const l of [...(fetched?.data?.lines ?? []), ...g.egressOf(vm)]) byId.set(String(l.id ?? `${l.at}-${l.name}-${byId.size}`), l);
-    return [...byId.values()].reverse();
+    return collapseLookups([...byId.values()]).reverse();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetched?.data, vm, g.version]);
   return (
