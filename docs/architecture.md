@@ -331,29 +331,37 @@ checks it.
 
 ## Open questions
 
-Questions 1, 3, 4, 7, 8 and 10 have proposed answers in [regisseur.md](design/regisseur.md), for
-review with it.
+Questions 1, 3, 4, 7, 8 and 10 are answered and built: [regisseur.md](design/regisseur.md) says
+how. They stay here, struck through, with the answer, so the reasoning isn't lost.
 
-1. **Events on hemlock.** Webhooks need a reachable endpoint; hemlock is on a home network.
-   Options: polling, a relay, or GitHub Actions calling in over Tailscale.
+1. ~~**Events on hemlock.**~~ Answered: regisseur polls GitHub and the work repo every minute,
+   and correctness rests on its reconcile loop, not on events
+   ([regisseur.md](design/regisseur.md#why-a-reconcile-loop)). Webhooks could be added later as a
+   signal to run the loop sooner.
 2. **Model access.** For now, Claude Code with a Claude subscription, through a token from
    `claude setup-token`, which barre sets on the VM's requests (G2), so the VM holds none
    (`scripts/claude-vm`). Check the subscription's terms before VMs run work for anyone else.
-3. **Where the control plane runs.** Inside jete's daemon or as its own service (see *The tools*).
-4. **Ticket format.** The file format of a ticket in the work repo, and how its state changes are
-   committed.
+3. ~~**Where the control plane runs.**~~ Answered: regisseur is its own service on hemlock
+   ([regisseur.md](design/regisseur.md#scope)).
+4. ~~**Ticket format.**~~ Answered: a Markdown file with front matter in the work repo, checked
+   against `ticket.json`, each change of state a commit
+   ([regisseur.md](design/regisseur.md#tickets)).
 5. **One host or many.** Everything above runs on hemlock. Nothing prevents more hosts later, but
    nothing plans for them yet.
 6. **The web app's stack.** Settled in [web-app.md](design/web-app.md): a Rust binary on hyper,
    a React front end embedded in it, and a viewer socket in each tool for live updates.
-7. **regisseur's workflow engine.** Our own, or built on Temporal. Temporal gives durable,
+7. ~~**regisseur's workflow engine.**~~ Answered: our own, a reconcile loop with rules as
+   configuration ([regisseur.md](design/regisseur.md#why-not-a-workflow-engine)). The question
+   was: our own, or built on Temporal. Temporal gives durable,
    long-running workflows (restarts, retries, timers, waiting on people), which the work lifecycle
    needs. Against it: rules are configuration here and Temporal workflows are code, so regisseur
    would interpret the rules; ticket state must stay in the work repo, with Temporal holding only
    where each workflow has got to; it's a server and a database to run on hemlock; and its Rust
    support needs checking. *Before* rules stay in mime either way: they sit on the message's path.
    To try at step 7 of the build order, with the four example rules above.
-8. **Budgets.** Nothing limits an agent's tokens, turns or hours yet, so an agent stuck in a loop
+8. ~~**Budgets.**~~ Answered: each role has a budget of turns, tokens and minutes per turn, and a
+   ticket that spends it ends `blocked` ([regisseur.md](design/regisseur.md#budgets)). The question
+   was: nothing limits an agent's tokens, turns or hours yet, so an agent stuck in a loop
    spends the model account until someone notices. The runner or regisseur needs a limit per task,
    set by role; barre's log already counts requests to the model's name, which can check it.
    Needed before agents start without a human watching (step 7).
@@ -361,7 +369,10 @@ review with it.
    memory, running. Acceptable for a few agents. Beyond that: pause or snapshot the VM while it
    waits (jete's snapshots, step 9), or have the agent push its branch and end, then start a new
    VM from the branch and the saved session when the answer comes.
-10. **How many agents at once.** hemlock's memory and CPUs set a limit, and 512 MiB per VM is
+10. ~~**How many agents at once.**~~ Answered: `max_agents` in the instance, counting every agent,
+    the lead included, and a queue for tickets waiting for a slot
+    ([regisseur.md](design/regisseur.md#budgets)). The question was: hemlock's memory and CPUs set
+    a limit, and 512 MiB per VM is
     already tight for Claude Code. regisseur needs a concurrency limit, and a queue for tickets
     waiting for a slot.
 11. **Injection through content.** Channels decide which types may flow, not what a message or a

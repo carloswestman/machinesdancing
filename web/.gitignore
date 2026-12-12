@@ -1,3 +1,5 @@
 node_modules
 dist
 dist-spike
+# shoot.mjs writes here; screenshots are never committed
+/shots/

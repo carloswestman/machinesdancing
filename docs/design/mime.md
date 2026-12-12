@@ -329,8 +329,9 @@ someone else. How it's run: [claude-code.md](../guides/claude-code.md#talking-to
    checked. Check each before a role uses it.
 2. **Messages during a busy turn** in Claude Code's input channel: queued until the turn ends, as
    expected, or taken in at once. Untested; it decides whether the channel is worth using.
-3. **How long a turn may run** before the runner steps in, and how a waiting agent is woken if the
-   runner itself restarts. Both are regisseur's at step 7; `claude-vm` waits in the foreground.
+3. **How long a turn may run** is answered: the role's `turn_minutes`; a longer turn is stopped and
+   the ticket ends `blocked: turn-timeout` ([regisseur.md](regisseur.md#budgets)). Still open: how
+   a waiting agent is woken if the runner itself restarts.
 4. **Messages for a VM that's gone.** Kept in its inbox for whoever takes over the work, or
    returned to the sender. Depends on how regisseur hands work over.
 5. **Storage.** Plain files are enough for one host and a few agents. SQLite, if queries over the

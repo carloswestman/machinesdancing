@@ -623,7 +623,9 @@ that would have to be undone.
   branch. Budgets are counted per ticket as well as per agent, so splitting a ticket doesn't
   multiply its spend unseen, and a ticket can have its own cap on slots. Agents on one ticket talk
   over agent-to-agent channels (mime's B2), with regisseur telling each one the others' VM ids.
-- **Planners.** A role that proposes tickets: `propose-ticket` to `system`, and a rule writes each
+- **Planners.** Built as the lead ([lead.md](lead.md)), which differs in places: it's started by
+  the human from the web app and lives until closed, rather than on a planning ticket. As first
+  sketched, a role that proposes tickets: `propose-ticket` to `system`, and a rule writes each
   one as a `draft`, so the human decides what's queued. It has no access to the work repo. It's
   spawned on a planning ticket ("plan X"), so it lives and ends like any other agent. Splitting a
   feature into parts done at once is sub-tickets: each proposed part has `parent` set to the

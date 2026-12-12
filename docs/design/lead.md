@@ -310,9 +310,12 @@ Part 1 (`l4-browser`) gave the image Chromium and `web/scripts/shoot.mjs`. Part 
   done-when names, for a web change `npm run build` and `scripts/shoot.mjs` at 1280 and 390 and look
   at the PNGs, then send `propose-review` and say what it couldn't check. It doesn't review the same
   commit twice. This is the lead's judgement, not a rule: regisseur doesn't track it.
-- **Evidence is text, for now.** The screenshots are for the lead's own eyes. The review's text says
-  what it ran and the results, what it saw at each width, and what it couldn't check. Moving images
-  from the VM to the human is a later ticket.
+- **Evidence is text.** The screenshots are for the lead's own eyes. The review's text says what it
+  ran and the results, what it saw at each width, and what it couldn't check. Images don't leave the
+  VM: not over mime, and not committed to a repo. Moving them was weighed and dropped (December
+  2026): an image from an agent is untrusted input to the human's browser, and a picture reads as
+  proof more readily than text, which invites checking. The human's reviewer checks pages
+  independently, against the real instance.
 - **The web app.** On the ticket view of a ticket in `review`, the lead's latest review of it (the
   latest `propose-review` whose refs name the ticket's file, or whose pull request is the ticket's):
   the verdict as a chip, the text rendered as Markdown, when it was sent and the commit if the
@@ -480,7 +483,7 @@ with the human's credentials. The lead has neither. This is a step down in reach
 | L1 (done) | Tickets from the app | The human writes a ticket in the web app, saves it as a draft, edits it, and queues it; it runs and ends in a pull request. Each change is a commit by regisseur's App saying it came from the web app. A `write` with a used id, an unknown role, or a state other than `draft` and `queued` is refused, and so is a `POST` without the token. regisseur and the form check tickets against `ticket.json`, and a ticket file that doesn't match it gets `ticket.invalid`. |
 | L2 (done) | Notes | On a running ticket the human sends a note; the agent replies at the end of its turn and carries on. A note to an agent waiting for review wakes it. Both are in the Conversation and in mime's record with `via: "viewer"`. |
 | L3 (done) | A lead that proposes | **Part 1 (done):** a worker's proposal is a draft with `origin: "worker:<vm>"`, its fourth open one is refused, and a proposal with a reserved field is refused. **Part 2 (done), regisseur:** a `role: lead` ticket runs with read-only clones and no branch, isn't nudged, stays `in-flight` until stopped, one at a time; its proposals are drafts with `origin: "lead:<vm>"`; `notify-proposer` tells it when they're queued and in review. **Part 3, the web app (done):** the human starts a lead from the Lead tab, describes a change, answers its questions, queues the draft it proposes, and closes it; the Graph shows it, and Tickets has one line for it. |
-| L4 (done) | A lead that reviews | On a real ticket reaching `review`, the lead sends `propose-review` with the tests' result, screenshots at two widths and a measurement, and the human posts it on GitHub. The worker gets it through `send-review` as from any review. |
+| L4 (done) | A lead that reviews | On a real ticket reaching `review`, the lead sends `propose-review` with the tests' result, what it saw at two widths (its screenshots stay in its VM) and a measurement, and the human posts it on GitHub. The worker gets it through `send-review` as from any review. |
 
 L1 and L2 stand alone and are worth doing first.
 
