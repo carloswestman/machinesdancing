@@ -1,3 +1,4 @@
+import { oneLine } from "./text.ts";
 // A replay: a second source of the lines `/api/stream` sends, played with their original
 // spacing at a chosen speed, so that what reads them can't tell replay from live. It's turned on
 // by the page's URL alone (`?replay=generated` or `?replay=YYYY-MM-DD`, `&speed=N`), has no
@@ -182,4 +183,10 @@ export function playReplay(cfg: ReplayConfig, h: ReplayHandlers, fetchFn: typeof
     abort.abort();
     stop();
   };
+}
+
+/** The replay's banner: one line, "Replay · 2026-12-11 · 600×", then its own note shortened. */
+export function replayBanner(cfg: ReplayConfig, note?: string): string {
+  const parts = ["Replay", cfg.day === "generated" ? "a made-up day" : cfg.day, `${cfg.speed}×`];
+  return parts.join(" · ") + (note ? ` · ${oneLine(note)}` : "");
 }

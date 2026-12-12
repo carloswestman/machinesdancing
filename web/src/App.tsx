@@ -1,3 +1,4 @@
+import { replayBanner } from "./replay.ts";
 import { useLive, useTickets } from "./hooks.ts";
 import { GraphPage } from "./components/GraphPage.tsx";
 import { useRoute, go } from "./route.ts";
@@ -43,7 +44,8 @@ export function App() {
             <>This is a replay, and it can't start: {live.replay.error}.</>
           ) : (
             <>
-              <strong className="text-fg">A replay</strong>, not live: {live.replay.config.day === "generated" ? "a made-up day" : `the day ${live.replay.config.day} (UTC)`} at {live.replay.config.speed}× speed. The graph, its list, its panel and its Activity feed are the replay's; the Tickets page, Now, Finished and the dashboard are the instance as it is now, and the live stream isn't open{live.replay.note ? `; ${live.replay.note}` : ""}.
+              <strong className="text-fg">Replay</strong>
+              {replayBanner(live.replay.config, live.replay.note).slice("Replay".length)}
             </>
           )}
         </p>

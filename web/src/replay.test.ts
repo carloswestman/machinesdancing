@@ -129,3 +129,13 @@ test("the generated day is made once and the same each time", async () => {
   const { lines } = await load({ day: "generated", speed: 1 });
   assert.deepEqual(lines, a);
 });
+
+test("the replay banner is one line: day, speed, and its own note shortened", async () => {
+  const { replayBanner } = await import("./replay.ts");
+  assert.equal(replayBanner({ day: "2026-12-11", speed: 600 }), "Replay · 2026-12-11 · 600×");
+  assert.equal(replayBanner({ day: "generated", speed: 1 }), "Replay · a made-up day · 1×");
+  const b = replayBanner({ day: "2026-12-11", speed: 600 }, `barre's refusals are only those since 2026-12-11 08:00:00 UTC; ${"x".repeat(300)}`);
+  assert.ok(b.startsWith("Replay · 2026-12-11 · 600× · barre's refusals are only"));
+  assert.ok(b.endsWith("…"));
+  assert.ok(b.length < 160 && !b.includes("\n"));
+});
