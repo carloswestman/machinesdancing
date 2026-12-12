@@ -231,6 +231,21 @@ struct Day {
     blocked: BTreeMap<String, u64>,
 }
 
+/// One thing that went wrong, kept to list with its ticket.
+#[derive(Debug)]
+struct Problem {
+    at: i64,
+    /// "block", "failed-ready" or "mime-refused".
+    kind: &'static str,
+    reason: String,
+    ticket: Option<String>,
+    /// For a mime refusal, the µVM that sent it: its ticket is found when reporting.
+    vm: Option<String>,
+}
+
+/// The most problems held; older ones are dropped.
+const PROBLEMS_MAX: usize = 5000;
+
 #[derive(Debug)]
 struct Question {
     vm: String,
@@ -255,6 +270,7 @@ pub struct State {
     agents: BTreeMap<String, Agent>,
     days: BTreeMap<String, Day>,
     questions: BTreeMap<String, Question>,
+    problems: Vec<Problem>,
     /// VMs with a turn started and not ended.
     open_turns: BTreeSet<String>,
     interrupted: u64,
@@ -272,6 +288,13 @@ pub(crate) fn s<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
 impl State {
     fn day(&mut self, ms: i64) -> &mut Day {
         self.days.entry(day_of(ms)).or_default()
+    }
+
+    fn problem(&mut self, p: Problem) {
+        if self.problems.len() >= PROBLEMS_MAX {
+            self.problems.remove(0);
+        }
+        self.problems.push(p);
     }
 
     fn post84(&mut self, at: i64) {
@@ -310,7 +333,7 @@ impl State {
                 }
             }
             Some("ticket.state") => {
-                let (Some(t), Some(to)) = (ticket, s(e, "to")) else {
+                let (Some(t), Some(to)) = (ticket.clone(), s(e, "to")) else {
                     return;
                 };
                 if e.get("by").is_some() && e.get("why").is_some() {
@@ -327,7 +350,15 @@ impl State {
                 }
                 if to == "blocked" {
                     let k = s(e, "kind").unwrap_or("unknown").to_string();
-                    *self.day(at).blocked.entry(k).or_default() += 1;
+                    *self.day(at).blocked.entry(k.clone()).or_default() += 1;
+                    let why = s(e, "why").map_or(k.clone(), String::from);
+                    self.problem(Problem {
+                        at,
+                        kind: "block",
+                        reason: if why == k { k } else { format!("{k}: {why}") },
+                        ticket: ticket.clone(),
+                        vm: None,
+                    });
                 }
                 let tk = self.tickets.entry(t).or_default();
                 match to {
@@ -381,6 +412,13 @@ impl State {
             }
             Some("turn.ended") => self.fold_turn(e, at, ticket),
             Some("not-ready") => {
+                self.problem(Problem {
+                    at,
+                    kind: "failed-ready",
+                    reason: s(e, "reason").unwrap_or("no reason given").to_string(),
+                    ticket: ticket.clone(),
+                    vm: None,
+                });
                 let d = self.day(at);
                 match s(e, "kind") {
                     Some("nudge") => d.nudge += 1,
@@ -464,6 +502,14 @@ impl State {
         self.folded += 1;
         if s(l, "outcome") == Some("refused") {
             let reason = s(l, "reason").unwrap_or("no reason given").to_string();
+            let vm = s(l, "from").map(|f| f.split_once(':').map_or(f, |(_, vm)| vm).to_string());
+            self.problem(Problem {
+                at,
+                kind: "mime-refused",
+                reason: reason.clone(),
+                ticket: None,
+                vm,
+            });
             let d = self.day(at);
             d.refused += 1;
             // A day's distinct reasons are bounded.
@@ -717,6 +763,32 @@ impl State {
             }
         }
 
+        let blocks_per_day: Vec<Value> = days
+            .iter()
+            .map(|d| json!({"day": d, "blocks": day(d).blocked.values().sum::<u64>()}))
+            .collect();
+
+        // Each problem with its ticket, newest first. A refused message names its
+        // µVM, not a ticket: the ticket is the one that µVM served.
+        let mut problems: Vec<&Problem> = self
+            .problems
+            .iter()
+            .filter(|p| p.at >= start && p.at <= now)
+            .collect();
+        problems.sort_by_key(|p| std::cmp::Reverse(p.at));
+        let problems: Vec<Value> = problems
+            .into_iter()
+            .map(|p| {
+                let ticket = p.ticket.clone().or_else(|| {
+                    p.vm.as_ref()
+                        .and_then(|vm| self.agents.get(vm))
+                        .map(|a| a.ticket.clone())
+                        .filter(|t| !t.is_empty())
+                });
+                json!({"kind": p.kind, "reason": p.reason, "ticket": ticket, "day": day_of(p.at)})
+            })
+            .collect();
+
         // Failed ready-for-review.
         let failed: Vec<Value> = days
             .iter()
@@ -771,7 +843,9 @@ impl State {
             })),
             "blocked": section(&["regisseur"], json!({
                 "by_kind": by_kind,
+                "per_day": blocks_per_day,
             })),
+            "problems": section(&["regisseur", "mime"], json!({"list": problems})),
             "failed_ready": section(&["regisseur"], json!({
                 "per_day": failed,
                 "check_before_kind": check_unkinded,

@@ -437,3 +437,19 @@ fn old_days_are_pruned() {
     );
     assert_eq!(r["throughput"]["total"], 0);
 }
+
+#[test]
+fn problems_list_with_tickets_and_blocks_per_day() {
+    let r = report(&loaded(), Range::Week);
+    assert_eq!(day(&r["blocked"]["per_day"], "2026-11-27")["blocks"], 1);
+    let list = r["problems"]["list"].as_array().unwrap();
+    let of = |k: &str| list.iter().filter(|p| p["kind"] == k).collect::<Vec<_>>();
+    assert_eq!(of("block").len(), 2);
+    assert!(of("block").iter().all(|p| p["ticket"].is_string()));
+    assert!(
+        of("failed-ready")
+            .iter()
+            .all(|p| p["ticket"].is_string() && p["day"].is_string())
+    );
+    assert_eq!(of("mime-refused").len(), 3);
+}
