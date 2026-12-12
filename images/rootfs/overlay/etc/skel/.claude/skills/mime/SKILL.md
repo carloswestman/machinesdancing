@@ -78,6 +78,18 @@ next prompt, with its id. In that same turn:
 
 If you were waiting on a question, the note isn't its answer: it's still open.
 
+## Saying the work is ready
+
+When the pull request is open and your last commit is pushed, send `ready-for-review` to `system`
+with exactly these fields (`mime types` shows the schema): `pull_request` (the pull request's URL),
+`head` (the output of `git rev-parse HEAD`, not `commit`) and `summary`.
+
+```bash
+mime send ready-for-review --to system <<'BODY'
+{"pull_request": "PR_URL", "head": "40-hex-chars", "summary": "What changed."}
+BODY
+```
+
 ## Proposing a ticket
 
 If you find something outside your own ticket (a bug next door, a missing test), don't fix it in
