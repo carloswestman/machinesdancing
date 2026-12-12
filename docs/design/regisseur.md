@@ -657,7 +657,7 @@ that would have to be undone.
 
 ## Open questions
 
-1. **Waiting VMs.** An agent keeps its VM running while it waits for an answer or a review,
+1. **Waiting VMs.** Designed in [parking.md](parking.md). An agent keeps its VM running while it waits for an answer or a review,
    which could be days. That's fine for a few agents: hemlock has 14 GiB, and a VM takes 4 GiB
    (`barre_vm_mem_mib`), enough to build Rust.
    The path beyond that, when it's needed: park the VM while it waits. Everything that must
@@ -668,7 +668,7 @@ that would have to be undone.
    with its disk, which jete's design already leaves for when something needs it, and mime to be
    attached again on start.
 2. **After a reboot,** every VM is gone, and each in-flight ticket becomes `blocked: VM gone`. With
-   parking, they'd be parked instead, and woken like any other.
+   parking ([parking.md](parking.md)), they're parked instead, and woken like any other.
 3. **Telling the human.** A question waits until the human looks (`regisseur ls`, `mime inbox`).
    A notification, on the phone for example, may be needed before the web app.
 4. **Webhooks.** Polling once a minute is enough for now. A relay, or GitHub Actions calling in
