@@ -9,23 +9,19 @@
 // downloads nothing. The renders are that machine's, with its fonts.
 import { createServer } from "node:http";
 import { mkdirSync, readFileSync } from "node:fs";
-import { extname, join, normalize, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
-import { answer, isStream } from "./shoot-routes.ts";
+import { answer, isStream, parseArgs, serveStatic } from "./shoot-routes.ts";
 
-const args = process.argv.slice(2);
-const opt = (name, dflt) => (args.includes(name) ? args.splice(args.indexOf(name), 2)[1] : dflt);
-const flag = (name) => (args.includes(name) ? args.splice(args.indexOf(name), 1).length > 0 : false);
-const widths = opt("--widths", "1280,390").split(",").map(Number);
-const fixtureFile = opt("--fixture");
-const out = resolve(opt("--out", "shots"));
-const wait = Number(opt("--wait", 1500));
-const fullPage = !flag("--viewport-only");
-const target = args[0];
-if (!target?.startsWith("/") || widths.some((w) => !(w > 0))) {
-  console.error("usage: node scripts/shoot.mjs PATH [--widths 1280,390] [--fixture FILE] [--out DIR] [--wait MS] [--viewport-only]");
+let opts;
+try {
+  opts = parseArgs(process.argv.slice(2));
+} catch (e) {
+  console.error(e.message);
   process.exit(2);
 }
+const { target, widths, fixtureFile, wait, fullPage } = opts;
+const out = resolve(opts.out);
 if (!process.env.CHROMIUM) {
   console.error("shoot: CHROMIUM is not set (the image sets it to its headless Chromium)");
   process.exit(2);
@@ -33,20 +29,12 @@ if (!process.env.CHROMIUM) {
 const fixture = fixtureFile ? JSON.parse(readFileSync(fixtureFile, "utf8")) : undefined;
 
 const dist = new URL("../dist/", import.meta.url).pathname;
-const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".json": "application/json" };
 const server = createServer((req, res) => {
   const url = new URL(req.url, "http://x");
   const a = answer(url.pathname, url.search, fixture);
   if (a) return void res.writeHead(a.status, { "content-type": "application/json" }).end(JSON.stringify(a.body));
-  // Anything that isn't a file is the app's page, as the real server does for its routes.
-  const p = normalize(url.pathname).replace(/^(\.\.[/\\])+/, "");
-  try {
-    const body = readFileSync(join(dist, p.endsWith("/") ? "index.html" : p));
-    res.writeHead(200, { "content-type": types[extname(p)] ?? "application/octet-stream" }).end(body);
-  } catch {
-    if (extname(p)) return void res.writeHead(404).end();
-    res.writeHead(200, { "content-type": "text/html" }).end(readFileSync(join(dist, "index.html")));
-  }
+  const f = serveStatic(dist, url.pathname);
+  res.writeHead(f.status, f.type ? { "content-type": f.type } : {}).end(f.body);
 }).listen(0, "127.0.0.1");
 await new Promise((r) => server.once("listening", r));
 const port = server.address().port;

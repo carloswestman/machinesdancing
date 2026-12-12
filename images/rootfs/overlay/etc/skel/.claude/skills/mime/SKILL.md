@@ -126,6 +126,11 @@ you proposed is in review, with the pull request in its refs:
    reviewed, what you ran and its results, what you saw at 1280 and at 390, and **what you couldn't
    check**. The screenshots themselves can't leave the VM.
 
+The done-when is the least a change must do, not what makes it good. A change that leaves the page
+or the code worse than before (an empty gap, a lost control, a new way to fail), or that you
+couldn't see when it's a web change, is `changes` or `comment`, not `approve`, even when the
+done-when passes. Say what's worse and what would fix it.
+
 You never post on GitHub and never send to the worker: the human reads your proposal and decides.
 
 ## When it can't connect
