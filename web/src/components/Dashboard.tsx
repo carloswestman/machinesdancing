@@ -5,15 +5,12 @@ import {
   DEFAULT_RANGE,
   RANGES,
   blockedRows,
-  budgetRows,
+  closeToBudget,
   compact,
-  cycleBars,
-  cycleAxisCap,
-  budgetAxisMax,
-  codeSpans,
-  topReasons,
+  problemDays,
+  problemTotal,
+  timeShares,
   utc,
-  cycleShares,
   duration,
   gaps,
   unavailable,
@@ -44,13 +41,22 @@ function TicketLink({ id }: { id: string }) {
   );
 }
 
-function Card({ title, value, children, glow }: { title: string; value: ReactNode; children?: ReactNode; glow?: string }) {
+function Card({ title, value, href, children, glow }: { title: string; value: ReactNode; href: string; children?: ReactNode; glow?: string }) {
   return (
-    <div className={cn("panel p-3", glow && "glow")} style={glow ? { ["--glow" as string]: glow } : undefined}>
+    <a
+      href={href}
+      onClick={(e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+        e.preventDefault();
+        go(href);
+      }}
+      className={cn("panel block p-3 text-inherit no-underline", glow && "glow")}
+      style={glow ? { ["--glow" as string]: glow } : undefined}
+    >
       <p className="text-sm text-muted">{title}</p>
-      <p className="text-2xl font-semibold">{value}</p>
+      <p className="text-2xl font-semibold text-fg">{value}</p>
       {children && <div className="mt-1 space-y-0.5 text-sm">{children}</div>}
-    </div>
+    </a>
   );
 }
 
@@ -64,8 +70,8 @@ export function Now({ list }: { list?: TicketList }) {
       </h2>
       {!list && <p className="text-muted">Loading…</p>}
       {list && (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-          <Card title="Agents" value={n.agents}>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <Card title="Agents" value={n.agents} href="/">
             <p className="text-muted">{n.inTurn} in a turn</p>
             {n.slots && (
               <p className="text-muted">
@@ -73,7 +79,7 @@ export function Now({ list }: { list?: TicketList }) {
               </p>
             )}
           </Card>
-          <Card title="Queue" value={n.queue.length}>
+          <Card title="Queue" value={n.queue.length} href="/tickets">
             {n.queue.slice(0, 5).map((q) => (
               <p key={q} className="font-mono text-xs text-muted">
                 {q}
@@ -81,22 +87,21 @@ export function Now({ list }: { list?: TicketList }) {
             ))}
             {n.queue.length > 5 && <p className="text-xs text-muted">and {n.queue.length - 5} more</p>}
           </Card>
-          <Card title="In review" value={n.review.length}>
+          <Card title="In review" value={n.review.length} href="/tickets">
+            {n.review.length > 0 && <p className="text-muted">waiting for you</p>}
             {n.review.map((t) => (
-              <p key={t.ticket}>
-                <TicketLink id={t.ticket} />
+              <p key={t.ticket} className="font-mono text-xs text-muted">
+                {t.ticket}
               </p>
             ))}
           </Card>
-          <div className="sm:col-span-2 lg:col-span-2">
-            <Card title="Blocked" value={n.blocked.length} glow={n.blocked.length ? "var(--c-blocked)" : undefined}>
-              {n.blocked.map((b) => (
-                <p key={b.ticket}>
-                  <Badge kind="blocked" /> <TicketLink id={b.ticket} /> <span className="text-muted">{b.reason}</span>
-                </p>
-              ))}
-            </Card>
-          </div>
+          <Card title="Blocked" value={n.blocked.length} href="/tickets" glow={n.blocked.length ? "var(--c-blocked)" : undefined}>
+            {n.blocked.map((b) => (
+              <p key={b.ticket}>
+                <Badge kind="blocked" /> <span className="font-mono text-xs">{b.ticket}</span> <span className="text-muted">{b.reason}</span>
+              </p>
+            ))}
+          </Card>
         </div>
       )}
     </section>
@@ -108,7 +113,7 @@ function Tile({ label, value, hint }: { label: string; value: ReactNode; hint?: 
     <div className="panel p-3">
       <p className="text-sm text-muted">{label}</p>
       <p className="text-xl font-semibold">{value}</p>
-      {hint && <p className="text-xs text-muted">{hint}</p>}
+      {hint && <p className="text-sm text-muted">{hint}</p>}
     </div>
   );
 }
@@ -135,23 +140,6 @@ function RangePicker({ range, onChange }: { range: Range; onChange: (r: Range) =
   );
 }
 
-/** Text with `code` spans: the backticks don't reach the page. */
-function Code({ text }: { text: string }) {
-  return (
-    <>
-      {codeSpans(text).map(([t, code], i) =>
-        code ? (
-          <code key={i} className="font-mono text-fg">
-            {t}
-          </code>
-        ) : (
-          t
-        ),
-      )}
-    </>
-  );
-}
-
 /** Tokens per day: input, output and cache written add up to the Tokens tile; cache reads are apart, off until asked for. */
 function TokensDay({ m }: { m: Metrics }) {
   const [reads, setReads] = useState(false);
@@ -160,12 +148,10 @@ function TokensDay({ m }: { m: Metrics }) {
     <ChartFrame
       id="tokens-day"
       title="Tokens per day"
-      note={`Input, output and cache written, as the Tokens figure above counts them (cache reads left out). A dash marks the limit of the agents that worked that day, added up (where their budget is in the record); it is left off when it is far above the usage, and the largest is ${compact(Math.max(0, ...days.map((d) => d.budget_tokens)))} (every day is in the table).`}
-      table={{ head: ["day", "tokens", "in", "out", "cache write", "cache read", "budget"], rows: days.map((d) => [d.day, d.tokens, d.tokens_in, d.tokens_out, d.tokens_cache_write, d.tokens_cache_read, d.budget_tokens || "unknown"]) }}
+      table={{ head: ["day", "tokens", "in", "out", "cache write", "cache read"], rows: days.map((d) => [d.day, d.tokens, d.tokens_in, d.tokens_out, d.tokens_cache_write, d.tokens_cache_read]) }}
     >
       <DayBars
-        data={days.map((d) => ({ ...d, budget: d.budget_tokens || undefined }) as never)}
-        limit="budget"
+        data={days as never}
         format={compact}
         series={[
           { key: "tokens_in", label: "input", color: chart.tokensIn },
@@ -179,26 +165,106 @@ function TokensDay({ m }: { m: Metrics }) {
       </label>
       {reads && (
         <div className="mt-2">
-          <DayBars data={days as never} format={compact} height={160} series={[{ key: "tokens_cache_read", label: "cache read (not in Tokens)", color: chart.cacheRead }]} />
+          <DayBars data={days as never} format={compact} height={140} series={[{ key: "tokens_cache_read", label: "cache read (not in Tokens)", color: chart.cacheRead }]} />
         </div>
       )}
     </ChartFrame>
   );
 }
 
-const hours = (h: number) => duration(h * 3600);
+/** Where the time goes: one stacked bar for the range, in per cent. */
+function TimeGoes({ m }: { m: Metrics }) {
+  const sh = timeShares(m.cycle.tickets);
+  return (
+    <ChartFrame
+      id="cycle"
+      title="Where the time goes"
+      table={{ head: ["ticket", "cycle", "agent", "human", "other", "start"], rows: (m.cycle.tickets ?? []).map((r) => [r.ticket, duration(r.cycle_s), duration(r.agent_s), duration(r.human_s), duration(r.other_s), r.start_basis]) }}
+    >
+      {sh ? (
+        <NameBars
+          data={[{ name: "cycle time", agent: sh.agent, human: sh.human, other: sh.other }]}
+          format={(n) => `${n}%`}
+          max={100}
+          height={150}
+          width={80}
+          series={[
+            { key: "agent", label: `agent turns ${sh.agent}%`, color: chart.agent },
+            { key: "human", label: `waiting for you ${sh.human}%`, color: chart.human },
+            { key: "other", label: `queue, blocked ${sh.other}%`, color: chart.other },
+          ]}
+        />
+      ) : (
+        <p className="py-4 text-muted">No finished ticket with a known start in this range.</p>
+      )}
+    </ChartFrame>
+  );
+}
 
-/** The charts over the range, from /api/metrics. */
+const KIND_LABEL = { blocks: "blocks", failed: "failed ready-for-review", mime: "messages mime refused", barre: "connections barre refused" } as const;
+
+/** What went wrong: four kinds of problem per day, or one line when there were none. */
+function Problems({ m }: { m: Metrics }) {
+  const rows = problemDays(m);
+  const none = problemTotal(rows) === 0;
+  const barre = m.refusals.barre;
+  const table = {
+    head: ["problem", "reason", "ticket", "count", "day"],
+    rows: [
+      ...blockedRows(m.blocked.by_kind).map((b): (string | number)[] => ["block", b.label, "not recorded", b.count, "not recorded"]),
+      ...(m.failed_ready.per_day ?? []).flatMap((d): (string | number)[][] => [
+        ...(d.check ? [["failed ready-for-review", "check failed", "not recorded", d.check, d.day]] : []),
+        ...(d.nudge ? [["failed ready-for-review", "nudge: no question, not ready", "not recorded", d.nudge, d.day]] : []),
+      ]),
+      ...(m.refusals.mime.by_reason ?? []).map((r): (string | number)[] => ["mime refused", r.reason, "not recorded", r.count, "range"]),
+      ...(barre.per_day ?? []).filter((d) => d.refused).map((d): (string | number)[] => ["barre refused", "connection", "not recorded", d.refused, d.day]),
+    ],
+  };
+  return (
+    <ChartFrame id="problems" title="Problems per day" table={table}>
+      {none ? (
+        <p className="py-4 text-muted">No problems in this range.</p>
+      ) : (
+        <DayBars
+          data={rows as never}
+          series={[
+            { key: "blocks", label: KIND_LABEL.blocks, color: chart.blocked },
+            { key: "failed", label: KIND_LABEL.failed, color: chart.check },
+            { key: "mime", label: KIND_LABEL.mime, color: chart.refused },
+            { key: "barre", label: KIND_LABEL.barre, color: chart.nudge },
+          ]}
+        />
+      )}
+      <p className="mt-1 text-sm text-muted">{barre.available === false ? `barre: can't be read${barre.error ? ` (${barre.error})` : ""}` : `barre: since ${barre.since ? utc(barre.since) : "its earliest kept line"} only`}</p>
+    </ChartFrame>
+  );
+}
+
+/** Tickets that used half or more of a budget, only when there are some. */
+function CloseToBudget({ m }: { m: Metrics }) {
+  const rows = closeToBudget(m.usage.per_ticket);
+  if (rows.length === 0) return null;
+  return (
+    <section aria-labelledby="close-h" className="panel p-3">
+      <h3 id="close-h" className="text-base font-semibold">
+        Close to its budget
+      </h3>
+      <ul className="mt-1 space-y-0.5 text-sm">
+        {rows.map((r) => (
+          <li key={r.ticket}>
+            <TicketLink id={r.ticket} /> <span className="font-semibold">{`${r.percent}%`}</span> <span className="text-muted">{`of its ${r.budget} budget`}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** The tiles and charts over the range, from /api/metrics. */
 export function Charts({ m }: { m: Metrics }) {
-  const shares = cycleShares(m.cycle.tickets);
-  const rawBars = cycleBars(m.cycle.tickets);
-  const cap = cycleAxisCap(rawBars);
-  const cut = cap === undefined ? [] : rawBars.filter((b) => b.agent + b.human + b.other > cap);
-  const bars = rawBars.map((b) => ({ ...b, name: cap !== undefined && b.agent + b.human + b.other > cap ? `${b.ticket}\u00a0▸` : b.ticket }));
-  const budget = budgetRows(m.usage.per_ticket);
-  const noBudget = budget.filter((b) => !b.known).length;
-  const blocked = blockedRows(m.blocked.by_kind);
+  const sh = timeShares(m.cycle.tickets);
   const totals = m.usage.totals;
+  const done = ready(m.throughput) ? m.throughput.total : undefined;
   return (
     <div className="space-y-4">
       {(["regisseur", "mime"] as const).map((t) =>
@@ -212,16 +278,14 @@ export function Charts({ m }: { m: Metrics }) {
         <Missing key={u.tools.join()} titles={u.titles} tools={u.tools} m={m} />
       ))}
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-        <Tile label="Tickets done" value={ready(m.throughput) ? m.throughput.total : "unknown"} />
-        <Tile label="Median cycle time" value={ready(m.cycle) ? duration(m.cycle.median_cycle_s) : "unknown"} hint={ready(m.cycle) ? `of ${m.cycle.with_cycle ?? 0} tickets` : undefined} />
-        <Tile label="Turns" value={ready(m.usage) ? compact(totals?.turns) : "unknown"} />
-        <Tile label="Tokens" value={ready(m.usage) ? compact(totals?.tokens) : "unknown"} hint={ready(m.usage) ? "cache reads not counted" : undefined} />
-        <Tile label="Messages refused by mime" value={ready(m.refusals.mime) ? m.refusals.mime.total : "unknown"} />
+      <div className="grid grid-cols-3 gap-3">
+        <Tile label="Tickets done" value={done ?? "unknown"} />
+        <Tile label="Median cycle time" value={ready(m.cycle) ? duration(m.cycle.median_cycle_s) : "unknown"} hint={sh ? `${sh.human}% waiting for you` : undefined} />
+        <Tile label="Tokens" value={ready(m.usage) ? compact(totals?.tokens) : "unknown"} hint={ready(m.usage) && totals && done ? `≈ ${compact(Math.round(totals.tokens / done))} per ticket` : undefined} />
       </div>
 
       {gaps(m).length > 0 && (
-        <details className="panel p-3 text-sm" open>
+        <details className="panel p-3 text-sm">
           <summary className="cursor-pointer font-semibold">What these numbers can't say ({gaps(m).length})</summary>
           <ul className="mt-2 list-disc space-y-1 pl-5 text-muted">
             {gaps(m).map((g) => (
@@ -231,141 +295,17 @@ export function Charts({ m }: { m: Metrics }) {
         </details>
       )}
 
-      <div className="grid items-start gap-4 lg:grid-cols-2">
+      <div className="grid items-start gap-3 lg:grid-cols-2">
         {ready(m.throughput) && (
-          <ChartFrame id="throughput" title="Throughput: tickets done per day" note="Counted at a ticket's last done." table={{ head: ["day", "done"], rows: (m.throughput.per_day ?? []).map((d) => [d.day, d.done]) }}>
+          <ChartFrame id="throughput" title="Tickets done per day" table={{ head: ["day", "done"], rows: (m.throughput.per_day ?? []).map((d) => [d.day, d.done]) }}>
             <DayBars data={m.throughput.per_day ?? []} series={[{ key: "done", label: "tickets done", color: chart.done }]} />
           </ChartFrame>
         )}
-
-        {ready(m.cycle) && (
-          <ChartFrame
-            id="cycle"
-            title="Cycle time per ticket: agent time and waiting for the human"
-            note={
-              shares ? (
-                <>
-                  Of all the cycle time, the agent's turns are {Math.round(shares.agent * 100)}%, waiting for the human (answers and review) {Math.round(shares.human * 100)}%, the rest (queue, blocked, idle) {Math.round(shares.other * 100)}%.
-                  {cut.length > 0 && ` The axis stops at ${cap} h so the others can be read; ${cut.length === 1 ? "a longer ticket runs" : `${cut.length} longer tickets run`} off it, marked ▸ (the full time is in the tooltip and the table).`}
-                </>
-              ) : (
-                "No finished ticket with a known start in this range."
-              )
-            }
-            table={{ head: ["ticket", "cycle", "agent", "human", "other", "start"], rows: (m.cycle.tickets ?? []).map((r) => [r.ticket, duration(r.cycle_s), duration(r.agent_s), duration(r.human_s), duration(r.other_s), r.start_basis]) }}
-          >
-            {bars.length > 0 && (
-              <NameBars
-                data={bars}
-                format={hours}
-                max={cap}
-                width={Math.min(210, Math.max(110, Math.max(...bars.map((b) => b.name.length)) * 7.5 + 28))}
-                series={[
-                  { key: "agent", label: "agent time", color: chart.agent },
-                  { key: "human", label: "waiting for the human", color: chart.human },
-                  { key: "other", label: "queue and the rest", color: chart.other },
-                ]}
-              />
-            )}
-          </ChartFrame>
-        )}
-
-        {ready(m.usage) && (
-          <>
-            <TokensDay m={m} />
-            <ChartFrame
-              id="turns-day"
-              title="Turns per day"
-              note="A dash marks the turn limit of the agents that worked that day, added up; it is left off when it is far above the usage (every day is in the table)."
-              table={{ head: ["day", "turns", "budget"], rows: (m.usage.per_day ?? []).map((d) => [d.day, d.turns, d.budget_turns || "unknown"]) }}
-            >
-              <DayBars data={(m.usage.per_day ?? []).map((d) => ({ ...d, budget: d.budget_turns || undefined }) as never)} limit="budget" series={[{ key: "turns", label: "turns", color: chart.turns }]} />
-            </ChartFrame>
-            <ChartFrame
-              id="tokens-ticket"
-              title="Tokens per ticket, against its budget"
-              note={`Per cent of the budget, over the ticket's life in the record. The dashed line is the budget (100%), and the axis always reaches it.${noBudget ? ` ${noBudget} without a recorded budget are in the table only.` : ""}`}
-              table={{ head: ["ticket", "tokens in range", "tokens in all", "budget", "state"], rows: (m.usage.per_ticket ?? []).map((t) => [t.ticket, t.tokens, t.tokens_total, t.budget_tokens ?? "unknown", t.state ?? ""]) }}
-            >
-              <NameBars
-                data={budget.filter((b) => b.tokens !== undefined).map((b) => ({ name: b.ticket, tokens: b.tokens }))}
-                series={[{ key: "tokens", label: "% of token budget", color: chart.tokensIn }]}
-                format={(n) => `${n}%`}
-                refX={100}
-                max={budgetAxisMax(budget.map((b) => b.tokens))}
-                stacked={false}
-              />
-            </ChartFrame>
-            <ChartFrame
-              id="turns-ticket"
-              title="Turns per ticket, against its budget"
-              note="Per cent of the turn budget. The dashed line is the budget (100%), and the axis always reaches it."
-              table={{ head: ["ticket", "turns in range", "turns in all", "budget"], rows: (m.usage.per_ticket ?? []).map((t) => [t.ticket, t.turns, t.turns_total, t.budget_turns ?? "unknown"]) }}
-            >
-              <NameBars
-                data={budget.filter((b) => b.turns !== undefined).map((b) => ({ name: b.ticket, turns: b.turns }))}
-                series={[{ key: "turns", label: "% of turn budget", color: chart.turns }]}
-                format={(n) => `${n}%`}
-                refX={100}
-                max={budgetAxisMax(budget.map((b) => b.turns))}
-                stacked={false}
-              />
-            </ChartFrame>
-          </>
-        )}
-
-        {ready(m.blocked) && (
-          <ChartFrame id="blocked" title="Why tickets blocked" note="By the kind regisseur gave the block." table={{ head: ["kind", "meaning", "count"], rows: blocked.map((b) => [b.kind, b.label, b.count]) }}>
-            {blocked.length === 0 ? <p className="py-6 text-center text-muted">Nothing blocked in this range.</p> : <NameBars data={blocked.map((b) => ({ name: b.label, count: b.count }))} series={[{ key: "count", label: "blocks", color: chart.blocked }]} width={190} />}
-          </ChartFrame>
-        )}
-
-        {ready(m.failed_ready) && (
-          <ChartFrame
-            id="failed"
-            title="Failed ready-for-review"
-            note="check: regisseur's check of the pull request failed. nudge: the agent ended a turn with neither a question nor a ready-for-review."
-            table={{ head: ["day", "check", "nudge", "accepted"], rows: (m.failed_ready.per_day ?? []).map((d) => [d.day, d.check, d.nudge, d.accepted]) }}
-          >
-            <DayBars
-              data={m.failed_ready.per_day ?? []}
-              series={[
-                { key: "check", label: "check failed", color: chart.check },
-                { key: "nudge", label: "nudge (no question, not ready)", color: chart.nudge },
-              ]}
-            />
-          </ChartFrame>
-        )}
-
-        {ready(m.refusals.mime) && (
-          <ChartFrame
-            id="mime-refusals"
-            title="Messages mime refused, per day"
-            note={m.refusals.mime.by_reason?.length ? `Most often: ${topReasons(m.refusals.mime.by_reason)}. The full text of every reason is in the table.` : "None in this range."}
-            table={{ head: ["reason", "count"], rows: (m.refusals.mime.by_reason ?? []).map((r) => [r.reason, r.count]) }}
-          >
-            <DayBars data={m.refusals.mime.per_day ?? []} series={[{ key: "refused", label: "refused", color: chart.refused }]} />
-          </ChartFrame>
-        )}
-
-        <ChartFrame
-          id="barre-refusals"
-          title="Connections barre refused"
-          note={<Code text={m.refusals.barre.note ?? "barre keeps no record yet: this shows only what its viewer still holds."} />}
-          table={m.refusals.barre.per_day ? { head: ["day", "refused"], rows: m.refusals.barre.per_day.map((d) => [d.day, d.refused]) } : undefined}
-        >
-          {m.refusals.barre.available && m.refusals.barre.per_day ? (
-            <>
-              <p className="mb-1 text-sm">
-                {m.refusals.barre.total ?? 0} refused since {m.refusals.barre.since ? utc(m.refusals.barre.since) : "barre's earliest kept line"} (what it keeps, not the {m.range}).
-              </p>
-              <DayBars data={m.refusals.barre.per_day} series={[{ key: "refused", label: "refused", color: chart.refused }]} height={160} />
-            </>
-          ) : (
-            <p className="py-4 text-muted">barre can't be read: {m.refusals.barre.error ?? "unknown"}.</p>
-          )}
-        </ChartFrame>
+        {ready(m.cycle) && <TimeGoes m={m} />}
+        {ready(m.usage) && <TokensDay m={m} />}
+        <Problems m={m} />
       </div>
+      {ready(m.usage) && <CloseToBudget m={m} />}
     </div>
   );
 }

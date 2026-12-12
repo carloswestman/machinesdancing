@@ -28,7 +28,7 @@ export function ChartFrame({ id, title, note, children, table }: { id: string; t
       <h3 id={`${id}-h`} className="text-base font-semibold">
         {title}
       </h3>
-      {note && <p className="mb-2 text-sm text-muted">{note}</p>}
+      {note && <p className="mb-1 text-sm text-muted">{note}</p>}
       <div role="img" aria-label={`${title}: chart. The same numbers are in the table below it.`}>
         {children}
       </div>
@@ -78,8 +78,8 @@ function LimitMark(props: { cx?: number; cy?: number; payload?: unknown }) {
  * Bars by day (stacked if there are several series). The axis follows the bars; an optional per-day limit
  * is a mark where it fits on that axis, and where it doesn't, the caption says it as a number.
  */
-export function DayBars({ data, series, limit, limitLabel, height = 220, format = (n: number) => String(n) }: { data: Record<string, number | string>[]; series: Series[]; limit?: string; limitLabel?: string; height?: number; format?: (n: number) => string }) {
-  const rows = data.map((d) => ({ ...d, label: shortDay(String(d.day)) }));
+export function DayBars({ data, series, limit, limitLabel, height = 200, format = (n: number) => String(n) }: { data: Record<string, number | string>[]; series: Series[]; limit?: string; limitLabel?: string; height?: number; format?: (n: number) => string }) {
+  const rows = data.map((d) => ({ ...d, label: d.label ?? shortDay(String(d.day)) }));
   const ticks = dayAxisTicks(rows, series.map((s) => s.key));
   return (
     <ResponsiveContainer width="100%" height={height}>
@@ -99,8 +99,8 @@ export function DayBars({ data, series, limit, limitLabel, height = 220, format 
 }
 
 /** Horizontal bars, one per name (tickets, reasons). */
-export function NameBars({ data, series, format = (n: number) => String(n), nameKey = "name", max, width = 150, refX, stacked = true }: { data: Record<string, number | string | undefined>[]; series: Series[]; format?: (n: number) => string; nameKey?: string; max?: number; width?: number; refX?: number; stacked?: boolean }) {
-  const height = Math.max(120, 32 * data.length + 60);
+export function NameBars({ data, series, format = (n: number) => String(n), nameKey = "name", max, width = 150, refX, stacked = true, height: fixed }: { data: Record<string, number | string | undefined>[]; series: Series[]; format?: (n: number) => string; nameKey?: string; max?: number; width?: number; refX?: number; stacked?: boolean; height?: number }) {
+  const height = fixed ?? Math.min(240, Math.max(120, 32 * data.length + 60));
   return (
     <ResponsiveContainer width="100%" height={height}>
       <BarChart data={data} layout="vertical" margin={{ ...MARGIN, left: 8 }}>

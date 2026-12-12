@@ -126,16 +126,38 @@ const metrics = (o: object = {}) => ({
   ...o,
 });
 
-test("the charts have titles, a table for their numbers, what can't be said, and barre's limit", () => {
+test("the dashboard has three tiles with sublines and four charts, each with a table", () => {
   const html = render("charts", metrics());
-  for (const t of ["Throughput", "Cycle time per ticket", "Tokens per day", "Turns per ticket", "Why tickets blocked", "Failed ready-for-review", "Messages mime refused", "Connections barre refused"]) assert.ok(html.includes(t), t);
-  assert.ok(html.includes("Show as a table"));
+  for (const t of ["Tickets done", "Median cycle time", "Tokens", "waiting for you", "per ticket", "Tickets done per day", "Where the time goes", "Tokens per day", "Problems per day"]) assert.ok(html.includes(t), t);
+  assert.equal(html.split("Show as a table").length - 1, 4);
   assert.ok(html.includes("What these numbers can&#x27;t say") || html.includes("What these numbers can't say"));
-  assert.ok(html.includes("barre keeps no record yet"));
+  assert.ok(html.includes("barre: since 2026-11-27 01:00 UTC only"));
   assert.ok(html.includes("no kind recorded"), "an unknown block kind is named as such");
   // A reason written by a sender is text.
   assert.ok(!html.includes("<img src=x"));
   assert.ok(!html.includes("<script>alert"));
+});
+
+test("the removed charts and tiles are gone", () => {
+  const html = render("charts", metrics());
+  for (const t of ["Turns per day", "Turns per ticket", "Tokens per ticket", "Why tickets blocked", "Failed ready-for-review</h3", "Messages refused by mime", "Throughput", "Cycle time per ticket"]) assert.ok(!html.includes(t), t);
+  assert.ok(!html.includes(">Turns<"));
+});
+
+test("Problems says so in one line when there are none", () => {
+  const none = { ...sec, per_day: [] };
+  const html = render("charts", metrics({ blocked: { ...sec, by_kind: {} }, failed_ready: { ...sec, per_day: [{ day: "2026-11-27", check: 0, nudge: 0, accepted: 1 }] }, refusals: { mime: { ...none, by_reason: [], total: 0 }, barre: { available: true, since: "2026-11-27T01:00:00Z", per_day: [] } } }));
+  assert.ok(html.includes("No problems in this range."));
+  const full = render("charts", metrics());
+  assert.ok(!full.includes("No problems in this range."));
+});
+
+test("Close to its budget appears only at 50% or more", () => {
+  const usage = (tokens: number, turns = 3) => ({ ...metrics().usage, per_ticket: [{ ticket: "t1", turns, tokens, turns_total: turns, tokens_total: tokens, budget_turns: 30, budget_tokens: 1000, state: "done" }] });
+  assert.ok(!render("charts", metrics({ usage: usage(490) } as object)).includes("Close to its budget"));
+  const html = render("charts", metrics({ usage: usage(500) } as object));
+  assert.ok(html.includes("Close to its budget") && html.includes("50%") && html.includes("tokens budget"));
+  assert.ok(render("charts", metrics({ usage: usage(100, 15) } as object)).includes("turns budget"));
 });
 
 test("a tool that can't be read is named, and the sections that don't need it are still there", () => {
@@ -143,8 +165,8 @@ test("a tool that can't be read is named, and the sections that don't need it ar
   const html = render("charts", metrics({ cycle: down, refusals: { mime: down, barre: { available: false, error: "no socket" } } }));
   assert.ok(html.includes("not available"));
   assert.ok(html.includes("mime"));
-  assert.ok(html.includes("Throughput"));
-  assert.ok(!html.includes("Cycle time per ticket"));
+  assert.ok(html.includes("Tickets done per day"));
+  assert.ok(!html.includes("Where the time goes"));
 });
 
 test("the live part says agents, queue, review and blocked with reasons", () => {
@@ -156,7 +178,8 @@ test("the live part says agents, queue, review and blocked with reasons", () => 
       { ticket: "stuck", state: "blocked", reason: "budget: tokens" },
     ],
   });
-  for (const w of ["Agents", "Queue", "In review", "Blocked", "next", "rev", "stuck", "budget: tokens", "blocked"]) assert.ok(html.includes(w), w);
+  for (const w of ["Agents", "Queue", "In review", "waiting for you", "Blocked", "next", "rev", "stuck", "budget: tokens", "blocked"]) assert.ok(html.includes(w), w);
+  assert.ok(html.includes('href="/"') && html.includes('href="/tickets"'), "each card is a link");
 });
 
 test("every finished row has the same lines, says 1 turn, and shows a pull request as #n", () => {
