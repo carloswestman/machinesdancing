@@ -21,7 +21,9 @@ import { chromium } from "playwright-core";
 // (a pointer move every 16 ms), then jumps with the keyboard, while counting frame intervals. It
 // prints the frames, the p95, the p99, the longest, the dropped (as W4's other numbers) and long tasks.
 // Whether the page holds still is measured with
-//   CHROMIUM=/path/to/chromium node spike/measure.mjs --steady [--seconds 40] [--tickets 140]
+//   CHROMIUM=/path/to/chromium node spike/measure.mjs --steady [--seconds 40] [--tickets 140] [--scenario NAME] [--widths 1280,400]
+// `--scenario` takes a substring of a scenario's name (e.g. `--scenario 14400`) and runs only those that
+// match (exit 2, listing the names, when none do); `--widths` is a comma list, default `1280,400`.
 // It plays a day three ways (`?replay=generated&tickets=140&speed=720&from=13`; `?replay=2026-11-29&speed=600`
 // with `/api/history` answered by the generated day moved to that day; and the time bar playing that day
 // at 600×), reads the rectangles of the counts line, the graph's frame, the time bar and the side panel
@@ -58,14 +60,21 @@ if (steady) {
   const { generateDay } = await import("../scripts/generate-day.ts");
   const [tickets, seconds] = [arg("--tickets", 140), arg("--seconds", 40)];
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, args: JSON.parse(process.env.CHROMIUM_ARGS ?? "[]"), headless: true });
-  const scenarios = [
+  const all = [
     { name: "generated, 720×", url: `/?replay=generated&tickets=${tickets}&speed=720&from=13`, history: false },
     { name: "2026-11-29, 600×", url: "/?replay=2026-11-29&speed=600", history: true },
     { name: "time bar playing yesterday, 600×", url: "/", history: true, bar: true, barSpeed: 600 },
     { name: "time bar playing yesterday, 14400×", url: "/", history: true, bar: true, barSpeed: 14400 },
   ];
+  const want = args.includes("--scenario") ? args[args.indexOf("--scenario") + 1] : "";
+  const scenarios = all.filter((s) => s.name.includes(want));
+  if (!scenarios.length) {
+    console.error(`no scenario matches "${want}"; the names are:\n${all.map((s) => "  " + s.name).join("\n")}`);
+    process.exit(2);
+  }
+  const widths = (args.includes("--widths") ? args[args.indexOf("--widths") + 1] : "1280,400").split(",").map((w) => [Number(w), 800]);
   for (const sc of scenarios) {
-    for (const [w, h] of [[1280, 800], [400, 800]]) {
+    for (const [w, h] of widths) {
       const page = await browser.newPage({ viewport: { width: w, height: h } });
       await page.route("**/api/history?*", (route) => {
         const day = new URL(route.request().url()).searchParams.get("day");

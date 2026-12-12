@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { leadProposed, leadId, leadLine, leadRole, leadStatus, isLeadTicket, runningLead, startBody, withoutRunningLead } from "./lead.ts";
+import { leadProposed, leadId, leadLine, leadRole, leadStatus, isLeadTicket, runningLead, slotLine, startBody, withoutRunningLead } from "./lead.ts";
 import type { Agent, Ticket } from "./model.ts";
 
 const choices = { roles: [{ role: "worker", repos: ["o/r"], delivers: "pull-request" }, { role: "lead", repos: ["o/r"], delivers: "messages" }] };
@@ -55,4 +55,13 @@ test("what it proposed is every ticket with its origin, in any state: drafts, th
   const list = [d("a", "lead:vm1", "done", "2026-01-01T00:00:00Z"), d("b", "lead:vm2"), d("c", "worker:vm1"), d("e", null), d("f", "lead:vm1", "queued"), d("g", "lead:vm1"), d("h", "lead:vm1", "cancelled", "2026-02-01T00:00:00Z")];
   assert.deepEqual(leadProposed(list, lead()).map((t) => t.ticket), ["g", "f", "h", "a"]);
   assert.deepEqual(leadProposed(list, lead({ agents: [] })), []);
+});
+
+test("the slot line: the slot it holds, the queue, and the hint only when something waits", () => {
+  assert.equal(slotLine(undefined, undefined), undefined);
+  assert.equal(slotLine({ max: 2, used: 1 }, []), "holds 1 of 2 slots");
+  assert.equal(slotLine({ max: 2, used: 2 }, undefined), "holds 1 of 2 slots");
+  assert.equal(slotLine({ max: null, used: 1 }, []), "holds 1 slot");
+  assert.equal(slotLine({ max: 2, used: 2 }, ["a"]), "holds 1 of 2 slots · 1 ticket queued · Close the lead to free its slot");
+  assert.equal(slotLine({ max: 2, used: 2 }, ["a", "b", "c"]), "holds 1 of 2 slots · 3 tickets queued · Close the lead to free its slot");
 });
