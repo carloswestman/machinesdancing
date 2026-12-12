@@ -38,9 +38,11 @@ for (const [w, h] of [[1280, 800], [390, 800]]) {
     page.evaluate(() => {
       const nav = document.querySelector('nav[aria-label="Pages"]').getBoundingClientRect().y + scrollY;
       const hd = [...document.querySelectorAll("header, header *")].map((e) => e.tagName + e.getBoundingClientRect().height.toFixed(1)).join(" ");
+      const top = document.querySelector('[data-steady="graph"], canvas')?.getBoundingClientRect().y;
+      const tbh = document.querySelector('[data-steady="timebar"]').getBoundingClientRect().height;
       const el = [...document.querySelectorAll("h2, h3, summary")].find((e) => e.textContent.trim().startsWith("The graph as a list"));
       const next = el ? Math.round((el.getBoundingClientRect().y + scrollY) * 100) / 100 : null;
-      return { next, hd: location.search.includes("dbg") ? hd : undefined, nav: Math.round(nav * 100) / 100, pill: document.querySelector('[aria-label="Connections"] button[aria-label="Go live"]') ? "not live" : "live", pillY: Math.round((document.querySelector('[aria-label="Connections"]').getBoundingClientRect().y + scrollY) * 100) / 100 };
+      return { next, top: top === undefined ? null : Math.round((top + scrollY) * 100) / 100, tbh: Math.round(tbh * 100) / 100, hd: location.search.includes("dbg") ? hd : undefined, nav: Math.round(nav * 100) / 100, pill: document.querySelector('[aria-label="Connections"] button[aria-label="Go live"]') ? "not live" : "live", pillY: Math.round((document.querySelector('[aria-label="Connections"]').getBoundingClientRect().y + scrollY) * 100) / 100 };
     });
   const before = await state();
   await page.getByRole("slider").scrollIntoViewIfNeeded();
@@ -53,7 +55,7 @@ for (const [w, h] of [[1280, 800], [390, 800]]) {
   await page.getByRole("button", { name: "Go live" }).click();
   await page.waitForTimeout(1500);
   const after = await state();
-  const ok = before.nav === past.nav && past.nav === after.nav && before.next === past.next && past.next === after.next && past.pill === "not live" && before.pill === "live" && after.pill === "live" && before.pillY === past.pillY && past.pillY === after.pillY && before.next !== null;
+  const ok = before.nav === past.nav && past.nav === after.nav && before.next === past.next && past.next === after.next && past.pill === "not live" && before.pill === "live" && after.pill === "live" && before.pillY === past.pillY && past.pillY === after.pillY && before.next !== null && before.top !== null && before.top === past.top && past.top === after.top && before.tbh === past.tbh;
   bad ||= !ok;
   console.log(JSON.stringify({ ok, viewport: `${w}x${h}`, before, past, after }));
   await page.close();

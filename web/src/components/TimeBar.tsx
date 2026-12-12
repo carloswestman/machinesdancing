@@ -74,10 +74,11 @@ export function TimeBar({ time, attached = false }: { time: TimeApi; attached?: 
     return best;
   };
   const here = s.live ? wall : s.at;
+  const shownAt = s.live ? (viewingToday ? wall : end) : s.at;
   const key = (e: React.KeyboardEvent) => {
     if (e.key !== " ") return;
     e.preventDefault();
-    if (s.live) return;
+    if (s.live) return time.seek(wall);
     if (s.playing) time.pause();
     else if (!s.busy) time.play();
   };
@@ -166,34 +167,20 @@ export function TimeBar({ time, attached = false }: { time: TimeApi; attached?: 
       </div>
       {/* Always this tall, live or not, so nothing moves when the bar changes what it offers. */}
       <div className="mt-2 flex h-9 min-w-0 items-center gap-2 overflow-x-auto overflow-y-hidden">
-        {!s.live && (
-          <>
-            <button type="button" className="ctl shrink-0" aria-label={s.playing ? "Pause" : "Play"} onClick={s.playing ? time.pause : time.play} disabled={s.busy && !s.playing}>
-              <span aria-hidden className="inline-block w-6 text-center">
-                {s.playing ? "❚❚" : "▶"}
-              </span>
-            </button>
-            <SpeedMenu speed={s.speed} onPick={time.setSpeed} />
-          </>
-        )}
+        <button type="button" className="ctl shrink-0" aria-label={s.playing || s.live ? "Pause" : "Play"} onClick={s.live ? () => time.seek(wall) : s.playing ? time.pause : time.play} disabled={s.busy && !s.playing && !s.live}>
+          <span aria-hidden className="inline-block w-6 text-center">
+            {s.playing || s.live ? "❚❚" : "▶"}
+          </span>
+        </button>
+        <SpeedMenu speed={s.speed} onPick={time.setSpeed} />
         <span className={cn("ml-auto shrink-0 whitespace-nowrap font-mono text-xs", s.live ? "text-muted" : "text-human")} aria-live="off">
-          {s.live ? (viewingToday ? "" : stamp(end).slice(5, 16)) : <>
-              <span className="sr-only">{stamp(s.at)}</span>
-              <span aria-hidden className="sm:hidden">◷ {stamp(s.at).slice(11, 19)}</span>
-              <span aria-hidden className="hidden sm:inline">◷ {stamp(s.at)}</span>
-            </>}
+          <span className="sr-only">{stamp(shownAt)}</span>
+          <span aria-hidden className="sm:hidden">◷ {stamp(shownAt).slice(11, 19)}</span>
+          <span aria-hidden className="hidden sm:inline">◷ {stamp(shownAt)}</span>
         </span>
       </div>
       <div className="mt-2 space-y-2">
       {trend.peak > 0 && <p className="text-xs text-muted">Up to {trend.peak} {trend.peak === 1 ? "agent" : "agents"} at once.</p>}
-      {/* Both wordings share one cell, so it is as tall as the longer one and nothing moves when the view changes between a day and today. */}
-      <p className="grid text-xs text-muted">
-        {[byDay ? `The day ${byDay} (UTC).` : "", "The day 0000-00-00 (UTC)."].map((head, i) => (
-          <span key={i} className="[grid-area:1/1]" {...(i ? { "aria-hidden": true, style: { visibility: "hidden" } } : {})}>
-            {head}
-          </span>
-        ))}
-      </p>
       <div className="flex flex-wrap items-center gap-2">
         <div className="ml-auto">
           <DayControl day={byDay} wall={wall} onPick={(day) => time.setView({ day })} />

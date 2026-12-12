@@ -32,38 +32,6 @@ function useWide(): boolean {
 
 const KIND_MEANING = { question: MEANING.question, blocked: MEANING.blocked, refused: MEANING.refused } as const;
 
-/** The counts of what needs the human, as one line of fixed height above the graph; a count opens the list at that kind. */
-const KINDS: { kind: Attention["kind"]; one: string; many: string }[] = [
-  { kind: "question", one: "question", many: "questions" },
-  { kind: "blocked", one: "blocked", many: "blocked" },
-  { kind: "refused", one: "refusal", many: "refusals" },
-];
-function Counts({ items, onOpen }: { items: Attention[]; onOpen: (k: Attention["kind"]) => void }) {
-  const shown = KINDS.map((k) => ({ ...k, n: items.filter((a) => a.kind === k.kind).length })).filter((k) => k.n > 0);
-  return (
-    <div data-steady="counts" className="flex h-9 items-center overflow-hidden whitespace-nowrap text-sm" role="group" aria-label="What needs you">
-      <h2 className="sr-only">Needs you</h2>
-      {shown.length > 0 &&
-        shown.map((k, i) => {
-          const m = KIND_MEANING[k.kind];
-          return (
-            <span key={k.kind} className="flex items-center">
-              {i > 0 && (
-                <span aria-hidden className="px-1.5 text-muted">
-                  ·
-                </span>
-              )}
-              <button type="button" className={cn("rounded px-1 py-1 font-semibold hover:bg-line/40", m.text)} onClick={() => onOpen(k.kind)}>
-                <span aria-hidden>{m.glyph} </span>
-                {k.n} {k.n === 1 ? k.one : k.many}
-              </button>
-            </span>
-          );
-        })}
-    </div>
-  );
-}
-
 /** What needs the human, in the order of weight: the side panel's when nothing is selected, and a box of fixed height on a phone. */
 const NEEDS_SHOWN = 12;
 /**
@@ -526,8 +494,7 @@ export const GraphPage = memo(function GraphPage({ live, list }: { live: Live; l
       panel.current?.scrollIntoView({ block: "nearest" });
     }, 0);
   }, []);
-  const items = g.attention(now);
-  // The list is made again once a second at most (a replay changes every wait many times a second), the counts at every render.
+  // The list is made again once a second at most (a replay changes every wait many times a second).
   const listItems = useMemo(() => g.attention(now), [now, g]); // eslint-disable-line react-hooks/exhaustive-deps
   const showCanvas = wide || showGraph;
   const side = useRef<HTMLDivElement>(null);
@@ -543,15 +510,6 @@ export const GraphPage = memo(function GraphPage({ live, list }: { live: Live; l
     document.addEventListener("keydown", on);
     return () => document.removeEventListener("keydown", on);
   }, [sel]);
-  /** A count was clicked: the list opens (the detail goes back) at that kind. */
-  const openKind = (kind: Attention["kind"]) => {
-    setSel(undefined);
-    setTimeout(() => {
-      const scroller = wide ? side.current : box.current;
-      const first = scroller?.querySelector(`[data-kind="${kind}"]`);
-      if (scroller && first) scroller.scrollTop += first.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 4;
-    }, 0);
-  };
   const pickRef = useRef<(a: Attention) => void>(() => {});
   const pickStable = useCallback((a: Attention) => pickRef.current(a), []);
   const sig = listItems.map((a) => `${a.kind}|${a.vm}|${a.ticket}|${a.waited === undefined ? "" : formatWait(a.waited)}|${a.kind === "question" ? g.title(a.ticket ?? "") ?? "" : ""}|${a.text}`).join("\n");
@@ -568,7 +526,6 @@ export const GraphPage = memo(function GraphPage({ live, list }: { live: Live; l
   pickRef.current = pick;
   return (
     <div className="space-y-3">
-      <Counts items={items} onOpen={openKind} />
       {!wide && (
         <div ref={box} className="h-56 overflow-auto" tabIndex={-1}>
           <NeedsList items={listItems} onSelect={pickStable} graph={g} sig={sig} />
