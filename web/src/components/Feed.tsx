@@ -29,7 +29,7 @@ const FeedRow = memo(function FeedRow({ i }: { i: FeedItem }) {
         {i.kind === "plain" ? "·" : m.glyph}
       </span>
       <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-        {i.kind !== "plain" && <span className={cn("mr-1 font-semibold", m.text)}>{m.label}</span>}
+        {i.kind !== "plain" && !(i.kind === "fault" && i.text.startsWith(m.label)) && <span className={cn("mr-1 font-semibold", m.text)}>{m.label}</span>}
         <span>{i.text}</span>
       </span>
       <span className="shrink-0 font-mono text-xs text-muted">

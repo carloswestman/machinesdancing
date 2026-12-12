@@ -15,7 +15,7 @@ import { AskUnder } from "./Actions.tsx";
 import { Timeline } from "./Timeline.tsx";
 import { Feed } from "./Feed.tsx";
 import { AgentLine } from "./Tickets.tsx";
-import { TimeBar } from "./TimeBar.tsx";
+import { Marks, TimeBar } from "./TimeBar.tsx";
 import { Link, MEANING, Notice, Scroll, cn, time } from "./ui.tsx";
 
 function useWide(): boolean {
@@ -43,9 +43,7 @@ function Counts({ items, onOpen }: { items: Attention[]; onOpen: (k: Attention["
   return (
     <div data-steady="counts" className="flex h-9 items-center overflow-hidden whitespace-nowrap text-sm" role="group" aria-label="What needs you">
       <h2 className="sr-only">Needs you</h2>
-      {shown.length === 0 ? (
-        <span className="px-1 text-muted">Nothing needs you</span>
-      ) : (
+      {shown.length > 0 &&
         shown.map((k, i) => {
           const m = KIND_MEANING[k.kind];
           return (
@@ -61,8 +59,7 @@ function Counts({ items, onOpen }: { items: Attention[]; onOpen: (k: Attention["
               </button>
             </span>
           );
-        })
-      )}
+        })}
     </div>
   );
 }
@@ -347,7 +344,7 @@ function TicketPanel({ id, node, live, now }: { id: string; node?: AgentNode; li
       <section aria-label="Conversation" className="space-y-1">
         <h4 className="font-semibold">Conversation</h4>
         {d.complete === false && <p className="text-xs text-muted">The record is long: only the oldest part of it was searched.</p>}
-        {d.messages ? <Chat messages={d.messages} answer={d.answer} className="h-72" /> : <p className="text-sm text-muted">Loading…</p>}
+        {d.messages ? <Chat messages={d.messages} ticket={id} answer={d.answer} className="h-72" /> : <p className="text-sm text-muted">Loading…</p>}
         {d.messages && <AskUnder ticket={d.ticket} ask={d.ask} />}
       </section>
       <section aria-label="Timeline" className="space-y-1">
@@ -427,7 +424,7 @@ function BetweenBody({ id, vm, hub, live }: { id: string; vm: string; hub: Hub; 
   return (
     <div className="space-y-2">
       <Errors errors={d.errors} />
-      {d.messages ? <Chat messages={messages} className="h-72" /> : <p className="text-sm text-muted">Loading…</p>}
+      {d.messages ? <Chat messages={messages} ticket={id} className="h-72" /> : <p className="text-sm text-muted">Loading…</p>}
     </div>
   );
 }
@@ -592,6 +589,7 @@ export const GraphPage = memo(function GraphPage({ live, list }: { live: Live; l
           <p className="mt-1 text-xs text-muted">
             <span aria-hidden>● </span>in a turn · <span aria-hidden>○ </span>waiting · <span aria-hidden>■ </span>blocked · <span aria-hidden>? </span>question waiting · <span aria-hidden>✕ </span>refused · <span aria-hidden>∅ </span>gone. A number on a line is the messages in the last 10 minutes. Drag to pan, Ctrl or ⌘ and the wheel (or a pinch) to zoom, Fit to see it all.
           </p>
+          {live.time && <Marks time={live.time} />}
         </div>
         <div ref={side} data-steady="panel" className="order-2 min-w-0 lg:order-none lg:[grid-area:panel] lg:sticky lg:top-4 lg:h-[calc(100vh-2rem)] lg:overflow-auto" aria-live="off">
           {sel ? (

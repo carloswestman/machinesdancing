@@ -1,6 +1,6 @@
 // Going back in time on the time bar, then Go live, must leave everything where it was: the nav at the same y
-// (fresh load, in the past, and after Go live), at 1280 and 390 wide, and the "Not live" notice must overlap none of the
-// time bar's controls. Needs `npm run build` first, playwright-core and a Chromium ($CHROMIUM):
+// (fresh load, in the past, and after Go live), at 1280 and 390 wide, and the header's status pill (live / not live)
+// must not move. Needs `npm run build` first, playwright-core and a Chromium ($CHROMIUM):
 //   node spike/nav-steady.mjs        (prints JSON per width; exits 1 if anything moved or overlaps)
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
@@ -37,16 +37,10 @@ for (const [w, h] of [[1280, 800], [390, 800]]) {
   const state = () =>
     page.evaluate(() => {
       const nav = document.querySelector('nav[aria-label="Pages"]').getBoundingClientRect().y + scrollY;
-      const tb = document.querySelector('[data-steady="timebar"]');
-      const notice = [...tb.querySelectorAll("p")].find((p) => p.getAttribute("aria-live") === "off" && p.querySelector("span[aria-hidden]")?.textContent.startsWith("Not live"));
-      const vis = notice?.querySelector("span:not([aria-hidden])");
-      const nr = vis?.textContent.trim() ? vis.getBoundingClientRect() : undefined;
-      const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
-      const overlaps = nr && nr.width ? [...tb.querySelectorAll("button, [role=slider]")].filter((e) => hit(nr, e.getBoundingClientRect())).map((e) => e.textContent.trim() || e.getAttribute("aria-label") || e.getAttribute("role")) : [];
       const hd = [...document.querySelectorAll("header, header *")].map((e) => e.tagName + e.getBoundingClientRect().height.toFixed(1)).join(" ");
       const el = [...document.querySelectorAll("h2, h3, summary")].find((e) => e.textContent.trim().startsWith("The graph as a list"));
       const next = el ? Math.round((el.getBoundingClientRect().y + scrollY) * 100) / 100 : null;
-      return { next, hd: location.search.includes("dbg") ? hd : undefined, nav: Math.round(nav * 100) / 100, notice: !!nr?.width, overlaps };
+      return { next, hd: location.search.includes("dbg") ? hd : undefined, nav: Math.round(nav * 100) / 100, pill: document.querySelector('[aria-label="Connections"] button[aria-label="Go live"]') ? "not live" : "live", pillY: Math.round((document.querySelector('[aria-label="Connections"]').getBoundingClientRect().y + scrollY) * 100) / 100 };
     });
   const before = await state();
   await page.getByRole("slider").scrollIntoViewIfNeeded();
@@ -56,10 +50,10 @@ for (const [w, h] of [[1280, 800], [390, 800]]) {
   const past = await state();
   if (process.env.DBG) { console.error(await page.getByRole("slider").getAttribute("aria-valuetext"), JSON.stringify(box)); await page.screenshot({ path: `/tmp/nav-${w}.png` }); }
   await page.evaluate(() => scrollTo(0, 0));
-  await page.getByRole("button", { name: /^(● )?(Go )?live$/i }).first().click();
+  await page.getByRole("button", { name: "Go live" }).click();
   await page.waitForTimeout(1500);
   const after = await state();
-  const ok = before.nav === past.nav && past.nav === after.nav && before.next === past.next && past.next === after.next && past.notice && !before.notice && !after.notice && before.next !== null && !past.overlaps.length;
+  const ok = before.nav === past.nav && past.nav === after.nav && before.next === past.next && past.next === after.next && past.pill === "not live" && before.pill === "live" && after.pill === "live" && before.pillY === past.pillY && past.pillY === after.pillY && before.next !== null;
   bad ||= !ok;
   console.log(JSON.stringify({ ok, viewport: `${w}x${h}`, before, past, after }));
   await page.close();

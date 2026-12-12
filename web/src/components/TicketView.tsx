@@ -112,7 +112,7 @@ export function TicketView({ id, live, choices }: { id: string; live: Live; choi
           {msgs.data && msgs.complete === false && (
             <p className="text-xs text-muted">The record is long: only the oldest part of it was searched.</p>
           )}
-          {msgs.data && <Chat messages={all} answer={ticket && !isFinished(ticket) ? answer : undefined} />}
+          {msgs.data && <Chat messages={all} ticket={id} answer={ticket && !isFinished(ticket) ? answer : undefined} />}
           {msgs.data && <AskUnder ticket={ticket} ask={ask} />}
         </section>
         <div className="min-w-0 space-y-4">

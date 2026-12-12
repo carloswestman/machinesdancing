@@ -319,7 +319,7 @@ export function Tickets({ state }: { state: Loaded<TicketList> }) {
       )}
       {loading && !data && <p className="text-muted">Loading…</p>}
       <Drafts drafts={drafts} />
-      {data && open.length === 0 && drafts.length === 0 && <p className="text-muted">No tickets that aren't finished.</p>}
+      {data && open.length === 0 && drafts.length === 0 && <p className="text-muted">No open tickets.</p>}
       <ul className="space-y-3">{open.map((t) => <TicketCard key={t.ticket} t={t} />)}</ul>
     </section>
   );

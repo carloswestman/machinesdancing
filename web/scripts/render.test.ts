@@ -252,3 +252,32 @@ test("a ticket in review shows the lead's proposed review: chip, text, commit an
   // Not in review: nothing.
   assert.equal(render("review", { ticket: { ...ticket, state: "in-flight" }, messages }), "");
 });
+
+test("a conversation hides the ref to its own ticket and keeps the others", () => {
+  const own = "https://github.com/o/w/blob/HEAD/tickets/lead-1.md";
+  const pr = "https://github.com/o/r/pull/9";
+  const messages = [{ id: "1", from: "lead:v", to: "human", type: "progress", body: { text: "x" }, refs: [own, pr] }];
+  const html = render("chat", { messages, ticket: "lead-1" });
+  assert.ok(!html.includes(own));
+  assert.ok(html.includes(pr));
+  assert.ok(render("chat", { messages, ticket: "other" }).includes(own));
+  assert.ok(render("chat", messages).includes(own));
+});
+
+test("ready-for-review shows its pull request, commit and summary as fields", () => {
+  const body = { pull_request: "https://github.com/o/r/pull/128", head: "0123456789abcdef", summary: "Did <b>it</b>" };
+  const html = render("chat", [{ id: "1", from: "worker:v", to: "system", type: "ready-for-review", body }]);
+  assert.match(html, /Pull request/);
+  assert.match(html, /<a [^>]*href="https:\/\/github.com\/o\/r\/pull\/128"[^>]*>#128<\/a>/);
+  assert.match(html, /Commit<\/dt><dd[^>]*font-mono[^>]*>0123456</);
+  assert.ok(!html.includes("0123456789"));
+  assert.match(html, /Summary/);
+  assert.ok(html.includes("Did &lt;b&gt;it&lt;/b&gt;"));
+  assert.ok(!html.includes("&quot;head&quot;"));
+});
+
+test("an error row says error once", () => {
+  const html = render("feed", [{ key: "k", source: "regisseur", kind: "fault", text: "error · GitHub GET /x · 502" }]);
+  assert.equal(html.match(/error/g)?.length, 1);
+  assert.ok(html.includes("error · GitHub GET"));
+});
