@@ -432,3 +432,20 @@ test("the next listing corrects a ticket guessed wrong", async () => {
   g.apply(mime("m1", { at: new Date().toISOString(), from: "lead:L", to: "human", type: "progress" }));
   assert.equal((g as never as { vmTicket: Map<string, string> }).vmTicket.get("L"), "lead-1");
 });
+
+test("a replayed node named first by a regisseur event takes its role from a later mime address or turn.ended", () => {
+  const { g } = clocked();
+  const seen = (id: string, vm: string, extra: Record<string, unknown> = {}) => line("regisseur", id, { event: "turn.started", at: T(1), vm, ...extra });
+  g.apply(seen("r1", "aaa"));
+  assert.equal(g.nodes.get("aaa")!.role, "worker");
+  g.apply(mime("m1", { from: "lead:aaa", to: "human", type: "progress" }));
+  assert.equal(g.nodes.get("aaa")!.role, "lead");
+  g.apply(seen("r2", "bbb"));
+  g.apply(line("regisseur", "r3", { event: "turn.ended", at: T(2), vm: "bbb", role: "lead" }));
+  assert.equal(g.nodes.get("bbb")!.role, "lead");
+  g.apply(seen("r4", "ccc"));
+  g.apply(mime("m2", { from: "worker:ccc", to: "system", type: "progress" }));
+  assert.equal(g.nodes.get("ccc")!.role, "worker");
+  g.apply(line("regisseur", "r5", { event: "proposer.notified", at: T(2), vm: "ccc", ticket: "t-x", role: "lead" }));
+  assert.equal(g.nodes.get("ccc")!.role, "worker");
+});
