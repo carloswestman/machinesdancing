@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { compactReason, dayAxisTicks, niceTicks, budgetAxisMax, codeSpans, cycleAxisCap, plural, prLabel, topReasons, utc, blockedRows, budgetRows, compact, cycleBars, cycleShares, duration, fraction, gaps, unavailable, nowSummary, shortDay, type CycleRow, type Metrics, type Section } from "./metrics.ts";
+import { compactReason, dayAxisTicks, niceTicks, budgetAxisMax, codeSpans, cycleAxisCap, plural, prLabel, topReasons, utc, blockedRows, budgetRows, compact, cycleBars, cycleShares, timeShares, closeToBudget, problemDays, problemTotal, duration, fraction, gaps, unavailable, nowSummary, shortDay, type CycleRow, type Metrics, type Section } from "./metrics.ts";
 import type { TicketList } from "./model.ts";
 
 const ok: Section = { needs: [], available: true, unavailable: [] };
@@ -187,4 +187,31 @@ test("a day axis follows the bars, not the limit, and ends on round ticks", () =
   assert.deepEqual(dayAxisTicks(rows, ["a", "b"]), [0, 50_000, 100_000, 150_000]);
   assert.deepEqual(niceTicks(15), [0, 5, 10, 15]);
   assert.deepEqual(niceTicks(7), [0, 2, 4, 6, 8]);
+});
+
+test("the time shares are whole per cents that add up to 100", () => {
+  const s = timeShares([row({ cycle_s: 3, agent_s: 1, human_s: 1, other_s: 1 })])!;
+  assert.equal(s.agent + s.human + s.other, 100);
+  assert.equal(timeShares([]), undefined);
+});
+
+test("close to its budget: 50% of either, the larger named", () => {
+  const t = (ticket: string, tokens: number, turns: number) => ({ ticket, turns, tokens, turns_total: turns, tokens_total: tokens, budget_turns: 10, budget_tokens: 100, state: null });
+  assert.deepEqual(closeToBudget([t("a", 49, 4), t("b", 50, 1), t("c", 10, 9)]), [
+    { ticket: "c", percent: 90, budget: "turns" },
+    { ticket: "b", percent: 50, budget: "tokens" },
+  ]);
+});
+
+test("problems per day stack four kinds; none is zero", () => {
+  const m = metrics({
+    days: ["2026-11-27"],
+    blocked: { ...ok, by_kind: { other: 2 } },
+    failed_ready: { ...ok, per_day: [{ day: "2026-11-27", check: 1, nudge: 2, accepted: 0 }] },
+    refusals: { mime: { ...ok, per_day: [{ day: "2026-11-27", refused: 4 }] }, barre: { available: true, per_day: [{ day: "2026-11-27", refused: 5 }] } },
+  });
+  const rows = problemDays(m);
+  assert.deepEqual(rows.map((r) => [r.blocks, r.failed, r.mime, r.barre]), [[0, 3, 4, 5], [2, 0, 0, 0]]);
+  assert.equal(problemTotal(rows), 14);
+  assert.equal(problemTotal(problemDays(metrics())), 0);
 });
