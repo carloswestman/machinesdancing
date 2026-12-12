@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { timelineRow, formatSeconds, turnTokens, formatWait, ulidTime, waiting, attention, bodyText, feedItem, endpoints, mergeMessages, openQuestions, related, safeUrl, sortTickets, splitTickets, type Message, type Ticket } from "./model.ts";
+import { timelineRow, formatSeconds, turnTokens, formatWait, ulidTime, waiting, attention, bodyText, feedItem, barreTarget, endpoints, mergeMessages, openQuestions, related, safeUrl, sortTickets, splitTickets, type Message, type Ticket } from "./model.ts";
 
 const agent = (o: object = {}) => ({ role: "worker", vm: "vmA", status: "active", turns: 1, tokens: 10, in_turn: false, ...o });
 
@@ -163,4 +163,11 @@ test("a turn's line says what it was for", () => {
   assert.equal(t(["whatever"]), "turn 3 started · whatever");
   assert.equal(t(["answer", "note"]), "turn 3 started · your answer and your note");
   assert.equal(t(), "turn 3 started");
+});
+
+test("a barre refusal falls back to dest and sni, and keeps a name when there is one", () => {
+  assert.equal(barreTarget({ dest: "203.0.113.5:443" }), "203.0.113.5:443");
+  assert.equal(barreTarget({ dest: "203.0.113.5:443", sni: "x.example" }), "203.0.113.5:443 (x.example)");
+  assert.equal(barreTarget({ name: "evil.example", port: 443, dest: "198.18.0.1:443" }), "evil.example:443");
+  assert.match(feedItem("barre", "1", { vm: "a", dest: "203.0.113.5:443", reason: "no rule" }).text, /a → 203\.0\.113\.5:443: no rule/);
 });

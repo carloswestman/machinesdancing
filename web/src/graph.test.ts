@@ -449,3 +449,12 @@ test("a replayed node named first by a regisseur event takes its role from a lat
   g.apply(line("regisseur", "r5", { event: "proposer.notified", at: T(2), vm: "ccc", ticket: "t-x", role: "lead" }));
   assert.equal(g.nodes.get("ccc")!.role, "worker");
 });
+
+test("a barre refusal without a name says where it was headed", () => {
+  const g = new GraphStore(true);
+  g.apply(spawn("a", "t-a"));
+  g.apply(line("barre", "b1", { at: T(3), vm: "a", dest: "203.0.113.5:443", decision: "refuse", reason: "no rule for this address and port" }));
+  assert.equal(g.edges.get("a|barre")!.lastRefusal!.text, "barre refused 203.0.113.5:443: no rule for this address and port");
+  g.apply(line("barre", "b2", { at: T(4), vm: "a", name: "evil.example", port: 443, dest: "198.18.0.1:443", decision: "refuse", reason: "x" }));
+  assert.equal(g.edges.get("a|barre")!.lastRefusal!.text, "barre refused evil.example:443: x");
+});
