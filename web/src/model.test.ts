@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { timelineRow, formatSeconds, turnTokens, formatWait, ulidTime, waiting, attention, bodyText, feedItem as feedItemOrNone, addFeed, timelineRows, barreTarget, endpoints, mergeMessages, openQuestions, related, safeUrl, sortTickets, splitTickets, type Message, type Ticket } from "./model.ts";
+import { timelineRow, formatSeconds, turnTokens, formatWait, ulidTime, waiting, attention, bodyText, feedItem as feedItemOrNone, addFeed, timelineRows, barreTarget, endpoints, mergeMessages, visibleRefs, health, openQuestions, related, safeUrl, sortTickets, splitTickets, type Message, type Ticket } from "./model.ts";
 
 const feedItem = (...a: Parameters<typeof feedItemOrNone>) => feedItemOrNone(...a)!;
 const agent = (o: object = {}) => ({ role: "worker", vm: "vmA", status: "active", turns: 1, tokens: 10, in_turn: false, ...o });
@@ -227,4 +227,30 @@ test("a barre refusal falls back to dest and sni, and keeps a name when there is
   assert.equal(barreTarget({ dest: "203.0.113.5:443", sni: "x.example" }), "203.0.113.5:443 (x.example)");
   assert.equal(barreTarget({ name: "evil.example", port: 443, dest: "198.18.0.1:443" }), "evil.example:443");
   assert.match(feedItem("barre", "1", { vm: "a", dest: "203.0.113.5:443", reason: "no rule" }).text, /a → 203\.0\.113\.5:443: no rule/);
+});
+
+test("the refusal row names the ticket, and the VM only when the ticket is unknown", () => {
+  const e = { event: "dns", at: "2026-01-15T12:00:00Z", vm: "b6dcda8a", name: "www.cnn.com", answer: "NXDOMAIN" };
+  assert.equal(feedItemOrNone("barre", "1", e, (vm) => (vm === "b6dcda8a" ? "lead-1212-0515" : undefined))?.text, "barre refused lead-1212-0515 → www.cnn.com: name not allowed");
+  assert.match(feedItemOrNone("barre", "1", e)?.text ?? "", /^barre refused b6dcda8a → /);
+});
+
+test("a review message shows its link once; other refs stay", () => {
+  const pr = "https://github.com/x/y/pull/131";
+  assert.deepEqual(visibleRefs({ type: "review", body: { review: pr, state: "approved" }, refs: [pr, "https://example.com/a"] }), ["https://example.com/a"]);
+  const rev = `${pr}#pullrequestreview-1`;
+  assert.deepEqual(visibleRefs({ type: "review", body: { review: rev, pull_request: pr }, refs: [pr, "https://example.com/a"] }), ["https://example.com/a"], "the field links the review, the ref is the PR");
+  assert.deepEqual(visibleRefs({ type: "ready-for-review", body: { pull_request: pr }, refs: [pr] }), []);
+  assert.deepEqual(visibleRefs({ type: "conflict", body: { pull_request: pr }, refs: [pr] }), []);
+  assert.deepEqual(visibleRefs({ type: "note", body: { pull_request: pr }, refs: [pr] }), [pr]);
+});
+
+test("the header's health: a dot when both are up, else one pill naming what is down", () => {
+  const up = { available: true };
+  const down = (error: string) => ({ available: false, error });
+  const both = health({ regisseur: up, mime: up });
+  assert.deepEqual(both.down, []);
+  assert.ok(!/\bup\b/.test(both.text.replace("regisseur and mime up", "")), "the words are only the accessible name");
+  assert.deepEqual(health({ regisseur: up, mime: down("refused") }), { down: ["mime"], text: "mime down", title: "refused" });
+  assert.deepEqual(health({ regisseur: down("a"), mime: down("b") }), { down: ["regisseur", "mime"], text: "regisseur and mime down", title: "a; b" });
 });

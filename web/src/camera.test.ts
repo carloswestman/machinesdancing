@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { generateDay } from "../scripts/generate-day.ts";
-import { Camera, FIT_MIN, MAX_ZOOM, MIN_ZOOM, NAME_ZOOM, FULL_ZOOM, bounds, clampCam, detailAt, fitTarget, focusPoint, hidden, reveal, toScreen, toWorld, zoomAt } from "./camera.ts";
+import { Camera, FIT_MAX, FIT_MIN, MAX_ZOOM, MIN_ZOOM, NAME_ZOOM, FULL_ZOOM, bounds, clampCam, detailAt, fitTarget, focusPoint, hidden, reveal, toScreen, toWorld, zoomAt } from "./camera.ts";
 import { GraphStore, MOVE_MS, bestCols, fitZoom, hit, agentRect, centre } from "./graph.ts";
 import { drawGraph, drawMotion, MIN_FONT, PULSE } from "./graphDraw.ts";
 import type { ReplayLine } from "./replay.ts";
@@ -57,7 +57,12 @@ test("Fit: all of it at up to 100%, the top of it first when it is more than the
   const few = many(3);
   few.setView(V.w, V.h);
   const f = fitTarget(few, V);
-  assert.equal(f.k, 1);
+  assert.ok(f.k > 1 && f.k <= FIT_MAX, "small content zooms in, up to the cap");
+  const b = bounds(few);
+  assert.ok(Math.abs((b.y + b.h / 2 - f.y) * f.k - V.h / 2) < 1, "and sits in the middle of the frame");
+  assert.ok(Math.abs((b.x + b.w / 2 - f.x) * f.k - V.w / 2) < 1);
+  const one = many(1, { w: 4000, h: 4000 });
+  assert.equal(fitTarget(one, { w: 4000, h: 4000 }).k, FIT_MAX);
   const lots = many(140);
   lots.setView(V.w, V.h);
   const t = fitTarget(lots, V);

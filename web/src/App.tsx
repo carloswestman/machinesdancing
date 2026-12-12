@@ -4,7 +4,7 @@ import { useRoute, go } from "./route.ts";
 import { Slots, TicketsPage } from "./components/Tickets.tsx";
 import { TicketView } from "./components/TicketView.tsx";
 import { LeadPage } from "./components/Lead.tsx";
-import { LiveStatus } from "./components/LiveStatus.tsx";
+import { Health, LiveStatus } from "./components/LiveStatus.tsx";
 import { Badge } from "./components/ui.tsx";
 import { Now, OverTime } from "./components/Dashboard.tsx";
 import { useNow } from "./hooks.ts";
@@ -31,20 +31,10 @@ export function App() {
         </h1>
         <div className="flex flex-wrap items-center gap-2" role="status" aria-label="Connections">
           <Slots list={list.data} />
-          {(["regisseur", "mime"] as const).map((s) =>
-            live.tools[s].available ? (
-              <Badge key={s} kind="allowed">
-                {s} up
-              </Badge>
-            ) : (
-              <span key={s} title={live.tools[s].error ?? undefined}>
-                <Badge kind="refused">{s} down</Badge>
-              </span>
-            ),
-          )}
           {live.connected ? (
             <LiveStatus replay={!!live.replay} past={live.past} goLive={live.time?.goLive} />
           ) : <span className="flex" title={live.why ?? undefined}><Badge kind="blocked">{live.why ? (live.replay ? live.why : "stream lost") : "connecting…"}</Badge></span>}
+          <Health tools={live.tools} />
         </div>
       </header>
       {live.replay && (

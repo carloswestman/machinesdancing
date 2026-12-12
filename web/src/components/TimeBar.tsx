@@ -180,7 +180,6 @@ export function TimeBar({ time, attached = false }: { time: TimeApi; attached?: 
         </span>
       </div>
       <div className="mt-2 space-y-2">
-      {trend.peak > 0 && <p className="text-xs text-muted">Up to {trend.peak} {trend.peak === 1 ? "agent" : "agents"} at once.</p>}
       <div className="flex flex-wrap items-center gap-2">
         <div className="ml-auto">
           <DayControl day={byDay} wall={wall} onPick={(day) => time.setView({ day })} />

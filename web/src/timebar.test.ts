@@ -9,7 +9,7 @@ const at = (iso: string) => Date.parse(`${iso}Z`);
 const mime = (id: string, iso: string, extra: Record<string, unknown> = {}): ReplayLine => ({ source: "mime", id, event: { id, at: `${iso}Z`, from: "worker:a", to: "system", type: "progress", ...extra } });
 const reg = (id: string, iso: string, extra: Record<string, unknown> = {}): ReplayLine => ({ source: "regisseur", id, event: { id, at: `${iso}Z`, event: "turn.started", vm: "a", ticket: "t-1", ...extra } });
 
-function rig(days: Record<string, ReplayLine[]>) {
+function rig(days: Record<string, ReplayLine[]>, extra: Partial<TravelDeps> = {}) {
   let now = 0;
   const timers: { at: number; f: () => void }[] = [];
   const clock: Clock = {
@@ -50,6 +50,7 @@ function rig(days: Record<string, ReplayLine[]>) {
     onTrend: (p) => (trends = p),
     clock,
     wall: () => T0 + now,
+    ...extra,
   };
   const advance = async (ms: number) => {
     const to = now + ms;
@@ -334,4 +335,16 @@ test("pause while live stops the graph at about now: not live, not playing; Play
   assert.equal(r.state().playing, true);
   assert.equal(r.state().speed, 60);
   assert.equal(r.state().play?.at, s.at);
+});
+
+test("a live page is seeded once with the latest lines of the history, and not a page in the past", async () => {
+  const lines = Array.from({ length: 50 }, (_, i) => mime(`m${i}`, `2026-11-29T10:${String(i).padStart(2, "0")}:00`));
+  const seeds: string[][] = [];
+  const r = rig({ "2026-11-29": lines }, { seed: (l) => seeds.push(l.map((x) => x.id)) });
+  await r.travel.cover();
+  await r.travel.cover();
+  assert.equal(seeds.length, 1);
+  assert.equal(seeds[0].at(-1), "m49");
+  assert.ok(seeds[0].length >= 30);
+  assert.deepEqual(seeds[0], [...seeds[0]].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1))), "oldest first");
 });
