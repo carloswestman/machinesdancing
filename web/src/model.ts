@@ -206,12 +206,22 @@ export interface FeedItem {
   ticket?: string;
 }
 
+/** What a barre line was headed for: the name barre handed out and its port, else the address (ip:port) and the sni/host the client asked for. */
+export function barreTarget(e: Record<string, unknown>): string {
+  const str = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : String(v));
+  const name = str(e.name);
+  if (name) return `${name}${e.port ? `:${str(e.port)}` : ""}`;
+  const asked = str(e.sni) || str(e.host);
+  const dest = str(e.dest);
+  return [dest, asked && asked !== dest ? `(${asked})` : ""].filter(Boolean).join(" ");
+}
+
 /** One line of the live feed from a stream event. */
 export function feedItem(source: Source | "barre", id: string | null, e: Record<string, unknown>): FeedItem {
   const s = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : JSON.stringify(v));
   const key = `${source}:${id ?? Math.random()}`;
   if (source === "barre") {
-    const text = `barre refused ${s(e.vm)} → ${s(e.name)}${e.port ? `:${s(e.port)}` : ""}${e.reason ? `: ${s(e.reason)}` : ""}`;
+    const text = `barre refused ${s(e.vm)} → ${barreTarget(e)}${e.reason ? `: ${s(e.reason)}` : ""}`;
     return { key, source, at: s(e.at) || undefined, text, kind: "refused" };
   }
   if (source === "mime") {

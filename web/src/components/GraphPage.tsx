@@ -4,7 +4,7 @@
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useEgress, useEvents, useGraphVersion, useMessages, useTicket, type Live, type Loaded } from "../hooks.ts";
-import { askable, endpoints, formatWait, isFinished, mergeMessages, related, type Message, type TicketEvent, type TicketList } from "../model.ts";
+import { askable, barreTarget, endpoints, formatWait, isFinished, mergeMessages, related, type Message, type TicketEvent, type TicketList } from "../model.ts";
 import { STATE_WORD, hubLabel, agentLook, isBarreRefusal, same, type AgentNode, type AgentState, type Attention, type BarreLine, type Edge, type GraphStore, type Hub, type Selection } from "../graph.ts";
 import { prLabel } from "../metrics.ts";
 import * as write from "../write.ts";
@@ -375,8 +375,7 @@ export function EgressList({ lines, empty }: { lines: BarreLine[]; empty: string
               <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
                 <span className={cn("mr-1 font-semibold", m.text)}>{refused ? "refused" : "ok"}</span>
                 <span className="font-mono">
-                  {String(l.name ?? "")}
-                  {l.port ? `:${String(l.port)}` : ""}
+                  {barreTarget(l)}
                 </span>
                 {l.reason ? <span className="text-muted"> · {String(l.reason)}</span> : null}
               </span>

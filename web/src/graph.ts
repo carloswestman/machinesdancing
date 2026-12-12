@@ -4,7 +4,7 @@
 // events, a VM's egress), so a replay never reads the live instance. Positions are in the graph's
 // CSS pixels (the graph is as wide as its container), and a node keeps its place for as long as it exists.
 
-import { isRefused, ulidTime, type Agent, type Message, type Ticket, type TicketEvent } from "./model.ts";
+import { barreTarget, isRefused, ulidTime, type Agent, type Message, type Ticket, type TicketEvent } from "./model.ts";
 import type { ReplayLine } from "./replay.ts";
 import { Camera, NAME_ZOOM } from "./camera.ts";
 
@@ -225,6 +225,9 @@ export interface BarreLine {
   port?: number;
   decision?: string;
   reason?: string;
+  dest?: string;
+  sni?: string;
+  host?: string;
   [k: string]: unknown;
 }
 
@@ -755,7 +758,7 @@ export class GraphStore {
     let refusal: Refusal | undefined;
     if (isBarreRefusal(b)) {
       const n = this.nodes.get(vm);
-      refusal = { at, kind: "barre", vm, ticket: n?.ticket ?? this.vmTicket.get(vm), dir: "out", text: `barre refused ${str(b.name)}${b.port ? `:${b.port}` : ""}${b.reason ? `: ${b.reason}` : ""}`, edge: edgeId(vm, "barre") };
+      refusal = { at, kind: "barre", vm, ticket: n?.ticket ?? this.vmTicket.get(vm), dir: "out", text: `barre refused ${barreTarget(b)}${b.reason ? `: ${b.reason}` : ""}`, edge: edgeId(vm, "barre") };
       this.refuse(refusal);
     }
     // Only a refusal travels (and stops on the egress edge); an allowed connection bumps the count.

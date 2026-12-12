@@ -249,6 +249,9 @@ async fn connection(config: &Config, vm: &Vm, mut client: TcpStream, peer: Socke
     let started = Instant::now();
     let mut line = json!({"event": "connect"});
     let Ok(_permit) = vm.slots.clone().try_acquire_owned() else {
+        if let Ok(dest) = rustix::net::sockopt::ip_original_dst(&client) {
+            line["dest"] = json!(dest);
+        }
         line["decision"] = json!("refuse");
         line["reason"] = json!("too many connections");
         vm.log(config, line);
@@ -335,6 +338,10 @@ async fn decide(
 ) -> Result<(TcpStream, Vec<u8>, Option<String>), String> {
     if peer.ip() != vm.guest() {
         line["peer"] = json!(peer);
+        // Say where it was headed, so the refusal can be attributed.
+        if let Ok(dest) = rustix::net::sockopt::ip_original_dst(&*client) {
+            line["dest"] = json!(dest);
+        }
         return Err("not from the VM's address".into());
     }
     let dest = rustix::net::sockopt::ip_original_dst(&*client)
