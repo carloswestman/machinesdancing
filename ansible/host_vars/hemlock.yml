@@ -1,2 +1,8 @@
 network_wired_interfaces:
   - eno1
+
+# Each agent VM's memory (barre-vm). 3 GiB, so 3 slots fit beside the host's
+# own services (about 3.5 GiB of 15): measured, an agent's builds peak at
+# about 1.4 GiB (npm test) and the rest of a VM fills with file cache, which
+# Firecracker doesn't give back to the host.
+barre_vm_mem_mib: 3072
