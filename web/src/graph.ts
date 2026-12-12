@@ -630,7 +630,8 @@ export class GraphStore {
     }
     let n = vm ? this.nodes.get(vm) : undefined;
     if (vm && !n && name !== "agent.removed" && name !== "agent.spawned") n = this.ensure(vm, at);
-    if (n && ticket) this.learn(n, ticket);
+    // These two name the proposer's VM beside the proposed ticket, so the ticket isn't that agent's.
+    if (n && ticket && name !== "proposer.notified" && name !== "proposal.refused") this.learn(n, ticket);
     switch (name) {
       case "ticket.seen":
         if (ticket && e.state) this.rec(ticket).state = str(e.state);
@@ -780,7 +781,14 @@ export class GraphStore {
         n = this.spawn(a.vm, t.ticket, a.role, now);
         if (first) n.appearedAt = undefined; // the page's first list isn't an arrival
         structural = true;
-      } else this.learn(n, t.ticket);
+      } else if (n.ticket !== t.ticket) {
+        // The list is regisseur's record; a ticket guessed from events yields to it.
+        n.ticket = t.ticket;
+        n.role = a.role;
+        this.vmTicket.set(n.vm, t.ticket);
+        this.rec(t.ticket);
+        structural = true;
+      } else n.role = a.role;
       const blocked = typeof a.status === "object" && a.status !== null && "blocked" in a.status;
       const gone = a.status === "gone";
       if (a.waiting_for_answer) {

@@ -398,3 +398,37 @@ test("a lead is an agent with its own look; its messages are edges", async () =>
   assert.deepEqual(agentLook(g.nodes.get("w")!), { doubleOutline: false });
   assert.ok(g.edges.has(edgeId("L", "human")));
 });
+
+test("a lead that is told of a proposed ticket keeps its own ticket and role", async () => {
+  const { agentLook } = await import("./graph.ts");
+  for (const live of [true, false]) {
+    const g = new GraphStore(!live);
+    g.apply(line("regisseur", "l1", { event: "agent.spawned", at: T(0), vm: "L", ticket: "lead-1", role: "lead" }));
+    g.apply(line("regisseur", "p1", { event: "proposer.notified", at: T(1), vm: "L", ticket: "t-prop" }));
+    g.apply(line("regisseur", "p2", { event: "proposal.refused", at: T(2), vm: "L", ticket: "t-prop2" }));
+    assert.equal(g.nodes.get("L")!.ticket, "lead-1");
+    assert.deepEqual(agentLook(g.nodes.get("L")!), { doubleOutline: true, tag: "lead" });
+  }
+});
+
+test("a proposer event first naming a vm doesn't give it the proposed ticket; messages follow the lead's ticket", () => {
+  const g = new GraphStore(false);
+  g.apply(line("regisseur", "p1", { event: "proposer.notified", at: T(1), vm: "L", ticket: "t-prop" }));
+  assert.equal(g.nodes.get("L")!.ticket, "");
+  g.apply(line("regisseur", "t1", { event: "turn.started", at: T(2), vm: "L", ticket: "lead-1", turn: 1 }));
+  assert.equal(g.nodes.get("L")!.ticket, "lead-1");
+  g.apply(mime("m1", { at: T(3), from: "lead:L", to: "human", type: "progress" }));
+  assert.equal((g as never as { vmTicket: Map<string, string> }).vmTicket.get("L"), "lead-1");
+});
+
+test("the next listing corrects a ticket guessed wrong", async () => {
+  const { agentLook } = await import("./graph.ts");
+  const g = new GraphStore(false);
+  g.apply(line("regisseur", "t1", { event: "turn.started", at: T(2), vm: "L", ticket: "t-prop", turn: 1 }));
+  assert.equal(g.nodes.get("L")!.ticket, "t-prop");
+  g.syncTickets([{ ticket: "lead-1", state: "in-flight", agents: [{ role: "lead", vm: "L", status: "active", turns: 0, tokens: 0, in_turn: false, waiting_for_answer: null }] } as never]);
+  assert.equal(g.nodes.get("L")!.ticket, "lead-1");
+  assert.deepEqual(agentLook(g.nodes.get("L")!), { doubleOutline: true, tag: "lead" });
+  g.apply(mime("m1", { at: new Date().toISOString(), from: "lead:L", to: "human", type: "progress" }));
+  assert.equal((g as never as { vmTicket: Map<string, string> }).vmTicket.get("L"), "lead-1");
+});
