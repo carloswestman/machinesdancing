@@ -350,3 +350,66 @@ export function cycleAxisCap(bars: { agent: number; human: number; other: number
 export function codeSpans(s: string): [string, boolean][] {
   return s.split("`").map((t, i): [string, boolean] => [t, i % 2 === 1]).filter(([t]) => t !== "");
 }
+
+// ---- The dashboard's four questions ----
+
+/** Where the cycle time went, in whole per cents that add up to 100 (largest remainder). */
+export function timeShares(rows: CycleRow[] | undefined): { agent: number; human: number; other: number } | undefined {
+  const s = cycleShares(rows);
+  if (!s) return undefined;
+  const keys = ["agent", "human", "other"] as const;
+  const raw = keys.map((k) => s[k] * 100);
+  const out = raw.map(Math.floor);
+  let left = 100 - out.reduce((a, b) => a + b, 0);
+  raw
+    .map((v, i) => [v - Math.floor(v), i] as const)
+    .sort((a, b) => b[0] - a[0] || a[1] - b[1])
+    .forEach(([, i]) => {
+      if (left-- > 0) out[i]++;
+    });
+  return { agent: out[0], human: out[1], other: out[2] };
+}
+
+/** Tickets that used half or more of a budget: the larger of the two, with which budget. Most used first. */
+export function closeToBudget(rows: UsageTicket[] | undefined, at = 50): { ticket: string; percent: number; budget: "tokens" | "turns" }[] {
+  const out: { ticket: string; percent: number; budget: "tokens" | "turns" }[] = [];
+  for (const r of budgetRows(rows)) {
+    const t = r.tokens ?? -1;
+    const n = r.turns ?? -1;
+    const percent = Math.max(t, n);
+    if (percent >= at) out.push({ ticket: r.ticket, percent, budget: t >= n ? "tokens" : "turns" });
+  }
+  return out;
+}
+
+export interface ProblemDay {
+  day: string;
+  label?: string;
+  blocks: number;
+  failed: number;
+  mime: number;
+  barre: number;
+}
+
+/** Problems per day, four kinds. The record gives blocks only as a total for the range, so they are one bar of their own, "blocks (any day)". */
+export function problemDays(m: Metrics): ProblemDay[] {
+  const days = new Map<string, ProblemDay>();
+  const at = (day: string) => {
+    let d = days.get(day);
+    if (!d) days.set(day, (d = { day, blocks: 0, failed: 0, mime: 0, barre: 0 }));
+    return d;
+  };
+  for (const day of m.days ?? []) at(day);
+  for (const d of m.failed_ready.per_day ?? []) at(d.day).failed += d.check + d.nudge;
+  for (const d of m.refusals.mime.per_day ?? []) at(d.day).mime += d.refused;
+  for (const d of m.refusals.barre.per_day ?? []) at(d.day).barre += d.refused;
+  const rows = [...days.values()].sort((a, b) => a.day.localeCompare(b.day));
+  const blocks = blockedRows(m.blocked.by_kind).reduce((n, b) => n + b.count, 0);
+  if (blocks) rows.push({ day: "any day", label: "blocks", blocks, failed: 0, mime: 0, barre: 0 });
+  return rows;
+}
+
+/** How many problems the range holds. */
+export function problemTotal(rows: ProblemDay[]): number {
+  return rows.reduce((n, d) => n + d.blocks + d.failed + d.mime + d.barre, 0);
+}
