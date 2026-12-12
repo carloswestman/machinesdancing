@@ -166,7 +166,7 @@ function GraphList({ graph, selected, onSelect, now }: { graph: GraphStore; sele
         The graph as a list
       </h2>
       <p className="text-xs text-muted">
-        {nodes.length} agent{nodes.length === 1 ? "" : "s"}, the ones that need you first. A count is the messages on that channel in the last 10 minutes.
+        {nodes.length} agent{nodes.length === 1 ? "" : "s"}
       </p>
       <div className="flex flex-wrap gap-2">
         {hubs.map(({ h, label }) => (
@@ -557,7 +557,7 @@ export const GraphPage = memo(function GraphPage({ live, list }: { live: Live; l
           {showCanvas && <GraphCanvas graph={g} selected={sel} onSelect={select} attached={!!live.time} />}
           {live.time && <TimeBar time={live.time} attached={showCanvas} />}
           <p className="mt-1 text-xs text-muted">
-            <span aria-hidden>● </span>in a turn · <span aria-hidden>○ </span>waiting · <span aria-hidden>■ </span>blocked · <span aria-hidden>? </span>question waiting · <span aria-hidden>✕ </span>refused · <span aria-hidden>∅ </span>gone. A number on a line is the messages in the last 10 minutes. Drag to pan, Ctrl or ⌘ and the wheel (or a pinch) to zoom, Fit to see it all.
+            <span aria-hidden>● </span>in a turn · <span aria-hidden>○ </span>waiting · <span aria-hidden>■ </span>blocked · <span aria-hidden>? </span>question waiting · <span aria-hidden>✕ </span>refused · <span aria-hidden>∅ </span>gone
           </p>
           {live.time && <Marks time={live.time} />}
         </div>

@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef } from "react";
-import { bodyText, endpointTitle, isRefused, openQuestions, type Message } from "../model.ts";
+import { bodyText, endpointTitle, isRefused, openQuestions, visibleRefs, type Message } from "../model.ts";
 import { Link, Scroll, MEANING, cn, time } from "./ui.tsx";
 import { answerKey } from "../drafts.ts";
 import { AnswerBox } from "./Actions.tsx";
@@ -65,7 +65,7 @@ function ReadyFields({ f }: { f: Fields }) {
 
 export function Bubble({ m, open, answer, note, ticket }: { m: Message; open: boolean; answer?: Answer; note?: string; ticket?: string }) {
   const fields = bodyFields(m);
-  const refs = (m.refs ?? []).filter((r) => !isOwnTicket(r, ticket));
+  const refs = visibleRefs(m).filter((r) => !isOwnTicket(r, ticket));
   const { name, side } = who(m.from);
   const refused = isRefused(m);
   const glow = refused ? MEANING.refused.glow : open ? MEANING.question.glow : "transparent";

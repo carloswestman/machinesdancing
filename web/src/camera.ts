@@ -21,6 +21,8 @@ export const MIN_ZOOM = 0.08;
 export const MAX_ZOOM = 2;
 /** "Fit" never zooms below this (names stay readable; what doesn't fit is reached by the edge markers and Follow), nor above 100%. */
 export const FIT_MIN = 0.5;
+/** ...and small content is zoomed in to at most this much, so a few agents fill the frame. */
+export const FIT_MAX = 1.6;
 /** Detail follows zoom: below this an agent is a dot (and its glyph if it needs the human)... */
 export const NAME_ZOOM = 0.5;
 /** ...from here to FULL_ZOOM its name in a small box, and from FULL_ZOOM the whole node (text at 11 px and over). */
@@ -91,10 +93,12 @@ const MARGIN = 16;
  */
 export function fitTarget(g: GraphStore, v: View, focus?: { x: number; y: number }): Cam {
   const b = bounds(g);
-  const kFit = Math.min(1, v.w / b.w, (v.h - 2 * MARGIN) / b.h);
+  const kFit = Math.min(FIT_MAX, v.w / b.w, (v.h - 2 * MARGIN) / b.h);
   const k = Math.max(FIT_MIN, kFit);
   const x = b.x + b.w / 2 - v.w / 2 / k;
   let y = b.y - MARGIN / k;
+  // Small content is centred in the frame; content that fills it starts at the top.
+  if (b.h * k <= v.h - 2 * MARGIN) y = b.y + b.h / 2 - v.h / 2 / k;
   if (focus && b.h * k > v.h - 2 * MARGIN) y = Math.min(b.y + b.h + MARGIN / k - v.h / k, Math.max(y, focus.y - v.h / 2 / k));
   return clampCam({ x, y, k }, b, v);
 }
