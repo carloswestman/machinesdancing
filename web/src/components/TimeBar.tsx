@@ -239,10 +239,11 @@ export function TimeBar({ time, attached = false }: { time: TimeApi; attached?: 
           The graph still shows what it showed. Pick another moment, or go live.
         </Notice>
       )}
-      {s.note && !s.live && <p className="text-xs text-muted">{s.note}.</p>}
       {byDay && marks.length === 0 && <p className="text-xs text-muted">Nothing is marked on this day (no question, block or refusal), or nothing was recorded.</p>}
       <details className="text-sm">
         <summary className="cursor-pointer text-muted">Marks on the bar ({marks.length}): questions, blocks and refusals</summary>
+        {/* In here, not in the page's flow: a line that comes and goes with live would move what is below the bar. */}
+        {s.note && <p className="mt-1 text-xs text-muted">{s.note}.</p>}
         {marks.length === 0 ? (
           <p className="mt-1 text-xs text-muted">None in this stretch.</p>
         ) : (

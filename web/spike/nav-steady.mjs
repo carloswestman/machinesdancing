@@ -27,7 +27,7 @@ for (const [w, h] of [[1280, 800], [390, 800]]) {
   await page.route("**/api/history?*", (route) => {
     const day = new URL(route.request().url()).searchParams.get("day");
     const lines = generateDay({ tickets: 40, day });
-    route.fulfill({ json: { day, truncated: false, cap: 50000, count: lines.length, lines: lines.filter((l) => l.source !== "barre"), barre: { available: true, since: null, lines: lines.filter((l) => l.source === "barre") } } });
+    route.fulfill({ json: { day, truncated: false, cap: 50000, count: lines.length, lines: lines.filter((l) => l.source !== "barre"), barre: { available: true, since: "2026-11-30T04:16:41.183562547Z", lines: lines.filter((l) => l.source === "barre") } } });
   });
   await page.route("**/api/*stream", (route) => route.abort());
   await page.goto(`http://127.0.0.1:${port}/${process.env.DBG ? "?dbg" : ""}`);
@@ -44,7 +44,9 @@ for (const [w, h] of [[1280, 800], [390, 800]]) {
       const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
       const overlaps = nr && nr.width ? [...tb.querySelectorAll("button, [role=slider]")].filter((e) => hit(nr, e.getBoundingClientRect())).map((e) => e.textContent.trim() || e.getAttribute("aria-label") || e.getAttribute("role")) : [];
       const hd = [...document.querySelectorAll("header, header *")].map((e) => e.tagName + e.getBoundingClientRect().height.toFixed(1)).join(" ");
-      return { hd: location.search.includes("dbg") ? hd : undefined, nav: Math.round(nav * 100) / 100, notice: !!nr?.width, overlaps };
+      const el = [...document.querySelectorAll("h2, h3, summary")].find((e) => e.textContent.trim().startsWith("The graph as a list"));
+      const next = el ? Math.round((el.getBoundingClientRect().y + scrollY) * 100) / 100 : null;
+      return { next, hd: location.search.includes("dbg") ? hd : undefined, nav: Math.round(nav * 100) / 100, notice: !!nr?.width, overlaps };
     });
   const before = await state();
   await page.getByRole("slider").scrollIntoViewIfNeeded();
@@ -57,7 +59,7 @@ for (const [w, h] of [[1280, 800], [390, 800]]) {
   await page.getByRole("button", { name: /^(● )?(Go )?live$/i }).first().click();
   await page.waitForTimeout(1500);
   const after = await state();
-  const ok = before.nav === past.nav && past.nav === after.nav && past.notice && !before.notice && !after.notice && !past.overlaps.length;
+  const ok = before.nav === past.nav && past.nav === after.nav && before.next === past.next && past.next === after.next && past.notice && !before.notice && !after.notice && before.next !== null && !past.overlaps.length;
   bad ||= !ok;
   console.log(JSON.stringify({ ok, viewport: `${w}x${h}`, before, past, after }));
   await page.close();
