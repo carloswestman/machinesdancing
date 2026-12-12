@@ -24,6 +24,40 @@ harness can work on other repos later ([instances.md](design/instances.md)).
 Steps 3 and 4 finish together: step 3 is done when a real task, from a ticket written as for a
 person, ends in a pull request that the human reviews and merges. That needs step 4.
 
+## Designed, not built
+
+The steps above are built. The design docs describe more than that; this is all of it, so "what's
+left" has one place to look. Not all of it will be built: each waits for a need.
+
+**Next candidates**
+
+| Design | Where | What it is | Notes |
+|---|---|---|---|
+| Several instances | [instances.md](design/instances.md#several-instances) | regisseur once per instance (`regisseur@<instance>`), slots as a pool on the host with a cap per instance, mime's endpoints and messages tagged with their instance, an instance picker in the web app | Important. To be discussed before building: what the second instance is, whether it shares hemlock, its model account, and who else uses it. |
+| Parking | [regisseur.md](design/regisseur.md#open-questions), questions 1 and 2 | Stop an idle VM keeping its disk, and boot it again from that disk when a message for it arrives. Frees the slots of workers waiting for review, and lets work survive a reboot | Two separate things: the **ability** to park (jete stops and starts a VM with its disk, mime attaches it again) and the **policy** of when to park (in review, waiting for an answer, idle for a while; which roles). Build the ability first; the policy is the instance's. |
+
+**In question**
+
+| Design | Where | Why in question |
+|---|---|---|
+| Agent to agent (mime B2) | [mime.md](design/mime.md#milestones) | The lead and the workers already work together through regisseur: `propose-ticket`, `notify-proposer`, and reviews that reach a worker through GitHub and `send-review`, with the human between them. Direct channels would let one agent's words reach another unseen by the human. Reviewers, workflows and parallel agents were designed on B2, and may not need it. |
+| Reviewer role, workflows, parallel agents | [regisseur.md](design/regisseur.md#later-and-how-it-fits) | The lead's proposed review covers the reviewer for now. Stages and parallel agents wait for work that needs them. |
+
+**Later, when a need shows**
+
+| Design | Where |
+|---|---|
+| jete M3 (a daemon) and M4 (snapshots, a warm pool) | [jete.md](design/jete.md#milestones). M3 may come with parking. |
+| Skills on a read-only disk per role, and agents proposing skills | [architecture.md](architecture.md#knowledge-skills) |
+| Signed commits, by the host per VM | [repo-access.md](design/repo-access.md#later-signed-commits) |
+| *Before* rules, such as checking that tests pass before `ready-for-review` is accepted | [architecture.md](architecture.md#workflows-events-rules-and-actions) |
+| Dependencies (`after`) and priority, schedules, archiving finished tickets | [regisseur.md](design/regisseur.md#later-and-how-it-fits) |
+| Connectors: Jira or GitHub Issues as trackers | [architecture.md](architecture.md#connectors) |
+| Production access through `request-action`, approved by the human per action | [regisseur.md](design/regisseur.md#later-and-how-it-fits) |
+| Harness adapters beyond Claude Code (OpenCode first) | [architecture.md](architecture.md#harnesses-plug-and-play) |
+| Web app: an identity layer for more than one human, TLS, notifications, a three.js view | [web-app.md](design/web-app.md#later) |
+| barre's durable record | [Known gaps](#known-gaps), below |
+
 ## Building the harness with the harness
 
 In the first instance the agent works on the code that contains it. That is safe as long as nothing

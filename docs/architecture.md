@@ -41,7 +41,7 @@ flowchart LR
         bus[mime<br/>agent message bus: channels, schemas, record]
         gw[barre<br/>egress gateway: allowlist, credentials, log]
         jete[jete<br/>µVM manager]
-        subgraph vm1[µVM: planner]
+        subgraph vm1[µVM: lead]
             a1[Agent program<br/>Claude Code] --- s1[mime CLI]
             j1[jete-agent]
         end
@@ -70,12 +70,11 @@ flowchart LR
     gw -- git, by pull request --> product
 
     classDef built fill:#d1fae5,stroke:#059669,color:#064e3b
-    classDef planned fill:#f3f4f6,stroke:#9ca3af,stroke-dasharray:5 5,color:#6b7280
-    class jete,gw,bus,a1,a2,s1,s2,j1,j2 built
-    class cp,runner,view planned
+    class jete,gw,bus,a1,a2,s1,s2,j1,j2,cp,runner,view built
 ```
 
-Green: built. Grey, dashed: designed, not built yet.
+Green: built. Of the outside systems, GitHub is connected and Jira isn't yet. What is designed but
+not built is listed in [build-order.md](build-order.md#designed-not-built).
 
 Agents never talk to each other or to the outside directly. Each VM has exactly two ways out,
 both on the host: its vsock channel to the bus, and its network link to the gateway. jete's own
