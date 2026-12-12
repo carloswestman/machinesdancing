@@ -19,6 +19,7 @@ function metrics(o: Partial<Metrics> = {}): Metrics {
     cycle: ok,
     usage: ok,
     blocked: ok,
+    problems: ok,
     failed_ready: ok,
     refusals: { mime: ok, barre: { available: true } },
     ...o,
@@ -205,13 +206,13 @@ test("close to its budget: 50% of either, the larger named", () => {
 
 test("problems per day stack four kinds; none is zero", () => {
   const m = metrics({
-    days: ["2026-11-27"],
-    blocked: { ...ok, by_kind: { other: 2 } },
+    days: ["2026-11-26", "2026-11-27"],
+    blocked: { ...ok, by_kind: { other: 2 }, per_day: [{ day: "2026-11-26", blocks: 2 }] },
     failed_ready: { ...ok, per_day: [{ day: "2026-11-27", check: 1, nudge: 2, accepted: 0 }] },
     refusals: { mime: { ...ok, per_day: [{ day: "2026-11-27", refused: 4 }] }, barre: { available: true, per_day: [{ day: "2026-11-27", refused: 5 }] } },
   });
   const rows = problemDays(m);
-  assert.deepEqual(rows.map((r) => [r.blocks, r.failed, r.mime, r.barre]), [[0, 3, 4, 5], [2, 0, 0, 0]]);
+  assert.deepEqual(rows.map((r) => [r.blocks, r.failed, r.mime, r.barre]), [[2, 0, 0, 0], [0, 3, 4, 5]]);
   assert.equal(problemTotal(rows), 14);
   assert.equal(problemTotal(problemDays(metrics())), 0);
 });

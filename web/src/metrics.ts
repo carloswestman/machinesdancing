@@ -72,7 +72,8 @@ export interface Metrics {
     totals?: { turns: number; tokens: number; tokens_in: number; tokens_out: number; tokens_cache_write: number; tokens_cache_read: number };
     gaps?: { turns_without_split: number; turns_without_tokens: number; agent_days_without_budget: number };
   };
-  blocked: Section & { by_kind?: Record<string, number> };
+  blocked: Section & { by_kind?: Record<string, number>; per_day?: { day: string; blocks: number }[] };
+  problems: Section & { list?: Problem[] };
   failed_ready: Section & { per_day?: { day: string; check: number; nudge: number; accepted: number }[]; check_before_kind?: number };
   refusals: {
     mime: Section & { per_day?: { day: string; refused: number }[]; by_reason?: { reason: string; count: number }[]; total?: number };
@@ -382,6 +383,14 @@ export function closeToBudget(rows: UsageTicket[] | undefined, at = 50): { ticke
   return out;
 }
 
+/** One thing that went wrong. `ticket` is null when the record doesn't say. */
+export interface Problem {
+  kind: "block" | "failed-ready" | "mime-refused";
+  reason: string;
+  ticket: string | null;
+  day: string;
+}
+
 export interface ProblemDay {
   day: string;
   label?: string;
@@ -391,7 +400,7 @@ export interface ProblemDay {
   barre: number;
 }
 
-/** Problems per day, four kinds. The record gives blocks only as a total for the range, so they are one bar of their own, "blocks (any day)". */
+/** Problems per day, four kinds. */
 export function problemDays(m: Metrics): ProblemDay[] {
   const days = new Map<string, ProblemDay>();
   const at = (day: string) => {
@@ -403,10 +412,8 @@ export function problemDays(m: Metrics): ProblemDay[] {
   for (const d of m.failed_ready.per_day ?? []) at(d.day).failed += d.check + d.nudge;
   for (const d of m.refusals.mime.per_day ?? []) at(d.day).mime += d.refused;
   for (const d of m.refusals.barre.per_day ?? []) at(d.day).barre += d.refused;
-  const rows = [...days.values()].sort((a, b) => a.day.localeCompare(b.day));
-  const blocks = blockedRows(m.blocked.by_kind).reduce((n, b) => n + b.count, 0);
-  if (blocks) rows.push({ day: "any day", label: "blocks", blocks, failed: 0, mime: 0, barre: 0 });
-  return rows;
+  for (const d of m.blocked.per_day ?? []) at(d.day).blocks += d.blocks;
+  return [...days.values()].sort((a, b) => a.day.localeCompare(b.day));
 }
 
 /** How many problems the range holds. */

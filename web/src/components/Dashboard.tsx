@@ -4,7 +4,6 @@ import { useMetrics } from "../hooks.ts";
 import {
   DEFAULT_RANGE,
   RANGES,
-  blockedRows,
   closeToBudget,
   compact,
   problemDays,
@@ -201,6 +200,7 @@ function TimeGoes({ m }: { m: Metrics }) {
   );
 }
 
+const PROBLEM_LABEL: Record<string, string> = { block: "block", "failed-ready": "failed ready-for-review", "mime-refused": "mime refused" };
 const KIND_LABEL = { blocks: "blocks", failed: "failed ready-for-review", mime: "messages mime refused", barre: "connections barre refused" } as const;
 
 /** What went wrong: four kinds of problem per day, or one line when there were none. */
@@ -211,12 +211,7 @@ function Problems({ m }: { m: Metrics }) {
   const table = {
     head: ["problem", "reason", "ticket", "count", "day"],
     rows: [
-      ...blockedRows(m.blocked.by_kind).map((b): (string | number)[] => ["block", b.label, "not recorded", b.count, "not recorded"]),
-      ...(m.failed_ready.per_day ?? []).flatMap((d): (string | number)[][] => [
-        ...(d.check ? [["failed ready-for-review", "check failed", "not recorded", d.check, d.day]] : []),
-        ...(d.nudge ? [["failed ready-for-review", "nudge: no question, not ready", "not recorded", d.nudge, d.day]] : []),
-      ]),
-      ...(m.refusals.mime.by_reason ?? []).map((r): (string | number)[] => ["mime refused", r.reason, "not recorded", r.count, "range"]),
+      ...(m.problems.list ?? []).map((p): (string | number)[] => [PROBLEM_LABEL[p.kind] ?? p.kind, p.reason, p.ticket ?? "not recorded", 1, p.day]),
       ...(barre.per_day ?? []).filter((d) => d.refused).map((d): (string | number)[] => ["barre refused", "connection", "not recorded", d.refused, d.day]),
     ],
   };
