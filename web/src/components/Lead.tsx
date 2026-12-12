@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { type Live, type Loaded } from "../hooks.ts";
 import { askable, isFinished, type Message, type Ticket, type TicketList } from "../model.ts";
-import { FEW_DRAFTS, leadProposed, leadLine, leadStatus, runningLead, startBody } from "../lead.ts";
+import { FEW_DRAFTS, leadProposed, leadLine, leadStatus, runningLead, slotLine, startBody } from "../lead.ts";
 import * as write from "../write.ts";
 import { ApiError } from "../model.ts";
 import { AskBox, StopButton, WriteError, useDraft } from "./Actions.tsx";
@@ -72,7 +72,7 @@ export function LeadStart({ choices, start, starting }: { choices: Choices; star
 }
 
 /** The tickets this lead proposed, drafts first: title, state and a link to the ticket's page (a draft's has Queue, Edit and Discard). */
-export function LeadDrafts({ drafts, messages = [] }: { drafts: Ticket[]; messages?: Message[] }) {
+export function LeadDrafts({ drafts, messages = [] }: { drafts: Ticket[]; slots?: TicketList["slots"]; queue?: string[]; messages?: Message[] }) {
   return (
     <section aria-labelledby="lead-drafts-h" className="min-w-0 space-y-2">
       <h3 id="lead-drafts-h" className="text-lg font-semibold">
@@ -130,9 +130,10 @@ function ReviewLine({ ticket, messages }: { ticket: Ticket; messages: Message[] 
 }
 
 /** A running lead: its state under the title, the Conversation, the note box, the drafts beside it, and Close. */
-export function LeadRunning({ lead, drafts, messages, notice, answer, ask, stop }: { lead: Ticket; drafts: Ticket[]; messages?: Message[]; notice?: React.ReactNode; answer?: Answer; ask: (text: string, to?: string) => Promise<void>; stop: () => Promise<void> }) {
+export function LeadRunning({ lead, drafts, slots, queue, messages, notice, answer, ask, stop }: { lead: Ticket; drafts: Ticket[]; slots?: TicketList["slots"]; queue?: string[]; messages?: Message[]; notice?: React.ReactNode; answer?: Answer; ask: (text: string, to?: string) => Promise<void>; stop: () => Promise<void> }) {
   const status = leadStatus(lead);
   const agents = askable(lead);
+  const slot = slotLine(slots, queue);
   return (
     <div className="space-y-4">
       <header className="min-w-0 space-y-1">
@@ -143,6 +144,11 @@ export function LeadRunning({ lead, drafts, messages, notice, answer, ask, stop 
         <p className="text-sm text-muted" role="status">
           {leadLine(lead)}
         </p>
+        {slot && (
+          <p className="min-h-10 text-sm text-muted sm:min-h-5" role="status">
+            {slot}
+          </p>
+        )}
       </header>
       <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <section aria-labelledby="lead-chat-h" className="min-w-0 space-y-2">
@@ -177,6 +183,8 @@ export function LeadPage({ live, list }: { live: Live; list: Loaded<TicketList> 
     <LeadRunning
       lead={lead}
       drafts={leadProposed(tickets, lead)}
+      slots={list.data?.slots}
+      queue={list.data?.queue}
       ask={ask}
       stop={async () => void (await write.stop(lead.ticket))}
       messages={msgs.data ? all : undefined}

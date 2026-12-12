@@ -89,6 +89,15 @@ export function leadLine(t: Ticket): string {
   return bits.join(" · ");
 }
 
+/** What the running lead costs the others: the slot it holds, the tickets waiting, and, when some wait, how to free it. Undefined until the list says. */
+export function slotLine(slots: TicketList["slots"], queue: TicketList["queue"]): string | undefined {
+  if (!slots) return undefined;
+  const bits = [slots.max ? `holds 1 of ${slots.max} slots` : "holds 1 slot"];
+  const n = queue?.length ?? 0;
+  if (n > 0) bits.push(`${n} ticket${n === 1 ? "" : "s"} queued`, "Close the lead to free its slot");
+  return bits.join(" · ");
+}
+
 const WEIGHT = (t: Ticket) => (isDraft(t) ? 0 : isFinished(t) ? 2 : 1);
 
 /** Every ticket this lead proposed (their `origin` is its `ROLE:VM`), in any state: the drafts first (they need the human), then the open ones, then the finished, newest first. */

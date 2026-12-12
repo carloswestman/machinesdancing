@@ -105,6 +105,19 @@ test("with a lead: the Conversation, its state line, and the note box that costs
   un();
 });
 
+test("the Lead tab says the slot it holds, and the hint only when tickets wait", async () => {
+  let un = m.mount("running", running({ slots: { max: 2, used: 1 }, queue: [] }));
+  assert.match(text(), /holds 1 of 2 slots/);
+  assert.doesNotMatch(text(), /queued|Close the lead to free/);
+  un();
+  un = m.mount("running", running({ slots: { max: 2, used: 2 }, queue: ["a"] }));
+  assert.match(text(), /holds 1 of 2 slots · 1 ticket queued · Close the lead to free its slot/);
+  un();
+  un = m.mount("running", running({ slots: { max: 2, used: 2 }, queue: ["a", "b"] }));
+  assert.match(text(), /2 tickets queued/);
+  un();
+});
+
 test("a note goes to the lead's VM, and Ctrl+Enter sends it", async () => {
   const sent: [string, string | undefined][] = [];
   const un = m.mount("running", running({ ask: async (t: string, to?: string) => void sent.push([t, to]) }));
