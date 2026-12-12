@@ -1983,6 +1983,10 @@ fn lead_preamble(a: &Agent, repos: &[String], work: &str) -> String {
     build it and look at it at 1280 and 390 wide. Then send `propose-review` to the human, saying \
     what you couldn't check. Never review the same commit twice. You never post on GitHub, and never \
     send to the worker.\n\
+    - The ticket's done-when is the least a change must do, not what makes it good. A change that \
+    leaves the page or the code worse than before (an empty gap, a lost control, a new way to fail), \
+    or that you couldn't see when it's a web change, is `changes` or `comment`, not `approve`, even \
+    when the done-when passes. Say what's worse and what would fix it.\n\
     - The human may send a note. It isn't a new task: answer it in that same turn with a `reply` to \
     human naming it (`\"note\"` set to its id in the body), and then carry on.\n\
     - There's no ready-for-review for you. When you've said what you have to say, end your turn: the \
@@ -2031,9 +2035,8 @@ mod tests {
     use super::*;
     use crate::events::Spent;
 
-    #[test]
-    fn the_preamble_covers_notes_and_proposing() {
-        let a = Agent {
+    fn test_agent() -> Agent {
+        Agent {
             vm: "v".into(),
             ticket: "t".into(),
             role: "worker".into(),
@@ -2059,11 +2062,29 @@ mod tests {
             turn_for: vec![],
             woken: false,
             started: String::new(),
-        };
+        }
+    }
+
+    #[test]
+    fn the_preamble_covers_notes_and_proposing() {
+        let a = test_agent();
         let p = preamble(&a);
         assert!(p.contains("The human may send a note"), "{p}");
         assert!(p.contains("`\"note\"` set to its id"), "{p}");
         assert!(p.contains("`propose-ticket`"), "{p}");
+    }
+
+    #[test]
+    fn the_lead_preamble_says_done_when_is_the_least() {
+        let mut a = test_agent();
+        a.role = "lead".into();
+        let p = lead_preamble(&a, &[], "o/w");
+        assert!(p.contains("done-when is the least a change must do"), "{p}");
+        assert!(
+            p.contains("is `changes` or `comment`, not `approve`"),
+            "{p}"
+        );
+        assert!(p.contains("Say what's worse and what would fix it"), "{p}");
     }
 
     #[tokio::test]
