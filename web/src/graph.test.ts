@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { generateDay } from "../scripts/generate-day.ts";
-import { GraphStore, hit, hubRect, nodeId, walk, edgeId, type Selection } from "./graph.ts";
+import { barreReason, collapseLookups } from "./model.ts";
+import { GraphStore, isBarreRefusal, hit, hubRect, nodeId, walk, edgeId, type Selection } from "./graph.ts";
 import type { ReplayLine } from "./replay.ts";
 import { parseReplay } from "./replay.ts";
 import { parse } from "./route.ts";
@@ -457,4 +458,34 @@ test("a barre refusal without a name says where it was headed", () => {
   assert.equal(g.edges.get("a|barre")!.lastRefusal!.text, "barre refused 203.0.113.5:443: no rule for this address and port");
   g.apply(line("barre", "b2", { at: T(4), vm: "a", name: "evil.example", port: 443, dest: "198.18.0.1:443", decision: "refuse", reason: "x" }));
   assert.equal(g.edges.get("a|barre")!.lastRefusal!.text, "barre refused evil.example:443: x");
+});
+
+const dnsLine = (sec: number, type: number, extra: Record<string, unknown> = { decision: "refuse", reason: "name not allowed" }) =>
+  ({ at: new Date(Date.UTC(2026, 0, 15, 12, 0, sec)).toISOString(), event: "dns", name: "www.apple.com", type, answer: "NXDOMAIN", vm: "a", ...extra });
+
+test("a refused lookup is a refusal naming the name; its A and AAAA lines are one", () => {
+  const g = new GraphStore(true);
+  g.apply(spawn("a", "t-a"));
+  g.apply(line("barre", "d1", dnsLine(1, 1)));
+  g.apply(line("barre", "d2", dnsLine(1, 28)));
+  assert.equal(g.edges.get("a|barre")!.lastRefusal!.text, "barre refused www.apple.com: name not allowed");
+  assert.equal(g.attention().filter((x) => x.kind === "refused").length, 1);
+  assert.equal(isBarreRefusal(dnsLine(1, 1) as never), true);
+  // Beyond 2 s it is another lookup.
+  g.apply(line("barre", "d3", dnsLine(10, 1)));
+  assert.equal(g.attention().filter((x) => x.kind === "refused").length, 2);
+});
+
+test("an old-format NXDOMAIN line is a refusal; an allowed lookup stays allowed", () => {
+  const old = dnsLine(1, 1, {});
+  assert.equal(isBarreRefusal(old as never), true);
+  assert.equal(barreReason(old), "name not allowed");
+  assert.equal(isBarreRefusal({ at: "x", event: "dns", name: "github.com", type: 1, answer: "198.18.0.1" } as never), false);
+  assert.equal(isBarreRefusal({ at: "x", event: "dns", name: "github.com", type: 28, answer: "empty" } as never), false);
+  const g = new GraphStore(true);
+  g.apply(spawn("a", "t-a"));
+  g.apply(line("barre", "d1", dnsLine(1, 1, {})));
+  g.apply(line("barre", "d2", dnsLine(1, 28, {})));
+  assert.equal(g.attention().filter((x) => x.kind === "refused").length, 1);
+  assert.deepEqual(collapseLookups([dnsLine(1, 1), dnsLine(1, 28), dnsLine(1, 1, { decision: "refuse", reason: "other" })]).length, 2);
 });

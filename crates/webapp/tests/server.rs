@@ -1550,6 +1550,11 @@ async fn history_is_one_utc_day_of_both_records_merged_in_pages() {
             {"id": "b1", "at": "2026-11-26T10:00:00Z", "decision": "refuse"},
             {"id": "b2", "at": "2026-11-27T10:00:00Z", "decision": "allow"},
             {"id": "b3", "at": "2026-11-27T11:00:00Z", "decision": "refuse"},
+            {"id": "d1", "at": "2026-11-27T12:00:00Z", "event": "dns", "name": "www.apple.com", "type": 1, "answer": "NXDOMAIN", "decision": "refuse", "reason": "name not allowed"},
+            {"id": "d2", "at": "2026-11-27T12:00:01Z", "event": "dns", "name": "www.apple.com", "type": 28, "answer": "NXDOMAIN"},
+            {"id": "d3", "at": "2026-11-27T12:00:02Z", "event": "dns", "name": "github.com", "type": 1, "answer": "198.18.0.1"},
+            {"id": "d4", "at": "2026-11-27T12:00:03Z", "event": "dns", "name": "github.com", "type": 28, "answer": "empty"},
+            {"id": "d5", "at": "2026-11-26T12:00:03Z", "event": "dns", "name": "old.example", "type": 1, "answer": "NXDOMAIN"},
         ]})])
     });
     let r = s.get("/api/history?day=2026-11-27", &[]).await;
@@ -1581,9 +1586,15 @@ async fn history_is_one_utc_day_of_both_records_merged_in_pages() {
     // barre's refusals of the day, and what it keeps said.
     let b = &h["barre"];
     assert_eq!(b["available"], true);
-    assert_eq!(b["lines"].as_array().unwrap().len(), 1);
+    // b3, and the day's dns refusals (new and old format), not its allowed lookups.
+    let ids: Vec<&str> = b["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["b3", "d1", "d2"]);
     assert_eq!(b["lines"][0]["source"], "barre");
-    assert_eq!(b["lines"][0]["id"], "b3");
     assert_eq!(b["since"], "2026-11-26T10:00:00Z");
     assert!(b["note"].as_str().unwrap().contains("keeps no record"));
     // Pages, not one call per line: 3 pages of the day, the last short.

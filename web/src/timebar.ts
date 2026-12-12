@@ -4,7 +4,7 @@
 // day, playing or paused) and feeds the lines of that moment to the same handlers the live stream
 // has. A day's lines are `GET /api/history`; a day is fetched once and kept (at most MAX_DAYS).
 
-import { isRefused } from "./model.ts";
+import { barreReason, barreTarget, isRefused, LookupRefusals } from "./model.ts";
 import { isBarreRefusal, type BarreLine } from "./graph.ts";
 import type { Clock, ReplayLine } from "./replay.ts";
 import { PresenceBuilder, lineAt, type Presence } from "./trend.ts";
@@ -66,7 +66,7 @@ export function markOf(l: ReplayLine): Mark | undefined {
     if (e.type === "question" && e.to === "human") return { at, kind: "question", text: str((e.body as { text?: unknown } | undefined)?.text) || `question from ${str(e.from)}` };
     return undefined;
   }
-  if (l.source === "barre") return isBarreRefusal(e as BarreLine) ? { at, kind: "refused", text: `barre refused ${str(e.name)}${e.port ? `:${str(e.port)}` : ""}${e.reason ? `: ${str(e.reason)}` : ""}` } : undefined;
+  if (l.source === "barre") return isBarreRefusal(e as BarreLine) ? { at, kind: "refused", text: `barre refused ${barreTarget(e)}${barreReason(e) ? `: ${barreReason(e)}` : ""}` } : undefined;
   const name = str(e.event);
   if (name === "agent.blocked") return { at, kind: "blocked", text: str(e.reason) || "blocked", ticket: str(e.ticket) || undefined };
   if (name === "ticket.state" && e.to === "blocked") return { at, kind: "blocked", text: str(e.why) || "blocked", ticket: str(e.ticket) || undefined };
@@ -140,12 +140,13 @@ export function makeDay(lines: ReplayLine[], note: string | undefined, fetched: 
   const ats: number[] = [];
   const marks: Mark[] = [];
   let prev = 0;
+  const lookups = new LookupRefusals();
   for (const l of lines) {
     const t = Date.parse(str(l.event.at));
     prev = Number.isNaN(t) ? prev : Math.max(prev, t);
     ats.push(prev);
     const m = markOf(l);
-    if (m && marks.length < MAX_MARKS) marks.push(m);
+    if (m && !(l.source === "barre" && lookups.repeats(l.event)) && marks.length < MAX_MARKS) marks.push(m);
   }
   return { lines, ats, marks, note, fetched, fetchedWall };
 }
@@ -219,6 +220,7 @@ export class Travel {
   private dragging = false;
   private marks: Mark[] = [];
   private liveMarks: Mark[] = [];
+  private lookups = new LookupRefusals();
   private s: TravelState;
   private w0 = 0;
   private a0 = 0;
@@ -392,7 +394,7 @@ export class Travel {
       }
     }
     const m = markOf(l);
-    if (!m) return;
+    if (!m || (l.source === "barre" && this.lookups.repeats(l.event))) return;
     this.liveMarks.push(m);
     if (this.liveMarks.length > MAX_MARKS) this.liveMarks.shift();
     this.publishMarks();
