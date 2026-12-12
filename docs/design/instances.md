@@ -253,6 +253,10 @@ who may change those rules.
 
 ### Two instances on one host
 
+> Superseded by [pool.md](pool.md): hosts form one owner's pool, with slots per host, and
+> instances run on the pool. What follows still holds for one host: regisseur once per instance,
+> mime and the viewer sockets carrying the instance.
+
 Instances share a host when it has the memory for both. Its services:
 
 - **jete and barre** work per VM and read no instance: each VM gets its rules and credentials when

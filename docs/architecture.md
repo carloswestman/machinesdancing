@@ -345,8 +345,8 @@ how. They stay here, struck through, with the answer, so the reasoning isn't los
 4. ~~**Ticket format.**~~ Answered: a Markdown file with front matter in the work repo, checked
    against `ticket.json`, each change of state a commit
    ([regisseur.md](design/regisseur.md#tickets)).
-5. **One host or many.** Everything above runs on hemlock. Nothing prevents more hosts later, but
-   nothing plans for them yet.
+5. **One host or many.** Designed in [pool.md](design/pool.md): one owner's machines are a pool,
+   with slots per host, and instances run on it. Not built: everything runs on hemlock.
 6. **The web app's stack.** Settled in [web-app.md](design/web-app.md): a Rust binary on hyper,
    a React front end embedded in it, and a viewer socket in each tool for live updates.
 7. ~~**regisseur's workflow engine.**~~ Answered: our own, a reconcile loop with rules as
@@ -364,10 +364,10 @@ how. They stay here, struck through, with the answer, so the reasoning isn't los
    spends the model account until someone notices. The runner or regisseur needs a limit per task,
    set by role; barre's log already counts requests to the model's name, which can check it.
    Needed before agents start without a human watching (step 7).
-9. **Waiting costs a running VM.** An agent waiting hours for an answer keeps its VM, and its
-   memory, running. Acceptable for a few agents. Beyond that: pause or snapshot the VM while it
-   waits (jete's snapshots, step 9), or have the agent push its branch and end, then start a new
-   VM from the branch and the saved session when the answer comes.
+9. **Waiting costs a running VM.** Designed in [parking.md](design/parking.md): stop the VM
+   keeping its disk, and wake it when a message comes; an agent lives on its disk between turns,
+   so no snapshot is needed. Not built: an agent waiting hours for an answer keeps its VM, and its
+   memory, running.
 10. ~~**How many agents at once.**~~ Answered: `max_agents` in the instance, counting every agent,
     the lead included, and a queue for tickets waiting for a slot
     ([regisseur.md](design/regisseur.md#budgets)). The question was: hemlock's memory and CPUs set
