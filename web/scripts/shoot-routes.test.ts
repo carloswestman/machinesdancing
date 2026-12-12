@@ -41,3 +41,36 @@ test("streams are told apart", () => {
   assert.ok(!isStream("/api/history"));
   assert.ok(!isStream("/stream"));
 });
+
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { parseArgs, serveStatic, USAGE } from "./shoot-routes.ts";
+
+const dist = mkdtempSync(join(tmpdir(), "dist-"));
+mkdirSync(join(dist, "assets"));
+writeFileSync(join(dist, "index.html"), "<html>app</html>");
+writeFileSync(join(dist, "assets", "x.js"), "1");
+
+test("static files get the type of the file sent", () => {
+  assert.equal(serveStatic(dist, "/").type, "text/html");
+  assert.equal(serveStatic(dist, "/").body?.toString(), "<html>app</html>");
+  assert.equal(serveStatic(dist, "/tickets").type, "text/html");
+  assert.equal(serveStatic(dist, "/assets/x.js").type, "text/javascript");
+  assert.equal(serveStatic(dist, "/assets/missing.js").status, 404);
+});
+
+test("a path with .. is refused", () => {
+  assert.equal(serveStatic(dist, "/../etc/passwd").status, 400);
+  assert.equal(serveStatic(dist, "/assets/../../x").status, 400);
+  assert.equal(serveStatic(dist, "/%2e%2e/x").status, 400);
+});
+
+test("arguments: known ones parse, unknown are refused with the usage", () => {
+  const o = parseArgs(["/", "--widths", "1280,390", "--viewport-only"]);
+  assert.deepEqual([o.target, o.widths, o.fullPage], ["/", [1280, 390], false]);
+  assert.throws(() => parseArgs(["/", "1280"]), (e: Error) => e.message.includes(USAGE) && e.message.includes("1280"));
+  assert.throws(() => parseArgs(["/", "--width", "1280"]), /unknown option --width/);
+  assert.throws(() => parseArgs(["/", "--widths"]), /needs a value/);
+  assert.throws(() => parseArgs(["tickets"]), /PATH/);
+});
