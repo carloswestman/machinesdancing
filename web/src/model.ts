@@ -308,8 +308,10 @@ function messageWords(type: string, e: Record<string, unknown>): string {
 export function visibleRefs(m: { type?: string; body?: unknown; refs?: string[] }): string[] {
   const b = m.body && typeof m.body === "object" && !Array.isArray(m.body) ? (m.body as Record<string, unknown>) : undefined;
   const shown = new Set<string>();
-  if (b && (m.type === "ready-for-review" || m.type === "conflict") && typeof b.pull_request === "string") shown.add(b.pull_request);
-  if (b && m.type === "review" && typeof b.review === "string") shown.add(b.review);
+  if (b && (m.type === "ready-for-review" || m.type === "conflict" || m.type === "review")) {
+    if (typeof b.pull_request === "string") shown.add(b.pull_request);
+    if (m.type === "review" && typeof b.review === "string") shown.add(b.review);
+  }
   return (m.refs ?? []).filter((r) => !shown.has(r));
 }
 

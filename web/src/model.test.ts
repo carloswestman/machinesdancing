@@ -238,6 +238,8 @@ test("the refusal row names the ticket, and the VM only when the ticket is unkno
 test("a review message shows its link once; other refs stay", () => {
   const pr = "https://github.com/x/y/pull/131";
   assert.deepEqual(visibleRefs({ type: "review", body: { review: pr, state: "approved" }, refs: [pr, "https://example.com/a"] }), ["https://example.com/a"]);
+  const rev = `${pr}#pullrequestreview-1`;
+  assert.deepEqual(visibleRefs({ type: "review", body: { review: rev, pull_request: pr }, refs: [pr, "https://example.com/a"] }), ["https://example.com/a"], "the field links the review, the ref is the PR");
   assert.deepEqual(visibleRefs({ type: "ready-for-review", body: { pull_request: pr }, refs: [pr] }), []);
   assert.deepEqual(visibleRefs({ type: "conflict", body: { pull_request: pr }, refs: [pr] }), []);
   assert.deepEqual(visibleRefs({ type: "note", body: { pull_request: pr }, refs: [pr] }), [pr]);

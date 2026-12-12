@@ -31,10 +31,10 @@ export function App() {
         </h1>
         <div className="flex flex-wrap items-center gap-2" role="status" aria-label="Connections">
           <Slots list={list.data} />
-          <Health tools={live.tools} />
           {live.connected ? (
             <LiveStatus replay={!!live.replay} past={live.past} goLive={live.time?.goLive} />
           ) : <span className="flex" title={live.why ?? undefined}><Badge kind="blocked">{live.why ? (live.replay ? live.why : "stream lost") : "connecting…"}</Badge></span>}
+          <Health tools={live.tools} />
         </div>
       </header>
       {live.replay && (
