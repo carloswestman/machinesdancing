@@ -2,7 +2,7 @@
 // for what was selected. In a replay the panel reads the replay's lines (the graph's own store),
 // never the live instance, so the page doesn't mix the two.
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useEgress, useEvents, useGraphVersion, useMessages, useTicket, type Live, type Loaded } from "../hooks.ts";
 import { askable, barreReason, barreTarget, collapseLookups, endpoints, formatWait, isFinished, mergeMessages, related, type Message, type TicketEvent, type TicketList } from "../model.ts";
 import { STATE_WORD, hubLabel, agentLook, isBarreRefusal, same, type AgentNode, type AgentState, type Attention, type BarreLine, type Edge, type GraphStore, type Hub, type Selection } from "../graph.ts";
@@ -175,7 +175,7 @@ function GraphList({ graph, selected, onSelect, now }: { graph: GraphStore; sele
           </button>
         ))}
       </div>
-      <Scroll className="panel h-[28rem]">
+      <Scroll className="panel" max="max-h-[28rem]">
         {nodes.length === 0 ? (
           <p className="p-3 text-sm text-muted">No agent is running.</p>
         ) : (
@@ -499,6 +499,15 @@ export const GraphPage = memo(function GraphPage({ live, list }: { live: Live; l
   const showCanvas = wide || showGraph;
   const side = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
+  // The needs box is as tall as its content; while the graph is in the past it keeps the height it had
+  // when it left the present, so playing or catching up moves nothing (the past's needs scroll in it).
+  const [held, setHeld] = useState<number | undefined>();
+  const past = !!live.past;
+  const catching = !!live.time?.state.busy;
+  useLayoutEffect(() => {
+    if (past) setHeld((h) => h ?? box.current?.offsetHeight);
+    else if (!catching) setHeld(undefined);
+  }, [past, catching]);
   // Escape goes back from a ticket's detail to what needs you (and not out of a field being typed in).
   useEffect(() => {
     if (!sel) return;
@@ -524,14 +533,23 @@ export const GraphPage = memo(function GraphPage({ live, list }: { live: Live; l
     }
   };
   pickRef.current = pick;
+  const seek = useCallback((at: number) => live.time?.seek(at), [live.time]);
+  const activity = (
+    <section aria-labelledby="live-h" className={cn("min-w-0 space-y-3", wide ? "flex min-h-48 flex-1 flex-col" : "order-4")}>
+      <h2 id="live-h" className="text-lg font-semibold">
+        Activity
+      </h2>
+      <Feed items={live.feed} className={wide ? "min-h-0 flex-1" : "h-72"} onPick={live.time ? seek : undefined} />
+    </section>
+  );
   return (
     <div className="space-y-3">
       {!wide && (
-        <div ref={box} className="h-56 overflow-auto" tabIndex={-1}>
+        <div ref={box} className="max-h-56 overflow-auto" style={held === undefined ? undefined : { height: held, maxHeight: "none" }} tabIndex={-1}>
           <NeedsList items={listItems} onSelect={pickStable} graph={g} sig={sig} />
         </div>
       )}
-      <div className="grid items-start gap-x-6 gap-y-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:[grid-template-areas:'graph_panel''list_panel''feed_panel']">
+      <div className="grid items-start gap-x-6 gap-y-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:[grid-template-areas:'graph_panel''list_panel']">
         <div className="order-3 min-w-0 lg:order-none lg:[grid-area:list]">
           <GraphList graph={g} selected={sel} onSelect={select} now={now} />
         </div>
@@ -548,22 +566,17 @@ export const GraphPage = memo(function GraphPage({ live, list }: { live: Live; l
           </p>
           {live.time && <Marks time={live.time} />}
         </div>
-        <div ref={side} data-steady="panel" className="order-2 min-w-0 lg:order-none lg:[grid-area:panel] lg:sticky lg:top-4 lg:h-[calc(100vh-2rem)] lg:overflow-auto" aria-live="off">
+        <div ref={side} data-steady="panel" className="order-2 min-w-0 lg:order-none lg:[grid-area:panel] lg:sticky lg:top-4 lg:flex lg:h-[calc(100vh-2rem)] lg:flex-col lg:gap-3" aria-live="off">
+          <div className="min-h-0 flex-none space-y-3 lg:max-h-[60%] lg:overflow-auto">
           {sel ? (
             <Panel key={live.past ? "past" : "live"} sel={sel} live={live} now={now} onClose={() => setSel(undefined)} back={wide ? "Needs you" : "Close"} innerRef={panel} />
           ) : wide ? (
-            <div className="space-y-3">
-              <NeedsList items={listItems} onSelect={pickStable} graph={g} sig={sig} />
-              <p className="text-xs text-muted">Pick a node or a line in the graph, or an agent in the list: its ticket, its messages or its egress open here, and Escape comes back to this.</p>
-            </div>
+            <NeedsList items={listItems} onSelect={pickStable} graph={g} sig={sig} />
           ) : null}
+          </div>
+          {wide && activity}
         </div>
-        <section aria-labelledby="live-h" className="order-4 min-w-0 space-y-3 lg:order-none lg:[grid-area:feed]">
-          <h2 id="live-h" className="text-lg font-semibold">
-            {live.past ? "The moment watched" : "Live"}
-          </h2>
-          <Feed items={live.feed} className="h-72" />
-        </section>
+        {!wide && activity}
       </div>
     </div>
   );

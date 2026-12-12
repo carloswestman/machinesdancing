@@ -4,7 +4,8 @@ import { Scroll, MEANING, cn, time } from "./ui.tsx";
 
 const KIND = { refused: "refused", human: "question", blocked: "blocked", fault: "fault", told: "told", plain: "quiet" } as const;
 
-export function Feed({ items, empty, className }: { items: FeedItem[]; empty?: string; className?: string }) {
+/** The feed. With `onPick`, a row with a time is a button that moves the time bar to that moment. */
+export function Feed({ items, empty, className, onPick }: { items: FeedItem[]; empty?: string; className?: string; onPick?: (at: number) => void }) {
   return (
     <Scroll className={cn("panel", className)}>
       {items.length === 0 ? (
@@ -12,7 +13,7 @@ export function Feed({ items, empty, className }: { items: FeedItem[]; empty?: s
       ) : (
         <ul className="divide-y divide-line/60" aria-live="off">
           {items.map((i) => (
-            <FeedRow key={i.key} i={i} />
+            <FeedRow key={i.key} i={i} onPick={onPick} />
           ))}
         </ul>
       )}
@@ -21,10 +22,12 @@ export function Feed({ items, empty, className }: { items: FeedItem[]; empty?: s
 }
 
 /** One row. The items never change once made, so a row is drawn once, however many arrive after it. */
-const FeedRow = memo(function FeedRow({ i }: { i: FeedItem }) {
+const FeedRow = memo(function FeedRow({ i, onPick }: { i: FeedItem; onPick?: (at: number) => void }) {
   const m = MEANING[KIND[i.kind]];
-  return (
-    <li className="arrive flex min-w-0 gap-2 px-3 py-1.5 text-sm">
+  const ms = i.at ? Date.parse(i.at) : NaN;
+  const pick = onPick && !Number.isNaN(ms) ? () => onPick(ms) : undefined;
+  const body = (
+    <>
       <span aria-hidden className={cn("w-4 shrink-0 text-center", m.text)}>
         {i.kind === "plain" ? "·" : m.glyph}
       </span>
@@ -35,6 +38,17 @@ const FeedRow = memo(function FeedRow({ i }: { i: FeedItem }) {
       <span className="shrink-0 font-mono text-xs text-muted">
         {i.source} {time(i.at)}
       </span>
+    </>
+  );
+  return (
+    <li className="arrive min-w-0">
+      {pick ? (
+        <button type="button" onClick={pick} className="flex w-full min-w-0 gap-2 px-3 py-1.5 text-left text-sm hover:bg-line/40">
+          {body}
+        </button>
+      ) : (
+        <div className="flex min-w-0 gap-2 px-3 py-1.5 text-sm">{body}</div>
+      )}
     </li>
   );
 });

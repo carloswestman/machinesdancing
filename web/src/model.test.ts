@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { timelineRow, formatSeconds, turnTokens, formatWait, ulidTime, waiting, attention, bodyText, feedItem, barreTarget, endpoints, mergeMessages, openQuestions, related, safeUrl, sortTickets, splitTickets, type Message, type Ticket } from "./model.ts";
+import { timelineRow, formatSeconds, turnTokens, formatWait, ulidTime, waiting, attention, bodyText, feedItem as feedItemOrNone, addFeed, timelineRows, barreTarget, endpoints, mergeMessages, openQuestions, related, safeUrl, sortTickets, splitTickets, type Message, type Ticket } from "./model.ts";
 
+const feedItem = (...a: Parameters<typeof feedItemOrNone>) => feedItemOrNone(...a)!;
 const agent = (o: object = {}) => ({ role: "worker", vm: "vmA", status: "active", turns: 1, tokens: 10, in_turn: false, ...o });
 
 test("a question waiting outranks blocked, which outranks active, which outranks the rest", () => {
@@ -125,11 +126,13 @@ test("timeline rows say who and why, and don't invent fields an old event lacks"
   const nu = timelineRow({ event: "ticket.state", from: "in-flight", to: "blocked", by: "regisseur", why: "agent said so", kind: "question", via: "mime" });
   assert.equal(nu.kind, "blocked");
   assert.equal(nu.title, "in-flight → blocked");
-  assert.equal(nu.detail, "by regisseur · (question) · agent said so · via mime");
+  assert.equal(nu.detail, "(question) · agent said so · via mime");
   const old = timelineRow({ event: "ticket.state", from: "ready", to: "in-flight" });
   assert.equal(old.detail, undefined);
-  assert.equal(timelineRow({ event: "turn.ended", turn: 2, seconds: 125, tokens: 1500, tokens_in: 100, tokens_out: 200 }).detail, "2m 5s · 1.5k tokens (100 in, 200 out)");
-  assert.equal(timelineRow({ event: "turn.ended", turn: 1, seconds: 30, tokens: 900 }).detail, "30s · 900 tokens");
+  const t2 = timelineRow({ event: "turn.ended", turn: 2, seconds: 125, tokens: 1500, tokens_in: 100, tokens_out: 200 });
+  assert.equal(t2.title, "turn 2 · 2m 5s · 1.5k tokens");
+  assert.equal(t2.detail, "100 in, 200 out");
+  assert.equal(timelineRow({ event: "turn.ended", turn: 1, seconds: 30, tokens: 900 }).title, "turn 1 · 30s · 900 tokens");
   assert.equal(timelineRow({ event: "agent.spawned", role: "worker", vm: "v1" }).detail, "v1");
   assert.equal(timelineRow({ event: "agent.spawned", role: "worker", vm: "v1", budget: { turns: 10, tokens: 200000 } }).detail, "v1 · budget 10 turns, 200.0k tokens");
 });
@@ -152,17 +155,50 @@ test("a draft with an origin says who proposed it, and on which ticket when it's
   assert.equal(proposedBy({ ticket: "a", state: "draft" }), undefined);
 });
 
-test("a turn's line says what it was for", () => {
+test("a turn's row says what it was for, and that it is running until it ends", () => {
   const t = (f?: unknown) => timelineRow({ event: "turn.started", turn: 3, vm: "vm1", ...(f === undefined ? {} : { for: f }) }).title;
-  assert.equal(t(["task"]), "turn 3 started · the task");
-  assert.equal(t(["answer"]), "turn 3 started · your answer");
-  assert.equal(t(["note"]), "turn 3 started · your note");
-  assert.equal(t(["review"]), "turn 3 started · a review");
-  assert.equal(t(["conflict"]), "turn 3 started · a conflict with main");
-  assert.equal(t(["not-ready"]), "turn 3 started · a check");
-  assert.equal(t(["whatever"]), "turn 3 started · whatever");
-  assert.equal(t(["answer", "note"]), "turn 3 started · your answer and your note");
-  assert.equal(t(), "turn 3 started");
+  assert.equal(t(["task"]), "turn 3 · the task · running");
+  assert.equal(t(["review"]), "turn 3 · a review · running");
+  assert.equal(t(["answer", "note"]), "turn 3 · your answer and your note · running");
+  assert.equal(t(["whatever"]), "turn 3 · whatever · running");
+  assert.equal(t(), "turn 3 · running");
+});
+
+test("the timeline merges a turn's start and end, drops ticket seen, and says written, who once, and reviews", () => {
+  const rows = timelineRows([
+    { event: "ticket.seen" },
+    { event: "ticket.state", to: "draft", by: "human", via: "viewer", why: "written by the human, from the web app" },
+    { event: "turn.started", turn: 1, vm: "v", for: ["task"] },
+    { event: "turn.ended", turn: 1, vm: "v", seconds: 241, tokens: 86700, tokens_in: 80000, tokens_out: 6700 },
+    { event: "turn.started", turn: 2, vm: "v", for: ["review"] },
+    { event: "turn.ended", turn: 2, vm: "v", failed: true, seconds: 3, tokens: 10 },
+    { event: "turn.started", turn: 3, vm: "v" },
+    { event: "ticket.state", from: "in-flight", to: "review", by: "regisseur", why: "ready for review" },
+    { event: "review", review: "https://github.com/o/r/pull/130#pullrequestreview-9", state: "commented" },
+    { event: "ticket.state", from: "review", to: "in-flight", by: "regisseur", why: "carloswestman reviewed it: https://github.com/o/r/pull/130#x" },
+  ]);
+  assert.deepEqual(rows.map((r) => r.title), ["written", "turn 1 · the task · 4m 1s · 86.7k tokens", "turn 2 failed · a review · 3s · 10 tokens", "turn 3 · running", "in-flight → review", "review on #130 · commented", "back to work: a review"]);
+  assert.equal(rows[0].detail, "by you, from the web app");
+  assert.equal(rows[1].detail, "80.0k in, 6.7k out");
+  assert.equal(rows[2].kind, "fault");
+  assert.equal(rows[4].detail, "ready for review");
+  assert.equal(rows[5].url, "https://github.com/o/r/pull/130#pullrequestreview-9");
+  assert.equal(rows[6].detail, undefined);
+});
+
+test("feed rows: a turn is one row, a mime message says its text, regisseur's message rows are dropped", () => {
+  const started = feedItem("regisseur", "1", { event: "turn.started", ticket: "t", vm: "lead-1212-0515", turn: 1, at: "2026-12-12T05:15:00Z" });
+  assert.equal(started.text, "lead-1212-0515 is taking a turn");
+  const ended = feedItem("regisseur", "2", { event: "turn.ended", ticket: "t", vm: "lead-1212-0515", turn: 1, seconds: 3, tokens: 954 });
+  assert.equal(ended.text, "lead-1212-0515 took a turn · 3 s · 954 tokens");
+  assert.deepEqual(addFeed(addFeed([], [started]), [ended]).map((f) => f.key), [ended.key]);
+  assert.equal(addFeed([], [started, feedItem("regisseur", "3", { event: "turn.started", ticket: "t", vm: "other", turn: 1 })]).length, 2);
+  assert.equal(feedItemOrNone("regisseur", "4", { event: "message", ticket: "gui-calm-1" }), undefined);
+  assert.equal(feedItem("mime", "5", { from: "human", to: "lead:b6dcda8a", type: "note", body: { text: "try again curl to www.cnn.com" } }).text, "human → lead: try again curl to www.cnn.com");
+  assert.equal(feedItem("mime", "6", { from: "a", to: "human", type: "question", body: { text: "x".repeat(200) } }).text, `a → human: question · ${"x".repeat(80)}…`);
+  assert.equal(feedItem("regisseur", "7", { event: "ticket.state", ticket: "gui-calm-1", from: "in-flight", to: "review", pull_request: "https://github.com/o/r/pull/130" }).text, "gui-calm-1 → review · PR #130");
+  assert.equal(feedItem("regisseur", "8", { event: "agent.spawned", ticket: "gui-calm-1", role: "worker" }).text, "gui-calm-1: worker started");
+  assert.equal(feedItem("regisseur", "9", { event: "agent.removed", ticket: "gui-calm-1", role: "worker" }).text, "gui-calm-1: worker finished");
 });
 
 test("a barre refusal falls back to dest and sni, and keeps a name when there is one", () => {

@@ -204,6 +204,22 @@ export interface FeedItem {
   text: string;
   kind: "refused" | "human" | "blocked" | "fault" | "told" | "plain";
   ticket?: string;
+  /** A turn's row: which turn, and whether it is still running (its end replaces this row). */
+  turn?: { id: string; running: boolean };
+}
+
+/** Puts `items` (oldest first) at the front of `feed` (newest first); a turn's end takes the place of its start. */
+export function addFeed(feed: FeedItem[], items: FeedItem[]): FeedItem[] {
+  let out = feed;
+  for (const item of items) {
+    if (item.turn && !item.turn.running) {
+      const id = item.turn.id;
+      const at = out.findIndex((f) => f.turn?.running && f.turn.id === id);
+      if (at >= 0) out = [...out.slice(0, at), ...out.slice(at + 1)];
+    }
+    out = [item, ...out];
+  }
+  return out;
 }
 
 /** A `dns` line barre refused: `decision: refuse`, or, from before lookups carried one, an NXDOMAIN (barre never forwards a lookup, so NXDOMAIN is always its refusal). */
@@ -252,8 +268,23 @@ export function barreTarget(e: Record<string, unknown>): string {
   return [dest, asked && asked !== dest ? `(${asked})` : ""].filter(Boolean).join(" ");
 }
 
-/** One line of the live feed from a stream event. */
-export function feedItem(source: Source | "barre", id: string | null, e: Record<string, unknown>): FeedItem {
+/** "3 s", "2m 5s": how long a turn took, in the feed. */
+function feedSeconds(secs: number): string {
+  const t = Math.max(0, Math.round(secs));
+  return t < 60 ? `${t} s` : formatSeconds(t);
+}
+
+/** What an endpoint is called in the feed: "lead:b6dcda8a" is "lead". */
+const endpointWord = (v: string) => v.replace(/:.*$/, "");
+
+/** The first ~80 characters of a message's text, on one line. */
+function snippet(text: string): string {
+  const one = text.replace(/\s+/g, " ").trim();
+  return one.length > 80 ? `${one.slice(0, 80).trimEnd()}…` : one;
+}
+
+/** One line of the activity feed from a stream event; undefined for a line that adds nothing (regisseur's `message` rows: the mime line for the same message is the one shown). */
+export function feedItem(source: Source | "barre", id: string | null, e: Record<string, unknown>): FeedItem | undefined {
   const s = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : JSON.stringify(v));
   const key = `${source}:${id ?? Math.random()}`;
   if (source === "barre") {
@@ -262,24 +293,36 @@ export function feedItem(source: Source | "barre", id: string | null, e: Record<
   }
   if (source === "mime") {
     const refused = typeof e.outcome === "string" && e.outcome !== "accepted";
-    const text = `${s(e.from)} → ${s(e.to)}: ${s(e.type)}${refused ? ` refused${e.reason ? `: ${s(e.reason)}` : ""}` : ""}`;
-    return { key, source, at: s(e.at) || undefined, text, kind: refused ? "refused" : e.to === "human" && e.type === "question" ? "human" : "plain" };
+    const type = s(e.type);
+    const text = snippet(bodyText(e as unknown as Message));
+    const said = text ? (type === "note" ? text : `${type} · ${text}`) : type;
+    const line = `${endpointWord(s(e.from))} → ${endpointWord(s(e.to))}: ${said}${refused ? ` refused${e.reason ? `: ${s(e.reason)}` : ""}` : ""}`;
+    return { key, source, at: s(e.at) || undefined, text: line, kind: refused ? "refused" : e.to === "human" && e.type === "question" ? "human" : "plain" };
   }
   const name = s(e.event);
+  if (name === "message") return undefined;
+  const at = s(e.at) || undefined;
+  const ticket = s(e.ticket) || undefined;
+  const item = (text: string, kind: FeedItem["kind"] = "plain", turn?: FeedItem["turn"]): FeedItem => ({ key, source, at, text, kind, ticket, turn });
+  if (name === "turn.started" || name === "turn.ended") {
+    const who = s(e.vm) || ticket || "an agent";
+    const turn = { id: `${s(e.vm)}|${s(e.ticket)}|${s(e.turn)}`, running: name === "turn.started" };
+    if (turn.running) return item(`${who} is taking a turn`, "plain", turn);
+    const secs = typeof e.seconds === "number" ? feedSeconds(e.seconds) : "";
+    const tokens = typeof e.tokens === "number" ? `${formatTokens(e.tokens)} tokens` : "";
+    return item([e.failed ? `${who}'s turn failed` : `${who} took a turn`, secs, tokens].filter(Boolean).join(" · "), "plain", turn);
+  }
+  if (name === "ticket.state") {
+    const pr = typeof e.pull_request === "string" ? safeUrl(e.pull_request) : undefined;
+    return item([`${ticket ?? "?"} → ${s(e.to)}`, pr && `PR ${prNo(pr)}`].filter(Boolean).join(" · "), e.to === "blocked" ? "blocked" : "plain");
+  }
+  if (name === "agent.spawned" || name === "agent.removed") {
+    return item(`${ticket ?? s(e.vm)}: ${s(e.role) || "agent"} ${name === "agent.spawned" ? "started" : "finished"}`);
+  }
   const bits: string[] = [];
-  if (name === "ticket.state") bits.push(`${s(e.from)} → ${s(e.to)}`, s(e.why ?? e.by));
-  else if (name === "turn.ended") bits.push(`turn ${s(e.turn)}`, e.failed ? "failed" : "ok", `${s(e.tokens)} tokens`, `${s(e.seconds)}s`);
-  else if (name === "turn.started") bits.push(`turn ${s(e.turn)}`);
-  else for (const k of ["reason", "error", "review", "state", "role"]) if (e[k] != null) bits.push(s(e[k]));
-  const blocked = name === "agent.blocked" || (name === "ticket.state" && e.to === "blocked");
-  return {
-    key,
-    source,
-    at: s(e.at) || undefined,
-    text: [name, s(e.ticket), ...bits].filter(Boolean).join(" · "),
-    kind: blocked ? "blocked" : name === "error" ? "fault" : name === "not-ready" || name === "conflict" ? "told" : "plain",
-    ticket: s(e.ticket) || undefined,
-  };
+  for (const k of ["reason", "error", "review", "state", "role"]) if (e[k] != null) bits.push(s(e[k]));
+  const blocked = name === "agent.blocked";
+  return item([name, ticket, ...bits].filter(Boolean).join(" · "), blocked ? "blocked" : name === "error" ? "fault" : name === "not-ready" || name === "conflict" ? "told" : "plain");
 }
 
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -388,7 +431,42 @@ function turnFor(v: unknown): string {
   return ` · ${text}`;
 }
 
-/** An event as a row of the timeline. Nothing is made up for a field the event lacks. */
+/** The split of a turn's tokens ("100 in, 200 out"), when the event has it (it doesn't before #84). */
+function tokenSplit(e: Record<string, unknown>): string | undefined {
+  const split: string[] = [];
+  for (const [label, k] of [["in", "tokens_in"], ["out", "tokens_out"], ["cache write", "tokens_cache_write"], ["cache read", "tokens_cache_read"]] as const) {
+    const n = num(e[k]);
+    if (n !== undefined) split.push(`${formatTokens(n)} ${label}`);
+  }
+  return split.length ? split.join(", ") : undefined;
+}
+
+/** Who did it, said once: "by you, from the web app". regisseur is the usual actor and isn't named. */
+function stateDetail(e: TicketEvent): string | undefined {
+  const by = str(e.by);
+  const via = str(e.via);
+  const why = str(e.why);
+  const kind = str(e.kind);
+  const parts: string[] = [];
+  if (by === "human") {
+    parts.push(`by you${via === "viewer" ? ", from the web app" : via ? `, via ${via}` : ""}`);
+    if (why && !/^written by the human/i.test(why)) parts.push(why);
+  } else {
+    if (by && by !== "regisseur") parts.push(`by ${by}`);
+    if (kind) parts.push(`(${kind})`);
+    if (why) parts.push(why);
+    if (via && via !== "viewer" && via !== "regisseur") parts.push(`via ${via}`);
+  }
+  return parts.join(" · ") || undefined;
+}
+
+/** "#130" for a pull request's URL (or a review's on it), else the URL. */
+function prNo(url: string): string {
+  const m = /\/pull\/(\d+)(?:[/?#].*)?$/.exec(url);
+  return m ? `#${m[1]}` : url;
+}
+
+/** An event as a row of the timeline. Nothing is made up for a field the event lacks. A lone turn event is a row of its own; `timelineRows` merges a turn's two. */
 export function timelineRow(e: TicketEvent, index = 0): TimelineRow {
   const key = e.id ?? `${e.at ?? ""}:${index}`;
   const at = str(e.at);
@@ -399,10 +477,11 @@ export function timelineRow(e: TicketEvent, index = 0): TimelineRow {
       return row("plain", "ticket seen");
     case "ticket.state": {
       const to = str(e.to) ?? "?";
-      const by = str(e.by);
-      const kind = str(e.kind);
-      const detail = [by && `by ${by}`, kind && `(${kind})`, str(e.why), str(e.via) && `via ${str(e.via)}`].filter(Boolean).join(" · ");
-      return row(to === "blocked" ? "blocked" : "plain", `${str(e.from) ?? "?"} → ${to}`, detail);
+      const from = str(e.from);
+      const kind = to === "blocked" ? "blocked" : "plain";
+      if (!from && to === "draft") return row(kind, "written", stateDetail(e));
+      if (from === "review" && to === "in-flight" && /reviewed it/i.test(str(e.why) ?? "")) return row(kind, "back to work: a review", stateDetail({ ...e, why: undefined }));
+      return row(kind, `${from ?? "?"} → ${to}`, stateDetail(e));
     }
     case "agent.spawned": {
       const b = e.budget && typeof e.budget === "object" ? (e.budget as Record<string, unknown>) : undefined;
@@ -414,18 +493,17 @@ export function timelineRow(e: TicketEvent, index = 0): TimelineRow {
     case "agent.removed":
       return row("plain", "agent removed", vm);
     case "turn.started":
-      return row("plain", `turn ${num(e.turn) ?? ""} started`.replace("  ", " ") + turnFor(e.for), vm);
-    case "turn.ended": {
-      const secs = num(e.seconds);
-      const failed = e.failed === true;
-      return row(failed ? "fault" : "plain", `turn ${num(e.turn) ?? ""} ${failed ? "failed" : "ended"}`.replace("  ", " "), [secs !== undefined && formatSeconds(secs), turnTokens(e)].filter(Boolean).join(" · "));
-    }
+    case "turn.ended":
+      return timelineRows([e])[0];
     case "not-ready": {
       const kind = str(e.kind);
       return row("told", kind === "nudge" ? "told: not ready (nudge)" : kind === "check" ? "told: check failed" : "told: check failed (before kinds)", str(e.reason));
     }
-    case "review":
-      return row("plain", `review${str(e.state) ? `: ${str(e.state)}` : ""}`, undefined, safeUrl(e.review));
+    case "review": {
+      const url = safeUrl(e.review);
+      const state = str(e.state);
+      return row("plain", `review${url ? ` on ${prNo(url)}` : ""}${state ? ` · ${state}` : ""}`, undefined, url);
+    }
     case "conflict": {
       const files = Array.isArray(e.files) ? e.files.filter((f): f is string => typeof f === "string") : [];
       return row("told", "told: conflict with main", files.join(", "));
@@ -437,6 +515,45 @@ export function timelineRow(e: TicketEvent, index = 0): TimelineRow {
     default:
       return row("plain", e.event);
   }
+}
+
+/** A ticket's events as rows: a turn's start and end are one row, and "ticket seen" is left out. */
+export function timelineRows(events: TicketEvent[]): TimelineRow[] {
+  const rows: TimelineRow[] = [];
+  /** The turns still running: the index of their row, and what they were for. */
+  const open = new Map<string, { at: number; why: string }>();
+  events.forEach((e, index) => {
+    const key = e.id ?? `${e.at ?? ""}:${index}`;
+    if (e.event === "ticket.seen") return;
+    if (e.event !== "turn.started" && e.event !== "turn.ended") {
+      rows.push(timelineRow(e, index));
+      return;
+    }
+    const n = num(e.turn);
+    const id = `${str(e.vm) ?? ""}|${n ?? ""}`;
+    const label = `turn${n === undefined ? "" : ` ${n}`}`;
+    if (e.event === "turn.started") {
+      const why = turnFor(e.for);
+      rows.push({ key, at: str(e.at), kind: "plain", title: `${label}${why} · running` });
+      open.set(id, { at: rows.length - 1, why });
+      return;
+    }
+    const failed = e.failed === true;
+    const secs = num(e.seconds);
+    const total = num(e.tokens);
+    const started = open.get(id);
+    open.delete(id);
+    const merged: TimelineRow = {
+      key: started ? rows[started.at].key : key,
+      at: started ? rows[started.at].at : str(e.at),
+      kind: failed ? "fault" : "plain",
+      title: [`${label}${failed ? " failed" : ""}${started?.why ?? ""}`, secs !== undefined && formatSeconds(secs), total !== undefined && `${formatTokens(total)} tokens`].filter(Boolean).join(" · "),
+      detail: tokenSplit(e),
+    };
+    if (started) rows[started.at] = merged;
+    else rows.push(merged);
+  });
+  return rows;
 }
 
 /** What an endpoint is, for a hover and a screen reader: `system` stays what the record says, and this says who it is. */

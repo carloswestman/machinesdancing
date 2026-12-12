@@ -41,10 +41,11 @@ export function Link({ href, children }: { href: unknown; children?: ReactNode }
   );
 }
 
-export function Scroll({ children, className }: { children: ReactNode; className?: string }) {
+/** A scrolling box. `max` is for one as tall as its content up to a cap (a class such as `max-h-[28rem]`), instead of the height its `className` gives. */
+export function Scroll({ children, className, max }: { children: ReactNode; className?: string; max?: string }) {
   return (
     <ScrollArea.Root className={cn("overflow-hidden", className)}>
-      <ScrollArea.Viewport className="h-full w-full [&>div]:!block">{children}</ScrollArea.Viewport>
+      <ScrollArea.Viewport className={cn(max ?? "h-full", "w-full [&>div]:!block")}>{children}</ScrollArea.Viewport>
       <ScrollArea.Scrollbar orientation="vertical" className="flex w-2 touch-none select-none p-0.5">
         <ScrollArea.Thumb className="relative flex-1 rounded-full bg-line" />
       </ScrollArea.Scrollbar>

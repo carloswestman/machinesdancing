@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as api from "./api.ts";
-import { ApiError, LookupRefusals, feedItem, mergeMessages, type FeedItem, type Message, type Source, type Ticket, type TicketEvent, type TicketList, type ToolState } from "./model.ts";
+import { ApiError, LookupRefusals, addFeed, feedItem, mergeMessages, type FeedItem, type Message, type Source, type Ticket, type TicketEvent, type TicketList, type ToolState } from "./model.ts";
 import { follow, type StreamHandlers } from "./sse.ts";
 import { load, parseReplay, playReplay, type ReplayConfig, type ReplayLine } from "./replay.ts";
 import { saveSpeed, readSpeed } from "./controls.ts";
@@ -80,7 +80,7 @@ export function useLive(): Live {
       pending.ticks = { regisseur: 0, mime: 0 };
       setLive((l) => ({
         ...l,
-        feed: feed.length ? [...feed.reverse(), ...l.feed].slice(0, FEED_MAX) : l.feed,
+        feed: feed.length ? addFeed(l.feed, feed).slice(0, FEED_MAX) : l.feed,
         ticks: { regisseur: l.ticks.regisseur + ticks.regisseur, mime: l.ticks.mime + ticks.mime },
         mime: mime.length ? [...l.mime, ...mime].slice(-FEED_MAX) : l.mime,
       }));
@@ -95,9 +95,10 @@ export function useLive(): Live {
       graph.apply({ source, id, event });
       if (source === "barre") {
         // barre's lines: only its refusals are told; all of them are the graph's egress.
-        if (feed && isBarreRefusal(event as BarreLine) && !lookups.repeats(event)) pending.feed.push(feedItem("barre", id, event));
+        if (feed && isBarreRefusal(event as BarreLine) && !lookups.repeats(event)) pending.feed.push(feedItem("barre", id, event)!);
       } else {
-        if (feed) pending.feed.push(feedItem(source, id, event));
+        const item = feed ? feedItem(source, id, event) : undefined;
+        if (item) pending.feed.push(item);
         if (!past) pending.ticks[source]++;
         if (source === "mime" && feed) pending.mime.push(event as unknown as Message);
       }

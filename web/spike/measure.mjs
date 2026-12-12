@@ -26,7 +26,7 @@ import { chromium } from "playwright-core";
 // match (exit 2, listing the names, when none do); `--widths` is a comma list, default `1280,400`.
 // It plays a day three ways (`?replay=generated&tickets=140&speed=720&from=13`; `?replay=2026-11-29&speed=600`
 // with `/api/history` answered by the generated day moved to that day; and the time bar playing that day
-// at 600×), reads the rectangles of the counts line, the graph's frame, the time bar and the side panel
+// at 600×), reads the rectangles of the graph's frame, the time bar and the side panel
 // (the elements marked `data-steady`) on every frame, and prints how many different ones it saw of each.
 // `--app --camera` is the frame-rate run with the camera panning and zooming all through it (drag, Ctrl + wheel, keys).
 const app = process.argv.includes("--app");
@@ -98,7 +98,7 @@ if (steady) {
       await page.waitForTimeout(1500);
       await page.evaluate(() => {
         window.__rects = {};
-        const names = ["counts", "frame", "timebar", "panel"];
+        const names = ["frame", "timebar", "panel"];
         const loop = () => {
           for (const n of names) {
             const el = document.querySelector(`[data-steady="${n}"]`);
