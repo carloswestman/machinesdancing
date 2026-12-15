@@ -21,10 +21,10 @@ const SANS = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 /** No text on the canvas is smaller than this (CSS pixels). */
 export const MIN_FONT = 11;
 
-const stateColour = { question: accents.human, blocked: accents.blocked, turn: accents.active, waiting: text.muted, gone: text.muted } as const;
-const fill = { question: "#4a3510", blocked: "#2a1d44", turn: "#0f3342", waiting: surfaces.panel, gone: surfaces.panel } as const;
+const stateColour = { question: accents.human, review: accents.human, blocked: accents.blocked, turn: accents.active, waiting: text.muted, gone: text.muted } as const;
+const fill = { question: "#4a3510", review: "#4a3510", blocked: "#2a1d44", turn: "#0f3342", waiting: surfaces.panel, gone: surfaces.panel } as const;
 /** The light and the shadow under a node: what needs the human glows and casts the most. */
-const glow: Record<AgentState, { blur: number; shadow: number }> = { question: { blur: 26, shadow: 18 }, blocked: { blur: 12, shadow: 14 }, turn: { blur: 6, shadow: 11 }, waiting: { blur: 0, shadow: 9 }, gone: { blur: 0, shadow: 5 } };
+const glow: Record<AgentState, { blur: number; shadow: number }> = { question: { blur: 26, shadow: 18 }, review: { blur: 26, shadow: 18 }, blocked: { blur: 12, shadow: 14 }, turn: { blur: 6, shadow: 11 }, waiting: { blur: 0, shadow: 9 }, gone: { blur: 0, shadow: 5 } };
 
 type Ctx = CanvasRenderingContext2D;
 type Box = { x: number; y: number; w: number; h: number };
@@ -51,6 +51,7 @@ function shape(ctx: Ctx, state: AgentState, r: Box, s = 1) {
       ctx.closePath();
       break;
     }
+    case "review":
     case "question": {
       // a hexagon, pointing at the human
       const c = 14 * s;
@@ -215,7 +216,7 @@ function body(ctx: Ctx, state: AgentState, r: Box, res: number, flat: boolean, a
   shape(ctx, state, r, s);
   ctx.fillStyle = fill[state];
   ctx.fill();
-  ctx.lineWidth = Math.max(1, (state === "question" ? 3 : state === "blocked" ? 2.5 : 1.5) * Math.min(s, 1.5));
+  ctx.lineWidth = Math.max(1, (state === "question" || state === "review" ? 3 : state === "blocked" ? 2.5 : 1.5) * Math.min(s, 1.5));
   ctx.setLineDash(state === "gone" ? [4, 3] : []);
   ctx.strokeStyle = stateColour[state];
   ctx.stroke();
@@ -260,8 +261,8 @@ function onScreen(c: Cam, n: AgentNode): Box {
 }
 
 /** The glyph a dot carries when its agent needs the human. */
-const NEED_GLYPH = { question: "?", blocked: "■", refused: "✕" } as const;
-const needColour = { question: accents.human, blocked: accents.blocked, refused: accents.refused } as const;
+const NEED_GLYPH = { question: "?", review: "?", blocked: "■", refused: "✕" } as const;
+const needColour = { question: accents.human, review: accents.human, blocked: accents.blocked, refused: accents.refused } as const;
 
 /** The size of a dot (radius, frame pixels). */
 const DOT = 5;
@@ -506,7 +507,7 @@ const TRAIL_STEPS = 4;
 const TRAIL_STEP = 0.05;
 const TRAIL_ALPHA = [0.55, 0.38, 0.22, 0.1];
 /** How a need pulses, slowly: a question most, a blocked agent less, a refusal least (period ms, strength 0 to 1), as the weights go. */
-export const PULSE = { question: { period: 2400, strength: 0.9 }, blocked: { period: 3200, strength: 0.55 }, refused: { period: 4200, strength: 0.3 } } as const;
+export const PULSE = { question: { period: 2400, strength: 0.9 }, review: { period: 2400, strength: 0.9 }, blocked: { period: 3200, strength: 0.55 }, refused: { period: 4200, strength: 0.3 } } as const;
 
 /**
  * What moves, on a layer of its own over the scene, so a frame of it doesn't redraw the scene:

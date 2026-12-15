@@ -179,6 +179,22 @@ There are three kinds:
 | **The work contract**, regisseur and a role | `task`, `ready-for-review`, `not-ready`, `review`, `conflict` | The lifecycle gains a step that code acts on. |
 | **Proposals**, an action only the human authorizes | `propose-ticket` → `proposed`; `propose-review` (no answer; [lead.md](lead.md#built-l4-part-2-the-lead-reviews)) | A new action an agent may ask for: one type each, `propose-<action>`, so each can be granted on its own. |
 
+#### Asks
+
+Some types are **asks**: when an agent sends one, regisseur records that the agent **waits on the
+human, for that message**, until the human's response to that type arrives. There are two:
+
+| Ask (sets the wait) | The human's response (clears it) |
+|---|---|
+| `question` | `answer` |
+| `ready-for-review`, once regisseur accepts it | the `review` regisseur delivers (the ticket goes back to `in-flight`) |
+
+The wait is also gone when the agent is removed (pull request merged, closed without merging, or the
+ticket cancelled) and when a `conflict` from main is sent: the work goes back to the agent, not the
+human. A clean merge of main into the branch leaves it: still waiting for the human. A new
+`ready-for-review` sets it again. No new type, no new state: [regisseur.md](regisseur.md#the-wait-for-the-human)
+records it and every view reads it.
+
 A new role adds channels, not types: the lead uses the types above
 ([lead.md](lead.md#in-the-instance)). When the system has news for a role, it sends `progress`,
 as the `notify-proposer` rule does. regisseur's events (`ticket.state`, `turn.started`, …) are

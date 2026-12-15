@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ApiError, askable, formatWait, type Ask, type Ticket, type Waiting } from "../model.ts";
+import { ApiError, askable, formatWait, safeUrl, type Ask, type Ticket, type Waiting } from "../model.ts";
 import { Badge, Notice, cn } from "./ui.tsx";
 import { go } from "../route.ts";
 import { clearDraft, getDraft, noteKey, setDraft } from "../drafts.ts";
@@ -236,7 +236,7 @@ export function Waiting({ items }: { items: Waiting[] }) {
         Waiting for you
       </h2>
       {items.length === 0 ? (
-        <p className="text-sm text-muted">No agent is waiting for an answer.</p>
+        <p className="text-sm text-muted">Nothing is waiting for you.</p>
       ) : (
         <ul className="space-y-2">
           {items.map((w) => (
@@ -257,6 +257,14 @@ export function Waiting({ items }: { items: Waiting[] }) {
                 <p className="font-mono text-xs text-muted">{w.agent}</p>
               </div>
               <div className="flex items-center gap-2">
+                {w.kind === "review" &&
+                  (safeUrl(w.pull_request) ? (
+                    <a href={safeUrl(w.pull_request)} target="_blank" rel="noopener noreferrer" className="text-sm">
+                      {/\/pull\/(\d+)/.exec(w.pull_request ?? "")?.[1] ? `PR #${/\/pull\/(\d+)/.exec(w.pull_request ?? "")?.[1]}` : "pull request"} to review
+                    </a>
+                  ) : (
+                    <span className="text-sm">review</span>
+                  ))}
                 <Badge kind="question">{w.waited === undefined ? "waiting" : `waiting ${formatWait(w.waited)}`}</Badge>
               </div>
             </li>
