@@ -2,7 +2,7 @@
 // starts one. Pure: no DOM. A lead is a ticket underneath (a role that delivers `messages`), and a
 // conversation in the app.
 
-import { agentStatus, isDraft, isFinished, type Agent, type Ticket, type TicketList } from "./model.ts";
+import { agentStatus, isDraft, isFinished, waitOf, type Agent, type Ticket, type TicketList } from "./model.ts";
 import { LEAD_ROLE } from "./graph.ts";
 import { firstLines } from "./text.ts";
 
@@ -64,7 +64,7 @@ export function leadStatus(t: Ticket): LeadStatus {
   if (!a) return t.state === "blocked" ? "blocked" : "starting";
   if (agentStatus(a).blocked || t.state === "blocked") return "blocked";
   if (a.in_turn) return "thinking";
-  if (a.waiting_for_answer) return "asking";
+  if (waitOf(a)?.kind === "question") return "asking";
   return "idle";
 }
 

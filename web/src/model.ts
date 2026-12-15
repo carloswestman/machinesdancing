@@ -16,6 +16,16 @@ export interface Agent {
   budget?: Budget | null;
   started?: unknown;
   waiting_for_answer?: string | null;
+  /** What it waits on the human for: its question, or its pull request for review. */
+  waiting_for_human?: { message: string; type: "question" | "ready-for-review" | string } | null;
+}
+
+/** What the agent waits on the human for, if anything: the message's id and what kind of ask. */
+export function waitOf(a: Agent): { message: string; kind: "question" | "review" } | undefined {
+  const w = a.waiting_for_human;
+  if (w?.message) return { message: w.message, kind: w.type === "ready-for-review" ? "review" : "question" };
+  if (a.waiting_for_answer) return { message: a.waiting_for_answer, kind: "question" };
+  return undefined;
 }
 
 export interface Ticket {
@@ -84,18 +94,20 @@ export function agentStatus(a: Agent): { blocked: boolean; reason?: string } {
   return { blocked: a.status === "blocked" };
 }
 
-export type Attention = "question" | "blocked" | "active" | "quiet";
+export type Attention = "question" | "review" | "blocked" | "active" | "quiet";
 
-/** Hierarchy by what needs the human: a question, then blocked, then active, then the rest. */
+/** Hierarchy by what needs the human: a question, then a review, then blocked, then active, then the rest. */
 export function attention(t: Ticket): Attention {
   const agents = t.agents ?? [];
-  if (agents.some((a) => a.waiting_for_answer)) return "question";
+  const waits = agents.map(waitOf);
+  if (waits.some((w) => w?.kind === "question")) return "question";
+  if (waits.some((w) => w?.kind === "review")) return "review";
   if (t.state === "blocked" || agents.some((a) => agentStatus(a).blocked)) return "blocked";
   if (agents.some((a) => a.in_turn) || t.state === "in-flight") return "active";
   return "quiet";
 }
 
-const ORDER: Record<Attention, number> = { question: 0, blocked: 1, active: 2, quiet: 3 };
+const ORDER: Record<Attention, number> = { question: 0, review: 1, blocked: 2, active: 3, quiet: 4 };
 
 export function sortTickets(list: Ticket[]): Ticket[] {
   return [...list].sort((a, b) => ORDER[attention(a)] - ORDER[attention(b)] || a.ticket.localeCompare(b.ticket));
@@ -392,23 +404,29 @@ export interface Waiting {
   ticket: string;
   title?: string;
   agent: string;
+  /** The id of the message it waits on. */
   question: string;
-  /** Milliseconds since the question was asked, if its id says. */
+  kind: "question" | "review";
+  /** For a review: the pull request. */
+  pull_request?: string | null;
+  /** Milliseconds since the ask was made, if its id says. */
   waited?: number;
 }
 
-/** The questions waiting for the human, the longest wait first. */
+/** What waits for the human, questions first, then reviews, the longest wait first. */
 export function waiting(list: Ticket[], now: number): Waiting[] {
   const out: Waiting[] = [];
   for (const t of list) {
     if (isFinished(t)) continue;
     for (const a of t.agents ?? []) {
-      if (!a.waiting_for_answer) continue;
-      const at = ulidTime(a.waiting_for_answer);
-      out.push({ ticket: t.ticket, title: t.title, agent: `${a.role} ${a.vm}`, question: a.waiting_for_answer, waited: at === undefined ? undefined : Math.max(0, now - at) });
+      const w = waitOf(a);
+      if (!w) continue;
+      const at = ulidTime(w.message);
+      out.push({ ticket: t.ticket, title: t.title, agent: `${a.role} ${a.vm}`, question: w.message, kind: w.kind, pull_request: w.kind === "review" ? t.pull_request : undefined, waited: at === undefined ? undefined : Math.max(0, now - at) });
     }
   }
-  return out.sort((a, b) => (b.waited ?? -1) - (a.waited ?? -1) || a.ticket.localeCompare(b.ticket));
+  const rank = (x: Waiting) => (x.kind === "question" ? 0 : 1);
+  return out.sort((a, b) => rank(a) - rank(b) || (b.waited ?? -1) - (a.waited ?? -1) || a.ticket.localeCompare(b.ticket));
 }
 
 /** One event of a ticket's timeline, as `GET /api/tickets/:id/events` gives it; events from before #84 lack some fields. */
@@ -550,6 +568,13 @@ export function timelineRow(e: TicketEvent, index = 0): TimelineRow {
     case "conflict": {
       const files = Array.isArray(e.files) ? e.files.filter((f): f is string => typeof f === "string") : [];
       return row("told", "told: conflict with main", files.join(", "));
+    }
+    case "wait.started":
+      return row("plain", `waiting for you · ${str(e.type) === "ready-for-review" ? "review" : str(e.type) ?? "ask"}`, vm);
+    case "wait.ended": {
+      const why = str(e.why);
+      const title = why === "review" ? "your review arrived" : why === "answer" ? "your answer arrived" : "no longer waiting for you";
+      return row("plain", title, why === "conflict" || why === "removed" ? why : vm);
     }
     case "branch.updated":
       return row("plain", "branch updated from main", str(e.main)?.slice(0, 12));

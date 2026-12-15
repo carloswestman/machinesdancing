@@ -4,7 +4,7 @@
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useEgress, useEvents, useGraphVersion, useMessages, useTicket, type Live, type Loaded } from "../hooks.ts";
-import { askable, barreReason, barreTarget, collapseLookups, endpoints, formatWait, isFinished, mergeMessages, related, type Message, type TicketEvent, type TicketList } from "../model.ts";
+import { askable, barreReason, barreTarget, collapseLookups, endpoints, formatWait, isFinished, mergeMessages, related, safeUrl, type Message, type TicketEvent, type TicketList } from "../model.ts";
 import { STATE_WORD, hubLabel, agentLook, isBarreRefusal, same, type AgentNode, type AgentState, type Attention, type BarreLine, type Edge, type GraphStore, type Hub, type Selection } from "../graph.ts";
 import { prLabel } from "../metrics.ts";
 import * as write from "../write.ts";
@@ -30,7 +30,7 @@ function useWide(): boolean {
   return wide;
 }
 
-const KIND_MEANING = { question: MEANING.question, blocked: MEANING.blocked, refused: MEANING.refused } as const;
+const KIND_MEANING = { question: MEANING.question, review: MEANING.review, blocked: MEANING.blocked, refused: MEANING.refused } as const;
 
 /** What needs the human, in the order of weight: the side panel's when nothing is selected, and a box of fixed height on a phone. */
 const NEEDS_SHOWN = 12;
@@ -53,6 +53,51 @@ const NeedsList = memo(
         <ul className="space-y-1">
           {shown.map((a, i) => {
             const m = KIND_MEANING[a.kind];
+            if (a.kind === "review") {
+              const pr = safeUrl(a.pull_request);
+              const no = pr ? /\/pull\/(\d+)/.exec(pr)?.[1] : undefined;
+              return (
+                <li key={`${a.kind}-${a.vm}-${a.at ?? i}-${i}`} data-kind={a.kind}>
+                  <div className="panel glow flex w-full min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 px-3 py-2 text-sm" style={{ ["--glow" as string]: m.glow }}>
+                    <button type="button" onClick={() => onSelect(a)} className="flex min-w-0 shrink-0 items-baseline gap-2 text-left">
+                      <span className={cn("font-semibold", m.text)} aria-hidden>
+                        {m.glyph}
+                      </span>
+                      <span className="font-mono font-semibold">{a.ticket || a.vm}</span>
+                    </button>
+                    <span aria-hidden>·</span>
+                    {pr ? (
+                      <a href={pr} target="_blank" rel="noopener noreferrer">
+                        {no ? `PR #${no}` : "pull request"} to review
+                      </a>
+                    ) : (
+                      <span>review</span>
+                    )}
+                    {a.waited !== undefined && (
+                      <>
+                        <span aria-hidden>·</span>
+                        <span className="text-muted">{formatWait(a.waited)}</span>
+                      </>
+                    )}
+                    {a.proposed && a.ticket && (
+                      <>
+                        <span aria-hidden>·</span>
+                        <a
+                          href={`/tickets/${encodeURIComponent(a.ticket)}`}
+                          onClick={(e) => {
+                            if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                            e.preventDefault();
+                            go(`/tickets/${encodeURIComponent(a.ticket ?? "")}`);
+                          }}
+                        >
+                          the lead proposed a review
+                        </a>
+                      </>
+                    )}
+                  </div>
+                </li>
+              );
+            }
             return (
               <li key={`${a.kind}-${a.vm}-${a.at ?? i}-${i}`} data-kind={a.kind}>
                 <button
@@ -102,7 +147,7 @@ interface RowData {
 const AgentRow = memo(
   function AgentRow({ row, onSelect }: { row: RowData; onSelect: (s: Selection) => void }) {
     const w = STATE_WORD[row.state];
-    const m = row.state === "question" ? MEANING.question : row.state === "blocked" ? MEANING.blocked : row.state === "turn" ? MEANING.active : MEANING.quiet;
+    const m = row.state === "question" || row.state === "review" ? MEANING.question : row.state === "blocked" ? MEANING.blocked : row.state === "turn" ? MEANING.active : MEANING.quiet;
     return (
       <li className="min-w-0 space-y-1 px-3 py-2 text-sm">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -142,7 +187,7 @@ const AgentRow = memo(
 
 function StateWord({ n, now }: { n: AgentNode; now: number }) {
   const w = STATE_WORD[n.state];
-  const m = n.state === "question" ? MEANING.question : n.state === "blocked" ? MEANING.blocked : n.state === "turn" ? MEANING.active : MEANING.quiet;
+  const m = n.state === "question" || n.state === "review" ? MEANING.question : n.state === "blocked" ? MEANING.blocked : n.state === "turn" ? MEANING.active : MEANING.quiet;
   return (
     <span className={cn("font-semibold", m.text)}>
       <span aria-hidden>{w.glyph} </span>
@@ -521,7 +566,7 @@ export const GraphPage = memo(function GraphPage({ live, list }: { live: Live; l
   }, [sel]);
   const pickRef = useRef<(a: Attention) => void>(() => {});
   const pickStable = useCallback((a: Attention) => pickRef.current(a), []);
-  const sig = listItems.map((a) => `${a.kind}|${a.vm}|${a.ticket}|${a.waited === undefined ? "" : formatWait(a.waited)}|${a.kind === "question" ? g.title(a.ticket ?? "") ?? "" : ""}|${a.text}`).join("\n");
+  const sig = listItems.map((a) => `${a.kind}|${a.vm}|${a.ticket}|${a.waited === undefined ? "" : formatWait(a.waited)}|${a.kind === "question" ? g.title(a.ticket ?? "") ?? "" : ""}|${a.pull_request ?? ""}|${a.proposed ? 1 : 0}|${a.text}`).join("\n");
   const pick = (a: Attention) => {
     const target = a.target;
     if ("edge" in target) {

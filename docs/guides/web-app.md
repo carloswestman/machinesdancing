@@ -26,8 +26,9 @@ and the state of the connections (see [A tool shown as down](#a-tool-shown-as-do
 
 Below it, top to bottom:
 
-- **Waiting for you**: every question an agent has asked you and you haven't answered, with how
-  long it has waited. Open the ticket to answer. This is the part to check first.
+- **Waiting for you**: every question an agent has asked you and you haven't answered, then every
+  pull request waiting for your review (linked), with how long each has waited. Open the ticket to
+  answer. This is the part to check first.
 - **Lead running · open**: one line, only while a [lead](#the-lead-tab-lead) runs, linking to its tab. The lead isn't among the tickets below.
 - **Tickets**: every ticket that isn't finished, the ones that need you first. Each card shows:
   - its name and title, and its **state** (`queued`, `in-flight`, `review`, `blocked`, …, as in
@@ -289,6 +290,7 @@ colour is never the only signal. In order of weight (from [web/STYLE.md](../../w
 | Mark | Word | Means | What to do |
 |---|---|---|---|
 | `?` amber | question waiting | An agent asked you something | Answer it |
+| `?` amber | review | A pull request waits for your review (an agent in `review` waits for exactly that) | Review it on GitHub; a lead's proposal, if any, is linked |
 | `■` violet | blocked | A ticket or agent is blocked (budget, failed turns, a VM that's gone, …) | Read the reason; fix it as in [regisseur.md](regisseur.md#when-somethings-wrong), then set `state: queued` in the ticket (the web app can't) |
 | `✕` red | refused | mime didn't accept a message (with why) | Usually nothing: it's the bus doing its job. A burst of them is worth a look |
 | `●` cyan | active | An agent is working | Nothing |

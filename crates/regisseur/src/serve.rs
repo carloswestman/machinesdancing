@@ -24,7 +24,7 @@ use crate::host::{Host, Vms};
 use crate::instance::{Instance, github_repo};
 use crate::lifecycle::{self, Do, Seen, Updated};
 use crate::runner::{Control, Report, Runner};
-use crate::state::{Agent, Known, Ready, Status, Store};
+use crate::state::{Agent, Known, Ready, Status, Store, Wait};
 use crate::ticket::{self, State, Ticket};
 use crate::work::{Checkout, Pushed};
 
@@ -498,7 +498,8 @@ impl Regisseur {
                 a.turn_for = p.turn_for;
                 // A note isn't an answer: a question it was waiting on stays
                 // open through a turn of notes.
-                if started && !a.note_turn {
+                let answered = started && !a.note_turn;
+                if answered {
                     a.asked = None;
                 }
                 let (vm, ticket, turns) = (a.vm.clone(), a.ticket.clone(), a.turns);
@@ -506,6 +507,9 @@ impl Regisseur {
                 let turn_for = a.turn_for.clone();
                 let after = (a.turns, a.tokens);
                 self.save(&vm);
+                if answered {
+                    self.wait_end(&vm, "answer", Some("question"));
+                }
                 if started {
                     self.event(json!({"event": "turn.started", "vm": vm, "ticket": ticket, "turn": turns + 1, "note": note_turn, "for": turn_for}));
                 }
@@ -551,6 +555,8 @@ impl Regisseur {
                 if asked.is_some() || !note_turn {
                     a.asked = asked.clone();
                 }
+                let new_wait = asked.clone();
+                let drop_q = asked.is_none() && !note_turn;
                 if asked.is_some() || ready.is_some() {
                     a.nudges = 0;
                 }
@@ -594,6 +600,11 @@ impl Regisseur {
                 let (nudges, ticket, role, turn) =
                     (a.nudges, a.ticket.clone(), a.role.clone(), a.turns);
                 self.save(&vm);
+                if let Some(id) = new_wait {
+                    self.wait_start(&vm, id, "question");
+                } else if drop_q {
+                    self.wait_end(&vm, "answer", Some("question"));
+                }
                 let ended = turn_ended_event(
                     &vm,
                     &ticket,
@@ -1403,6 +1414,7 @@ impl Regisseur {
                                 "started": a.started,
                                 "waiting_for_answer": if a.in_turn { None } else { a.asked.clone() },
                                 "parked_since": a.parked_since, "parked_reason": a.parked_reason,
+                                "waiting_for_human": if a.in_turn { None } else { a.waiting.as_ref().map(|w| json!({"message": w.message, "type": w.kind})) },
                             })
                         })
                         .collect();
@@ -1652,6 +1664,7 @@ impl Regisseur {
                 ag.reviews_seen = last.id;
             }
             self.save(&a.vm);
+            self.wait_end(&a.vm, "review", Some("ready-for-review"));
             let why = format!("{} reviewed it: {}", last.author, last.url);
             return self
                 .set(t, State::InFlight, Some(p.url.clone()), None, &why)
@@ -1703,6 +1716,7 @@ impl Regisseur {
                 self.event(
                     json!({"event": "conflict", "ticket": t.id, "vm": a.vm, "files": files}),
                 );
+                self.wait_end(&a.vm, "conflict", None);
                 let why = format!(
                     "main ({}) conflicts with it, in {}",
                     &head[..12],
@@ -1872,7 +1886,9 @@ impl Regisseur {
                         self.pulls
                             .insert(t.id.clone(), pulls.into_iter().find(|p| p.url == url));
                         self.set(t, State::Review, Some(url), None, "ready for review")
-                            .await
+                            .await?;
+                        self.wait_start(&a.vm, ready.id.clone(), "ready-for-review");
+                        Ok(())
                     }
                     Err(why) => {
                         self.event(not_ready_event(&t.id, &a.vm, &why, "check"));
@@ -2130,6 +2146,7 @@ impl Regisseur {
             failures: 0,
             nudges: 0,
             asked: None,
+            waiting: None,
             ready: None,
             checked: None,
             reviews_seen: 0,
@@ -2309,6 +2326,38 @@ impl Regisseur {
         }
     }
 
+    /// The agent waits on the human for `message`.
+    fn wait_start(&mut self, vm: &str, message: String, kind: &str) {
+        let Some(a) = self.agents.get_mut(vm) else {
+            return;
+        };
+        a.waiting = Some(Wait {
+            message: message.clone(),
+            kind: kind.into(),
+        });
+        let ticket = a.ticket.clone();
+        self.save(vm);
+        self.event(json!({"event": "wait.started", "ticket": ticket, "vm": vm, "message": message, "type": kind}));
+    }
+
+    /// The wait is over, if it's of `only` (any when `None`).
+    fn wait_end(&mut self, vm: &str, why: &str, only: Option<&str>) {
+        let Some(a) = self.agents.get_mut(vm) else {
+            return;
+        };
+        if !a
+            .waiting
+            .as_ref()
+            .is_some_and(|w| only.is_none_or(|k| w.kind == k))
+        {
+            return;
+        }
+        let w = a.waiting.take().unwrap();
+        let ticket = a.ticket.clone();
+        self.save(vm);
+        self.event(json!({"event": "wait.ended", "ticket": ticket, "vm": vm, "message": w.message, "type": w.kind, "why": why}));
+    }
+
     async fn remove(&mut self, vm: &str) {
         self.stop_runner(vm);
         if self.vms.has(vm)
@@ -2317,6 +2366,7 @@ impl Regisseur {
             self.event(json!({"event": "error", "vm": vm, "error": format!("removing it: {e}")}));
             return;
         }
+        self.wait_end(vm, "removed", None);
         let ticket = self.agents.remove(vm).map(|a| a.ticket);
         self.refreshed.remove(vm);
         let _ = self.store.forget(vm);
@@ -2471,6 +2521,7 @@ mod tests {
             failures: 0,
             nudges: 0,
             asked: None,
+            waiting: None,
             ready: None,
             checked: None,
             reviews_seen: 0,
@@ -2644,6 +2695,7 @@ mod tests {
             failures: 0,
             nudges: 0,
             asked: None,
+            waiting: None,
             ready: None,
             checked: None,
             reviews_seen: 0,
@@ -2859,5 +2911,172 @@ mod tests {
         assert_eq!(all[2]["finished"], Value::Null);
         assert_eq!(finished_listing(&tickets, &spent, 1).len(), 1);
         assert!(finished_listing(&tickets, &spent, 0).is_empty());
+    }
+
+    fn waiting_lab(name: &str) -> (Regisseur, broadcast::Receiver<Value>, PathBuf) {
+        let dir =
+            std::env::temp_dir().join(format!("regisseur-wait-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let host = Host::default();
+        let (tx, _rx) = mpsc::unbounded_channel::<Event>();
+        let (reports, _rr) = mpsc::unbounded_channel::<Report>();
+        let (events, sub) = broadcast::channel(64);
+        let mut r = Regisseur {
+            gh: GitHub::new("app", host.clone()),
+            host,
+            store: Store::new(&dir.join("state")).unwrap(),
+            instance_repo: Checkout::new("https://github.com/o/i", &dir.join("instance")),
+            work: None,
+            instance: None,
+            tickets: BTreeMap::new(),
+            known: BTreeMap::new(),
+            agents: BTreeMap::new(),
+            runners: HashMap::new(),
+            pulls: HashMap::new(),
+            lag: HashMap::new(),
+            wake: tx,
+            reviews: HashMap::new(),
+            heads: HashMap::new(),
+            vms: Default::default(),
+            ctls: HashMap::new(),
+            wakes: Vec::new(),
+            asking: HashMap::new(),
+            wake_tries: HashMap::new(),
+            busy: HashMap::new(),
+            skipped: HashMap::new(),
+            vm_dir: PathBuf::from(crate::parking::VM_DIR),
+            min_free: crate::parking::MIN_FREE_BYTES,
+            refreshed: HashMap::new(),
+            bots: HashMap::new(),
+            polled: None,
+            dirty: false,
+            notices: Default::default(),
+            reports,
+            events,
+            record: Arc::new(Record::open(&dir.join("events")).unwrap()),
+            state_dir: dir.clone(),
+        };
+        r.agents.insert("v".into(), test_agent());
+        let text = "---\ntitle: T\nstate: review\n---\nbody\n";
+        r.tickets
+            .insert("t".into(), Ok(crate::ticket::parse("t", text).unwrap()));
+        (r, sub, dir)
+    }
+
+    fn waits(sub: &mut broadcast::Receiver<Value>) -> Vec<(String, String, String)> {
+        let mut out = Vec::new();
+        while let Ok(e) = sub.try_recv() {
+            let k = e["event"].as_str().unwrap_or_default();
+            if k == "wait.started" || k == "wait.ended" {
+                assert_eq!(e["ticket"], "t");
+                assert_eq!(e["vm"], "v");
+                out.push((
+                    k.to_string(),
+                    e["type"].as_str().unwrap().to_string(),
+                    e["why"].as_str().unwrap_or("").to_string(),
+                ));
+            }
+        }
+        out
+    }
+
+    fn api_wait(r: &Regisseur) -> (Value, Value) {
+        let l = r.listing(None);
+        let a = &l[0]["agents"][0];
+        (
+            a["waiting_for_human"].clone(),
+            a["waiting_for_answer"].clone(),
+        )
+    }
+
+    fn turn(asked: Option<&str>) -> Report {
+        Report::Turn {
+            vm: "v".into(),
+            outcome: None,
+            asked: asked.map(String::from),
+            ready: None,
+            seconds: 1,
+            moved: true,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_question_sets_the_wait_and_an_answer_clears_it() {
+        let (mut r, mut sub, dir) = waiting_lab("q");
+        r.report(turn(Some("Q1"))).await;
+        assert_eq!(
+            api_wait(&r),
+            (json!({"message": "Q1", "type": "question"}), json!("Q1"))
+        );
+        // The answer starts a turn.
+        let mut p = r.agents["v"].clone();
+        p.in_turn = true;
+        p.turn_for = vec!["answer".into()];
+        r.report(Report::Progress(Box::new(p))).await;
+        assert!(r.agents["v"].waiting.is_none());
+        assert_eq!(
+            waits(&mut sub),
+            [
+                ("wait.started".into(), "question".into(), "".into()),
+                ("wait.ended".into(), "question".into(), "answer".into())
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_review_wait_is_cleared_by_the_review_or_a_conflict_and_not_by_a_note_or_a_merge_of_main()
+     {
+        let (mut r, mut sub, dir) = waiting_lab("rv");
+        r.wait_start("v", "R1".into(), "ready-for-review");
+        // Not a question, so no waiting_for_answer; a note turn leaves it.
+        assert_eq!(
+            api_wait(&r),
+            (
+                json!({"message": "R1", "type": "ready-for-review"}),
+                Value::Null
+            )
+        );
+        let mut p = r.agents["v"].clone();
+        p.in_turn = true;
+        p.note_turn = true;
+        p.turn_for = vec!["note".into()];
+        r.report(Report::Progress(Box::new(p))).await;
+        r.report(turn(None)).await;
+        assert!(r.agents["v"].waiting.is_some());
+        // A clean branch.updated is no call to wait_end: still waiting.
+        r.wait_end("v", "review", Some("question"));
+        assert!(r.agents["v"].waiting.is_some());
+        // A second ready-for-review sets it again.
+        r.wait_start("v", "R2".into(), "ready-for-review");
+        assert_eq!(r.agents["v"].waiting.as_ref().unwrap().message, "R2");
+        r.wait_end("v", "review", Some("ready-for-review"));
+        assert!(r.agents["v"].waiting.is_none());
+        r.wait_start("v", "R3".into(), "ready-for-review");
+        r.wait_end("v", "conflict", None);
+        assert!(r.agents["v"].waiting.is_none());
+        let got = waits(&mut sub);
+        let why: Vec<&str> = got.iter().map(|w| w.2.as_str()).collect();
+        assert_eq!(why, ["", "", "review", "", "conflict"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn removing_an_agent_ends_its_wait() {
+        let (mut r, mut sub, dir) = waiting_lab("rm");
+        r.wait_start("v", "R1".into(), "ready-for-review");
+        r.remove("v").await;
+        assert!(r.agents.is_empty());
+        let got = waits(&mut sub);
+        assert_eq!(
+            got[1],
+            (
+                "wait.ended".into(),
+                "ready-for-review".into(),
+                "removed".into()
+            )
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

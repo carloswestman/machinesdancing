@@ -229,6 +229,24 @@ Where architecture's example had a rule open the pull request on `ready-for-revi
 opens it here, with `gh`, as it does today, since its title and description are judgment.
 regisseur checks it instead of trusting the message.
 
+### The wait for the human
+
+An agent that sent an **ask** waits on the human ([mime.md](mime.md#asks)). regisseur keeps it in
+the agent's record as `waiting`: the message's id and its type (`question` or `ready-for-review`).
+It's a field of its own, apart from the agent's status (a parked agent can wait on the human) and
+from `asked`, which the runner's nudges and the `no-progress` check read, unchanged.
+
+- **Set** when a turn ends having sent a `question`, and when regisseur accepts a `ready-for-review`
+  and moves the ticket to `review` (not on a refused one, nor one answered with `not-ready`). A
+  second `ready-for-review` sets it again.
+- **Cleared** when the answer starts a turn (`why: answer`), when the `review` is delivered
+  (`review`), when a `conflict` is sent (`conflict`), and with the agent when it's removed
+  (`removed`). A clean merge of main (`branch.updated`) and a note leave it.
+
+Each is an event, `wait.started` and `wait.ended`, with `ticket`, `vm`, `message`, `type` and, for
+`ended`, `why`. `/api/tickets` gives each agent `waiting_for_human: {message, type}` or `null`, and,
+for a question only, the older `waiting_for_answer`.
+
 ### The checks are replies, not refusals
 
 `ready-for-review` goes to `system`, which is regisseur itself. A failed check is regisseur, as the

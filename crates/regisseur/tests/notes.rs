@@ -120,6 +120,7 @@ fn agent() -> Agent {
         failures: 0,
         nudges: 0,
         asked: None,
+        waiting: None,
         ready: None,
         checked: None,
         reviews_seen: 0,

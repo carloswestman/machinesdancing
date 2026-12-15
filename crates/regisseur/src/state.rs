@@ -14,6 +14,16 @@ fn other() -> String {
     "other".into()
 }
 
+/// An ask the agent waits on the human for.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Wait {
+    /// The ask's message id.
+    pub message: String,
+    /// `question` or `ready-for-review`.
+    #[serde(rename = "type")]
+    pub kind: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Status {
@@ -77,6 +87,11 @@ pub struct Agent {
     /// Its question waiting for the human, by message id.
     #[serde(default)]
     pub asked: Option<String>,
+    /// What it waits on the human for: its question, or its accepted
+    /// ready-for-review. Separate from `status`, and from `asked`, which the
+    /// runner's nudges read.
+    #[serde(default)]
+    pub waiting: Option<Wait>,
     /// What its last ready-for-review said, until it's checked.
     #[serde(default)]
     pub ready: Option<Ready>,

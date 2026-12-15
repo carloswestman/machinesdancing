@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { generateDay } from "../scripts/generate-day.ts";
-import { barreReason, collapseLookups } from "./model.ts";
+import { barreReason, collapseLookups, type Agent } from "./model.ts";
 import { GraphStore, isBarreRefusal, hit, hubRect, nodeId, walk, edgeId, type Selection } from "./graph.ts";
 import type { ReplayLine } from "./replay.ts";
 import { parseReplay } from "./replay.ts";
@@ -488,4 +488,33 @@ test("an old-format NXDOMAIN line is a refusal; an allowed lookup stays allowed"
   g.apply(line("barre", "d2", dnsLine(1, 28, {})));
   assert.equal(g.attention().filter((x) => x.kind === "refused").length, 1);
   assert.deepEqual(collapseLookups([dnsLine(1, 1), dnsLine(1, 28), dnsLine(1, 1, { decision: "refuse", reason: "other" })]).length, 2);
+});
+
+test("a pull request waiting for review is in Needs you after a question, links to the PR, and notes a lead's proposal", () => {
+  const g = new GraphStore(false);
+  const Q = "01ARZ3NDEKTSV4RRFFQ69G5FAW";
+  const R = "01ARZ3NDEKTSV4RRFFQ69G5FAX";
+  const pr = "https://github.com/o/r/pull/132";
+  const ag = (vm: string, wait: Agent["waiting_for_human"], extra: object = {}) => ({ role: "worker", vm, status: "active", turns: 1, tokens: 1, in_turn: false, waiting_for_human: wait, ...extra });
+  g.apply(line("mime", "P1", { id: "P1", at: T(1), from: "lead:L", to: "human", type: "propose-review", outcome: "accepted", refs: [pr, "https://github.com/o/w/blob/HEAD/tickets/t-r.md"], body: {} }));
+  g.syncTickets([
+    { ticket: "t-r", state: "review", pull_request: pr, agents: [ag("r", { message: R, type: "ready-for-review" })] },
+    { ticket: "t-q", state: "in-flight", agents: [ag("q", { message: Q, type: "question" }, { waiting_for_answer: Q })] },
+    { ticket: "t-b", state: "blocked", agents: [ag("b", null, { status: { blocked: { reason: "x" } } })] },
+  ]);
+  assert.equal(g.nodes.get("r")!.state, "review");
+  assert.equal(g.nodes.get("q")!.state, "question");
+  const items = g.attention();
+  assert.deepEqual(items.map((i) => i.kind), ["question", "review", "blocked"]);
+  assert.equal(items[1].pull_request, pr);
+  assert.equal(items[1].proposed, true);
+  assert.equal(items[0].proposed, undefined);
+  assert.deepEqual(g.ordered().map((n) => n.vm), ["q", "r", "b"]);
+  // The review arrives: nothing waits.
+  g.apply(line("regisseur", "w", { event: "wait.ended", at: T(5), vm: "r", ticket: "t-r", type: "ready-for-review", message: R, why: "review" }));
+  assert.equal(g.nodes.get("r")!.state, "waiting");
+  assert.deepEqual(g.attention().map((i) => i.kind), ["question", "blocked"]);
+  g.apply(line("regisseur", "w2", { event: "wait.started", at: T(6), vm: "r", ticket: "t-r", type: "ready-for-review", message: R }));
+  assert.equal(g.nodes.get("r")!.state, "review");
+  assert.equal(g.attention()[1].proposed, true);
 });

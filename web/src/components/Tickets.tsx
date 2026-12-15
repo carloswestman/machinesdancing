@@ -50,7 +50,7 @@ export function TicketCard({ t }: { t: Ticket }) {
   return (
     <li
       className={cn("panel glow arrive min-w-0 p-3 [overflow-wrap:anywhere]", kind === "quiet" && "!shadow-none")}
-      style={{ ["--glow" as string]: kind === "question" || kind === "blocked" ? m.glow : "transparent" }}
+      style={{ ["--glow" as string]: kind === "question" || kind === "review" || kind === "blocked" ? m.glow : "transparent" }}
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">

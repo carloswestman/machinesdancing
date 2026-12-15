@@ -254,3 +254,21 @@ test("the header's health: a dot when both are up, else one pill naming what is 
   assert.deepEqual(health({ regisseur: up, mime: down("refused") }), { down: ["mime"], text: "mime down", title: "refused" });
   assert.deepEqual(health({ regisseur: down("a"), mime: down("b") }), { down: ["regisseur", "mime"], text: "regisseur and mime down", title: "a; b" });
 });
+
+test("questions wait before reviews in Waiting for you, and a review carries its pull request", () => {
+  const pr = "https://github.com/o/r/pull/9";
+  const ts: Ticket[] = [
+    { ticket: "r", state: "review", pull_request: pr, agents: [agent({ vm: "r1", waiting_for_human: { message: "01ARZ3NDEKTSV4RRFFQ69G5FA0", type: "ready-for-review" } })] },
+    { ticket: "q", state: "in-flight", agents: [agent({ vm: "q1", waiting_for_human: { message: "01ARZ3NDEKTSV4RRFFQ69G5FAZ", type: "question" }, waiting_for_answer: "01ARZ3NDEKTSV4RRFFQ69G5FAZ" })] },
+  ];
+  const w = waiting(ts, Date.now());
+  assert.deepEqual(w.map((x) => [x.ticket, x.kind]), [["q", "question"], ["r", "review"]]);
+  assert.equal(w[1].pull_request, pr);
+  assert.equal(attention(ts[0]), "review");
+  assert.deepEqual(sortTickets([ts[0], { ticket: "b", state: "blocked", agents: [] }, ts[1]]).map((t) => t.ticket), ["q", "r", "b"]);
+});
+
+test("the timeline words the wait", () => {
+  assert.equal(timelineRow({ event: "wait.started", type: "ready-for-review", vm: "v" }).title, "waiting for you · review");
+  assert.equal(timelineRow({ event: "wait.ended", type: "ready-for-review", why: "review", vm: "v" }).title, "your review arrived");
+});
