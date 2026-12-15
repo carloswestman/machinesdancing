@@ -119,7 +119,7 @@ pub fn decide(s: &Seen) -> Vec<Do> {
             }
             vec![]
         }
-        (Blocked, Some(a)) if a.status == Status::Active => {
+        (Blocked, Some(a)) if matches!(a.status, Status::Active | Status::Parked) => {
             vec![Do::Block(
                 "other",
                 t.reason.clone().unwrap_or_else(|| "blocked".into()),
@@ -304,6 +304,10 @@ mod tests {
             note_turn: false,
             turn_for: vec![],
             woken: false,
+            parked_since: None,
+            parked_reason: None,
+            idle_since: None,
+            woken_at: None,
             started: String::new(),
         }
     }

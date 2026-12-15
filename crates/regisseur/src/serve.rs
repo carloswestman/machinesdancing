@@ -20,16 +20,20 @@ use crate::control::{Ask, Shared};
 use crate::events::Record;
 use crate::github::{self, GitHub, Pull, Review};
 use crate::harness::Harness;
-use crate::host::Host;
+use crate::host::{Host, Vms};
 use crate::instance::{Instance, github_repo};
 use crate::lifecycle::{self, Do, Seen, Updated};
-use crate::runner::{Report, Runner};
+use crate::runner::{Control, Report, Runner};
 use crate::state::{Agent, Known, Ready, Status, Store};
 use crate::ticket::{self, State, Ticket};
 use crate::work::{Checkout, Pushed};
 
 /// How often the work repo, the instance and GitHub are read.
 const POLL: Duration = Duration::from_secs(60);
+/// How many times a wake is tried before the ticket is blocked, and how long
+/// to wait after each failure.
+const WAKE_TRIES: u32 = 3;
+const WAKE_BACKOFF: [u64; 2] = [2, 10];
 /// How often a VM's GitHub token is replaced; each lasts an hour.
 const REFRESH: Duration = Duration::from_secs(50 * 60);
 
@@ -93,7 +97,22 @@ struct Regisseur {
     reviews: HashMap<String, Vec<Review>>,
     /// The head of each product repo's main, for update-branches.
     heads: HashMap<String, String>,
-    vms: BTreeSet<String>,
+    vms: Vms,
+    /// What each runner is told, besides stopping.
+    ctls: HashMap<String, mpsc::UnboundedSender<Control>>,
+    /// Parked agents whose runners said `wake-needed`, in the order they said it.
+    wakes: Vec<String>,
+    /// Park requests the runner hasn't answered yet, with why (the policy key).
+    asking: HashMap<String, String>,
+    /// Wakes that failed: how many times, and not again before.
+    wake_tries: HashMap<String, (u32, Instant)>,
+    /// A runner said `busy` at this time: not asked again at once.
+    busy: HashMap<String, Instant>,
+    /// When `parking.skipped` was last said for an agent.
+    skipped: HashMap<String, Instant>,
+    /// Where the VMs' disks are, and the least free space parking needs.
+    vm_dir: PathBuf,
+    min_free: u64,
     refreshed: HashMap<String, Instant>,
     bots: HashMap<String, u64>,
     polled: Option<Instant>,
@@ -202,7 +221,15 @@ pub async fn serve(config: Config, paths: Paths) -> Result<(), String> {
         wake: tx.clone(),
         reviews: HashMap::new(),
         heads: HashMap::new(),
-        vms: BTreeSet::new(),
+        vms: Default::default(),
+        ctls: HashMap::new(),
+        wakes: Vec::new(),
+        asking: HashMap::new(),
+        wake_tries: HashMap::new(),
+        busy: HashMap::new(),
+        skipped: HashMap::new(),
+        vm_dir: PathBuf::from(crate::parking::VM_DIR),
+        min_free: crate::parking::MIN_FREE_BYTES,
         refreshed: HashMap::new(),
         bots: HashMap::new(),
         polled: None,
@@ -563,6 +590,7 @@ impl Regisseur {
                 if nudge {
                     a.nudges += 1;
                 }
+                a.idle_since = Some(crate::epoch());
                 let (nudges, ticket, role, turn) =
                     (a.nudges, a.ticket.clone(), a.role.clone(), a.turns);
                 self.save(&vm);
@@ -604,6 +632,23 @@ impl Regisseur {
                 }
             }
             Report::Blocked { vm, kind, reason } => self.block(&vm, kind, reason),
+            Report::ParkReady { vm } => self.park(&vm).await,
+            Report::Busy { vm } => {
+                self.asking.remove(&vm);
+                self.busy.insert(vm, Instant::now());
+            }
+            Report::WakeNeeded { vm } => {
+                match self.agents.get(&vm).map(|a| a.status.clone()) {
+                    Some(Status::Parked) => {
+                        if !self.wakes.contains(&vm) {
+                            self.wakes.push(vm);
+                        }
+                    }
+                    // Not parked (a park that didn't come to pass): it goes on.
+                    Some(Status::Active) => self.tell(&vm, Control::Go),
+                    _ => {}
+                }
+            }
         }
     }
 
@@ -611,6 +656,10 @@ impl Regisseur {
     /// costs a turn it can't have, so mime refuses it, with the reason.
     async fn close_notes(&mut self, vm: &str) {
         let Some(a) = self.agents.get(vm) else { return };
+        // Parked, it has no VM to attach to; waking attaches it, closed or not.
+        if a.status == Status::Parked {
+            return;
+        }
         let Some(role) = self.instance.as_ref().and_then(|i| i.roles.get(&a.role)) else {
             return;
         };
@@ -641,7 +690,11 @@ impl Regisseur {
         }
         self.agents
             .values()
-            .find(|a| a.role == role && a.ticket != t.id && a.status == Status::Active)
+            .find(|a| {
+                a.role == role
+                    && a.ticket != t.id
+                    && matches!(a.status, Status::Active | Status::Parked)
+            })
             .map(|a| (role.clone(), a.ticket.clone()))
     }
 
@@ -705,7 +758,7 @@ impl Regisseur {
                 .agents
                 .get(vm)
                 .is_some_and(|a| a.role == role && a.status == Status::Active)
-                && self.vms.contains(vm);
+                && self.vms.vm_alive(vm);
             if !running {
                 continue;
             }
@@ -763,9 +816,11 @@ impl Regisseur {
         let Some(a) = self.agents.get_mut(vm) else {
             return;
         };
-        if a.status != Status::Active {
+        if !matches!(a.status, Status::Active | Status::Parked) {
             return;
         }
+        a.parked_since = None;
+        a.parked_reason = None;
         a.status = Status::Blocked {
             reason: reason.clone(),
             kind: kind.to_string(),
@@ -776,8 +831,343 @@ impl Regisseur {
     }
 
     fn stop_runner(&mut self, vm: &str) {
+        self.ctls.remove(vm);
+        self.asking.remove(vm);
+        self.wakes.retain(|v| v != vm);
         if let Some(stop) = self.runners.remove(vm) {
             let _ = stop.send(true);
+        }
+    }
+
+    // ---- Parking and waking ----
+
+    fn tell(&self, vm: &str, c: Control) {
+        if let Some(tx) = self.ctls.get(vm) {
+            let _ = tx.send(c);
+        }
+    }
+
+    /// Agents whose VMs run: what slots count.
+    fn running(&self) -> usize {
+        self.agents.values().filter(|a| a.holds_slot()).count()
+    }
+
+    /// Wakes that wait for a slot: parked agents with a message, on a ticket
+    /// that goes on. A queued ticket doesn't take the slot ahead of them.
+    fn waiting_wakes(&self) -> usize {
+        self.wakes
+            .iter()
+            .filter_map(|vm| self.agents.get(vm))
+            .filter(|a| a.status == Status::Parked)
+            .filter(|a| {
+                self.ticket_state(&a.ticket)
+                    .is_some_and(|s| !s.finished() && s != State::Blocked)
+            })
+            .count()
+    }
+
+    fn parked(&self) -> usize {
+        self.agents
+            .values()
+            .filter(|a| a.status == Status::Parked)
+            .count()
+    }
+
+    fn max_agents(&self) -> usize {
+        self.instance
+            .as_ref()
+            .map_or(usize::MAX, |i| i.settings().max_agents)
+    }
+
+    /// Whether there's room to park: the disk's free space. If not, says so
+    /// (at most every ten minutes per agent).
+    fn disk_allows(&mut self, a: &Agent, why: &str) -> bool {
+        let reason = match crate::parking::free_bytes(&self.vm_dir) {
+            Ok(free) if free >= self.min_free => return true,
+            Ok(free) => format!(
+                "{} MiB free on {}, under the {} MiB floor",
+                free >> 20,
+                self.vm_dir.display(),
+                self.min_free >> 20
+            ),
+            Err(e) => format!("free space unknown: {e}"),
+        };
+        let due = self
+            .skipped
+            .get(&a.vm)
+            .is_none_or(|t| t.elapsed() >= Duration::from_secs(600));
+        if due {
+            self.skipped.insert(a.vm.clone(), Instant::now());
+            self.event(
+                json!({"event": "parking.skipped", "vm": a.vm, "ticket": a.ticket,
+                "role": a.role, "why": why, "reason": reason}),
+            );
+        }
+        false
+    }
+
+    /// Asks `a`'s runner whether it's idle, to park it: the first step of
+    /// the handshake.
+    fn ask_to_park(&mut self, a: &Agent, why: &str) {
+        if !self.ctls.contains_key(&a.vm) || self.asking.contains_key(&a.vm) {
+            return;
+        }
+        if !self.disk_allows(a, why) {
+            return;
+        }
+        self.asking.insert(a.vm.clone(), why.to_string());
+        self.tell(&a.vm, Control::ParkIfIdle { turns: a.turns });
+    }
+
+    /// The runner said `park-ready`: stop the VM, record it parked.
+    async fn park(&mut self, vm: &str) {
+        let why = self.asking.remove(vm);
+        let Some(a) = self.agents.get(vm).cloned() else {
+            return;
+        };
+        let (Some(why), Status::Active) = (why, &a.status) else {
+            self.tell(vm, Control::Go);
+            return;
+        };
+        if let Err(e) = self.host.vm_stop(vm).await {
+            self.event(json!({"event": "error", "vm": vm, "ticket": a.ticket, "error": format!("parking it: {e}")}));
+            self.busy.insert(vm.to_string(), Instant::now());
+            self.tell(vm, Control::Go);
+            return;
+        }
+        self.vms.running.remove(vm);
+        self.vms.stopped.insert(vm.to_string());
+        self.record_parked(vm, &why);
+    }
+
+    fn record_parked(&mut self, vm: &str, why: &str) {
+        let Some(a) = self.agents.get_mut(vm) else {
+            return;
+        };
+        a.status = Status::Parked;
+        a.parked_since = Some(crate::now());
+        a.parked_reason = Some(why.to_string());
+        let (ticket, role) = (a.ticket.clone(), a.role.clone());
+        self.save(vm);
+        self.event(json!({"event": "agent.parked", "vm": vm, "ticket": ticket, "role": role, "reason": why}));
+    }
+
+    /// The config mime is attached with: the role's, and its notes closed if
+    /// its budget is spent.
+    fn attach_config(&self, a: &Agent) -> Result<Value, String> {
+        let inst = self.instance.as_ref().ok_or("no instance")?;
+        let mut c = inst.mime_config(&a.role)?;
+        if let Some(role) = inst.roles.get(&a.role)
+            && let Some(reason) = role.budget.refuses_notes(a.turns, a.tokens)
+        {
+            c["closed"] = json!({"note": reason});
+        }
+        Ok(c)
+    }
+
+    /// Wakes a parked agent: boot, credentials, mime, active, `go`. If a step
+    /// fails the VM is stopped again, so no slot is held by half a wake.
+    async fn wake(&mut self, a: &Agent) -> Result<(), String> {
+        let inst = self.instance.as_ref().ok_or("no instance")?;
+        let r = inst
+            .roles
+            .get(&a.role)
+            .ok_or_else(|| format!("no role {}", a.role))?;
+        let rules = r.allow.clone();
+        let harness = Harness::get(&a.harness)?;
+        let claude = harness.credentials.iter().any(|c| c == "claude");
+        let app = self.role_app(&a.role)?;
+        let (scope, read_only) = self.github_scope(&a.role, &a.repo);
+        let config = self.attach_config(a)?;
+        let vm = a.vm.as_str();
+        // A wake cut short left it running: start again from stopped.
+        if self.vms.vm_alive(vm) {
+            self.host.vm_stop(vm).await?;
+            self.vms.running.remove(vm);
+            self.vms.stopped.insert(vm.to_string());
+        }
+        self.host.vm_start(vm, &rules).await?;
+        self.vms.stopped.remove(vm);
+        self.vms.running.insert(vm.to_string());
+        let ready = async {
+            self.host
+                .credentials(vm, claude, Some((&app, &scope, read_only)))
+                .await?;
+            self.host.attach(vm, &a.role, &config).await
+        }
+        .await;
+        if let Err(e) = ready {
+            if self.host.vm_stop(vm).await.is_ok() {
+                self.vms.running.remove(vm);
+                self.vms.stopped.insert(vm.to_string());
+            }
+            return Err(e);
+        }
+        self.refreshed.insert(vm.to_string(), Instant::now());
+        let Some(agent) = self.agents.get_mut(vm) else {
+            return Ok(());
+        };
+        let was = agent.parked_reason.take();
+        agent.parked_since = None;
+        agent.status = Status::Active;
+        agent.woken_at = Some(crate::epoch());
+        agent.idle_since = None;
+        let (ticket, role) = (agent.ticket.clone(), agent.role.clone());
+        self.save(vm);
+        self.wake_tries.remove(vm);
+        self.event(json!({"event": "agent.woken", "vm": vm, "ticket": ticket, "role": role, "was_parked_for": was}));
+        self.tell(vm, Control::Go);
+        Ok(())
+    }
+
+    /// Wakes the agents that need it, first come first served, while there
+    /// are slots; if none is free, parks one early to make room.
+    async fn wakes(&mut self) {
+        // By the message each waits on, which orders them by arrival.
+        let first = |s: &Self, vm: &String| {
+            s.agents
+                .get(vm)
+                .and_then(|a| a.pending.first())
+                .and_then(|m| m["id"].as_str().map(String::from))
+                .unwrap_or_default()
+        };
+        let mut queue = self.wakes.clone();
+        queue.sort_by_cached_key(|vm| first(self, vm));
+        for vm in queue {
+            let Some(a) = self.agents.get(&vm).cloned() else {
+                self.wakes.retain(|v| *v != vm);
+                continue;
+            };
+            if a.status != Status::Parked {
+                self.wakes.retain(|v| *v != vm);
+                continue;
+            }
+            // Its ticket ended: the pass removes the VM, no wake.
+            if self.ticket_state(&a.ticket).is_none_or(|s| s.finished()) {
+                continue;
+            }
+            if self
+                .wake_tries
+                .get(&vm)
+                .is_some_and(|(_, not_before)| Instant::now() < *not_before)
+            {
+                continue;
+            }
+            if self.running() >= self.max_agents() {
+                // No slot: the message waits in the inbox, and it stays parked.
+                self.make_room();
+                break;
+            }
+            match self.wake(&a).await {
+                Ok(()) => self.wakes.retain(|v| *v != vm),
+                Err(e) => {
+                    let n = self.wake_tries.get(&vm).map_or(0, |t| t.0) + 1;
+                    self.event(json!({"event": "error", "vm": vm, "ticket": a.ticket,
+                        "error": format!("waking it (try {n} of {WAKE_TRIES}): {e}")}));
+                    if n >= WAKE_TRIES {
+                        self.wake_tries.remove(&vm);
+                        self.wakes.retain(|v| *v != vm);
+                        self.block(&vm, "wake-failed", format!("it couldn't be woken: {e}"));
+                    } else {
+                        let wait = Duration::from_secs(WAKE_BACKOFF[n as usize - 1]);
+                        self.wake_tries
+                            .insert(vm.clone(), (n, Instant::now() + wait));
+                        let tick = self.wake.clone();
+                        tokio::spawn(async move {
+                            tokio::time::sleep(wait + Duration::from_millis(100)).await;
+                            let _ = tick.send(Event::Tick);
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    /// A wake waits and every slot is held by a running agent: parks the one
+    /// idle longest, with the same handshake.
+    fn make_room(&mut self) {
+        if self
+            .asking
+            .values()
+            .any(|w| w == crate::parking::MAKING_ROOM)
+        {
+            return;
+        }
+        let Some(inst) = self.instance.as_ref() else {
+            return;
+        };
+        let running: Vec<Agent> = self
+            .agents
+            .values()
+            .filter(|a| a.status == Status::Active && self.vms.vm_alive(&a.vm))
+            .filter(|a| self.ctls.contains_key(&a.vm) && !self.asking.contains_key(&a.vm))
+            .cloned()
+            .collect();
+        let cands: Vec<crate::parking::Candidate> = running
+            .iter()
+            .map(|a| crate::parking::Candidate {
+                agent: a,
+                has_policy: inst.roles.get(&a.role).is_some_and(|r| r.parking.any()),
+            })
+            .collect();
+        if let Some(a) = crate::parking::to_make_room(&cands, crate::epoch()).cloned() {
+            self.ask_to_park(&a, crate::parking::MAKING_ROOM);
+        }
+    }
+
+    /// Parks agents the policy says are idle long enough.
+    fn parking_pass(&mut self) {
+        let Some(inst) = self.instance.as_ref() else {
+            return;
+        };
+        let now = crate::epoch();
+        let due: Vec<(Agent, &'static str)> = self
+            .agents
+            .values()
+            .filter(|a| self.vms.vm_alive(&a.vm))
+            .filter(|a| crate::runner::only_proposed(&a.pending))
+            .filter(|a| {
+                self.busy
+                    .get(&a.vm)
+                    .is_none_or(|t| t.elapsed() >= Duration::from_secs(30))
+            })
+            .filter_map(|a| {
+                let policy = &inst.roles.get(&a.role)?.parking;
+                let state = self.ticket_state(&a.ticket)?;
+                Some((a.clone(), policy.due(state, a, now)?))
+            })
+            .collect();
+        for (a, key) in due {
+            self.ask_to_park(&a, key);
+        }
+    }
+
+    /// What was recorded against what jete says, each pass: an active agent
+    /// whose VM is stopped (a reboot) is parked; a parked one whose VM runs
+    /// (a wake cut short) is stopped again, unless it's about to be woken.
+    async fn reconcile_vms(&mut self) {
+        let agents: Vec<Agent> = self.agents.values().cloned().collect();
+        for a in agents {
+            let vm = a.vm.as_str();
+            match a.status {
+                Status::Active if self.vms.stopped.contains(vm) => {
+                    // If its turn was cut short, its runner wakes it at once.
+                    self.stop_runner(vm);
+                    self.record_parked(vm, crate::parking::HOST_RESTART);
+                }
+                Status::Parked if self.vms.vm_alive(vm) && !self.wakes.iter().any(|v| v == vm) => {
+                    match self.host.vm_stop(vm).await {
+                        Ok(()) => {
+                            self.vms.running.remove(vm);
+                            self.vms.stopped.insert(vm.to_string());
+                        }
+                        Err(e) => self
+                            .event(json!({"event": "error", "vm": vm, "ticket": a.ticket,
+                            "error": format!("stopping a parked VM that was running: {e}")})),
+                    }
+                }
+                _ => {}
+            }
         }
     }
 
@@ -802,7 +1192,7 @@ impl Regisseur {
                 }
                 json!({
                     "ok": true, "tickets": tickets,
-                    "slots": {"max": max, "used": self.agents.len()},
+                    "slots": {"max": max, "used": self.running(), "parked": self.parked()},
                     "queue": queue,
                     "choices": self.choices(),
                 })
@@ -1012,6 +1402,7 @@ impl Regisseur {
                                 "tokens": a.tokens, "in_turn": a.in_turn, "budget": budget,
                                 "started": a.started,
                                 "waiting_for_answer": if a.in_turn { None } else { a.asked.clone() },
+                                "parked_since": a.parked_since, "parked_reason": a.parked_reason,
                             })
                         })
                         .collect();
@@ -1066,6 +1457,9 @@ impl Regisseur {
             return;
         }
         self.check_human_changes().await;
+        self.reconcile_vms().await;
+        // Wakes before queued tickets.
+        self.wakes().await;
 
         // Oldest first, as the queue goes.
         let mut order: Vec<(u64, String)> = self
@@ -1080,14 +1474,16 @@ impl Regisseur {
                 continue;
             };
             let agent = self.agents.values().find(|a| a.ticket == id).cloned();
-            let max = self.instance.as_ref().unwrap().settings().max_agents;
+            let max = self.max_agents();
             let held = self.held_by(&t);
             let seen = Seen {
                 ticket: &t,
                 agent: agent.as_ref(),
-                vm_alive: agent.as_ref().is_some_and(|a| self.vms.contains(&a.vm)),
+                vm_alive: agent.as_ref().is_some_and(|a| {
+                    self.vms.vm_alive(&a.vm) || (a.status == Status::Parked && self.vms.has(&a.vm))
+                }),
                 pull: self.pulls.get(&id).and_then(|p| p.as_ref()),
-                slot: self.agents.len() < max,
+                slot: self.running() + self.waiting_wakes() < max,
                 held_by: held.as_ref().map(|h| h.1.as_str()),
             };
             for d in lifecycle::decide(&seen) {
@@ -1096,8 +1492,11 @@ impl Regisseur {
                 }
             }
         }
+        // A slot freed by the loop above goes to a wake first.
+        self.wakes().await;
         self.rules().await;
         self.keep_running().await;
+        self.parking_pass();
         self.push().await;
     }
 
@@ -1216,7 +1615,8 @@ impl Regisseur {
             .filter_map(|t| {
                 let a = self.agents.values().find(|a| a.ticket == t.id)?;
                 let p = self.pulls.get(&t.id)?.as_ref()?;
-                (a.status == Status::Active && p.open).then(|| (t.clone(), a.clone(), p.clone()))
+                (matches!(a.status, Status::Active | Status::Parked) && p.open)
+                    .then(|| (t.clone(), a.clone(), p.clone()))
             })
             .collect();
         for (t, a, p) in in_review {
@@ -1737,6 +2137,10 @@ impl Regisseur {
             note_turn: false,
             turn_for: vec![],
             woken: false,
+            parked_since: None,
+            parked_reason: None,
+            idle_since: None,
+            woken_at: None,
             started: crate::now(),
         };
         self.agents.insert(vm.clone(), agent);
@@ -1832,6 +2236,8 @@ impl Regisseur {
             preamble(&a)
         };
         let (stop, stop_rx) = watch::channel(false);
+        let (ctl_tx, ctl) = mpsc::unbounded_channel();
+        let parked = a.status == Status::Parked;
         let runner = Runner {
             host: self.host.clone(),
             author: (format!("{} (µVM {})", a.role, a.vm), email),
@@ -1842,8 +2248,12 @@ impl Regisseur {
             wait_after,
             reports: self.reports.clone(),
             stop: stop_rx,
+            ctl,
+            parked,
+            hold: Default::default(),
         };
         self.runners.insert(vm.to_string(), stop);
+        self.ctls.insert(vm.to_string(), ctl_tx);
         tokio::spawn(runner.run());
         // After a restart, notes may have been closed already: the same
         // attach again is harmless.
@@ -1857,7 +2267,12 @@ impl Regisseur {
         let active: Vec<Agent> = self
             .agents
             .values()
-            .filter(|a| a.status == Status::Active && self.vms.contains(&a.vm))
+            .filter(|a| match a.status {
+                Status::Active => self.vms.vm_alive(&a.vm),
+                // A parked agent's runner waits for its messages, with no VM running.
+                Status::Parked => self.vms.has(&a.vm),
+                Status::Blocked { .. } => false,
+            })
             .cloned()
             .collect();
         for a in active {
@@ -1866,10 +2281,11 @@ impl Regisseur {
             {
                 self.event(json!({"event": "error", "vm": a.vm, "error": format!("starting its runner: {e}")}));
             }
-            let due = self
-                .refreshed
-                .get(&a.vm)
-                .is_none_or(|t| t.elapsed() >= REFRESH);
+            let due = a.status == Status::Active
+                && self
+                    .refreshed
+                    .get(&a.vm)
+                    .is_none_or(|t| t.elapsed() >= REFRESH);
             if due {
                 let first = !self.refreshed.contains_key(&a.vm);
                 let app = match self.role_app(&a.role) {
@@ -1895,7 +2311,7 @@ impl Regisseur {
 
     async fn remove(&mut self, vm: &str) {
         self.stop_runner(vm);
-        if self.vms.contains(vm)
+        if self.vms.has(vm)
             && let Err(e) = self.host.vm_rm(vm).await
         {
             self.event(json!({"event": "error", "vm": vm, "error": format!("removing it: {e}")}));
@@ -2062,6 +2478,10 @@ mod tests {
             note_turn: false,
             turn_for: vec![],
             woken: false,
+            parked_since: None,
+            parked_reason: None,
+            idle_since: None,
+            woken_at: None,
             started: String::new(),
         }
     }
@@ -2078,7 +2498,12 @@ mod tests {
     #[test]
     fn the_preamble_names_the_ready_for_review_fields() {
         let p = preamble(&test_agent());
-        for f in ["`pull_request`", "`head`", "`summary`", "`git rev-parse HEAD`"] {
+        for f in [
+            "`pull_request`",
+            "`head`",
+            "`summary`",
+            "`git rev-parse HEAD`",
+        ] {
             assert!(p.contains(f), "{f}: {p}");
         }
         assert!(!p.contains("the commit"), "{p}");
@@ -2122,7 +2547,15 @@ mod tests {
             wake: tx,
             reviews: HashMap::new(),
             heads: HashMap::new(),
-            vms: BTreeSet::new(),
+            vms: Default::default(),
+            ctls: HashMap::new(),
+            wakes: Vec::new(),
+            asking: HashMap::new(),
+            wake_tries: HashMap::new(),
+            busy: HashMap::new(),
+            skipped: HashMap::new(),
+            vm_dir: PathBuf::from(crate::parking::VM_DIR),
+            min_free: crate::parking::MIN_FREE_BYTES,
             refreshed: HashMap::new(),
             bots: HashMap::new(),
             polled: None,
@@ -2174,7 +2607,15 @@ mod tests {
             wake: tx,
             reviews: HashMap::new(),
             heads: HashMap::new(),
-            vms: BTreeSet::new(),
+            vms: Default::default(),
+            ctls: HashMap::new(),
+            wakes: Vec::new(),
+            asking: HashMap::new(),
+            wake_tries: HashMap::new(),
+            busy: HashMap::new(),
+            skipped: HashMap::new(),
+            vm_dir: PathBuf::from(crate::parking::VM_DIR),
+            min_free: crate::parking::MIN_FREE_BYTES,
             refreshed: HashMap::new(),
             bots: HashMap::new(),
             polled: None,
@@ -2210,6 +2651,10 @@ mod tests {
             note_turn: false,
             turn_for: vec![],
             woken: false,
+            parked_since: None,
+            parked_reason: None,
+            idle_since: None,
+            woken_at: None,
             started: String::new(),
         };
         r.agents.insert("v".into(), a.clone());

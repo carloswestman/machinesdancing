@@ -15,6 +15,7 @@ pub mod harness;
 pub mod host;
 pub mod instance;
 pub mod lifecycle;
+pub mod parking;
 pub mod runner;
 pub mod serve;
 pub mod state;

@@ -39,8 +39,8 @@ Two separate things, built in this order:
 |---|---|
 | jete | **`jete stop ID`**: shuts the VM down and keeps its jail: its disk, its user id, its address and `vm.json`. Its tap device and firewall rules go, as on `rm`. **`jete start ID`**: boots it again from that disk, with the same id, user, address and rules, and reports time-to-ready. `jete ls` shows `stopped`. `rm` removes a stopped VM like a running one. This is the first part of jete's M3 ([jete.md](jete.md#milestones)). |
 | barre | Nothing new. A policy is tied to the VM's interface, which goes when the VM stops, so a stopped VM's policy is inert; on wake the VM is allowed again with `barre allow`, as at spawn, with the same rules and credentials. |
-| mime | Nothing new. A parked VM is detached (`mime detach`); messages for it wait in its inbox, which outlives the attachment. On wake it's attached again (`mime attach`) with the same role and channels, and finds its inbox as it was. |
-| regisseur | An agent has a new state, **parked**. Parking: the runner is between turns and waiting, so regisseur detaches it, revokes its barre policy and stops the VM. Waking: a message arrives in its inbox (regisseur already waits on it), so regisseur starts the VM, allows and attaches it again, and the runner continues the session with what's there, as it would have without parking. Slots count **running** VMs: a parked agent holds none, and waking one waits for a slot like a queued ticket, ahead of new tickets. |
+| mime | Nothing new in mime, but the VM **stays attached** while parked: `mime send` accepts only attached VMs (a detached one is "no recipient"), so detaching on stop would refuse the very messages that wake it. `barre-vm stop` doesn't detach; its messages wait in its inbox, and regisseur waits on it (`mime wait --for ID` needs no attachment). On wake it's attached again (`mime attach`: the listener is made again, as the VM runs again) with the same role and channels. |
+| regisseur | An agent has a new state, **parked**. Parking: the runner is between turns and waiting, so regisseur asks the runner to park, then stops the VM and revokes its barre policy and credentials (it stays attached to mime). Waking: a message arrives in its inbox (regisseur already waits on it), so regisseur starts the VM, allows and attaches it again, and the runner continues the session with what's there, as it would have without parking. Slots count **running** VMs: a parked agent holds none, and waking one waits for a slot like a queued ticket, ahead of new tickets. |
 | Events | `agent.parked` and `agent.woken`, with the VM and the reason, in regisseur's record; the web app shows a parked agent as such (the Graph, the ticket, the Lead tab) and the slot line counts it out. |
 
 **After a reboot**, regisseur finds its agents' VMs stopped, with their disks, and treats them as
@@ -58,13 +58,13 @@ In the instance, per role:
 
 ```toml
 [roles.worker.parking]
-in_review = "10m"        # waiting for the human's review: park after 10 minutes idle
-waiting_answer = "30m"   # waiting for an answer to a question
+review = "10m"           # the ticket is in review, between turns: park after 10 minutes idle
+question = "30m"         # the agent's waiting_for_answer is set
 ```
 
 - A state not named isn't parked; no `[parking]` at all, nothing is.
 - "Idle" means the runner is between turns, waiting, for that long.
-- A lead's VM may be parked by the same mechanism (`[roles.lead.parking] idle = "30m"`): the lead
+- A lead's VM may be parked by the same mechanism (`[roles.lead.parking] in-flight = "30m"`): the lead
   stays open and keeps its conversation; only its VM stops, and a note wakes it. That differs from
   [lead.md](lead.md)'s first answer ("it isn't parked: it ends"), which predates this design: the
   human decides whether the instance does it.
@@ -88,7 +88,7 @@ goes into the first turn: the clone, `npm ci`, `cargo fetch`, the first build. S
 
 | | Goal | Done when |
 |---|---|---|
-| K1 | Parking on one host | With `in_review = "1m"` for the worker, a real ticket's worker reaches review and is parked within a minute or two: its VM is stopped (`jete ls`), it holds no slot (the next queued ticket starts), and the web app shows it parked. The human requests changes; the review wakes it, and it addresses the review in the same session, pushes, and is in review again. Rebooting hemlock with a parked agent and an in-flight one: both come back, and neither ticket is blocked. |
+| K1 | Parking on one host | With `review = "1m"` for the worker, a real ticket's worker reaches review and is parked within a minute or two: its VM is stopped (`jete ls`), it holds no slot (the next queued ticket starts), and the web app shows it parked. The human requests changes; the review wakes it, and it addresses the review in the same session, pushes, and is in review again. Rebooting hemlock with a parked agent and an in-flight one: both come back, and neither ticket is blocked. |
 
 ## Open questions
 

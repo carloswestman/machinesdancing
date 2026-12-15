@@ -18,11 +18,15 @@ fn other() -> String {
 #[serde(rename_all = "kebab-case")]
 pub enum Status {
     Active,
+    /// Its VM is stopped, disk kept, and it holds no slot; a message wakes
+    /// it. `parked_since` and `parked_reason` say when and why.
+    Parked,
     /// Stopped, VM kept for the human to look at.
     Blocked {
         reason: String,
         /// Why, in a word: `budget-turns`, `budget-tokens`, `turn-timeout`,
-        /// `turn-failed`, `no-progress`, `vm-gone`, `spawn-failed`, `other`.
+        /// `turn-failed`, `no-progress`, `vm-gone`, `spawn-failed`,
+        /// `wake-failed`, `other`.
         #[serde(default = "other")]
         kind: String,
     },
@@ -98,12 +102,35 @@ pub struct Agent {
     /// back, or been judged to stay out, yet: regisseur's.
     #[serde(default)]
     pub woken: bool,
+    /// When it was parked, and why: the policy key that did it, `making-room`
+    /// or `host-restart`. Only while it's parked.
+    #[serde(default)]
+    pub parked_since: Option<String>,
+    #[serde(default)]
+    pub parked_reason: Option<String>,
+    /// When its last turn ended, in epoch seconds: what parking counts idle
+    /// from. None until one has, and after a wake.
+    #[serde(default)]
+    pub idle_since: Option<u64>,
+    /// When it was last woken, in epoch seconds.
+    #[serde(default)]
+    pub woken_at: Option<u64>,
     pub started: String,
 }
 
 impl Agent {
     /// Whether it delivers messages (a lead), not a pull request: it has
     /// no branch.
+    /// Whether its VM runs, so it holds a slot: not parked, and not left
+    /// stopped by a failed wake.
+    pub fn holds_slot(&self) -> bool {
+        match &self.status {
+            Status::Parked => false,
+            Status::Blocked { kind, .. } => kind != "wake-failed",
+            Status::Active => true,
+        }
+    }
+
     pub fn delivers_messages(&self) -> bool {
         self.branch.is_empty()
     }

@@ -178,6 +178,13 @@ fn print_ls(tickets: &Value) {
         let note = if let Some(at) = t["finished"].as_str() {
             let pr = t["pull_request"].as_str().unwrap_or("");
             format!("finished {at} {pr}")
+        } else if a.is_some_and(|a| a["status"] == "parked") {
+            let a = a.unwrap();
+            format!(
+                "parked since {} ({}): a message wakes it",
+                a["parked_since"].as_str().unwrap_or("?"),
+                a["parked_reason"].as_str().unwrap_or("?")
+            )
         } else if let Some(q) = a.and_then(|a| a["waiting_for_answer"].as_str()) {
             format!("waiting for your answer to {q}")
         } else if let Some(w) = t["waiting"].as_str() {

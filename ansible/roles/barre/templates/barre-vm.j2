@@ -6,13 +6,17 @@
 #
 #   barre-vm run RULE...   boot a VM allowed to reach RULEs; prints its id
 #                          once barre has its policy loaded
-#   barre-vm stop ID       revoke the VM's policy, detach it from mime and
-#                          stop it, keeping its disk (jete stop)
+#   barre-vm stop ID       stop the VM, keeping its disk (jete stop), and
+#                          revoke its policy and credentials, as rm does.
+#                          It stays attached to mime: messages for it wait
+#                          in its inbox, and the caller attaches it again
+#                          on start
 #   barre-vm start ID RULE...
 #                          boot a stopped VM again (jete start) and allow it
 #                          RULEs, as run does; prints its id. If that fails
 #                          it stops the VM again and exits 1. The caller
-#                          attaches mime and sets credentials, as after run.
+#                          attaches mime again and sets fresh credentials,
+#                          as after run.
 #   barre-vm rm ID         remove the VM and its policy, and detach it from
 #                          mime, the message bus, if it's installed
 #
@@ -63,15 +67,18 @@ case ${1:-} in
     ;;
   stop)
     [[ $# -eq 2 ]] || usage
+    # The address is read before the VM stops: its interface goes with it.
+    # The VM stops first, so a stop that fails leaves it running with its
+    # policy; the policy and the credentials (what rm also removes) go once
+    # it's down. A stop cut short between the two leaves a stopped VM with
+    # its policy: waking replaces it, and rm removes it.
     addr=$(host_addr "$2")
+    jete stop "$2"
     if [[ -n $addr ]]; then
       barre revoke "$addr"
     fi
-    # Its messages wait in its inbox, which outlives the attachment.
-    if command -v mime >/dev/null; then
-      mime detach "$2" || true
-    fi
-    jete stop "$2"
+    # Not detached from mime: its messages are accepted while it's stopped,
+    # and wait in its inbox.
     ;;
   start)
     [[ $# -ge 2 ]] || usage

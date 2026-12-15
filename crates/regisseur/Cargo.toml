@@ -13,7 +13,7 @@ http-body-util = "0.1.5"
 hyper = { version = "1.12.0", features = ["http1", "client"] }
 hyper-util = { version = "0.1.21", features = ["tokio"] }
 jsonschema = { version = "0.63.2", default-features = false }
-rustix = { workspace = true, features = ["process", "rand"] }
+rustix = { workspace = true, features = ["process", "rand", "fs"] }
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "logging", "tls12"] }
 serde.workspace = true
 serde-saphyr = { version = "2.2.0", default-features = false, features = ["deserialize"] }

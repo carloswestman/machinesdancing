@@ -30,6 +30,26 @@ impl Default for Host {
     }
 }
 
+/// The VMs jete has.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Vms {
+    pub running: BTreeSet<String>,
+    /// Stopped, with their disks: parked, or after a reboot.
+    pub stopped: BTreeSet<String>,
+}
+
+impl Vms {
+    /// Whether the VM is running: it holds a slot, and a turn can run in it.
+    pub fn vm_alive(&self, vm: &str) -> bool {
+        self.running.contains(vm)
+    }
+
+    /// Whether jete has the VM at all, running or stopped.
+    pub fn has(&self, vm: &str) -> bool {
+        self.running.contains(vm) || self.stopped.contains(vm)
+    }
+}
+
 pub struct Output {
     pub code: Option<i32>,
     pub stdout: Vec<u8>,
@@ -120,14 +140,35 @@ impl Host {
         self.run(&[BARRE_VM, "rm", vm], None).await.map(drop)
     }
 
-    /// The VMs jete has.
-    pub async fn vms(&self) -> Result<BTreeSet<String>, String> {
-        let out = self.run(&[JETE, "ls"], None).await?;
-        Ok(String::from_utf8_lossy(&out)
-            .lines()
-            .skip(1)
-            .filter_map(|l| l.split_whitespace().next().map(String::from))
-            .collect())
+    /// Stops a VM, keeping its disk: its policy and, with it, its barre
+    /// credentials go (`barre-vm stop`). It stays attached to mime, so its
+    /// messages are still accepted.
+    pub async fn vm_stop(&self, vm: &str) -> Result<(), String> {
+        self.run(&[BARRE_VM, "stop", vm], None).await.map(drop)
+    }
+
+    /// Boots a stopped VM again, allowed to reach `rules` (`barre-vm start`).
+    /// If that fails the VM is stopped again.
+    pub async fn vm_start(&self, vm: &str, rules: &[String]) -> Result<(), String> {
+        let mut argv = vec![BARRE_VM, "start", vm];
+        argv.extend(rules.iter().map(String::as_str));
+        self.run(&argv, None).await.map(drop)
+    }
+
+    /// The VMs jete has, running and stopped apart (`jete ls --json`).
+    pub async fn vms(&self) -> Result<Vms, String> {
+        let out = self.run(&[JETE, "ls", "--json"], None).await?;
+        let list: Vec<Value> = serde_json::from_slice(&out)
+            .map_err(|e| format!("jete ls --json printed something else: {e}"))?;
+        let mut vms = Vms::default();
+        for v in list {
+            let Some(id) = v["id"].as_str() else { continue };
+            match v["state"].as_str() {
+                Some("stopped") => vms.stopped.insert(id.to_string()),
+                _ => vms.running.insert(id.to_string()),
+            };
+        }
+        Ok(vms)
     }
 
     /// Gives barre the VM's credentials, from the host's credentials

@@ -226,8 +226,47 @@ turn_minutes = 60     # a longer turn is stopped
 tokens = 5_000_000    # input, output and cache writes, as Claude Code reports them
 ```
 
-`max_agents` is how many µVMs regisseur keeps at once, blocked ones included. Queued tickets wait
-for a slot, oldest first.
+`max_agents` is how many µVMs regisseur keeps running at once, blocked ones included. Parked ones
+([below](#parking)) don't count. Queued tickets wait for a slot, oldest first, after any agent
+waiting to be woken.
+
+## Parking
+
+An agent that has nothing to do can have its VM stopped, keeping its disk, and woken by the next
+message ([design/parking.md](../design/parking.md)). It's **off by default**: nothing is parked
+unless the role says when, in the instance:
+
+```toml
+[roles.worker.parking]
+review = "10m"       # the ticket is in review, and the agent is between turns
+question = "30m"     # the agent is waiting for an answer
+
+[roles.lead.parking]
+in-flight = "30m"    # the ticket is in flight, and the agent is between turns
+```
+
+- The keys are the system's own words: a ticket state (`in-flight`, `review`) or `question`.
+  Anything else is refused by `regisseur check`. A key left out isn't parked.
+- Durations are `30s`, `10m` or `1h`.
+- The rule is the same for each key: the agent is **between turns**, in that state, for that long,
+  counted from when its last turn ended. A turn in progress is never stopped.
+- A parked agent shows `parked` in `regisseur ls`, with when and why (`parked_reason`: the key, or
+  `making-room`, or `host-restart`). The slot line counts it out: `slots` has `used` (running) and
+  `parked`.
+- **Waking never depends on the policy.** A message for a parked agent (a review, an answer, a
+  note) wakes it when a slot is free; removing the policy leaves already-parked agents waking on
+  their next message. With no slot free, it stays parked and the message waits, and wakes go
+  before queued tickets.
+- If every slot is held by a running agent and a wake waits, regisseur parks one early: the one
+  idle longest that is between turns and whose role has a policy, unless it was woken in the last
+  10 minutes. If none qualifies, the wake waits for a slot.
+- A wake that fails (the VM, its credentials or its mime attachment) is tried three times, then the
+  ticket is `blocked` with kind `wake-failed` and the error. The VM is left stopped for you, and
+  holds no slot; `state: queued` starts a fresh agent.
+- Below 10 GB free on `/var/lib/vms` nothing is parked: the event `parking.skipped` says why.
+- After a reboot, agents whose VMs are stopped are parked with reason `host-restart`, not blocked;
+  one whose turn was cut short wakes at once.
+- A ticket that is done or cancelled removes its parked VM.
 
 ## When something's wrong
 

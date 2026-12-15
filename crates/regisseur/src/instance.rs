@@ -92,6 +92,9 @@ pub struct Role {
     /// role may have.
     #[serde(default = "three")]
     pub drafts: usize,
+    /// When its idle agents are parked; none, if it's left out.
+    #[serde(default)]
+    pub parking: crate::parking::Parking,
 }
 
 fn three() -> usize {
@@ -510,6 +513,34 @@ from = "worker"
 to = "system"
 types = ["ready-for-review"]
 "#;
+
+    #[test]
+    fn a_parking_policy_names_real_states_and_durations() {
+        let dir = std::env::temp_dir().join(format!("regisseur-parking-{}", std::process::id()));
+        let with = |p: &str| sample(&dir, "", &format!("{SYSTEM}\n[roles.worker.parking]\n{p}"));
+        let inst = with("review = \"10m\"\nquestion = \"30m\"\n").unwrap();
+        let p = &inst.roles["worker"].parking;
+        assert_eq!(
+            (p.review, p.question, p.in_flight),
+            (Some(600), Some(1800), None)
+        );
+        // No table: nothing is parked.
+        assert!(
+            !sample(&dir, "", SYSTEM).unwrap().roles["worker"]
+                .parking
+                .any()
+        );
+        // Anything but a ticket state or `question` is refused, and says so.
+        for key in ["idle = \"10m\"", "in_review = \"10m\"", "queued = \"1m\""] {
+            let e = with(key).unwrap_err();
+            assert!(e.contains("unknown field"), "{key}: {e}");
+        }
+        let e = with("review = \"ten minutes\"").unwrap_err();
+        assert!(e.contains("isn't a duration"), "{e}");
+        let e = with("review = 600").unwrap_err();
+        assert!(e.contains("invalid type"), "{e}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn rules_need_their_channels() {
