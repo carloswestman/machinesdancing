@@ -198,7 +198,7 @@ function label(ctx: Ctx, n: AgentNode, r: Box, detail: "name" | "full", k: numbe
     ctx.fillText(fit(ctx, WORD, "ticket unknown", room, WORDZ), r.x + r.w / 2, r.y + 24 * k);
   }
   const tag = agentLook(n).tag;
-  const word = (tag ? `${tag} · ` : "") + (n.state === "question" && n.question?.at !== undefined ? `? ${formatWait(Math.max(0, now - n.question.at))}` : `${STATE_WORD[n.state].glyph} ${n.state === "turn" ? "turn" : STATE_WORD[n.state].word}`) + (n.parked ? " · parked" : "");
+  const word = (tag ? `${tag} · ` : "") + (n.state === "question" && n.question?.at !== undefined ? `? ${formatWait(Math.max(0, now - n.question.at))}` : n.parked && n.state === "waiting" ? "◌ parked" : `${STATE_WORD[n.state].glyph} ${n.state === "turn" ? "turn" : STATE_WORD[n.state].word}`) + (n.parked && n.state !== "waiting" ? " · parked" : "");
   ctx.fillStyle = n.state === "waiting" || n.state === "gone" ? text.muted : c;
   ctx.fillText(fit(ctx, WORD, word, room, WORDZ), r.x + r.w / 2, r.y + (unknown ? 37 : 32) * k);
   if (n.checkFailedAt !== undefined && n.checkFailedAt > now - REFUSAL_WINDOW_MS) {

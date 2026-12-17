@@ -135,10 +135,10 @@ function StateWord({ n, now }: { n: AgentNode; now: number }) {
   const m = n.state === "question" || n.state === "review" ? MEANING.question : n.state === "blocked" ? MEANING.blocked : n.state === "turn" ? MEANING.active : MEANING.quiet;
   return (
     <span className={cn("font-semibold", m.text)}>
-      <span aria-hidden>{w.glyph} </span>
-      {w.word}
+      <span aria-hidden>{n.parked && n.state === "waiting" ? "◌" : w.glyph} </span>
+      {n.parked && n.state === "waiting" ? "" : w.word}
       {n.state === "question" && n.question?.at !== undefined ? `, ${formatWait(Math.max(0, now - n.question.at))}` : ""}
-      {n.parked ? ` · parked${n.parked.since !== undefined ? ` ${formatWait(Math.max(0, now - n.parked.since))}` : ""}${n.parked.reason ? ` · ${n.parked.reason}` : ""}` : ""}
+      {n.parked ? `${n.state === "waiting" ? "parked" : " · parked"}${n.parked.since !== undefined ? ` ${formatWait(Math.max(0, now - n.parked.since))}` : ""}${n.parked.reason ? ` · ${n.parked.reason}` : ""}` : ""}
     </span>
   );
 }

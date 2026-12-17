@@ -30,10 +30,10 @@ export const AgentRow = memo(
             {row.ticket || row.vm}
           </button>
           <span className={cn("font-semibold", m.text)}>
-            <span aria-hidden>{w.glyph} </span>
-            {w.word}
+            <span aria-hidden>{row.parked && row.state === "waiting" ? "◌" : w.glyph} </span>
+            {row.parked && row.state === "waiting" ? "" : w.word}
             {row.waited ? `, ${row.waited}` : ""}
-            {row.parked ? ` · parked${row.parked.since ? ` ${row.parked.since}` : ""}${row.parked.reason ? ` · ${row.parked.reason}` : ""}` : ""}
+            {row.parked ? `${row.state === "waiting" ? "parked" : " · parked"}${row.parked.since ? ` ${row.parked.since}` : ""}${row.parked.reason ? ` · ${row.parked.reason}` : ""}` : ""}
           </span>
           {row.checked && (
             <span className="font-semibold text-refused">
