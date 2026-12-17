@@ -67,6 +67,8 @@ export interface AgentNode {
   role: string;
   state: AgentState;
   reason?: string;
+  /** Set while its VM is parked: when (ms) and why (the policy key). Beside its state, not instead of it: a parked agent can still wait on the human. */
+  parked?: { since?: number; reason?: string };
   question?: Question;
   review?: ReviewWait;
   turns: number;
@@ -703,6 +705,12 @@ export class GraphStore {
           if (n.state === "review") this.to(n, "waiting");
         }
         break;
+      case "agent.parked":
+        if (n) n.parked = { since: at, reason: str(e.reason) || undefined };
+        break;
+      case "agent.woken":
+        if (n) n.parked = undefined;
+        break;
       case "agent.blocked":
         if (n) {
           this.to(n, "blocked");
@@ -843,6 +851,7 @@ export class GraphStore {
       const blocked = typeof a.status === "object" && a.status !== null && "blocked" in a.status;
       const gone = a.status === "gone";
       const w = waitOf(a);
+      n.parked = a.status === "parked" ? { since: a.parked_since ? Date.parse(a.parked_since) || undefined : undefined, reason: a.parked_reason ?? undefined } : undefined;
       if (w?.kind === "question") {
         if (n.question?.id !== w.message) n.question = { id: w.message, at: ulidTime(w.message), text: "" };
         n.review = undefined;
@@ -874,7 +883,9 @@ export class GraphStore {
       .map((n) => ({
         role: n.role,
         vm: n.vm,
-        status: n.state === "blocked" ? { blocked: { reason: n.reason } } : "active",
+        status: n.state === "blocked" ? { blocked: { reason: n.reason } } : n.parked ? "parked" : "active",
+        parked_since: n.parked?.since ? new Date(n.parked.since).toISOString() : null,
+        parked_reason: n.parked?.reason ?? null,
         turns: n.turns,
         tokens: n.tokens,
         in_turn: n.state === "turn",
@@ -929,7 +940,7 @@ export class GraphStore {
 
   /** Agents in the order of weight: the same order as the list. */
   ordered(now = this.now()): AgentNode[] {
-    const w = (n: AgentNode) => (n.state === "question" ? 0 : n.state === "review" ? 1 : n.state === "blocked" ? 2 : this.nodeRefusal(n, now) ? 3 : n.state === "turn" ? 4 : 5);
+    const w = (n: AgentNode) => (n.state === "question" ? 0 : n.state === "review" ? 1 : n.state === "blocked" ? 2 : this.nodeRefusal(n, now) ? 3 : n.state === "turn" ? 4 : n.parked ? 6 : 5);
     return [...this.nodes.values()].sort((a, b) => w(a) - w(b) || a.ticket.localeCompare(b.ticket));
   }
 }

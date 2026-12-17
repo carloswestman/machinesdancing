@@ -230,7 +230,8 @@ export function gaps(m: Metrics): string[] {
 export interface NowSummary {
   agents: number;
   inTurn: number;
-  slots: { used: number; max: number | null } | undefined;
+  parked: number;
+  slots: { used: number; max: number | null; parked?: number } | undefined;
   queue: string[];
   review: Ticket[];
   blocked: { ticket: string; title?: string; reason: string }[];
@@ -252,6 +253,7 @@ export function nowSummary(list: TicketList | undefined): NowSummary {
   return {
     agents: agents.length,
     inTurn: agents.filter((a) => a.in_turn).length,
+    parked: agents.filter((a) => a.status === "parked").length,
     slots: list?.slots,
     queue: list?.queue ?? [],
     review: open.filter((t) => t.state === "review").sort((a, b) => a.ticket.localeCompare(b.ticket)),

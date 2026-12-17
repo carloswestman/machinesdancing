@@ -105,6 +105,13 @@ test("with a lead: the Conversation, its state line, and the note box that costs
   un();
 });
 
+test("a parked lead's status line says parked · in-flight", () => {
+  const parked = lead({ agents: [{ role: "lead", vm: "vmL", turns: 2, tokens: 10, in_turn: false, budget: { turns: 60 }, status: "parked", parked_since: "2026-12-17T17:42:00Z", parked_reason: "in-flight" }] });
+  const un = m.mount("running", running({ lead: parked }));
+  assert.match(text(), /parked · in-flight · turns/);
+  un();
+});
+
 test("the Lead tab says the slot it holds, and the hint only when tickets wait", async () => {
   let un = m.mount("running", running({ slots: { max: 2, used: 1 }, queue: [] }));
   assert.match(text(), /holds 1 of 2 slots/);

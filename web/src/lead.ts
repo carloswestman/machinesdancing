@@ -2,7 +2,7 @@
 // starts one. Pure: no DOM. A lead is a ticket underneath (a role that delivers `messages`), and a
 // conversation in the app.
 
-import { agentStatus, isDraft, isFinished, waitOf, type Agent, type Ticket, type TicketList } from "./model.ts";
+import { agentStatus, parkedWord, isDraft, isFinished, waitOf, type Agent, type Ticket, type TicketList } from "./model.ts";
 import { LEAD_ROLE } from "./graph.ts";
 import { firstLines } from "./text.ts";
 
@@ -57,12 +57,13 @@ export function leadAgent(t: Ticket): Agent | undefined {
   return t.agents?.[0];
 }
 
-export type LeadStatus = "starting" | "thinking" | "asking" | "idle" | "blocked";
+export type LeadStatus = "starting" | "thinking" | "asking" | "idle" | "blocked" | "parked";
 
 export function leadStatus(t: Ticket): LeadStatus {
   const a = leadAgent(t);
   if (!a) return t.state === "blocked" ? "blocked" : "starting";
   if (agentStatus(a).blocked || t.state === "blocked") return "blocked";
+  if (a.status === "parked") return "parked";
   if (a.in_turn) return "thinking";
   if (waitOf(a)?.kind === "question") return "asking";
   return "idle";
@@ -74,6 +75,7 @@ const WORDS: Record<LeadStatus, string> = {
   asking: "waiting for you: a question is open",
   idle: "idle: waiting for a note",
   blocked: "blocked",
+  parked: "parked",
 };
 
 /** The quiet line under the title: its state, and its turns and tokens against its budget. */
@@ -82,6 +84,7 @@ export function leadLine(t: Ticket): string {
   const a = leadAgent(t);
   const bits = [WORDS[s]];
   if (s === "blocked" && (t.reason || (a && agentStatus(a).reason))) bits.push(t.reason || agentStatus(a!).reason!);
+  if (s === "parked" && a?.parked_reason) bits[0] = parkedWord(a.parked_reason);
   if (a) {
     const of = (n: number, max?: number | null) => (max ? `${n.toLocaleString()} of ${max.toLocaleString()}` : n.toLocaleString());
     bits.push(`turns ${of(a.turns, a.budget?.turns)}`, `tokens ${of(a.tokens, a.budget?.tokens)}`);
