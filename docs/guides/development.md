@@ -432,6 +432,27 @@ cargo fmt                   # format
 cargo test                  # compile on the Mac, run on hemlock
 ```
 
+After a merge, install what changed on the VM hosts with one command, from a clean `main`:
+
+```bash
+scripts/deploy --dry-run    # pull, then say what it would install
+scripts/deploy              # pull, then install what changed since the last deploy
+```
+
+It maps the changed paths to components and runs their `install-*` scripts in dependency order
+(jete, barre, mime, regisseur, webapp; a change to the `jete` crate rebuilds barre and mime too).
+Each host keeps the last deployed commit in `/var/lib/machinesdancing/deployed`, written once every
+install has passed, so a failed deploy is simply run again. With no record yet it installs
+everything; `--since COMMIT` tells it where the hosts are instead. `--all` and `--only NAME` choose
+by hand. Before restarting regisseur while an agent is in a turn, it asks (`--yes` doesn't); the
+agent is told its turn was cut short and carries on. It doesn't rebuild the guest image or apply
+`site.yml`: it says when they changed. regisseur's instance is `MD_INSTANCE`, or the path in
+`~/.config/machinesdancing/instance`:
+
+```bash
+mkdir -p ~/.config/machinesdancing && echo ~/path/to/instance > ~/.config/machinesdancing/instance
+```
+
 Building the guest root filesystem, with fresh release builds of `jete-agent` and `mime` inside
 (on hemlock, a few minutes; prints the new image's path):
 
