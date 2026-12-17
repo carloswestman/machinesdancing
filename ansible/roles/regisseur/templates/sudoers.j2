@@ -7,7 +7,9 @@
 regisseur ALL=(root) NOPASSWD: \
   /usr/local/bin/barre-vm run *, \
   /usr/local/bin/barre-vm rm *, \
-  /usr/local/bin/jete ls, \
+  /usr/local/bin/barre-vm stop *, \
+  /usr/local/bin/barre-vm start *, \
+  /usr/local/bin/jete ls --json, \
   /usr/local/bin/jete exec *, \
   /usr/local/bin/mime attach *, \
   /usr/local/bin/mime send --as system *, \
