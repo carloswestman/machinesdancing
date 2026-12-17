@@ -518,3 +518,26 @@ test("a pull request waiting for review is in Needs you after a question, links 
   assert.equal(g.nodes.get("r")!.state, "review");
   assert.equal(g.attention()[1].proposed, true);
 });
+
+test("parked and woken: the node stays, in the state `parked`, and goes back", () => {
+  const g = new GraphStore(true);
+  g.apply(spawn("a", "t-a"));
+  g.apply(line("regisseur", "p", { event: "agent.parked", at: T(1), vm: "a", ticket: "t-a", reason: "review" }));
+  const n = g.nodes.get("a")!;
+  assert.equal(n.state, "parked");
+  assert.equal(n.parkedReason, "review");
+  assert.equal(g.ticket("t-a")!.agents![0].status, "parked");
+  g.apply(line("regisseur", "w", { event: "agent.woken", at: T(2), vm: "a", ticket: "t-a" }));
+  assert.equal(g.nodes.get("a")!.state, "waiting");
+  assert.equal(g.nodes.get("a")!.parkedSince, undefined);
+});
+
+test("the ticket list's parked status makes a parked node, and a later list wakes it", () => {
+  const g = new GraphStore(false);
+  const agent = (o: object): Agent => ({ role: "worker", vm: "a", status: "active", turns: 1, tokens: 1, in_turn: false, ...o }) as Agent;
+  g.syncTickets([{ ticket: "t-a", state: "in-flight", agents: [agent({ status: "parked", parked_since: T(1), parked_reason: "question" })] }]);
+  assert.equal(g.nodes.get("a")!.state, "parked");
+  assert.equal(g.nodes.get("a")!.parkedSince, Date.parse(T(1)));
+  g.syncTickets([{ ticket: "t-a", state: "in-flight", agents: [agent({})] }]);
+  assert.equal(g.nodes.get("a")!.state, "waiting");
+});

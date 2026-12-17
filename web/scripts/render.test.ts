@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { build } from "vite";
 import { colors } from "../src/style/tokens.ts";
 
-type R = (which: "tickets" | "down" | "chat" | "answerable" | "stop" | "actions" | "waiting" | "feed" | "now" | "charts" | "finished" | "timeline" | "markdown" | "review" | "agents" | "ticketspage", data?: unknown) => string;
+type R = (which: "tickets" | "down" | "chat" | "answerable" | "stop" | "actions" | "waiting" | "feed" | "now" | "charts" | "finished" | "timeline" | "markdown" | "review" | "agents" | "ticketspage" | "slots" | "agentrow", data?: unknown) => string;
 let render: R;
 
 before(async () => {
@@ -357,4 +357,49 @@ test("a review message to the worker shows its fields, not JSON", () => {
   assert.match(html, /carloswestman/);
   assert.match(html, /changes requested/);
   assert.doesNotMatch(html, /changes_requested|&quot;by&quot;/);
+});
+
+const flat = (html: string) => html.replace(/<!-- -->/g, "");
+const parkedWorker = { role: "worker", vm: "vm1", status: "parked", parked_since: "2026-12-17T17:42:10Z", parked_reason: "review", turns: 1, tokens: 5, in_turn: false };
+
+test("a parked agent: the Agents section says since when and why, in the system's words", () => {
+  const html = flat(render("agents", { ticket: "t", state: "in-flight", agents: [parkedWorker, { role: "worker", vm: "vm2", status: "active", turns: 1, tokens: 5, in_turn: true }] }));
+  assert.match(html, /parked since 17:42 · review/);
+  assert.match(html, /in a turn/);
+});
+
+test("a parked agent's row in the graph list says parked, and since when", () => {
+  const html = flat(render("agentrow", { ticket: "t", vm: "vm1", id: "a:vm1", state: "parked", parked: "12m", checked: false, edges: [] }));
+  assert.match(html, /parked 12m/);
+  assert.doesNotMatch(html, /waiting/);
+});
+
+test("the timeline has parked · review and woken", () => {
+  const html = render("timeline", { events: [
+    { id: "1", at: "2026-12-17T17:42:00Z", event: "agent.parked", vm: "vm1", reason: "review" },
+    { id: "2", at: "2026-12-17T18:00:00Z", event: "agent.woken", vm: "vm1", was_parked_for: "review" },
+  ] });
+  assert.match(html, /parked · review/);
+  assert.match(html, /woken/);
+});
+
+test("the slot pill counts parked agents apart, and only when there are some", () => {
+  assert.match(render("slots", { tickets: [], slots: { max: 3, used: 1, parked: 1 } }).replace(/<!-- -->/g, ""), /slots 1 \/ 3\s*<span[^>]*>· 1 parked/);
+  assert.doesNotMatch(render("slots", { tickets: [], slots: { max: 3, used: 1, parked: 0 } }), /parked/);
+  assert.doesNotMatch(render("slots", { tickets: [], slots: { max: 3, used: 1 } }), /parked/);
+});
+
+test("the dashboard's Agents card says N parked when N > 0", () => {
+  const list = (agents: object[]) => ({ tickets: [{ ticket: "t", state: "in-flight", agents }], slots: { max: 3, used: 1, parked: 1 } });
+  assert.match(flat(render("now", list([parkedWorker]))), /1 parked/);
+  assert.doesNotMatch(render("now", list([{ ...parkedWorker, status: "active" }])), /1 parked/);
+});
+
+test("the feed has a row for agent.parked, agent.woken and parking.skipped", async () => {
+  const { feedItem } = await import("../src/model.ts");
+  const text = (e: Record<string, unknown>) => feedItem("regisseur", "1", e)?.text;
+  assert.equal(text({ event: "agent.parked", ticket: "gui-calm-6", vm: "v", reason: "review" }), "gui-calm-6 parked · review");
+  assert.equal(text({ event: "agent.woken", ticket: "gui-calm-6", vm: "v", was_parked_for: "review" }), "gui-calm-6 woken");
+  assert.equal(text({ event: "parking.skipped", ticket: "gui-calm-6", vm: "v", why: "question", reason: "disk below 10 GB" }), "parking skipped: disk below 10 GB");
+  assert.match(render("feed", [feedItem("regisseur", "1", { event: "agent.parked", ticket: "gui-calm-6", reason: "review" })]), /gui-calm-6 parked · review/);
 });

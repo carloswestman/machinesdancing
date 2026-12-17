@@ -73,6 +73,7 @@ export function Now({ list }: { list?: TicketList }) {
       {list && (
         <div className={NOW_GRID}>
           <Card title="Agents" value={n.agents} href="/">
+            {n.parked > 0 && <p className="text-muted">{n.parked} parked</p>}
             <p className="text-muted">{n.inTurn} in a turn</p>
             {n.slots && (
               <p className="text-muted">

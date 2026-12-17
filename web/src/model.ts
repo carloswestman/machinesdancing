@@ -16,6 +16,9 @@ export interface Agent {
   budget?: Budget | null;
   started?: unknown;
   waiting_for_answer?: string | null;
+  /** When (RFC 3339) and why an agent with `status: "parked"` was parked; the why is the policy key. */
+  parked_since?: string | null;
+  parked_reason?: string | null;
   /** What it waits on the human for: its question, or its pull request for review. */
   waiting_for_human?: { message: string; type: "question" | "ready-for-review" | string } | null;
 }
@@ -52,7 +55,7 @@ export interface Ticket {
 
 export interface TicketList {
   tickets: Ticket[];
-  slots?: { max: number | null; used: number };
+  slots?: { max: number | null; used: number; parked?: number };
   queue?: string[];
   /** What a ticket can be written for: the roles that deliver a pull request, and their repos. */
   choices?: { roles: { role: string; repos: string[]; delivers?: string }[] };
@@ -92,6 +95,17 @@ export function agentStatus(a: Agent): { blocked: boolean; reason?: string } {
     return { blocked: true, reason: b?.reason };
   }
   return { blocked: a.status === "blocked" };
+}
+
+/** Whether the agent is parked, and since when and why, as the API says them. */
+export function parkedOf(a: Agent): { since?: string; reason?: string } | undefined {
+  if (a.status !== "parked") return undefined;
+  return { since: a.parked_since ?? undefined, reason: a.parked_reason ?? undefined };
+}
+
+/** "parked · review", or "parked" when the API gave no reason. */
+export function parkedWord(reason?: string | null): string {
+  return reason ? `parked · ${reason}` : "parked";
 }
 
 export type Attention = "question" | "review" | "blocked" | "active" | "quiet";
@@ -375,6 +389,14 @@ export function feedItem(source: Source | "barre", id: string | null, e: Record<
   }
   const bits: string[] = [];
   for (const k of ["reason", "error", "review", "state", "role"]) if (e[k] != null) bits.push(s(e[k]));
+  if (name === "agent.parked" || name === "agent.woken") {
+    const who = ticket ?? s(e.vm);
+    return item(name === "agent.parked" ? `${who} ${parkedWord(s(e.reason) || undefined)}` : `${who} woken`);
+  }
+  if (name === "parking.skipped") {
+    const why = s(e.reason) || s(e.why);
+    return item(`parking skipped${why ? `: ${why}` : ""}`, "plain");
+  }
   const blocked = name === "agent.blocked";
   return item([name, ticket, ...bits].filter(Boolean).join(" · "), blocked ? "blocked" : name === "error" ? "fault" : name === "not-ready" || name === "conflict" ? "told" : "plain");
 }
@@ -553,6 +575,12 @@ export function timelineRow(e: TicketEvent, index = 0): TimelineRow {
     }
     case "agent.removed":
       return row("plain", "agent removed", vm);
+    case "agent.parked":
+      return row("plain", parkedWord(str(e.reason)), vm);
+    case "agent.woken":
+      return row("plain", "woken", vm);
+    case "parking.skipped":
+      return row("plain", "parking skipped", str(e.reason));
     case "turn.started":
     case "turn.ended":
       return timelineRows([e])[0];

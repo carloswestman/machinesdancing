@@ -39,6 +39,12 @@ test("the running lead is found by role, and left out of the open list", () => {
   assert.equal(isLeadTicket(lead(), undefined), true, "by name when the roles aren't known");
 });
 
+test("a parked lead says parked, with the policy key", () => {
+  const l = lead({ agents: [agent({ status: "parked", parked_since: "2026-12-17T17:42:00Z", parked_reason: "in-flight" })] });
+  assert.equal(leadStatus(l), "parked");
+  assert.equal(leadLine(l), "parked · in-flight · turns 3 of 60 · tokens 1,500 of 10,000,000");
+});
+
 test("its state in a line: starting, thinking, asking, idle, with turns and tokens against the budget", () => {
   assert.equal(leadLine(lead({ state: "queued", agents: [] })), "Starting the lead…");
   assert.equal(leadStatus(lead({ agents: [agent({ in_turn: true })] })), "thinking");

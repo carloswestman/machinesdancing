@@ -20,11 +20,14 @@ const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
 const SANS = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 /** No text on the canvas is smaller than this (CSS pixels). */
 export const MIN_FONT = 11;
+/** A parked agent is drawn quieter: its body and its text at this strength. */
+const PARKED_DIM = 0.5;
+const PARKED_TEXT = 0.75;
 
-const stateColour = { question: accents.human, review: accents.human, blocked: accents.blocked, turn: accents.active, waiting: text.muted, gone: text.muted } as const;
-const fill = { question: "#4a3510", review: "#4a3510", blocked: "#2a1d44", turn: "#0f3342", waiting: surfaces.panel, gone: surfaces.panel } as const;
+const stateColour = { question: accents.human, review: accents.human, blocked: accents.blocked, turn: accents.active, waiting: text.muted, parked: text.muted, gone: text.muted } as const;
+const fill = { question: "#4a3510", review: "#4a3510", blocked: "#2a1d44", turn: "#0f3342", waiting: surfaces.panel, parked: surfaces.panel, gone: surfaces.panel } as const;
 /** The light and the shadow under a node: what needs the human glows and casts the most. */
-const glow: Record<AgentState, { blur: number; shadow: number }> = { question: { blur: 26, shadow: 18 }, review: { blur: 26, shadow: 18 }, blocked: { blur: 12, shadow: 14 }, turn: { blur: 6, shadow: 11 }, waiting: { blur: 0, shadow: 9 }, gone: { blur: 0, shadow: 5 } };
+const glow: Record<AgentState, { blur: number; shadow: number }> = { question: { blur: 26, shadow: 18 }, review: { blur: 26, shadow: 18 }, blocked: { blur: 12, shadow: 14 }, turn: { blur: 6, shadow: 11 }, waiting: { blur: 0, shadow: 9 }, parked: { blur: 0, shadow: 0 }, gone: { blur: 0, shadow: 5 } };
 
 type Ctx = CanvasRenderingContext2D;
 type Box = { x: number; y: number; w: number; h: number };
@@ -177,8 +180,10 @@ function label(ctx: Ctx, n: AgentNode, r: Box, detail: "name" | "full", k: numbe
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillStyle = text.fg;
+  if (n.state === "parked") ctx.globalAlpha = PARKED_TEXT;
   if (detail === "name") {
     ctx.fillText(fit(ctx, `${MIN_FONT}px ${MONO}`, n.ticket || n.vm, Math.max(10, r.w - 10)), r.x + r.w / 2, r.y + r.h / 2 + 0.5);
+    ctx.globalAlpha = 1;
     return;
   }
   // The whole node. Text keeps 11 px at least, so a node a little under 100% is still read; it is laid out in the node's own units.
@@ -194,7 +199,7 @@ function label(ctx: Ctx, n: AgentNode, r: Box, detail: "name" | "full", k: numbe
   }
   const tag = agentLook(n).tag;
   const word = (tag ? `${tag} · ` : "") + (n.state === "question" && n.question?.at !== undefined ? `? ${formatWait(Math.max(0, now - n.question.at))}` : `${STATE_WORD[n.state].glyph} ${n.state === "turn" ? "turn" : STATE_WORD[n.state].word}`);
-  ctx.fillStyle = n.state === "waiting" || n.state === "gone" ? text.muted : c;
+  ctx.fillStyle = n.state === "waiting" || n.state === "parked" || n.state === "gone" ? text.muted : c;
   ctx.fillText(fit(ctx, WORD, word, room, WORDZ), r.x + r.w / 2, r.y + (unknown ? 37 : 32) * k);
   if (n.checkFailedAt !== undefined && n.checkFailedAt > now - REFUSAL_WINDOW_MS) {
     ctx.fillStyle = accents.refused;
@@ -205,12 +210,13 @@ function label(ctx: Ctx, n: AgentNode, r: Box, detail: "name" | "full", k: numbe
     ctx.font = `700 ${MIN_FONT * tk}px ${SANS}`;
     ctx.fillText("✕", r.x + r.w - 4 * k, r.y + 4.5 * k);
   }
+  ctx.globalAlpha = 1;
 }
 
 /** A node's body in one state at scale `s`: its light and shadow, its shape, its fill and its outline. `alpha` is for a transition. */
 function body(ctx: Ctx, state: AgentState, r: Box, res: number, flat: boolean, alpha: number, s = 1) {
   if (alpha <= 0) return;
-  ctx.globalAlpha = alpha;
+  ctx.globalAlpha = state === "parked" ? alpha * PARKED_DIM : alpha;
   const sp = flat ? undefined : sprite(state, spriteRes(res, s));
   if (sp) (ctx as unknown as { drawImage(i: unknown, x: number, y: number, w: number, h: number): void }).drawImage(sp.canvas, r.x - sp.pad * s, r.y - sp.pad * s, (NODE_W + 2 * sp.pad) * s, (NODE_H + 2 * sp.pad) * s);
   shape(ctx, state, r, s);
@@ -452,9 +458,11 @@ export function drawGraph(ctx: Ctx, g: GraphStore, sel: Selection | undefined, f
         ctx.globalAlpha = 1;
       }
       ctx.fillStyle = c;
+      if (n.state === "parked") ctx.globalAlpha = PARKED_TEXT;
       ctx.beginPath();
       ctx.arc(cx, cy, rad, 0, Math.PI * 2);
       ctx.fill();
+      ctx.globalAlpha = 1;
       if (selected) {
         ctx.lineWidth = 2;
         ctx.strokeStyle = text.fg;
