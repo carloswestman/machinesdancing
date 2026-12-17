@@ -128,6 +128,11 @@ fn agent() -> Agent {
         note_turn: false,
         turn_for: vec![],
         woken: false,
+        parked_since: None,
+        parked_reason: None,
+        parked_at: None,
+        idle_since: None,
+        woken_at: None,
         started: String::new(),
     }
 }
@@ -150,6 +155,9 @@ fn run(fake: &Fake, agent: Agent) -> Running {
         wait_after: vec!["question".into()],
         reports: tx,
         stop: stop_rx,
+        ctl: mpsc::unbounded_channel().1,
+        parked: false,
+        hold: Default::default(),
     };
     tokio::spawn(runner.run());
     Running { reports, stop }

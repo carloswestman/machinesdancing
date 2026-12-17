@@ -17,7 +17,17 @@ case "$cmd" in
   */barre-vm)
     case "$1" in
       run) id=$(printf 'aaaa%04d' "$(next)"); echo "$id" >> "$d/vms"; echo "$id"; exit 0 ;;
-      rm) grep -v "^$2" "$d/vms" > "$d/vms.new"; mv "$d/vms.new" "$d/vms"; echo "$2" >> "$d/rm.log"; exit 0 ;;
+      rm) grep -v "^$2" "$d/vms" > "$d/vms.new"; mv "$d/vms.new" "$d/vms"
+          grep -v "^$2" "$d/stopped" > "$d/stopped.new" 2>/dev/null; mv "$d/stopped.new" "$d/stopped" 2>/dev/null
+          echo "$2" >> "$d/rm.log"; exit 0 ;;
+      stop)
+        echo "$2" >> "$d/stop.log"
+        if [ -e "$d/fail-stop" ]; then echo "barre-vm: stop failed" >&2; exit 1; fi
+        grep -v "^$2" "$d/vms" > "$d/vms.new"; mv "$d/vms.new" "$d/vms"; echo "$2" >> "$d/stopped"; exit 0 ;;
+      start)
+        echo "$*" >> "$d/start.log"
+        if [ -e "$d/fail-start" ]; then echo "barre-vm: start failed" >&2; exit 1; fi
+        grep -v "^$2" "$d/stopped" > "$d/stopped.new"; mv "$d/stopped.new" "$d/stopped"; echo "$2" >> "$d/vms"; echo "$2"; exit 0 ;;
     esac ;;
   */github-token) echo "$*" >> "$d/token.log"; echo tok; exit 0 ;;
   */agent-credentials) echo "$*" >> "$d/creds.log"; exit 0 ;;
@@ -38,27 +48,36 @@ case "$cmd" in
         echo "$ty|$to|${refs# }|$body" >> "$d/sent.log"
         id=$(printf '01M%023d' "$(next)")
         if [ "$ty" = task ]; then
-          printf '{"id":"%s","from":"system","type":"task","body":%s}\n' "$id" "$body" > "$d/inbox/$id"
+          mkdir -p "$d/inbox/$to"
+          printf '{"id":"%s","from":"system","type":"task","body":%s}\n' "$id" "$body" > "$d/inbox/$to/$id"
         fi
         echo "$id"; exit 0 ;;
       wait)
         for i in $(seq 1 30); do
-          f=$(ls "$d/inbox" 2>/dev/null | sort | head -n 1)
-          if [ -n "$f" ]; then cat "$d/inbox/$f"; rm "$d/inbox/$f"; exit 0; fi
+          for box in "$d/inbox/$3" "$d/inbox"; do
+            f=$(ls -p "$box" 2>/dev/null | grep -v / | sort | head -n 1)
+            if [ -n "$f" ]; then cat "$box/$f"; rm "$box/$f"; exit 0; fi
+          done
           sleep 0.1
         done
         echo "no message within the time" >&2; exit 1 ;;
     esac ;;
   */jete)
     case "$1" in
-      ls) echo "ID STATUS"; cat "$d/vms" 2>/dev/null; exit 0 ;;
+      ls)
+        out=""
+        for v in $(cat "$d/vms" 2>/dev/null); do out="$out{\"id\":\"$v\",\"state\":\"running\"},"; done
+        for v in $(cat "$d/stopped" 2>/dev/null); do out="$out{\"id\":\"$v\",\"state\":\"stopped\"},"; done
+        echo "[${out%,}]"; exit 0 ;;
     esac
-    case " $* " in
+    # Not the last argument: a turn's prompt, which may say anything.
+    case " ${*:1:$#-1} " in
       *" prepare "*) echo "$*" >> "$d/prepare.log"; exit 0 ;;
       *" rev-parse "*) exit 1 ;;
     esac
     n=$(ls "$d/prompts" | wc -l)
     printf '%s' "${@: -1}" > "$d/prompts/$((n + 1))"
+    while [ -e "$d/hold" ]; do sleep 0.05; done
     echo '{"type":"result","is_error":false,"result":"ok","session_id":"s-1","usage":{"input_tokens":1,"output_tokens":1}}'
     exit 0 ;;
 esac
@@ -108,7 +127,7 @@ roles = ["lead"]
 [regisseur]
 work = "https://github.com/o/work"
 github_app = "example-regisseur"
-max_agents = 3
+max_agents = MAX
 RULE
 [mime.types]
 question = "mime/q.json"
@@ -153,12 +172,20 @@ types = ["task", "proposed", "progress"]
 
 const RULE: &str = "\n[[regisseur.rules]]\non = \"ticket.state\"\ndo = \"notify-proposer\"\n";
 
-fn instance(dir: &Path, turns: u32, rule: bool) -> Result<Instance, String> {
+fn instance(
+    dir: &Path,
+    turns: u32,
+    rule: bool,
+    extra: &str,
+    max: usize,
+) -> Result<Instance, String> {
     std::fs::create_dir_all(dir.join("mime")).unwrap();
     std::fs::write(dir.join("mime/q.json"), r#"{"type": "object"}"#).unwrap();
     let text = INSTANCE
         .replace("TURNS", &turns.to_string())
-        .replace("RULE", if rule { RULE } else { "" });
+        .replace("MAX", &max.to_string())
+        .replace("RULE", if rule { RULE } else { "" })
+        + extra;
     std::fs::write(dir.join("instance.toml"), text).unwrap();
     Instance::load(dir)
 }
@@ -171,6 +198,11 @@ struct Lab {
 
 impl Lab {
     async fn new(name: &str, turns: u32, rule: bool) -> Lab {
+        Lab::with(name, turns, rule, "", 3).await
+    }
+
+    /// `extra` is more of the instance's TOML (a parking policy); `max` its slots.
+    async fn with(name: &str, turns: u32, rule: bool, extra: &str, max: usize) -> Lab {
         let dir =
             std::env::temp_dir().join(format!("regisseur-lead-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -210,7 +242,7 @@ impl Lab {
         let (reports_tx, reports) = mpsc::unbounded_channel::<Report>();
         let (events, _) = broadcast::channel(256);
         let inst_dir = dir.join("instance");
-        let inst = instance(&inst_dir, turns, rule).unwrap();
+        let inst = instance(&inst_dir, turns, rule, extra, max).unwrap();
         let mut r = Regisseur {
             gh: GitHub::new("app", host.clone()),
             host: host.clone(),
@@ -227,7 +259,16 @@ impl Lab {
             wake: tx,
             reviews: HashMap::new(),
             heads: HashMap::new(),
-            vms: BTreeSet::new(),
+            vms: Default::default(),
+            ctls: HashMap::new(),
+            wakes: Vec::new(),
+            asking: HashMap::new(),
+            wake_tries: HashMap::new(),
+            busy: HashMap::new(),
+            skipped: HashMap::new(),
+            vm_dir: dir.clone(),
+            min_free: 0,
+            boot: 0,
             refreshed: HashMap::new(),
             bots: HashMap::new(),
             // Nothing to poll: GitHub isn't there.
@@ -545,7 +586,7 @@ async fn a_leads_proposal_is_a_draft_with_its_origin_under_its_cap() {
 async fn notify_proposer_tells_a_running_proposer_what_became_of_its_ticket() {
     let mut lab = Lab::new("notify", 60, true).await;
     let vm = lab.lead("lead-1").await;
-    lab.r.vms.insert(vm.clone());
+    lab.r.vms.running.insert(vm.clone());
     let from = format!("lead:{vm}");
     lab.r.propose(&propose(&from, "p-1", "worker")).await;
     // A draft written is not news: `proposed` said it.
@@ -613,7 +654,7 @@ async fn notify_proposer_tells_a_running_proposer_what_became_of_its_ticket() {
 async fn without_the_rule_nobody_is_told() {
     let mut lab = Lab::new("norule", 60, false).await;
     let vm = lab.lead("lead-1").await;
-    lab.r.vms.insert(vm.clone());
+    lab.r.vms.running.insert(vm.clone());
     lab.r
         .propose(&propose(&format!("lead:{vm}"), "p-1", "worker"))
         .await;
@@ -652,3 +693,6 @@ async fn with_its_budget_spent_the_ticket_is_blocked_and_a_note_is_refused() {
     assert_eq!(t.reason.as_deref(), Some("its budget of 1 turns is spent"));
     assert!(matches!(lab.r.agents[&vm].status, Status::Blocked { .. }));
 }
+
+#[cfg(test)]
+mod parking_tests;

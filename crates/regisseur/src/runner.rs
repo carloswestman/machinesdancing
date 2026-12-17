@@ -24,6 +24,17 @@ const PROMPT_LIMIT: usize = 100 << 10;
 /// each wait is a sudo session in the host's journal, and removing an agent
 /// doesn't wait on it (its VM goes, and the wait ends with it).
 const WAIT: u64 = 300;
+/// How long to wait before asking again after the inbox couldn't be read.
+const WAIT_ERROR: u64 = 300;
+
+/// Resolves when stopped; never, if the sender is gone without stopping.
+async fn stopping(stop: &mut watch::Receiver<bool>) {
+    while !*stop.borrow() {
+        if stop.changed().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+}
 
 /// What the runner tells regisseur.
 #[derive(Debug)]
@@ -46,12 +57,44 @@ pub enum Report {
         /// during it (true too when that couldn't be told).
         moved: bool,
     },
+    /// Its answer to `Control::ParkIfIdle`: it's waiting, in no turn, with
+    /// nothing to start one on, and holds off starting one until `Go`.
+    ParkReady { vm: String },
+    /// Its answer to `Control::ParkIfIdle` when it isn't: try again later.
+    Busy { vm: String },
+    /// Parked, it has something to start a turn on, and waits for `Go`.
+    WakeNeeded { vm: String },
     /// It can't go on; the ticket is blocked, with why.
     Blocked {
         vm: String,
         kind: &'static str,
         reason: String,
     },
+}
+
+/// What regisseur tells a runner, besides stopping it.
+#[derive(Debug)]
+pub enum Control {
+    /// Park if idle: `turns` is how many turns the agent had when regisseur
+    /// looked. If one has run since, regisseur's view is stale: `Busy`.
+    ParkIfIdle { turns: u32 },
+    /// The VM is up (or parking failed): start turns again.
+    Go,
+}
+
+type Waiting =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<Vec<Value>, String>> + Send + Sync>>;
+
+/// The runner's own bookkeeping.
+#[derive(Default)]
+pub struct Hold {
+    /// A wait on the inbox that's running. It's kept until it ends, never
+    /// dropped: a message it took must reach `pending`.
+    waiting: Option<Waiting>,
+    /// `WakeNeeded` was sent for what's pending.
+    wake_sent: bool,
+    /// Regisseur's end of `ctl` is gone: nothing more will be asked.
+    ctl_closed: bool,
 }
 
 pub struct Runner {
@@ -66,6 +109,11 @@ pub struct Runner {
     pub wait_after: Vec<String>,
     pub reports: mpsc::UnboundedSender<Report>,
     pub stop: watch::Receiver<bool>,
+    pub ctl: mpsc::UnboundedReceiver<Control>,
+    /// Parked: no turn starts until `Go`. The VM is stopped; the inbox is
+    /// still waited on.
+    pub parked: bool,
+    pub hold: Hold,
 }
 
 /// The types of the messages, in order, without repeats.
@@ -160,6 +208,7 @@ impl Runner {
     /// Runs until stopped, or until the agent can't go on.
     pub async fn run(mut self) {
         let vm = self.agent.vm.clone();
+        self.hold.wake_sent = false;
         let mut redo = self.agent.in_turn.then(|| {
             "Your last turn was cut short, as regisseur restarted. Carry on with your task."
                 .to_string()
@@ -169,7 +218,13 @@ impl Runner {
                 return;
             }
             let prompt = match redo.take() {
-                Some(p) => p,
+                Some(p) => {
+                    // Cut short, and parked (the host restarted): it wakes.
+                    if !self.await_go().await {
+                        return;
+                    }
+                    p
+                }
                 None => match self.next_messages().await {
                     Some(p) => p,
                     None => return,
@@ -333,28 +388,129 @@ impl Runner {
         (out.code == Some(0) && !head.is_empty()).then_some(head)
     }
 
+    /// What regisseur asked, answered. Only ever called when the runner is
+    /// between turns, waiting.
+    fn control(&mut self, c: Control) {
+        let vm = self.agent.vm.clone();
+        match c {
+            Control::ParkIfIdle { turns } => {
+                // Idle: in no turn, none since regisseur looked, and nothing
+                // to start one on.
+                let idle = !self.agent.in_turn
+                    && self.agent.turns == turns
+                    && only_proposed(&self.agent.pending);
+                if idle {
+                    self.parked = true;
+                    self.hold.wake_sent = false;
+                    let _ = self.reports.send(Report::ParkReady { vm });
+                } else {
+                    let _ = self.reports.send(Report::Busy { vm });
+                }
+            }
+            Control::Go => self.parked = false,
+        }
+    }
+
+    /// Between turns with a turn to start (a cut-short one): while parked,
+    /// says so and waits for `Go`. False if stopped meanwhile.
+    async fn await_go(&mut self) -> bool {
+        let mut stop = self.stop.clone();
+        while self.parked {
+            if self.stopped() {
+                return false;
+            }
+            if !self.hold.wake_sent {
+                self.hold.wake_sent = true;
+                let _ = self.reports.send(Report::WakeNeeded {
+                    vm: self.agent.vm.clone(),
+                });
+            }
+            tokio::select! {
+                c = self.ctl.recv(), if !self.hold.ctl_closed => match c {
+                    // A turn is waiting: not idle, whatever was asked.
+                    Some(Control::ParkIfIdle { .. }) => {
+                        let _ = self.reports.send(Report::Busy { vm: self.agent.vm.clone() });
+                    }
+                    Some(Control::Go) => self.parked = false,
+                    None => self.hold.ctl_closed = true,
+                },
+                _ = stopping(&mut stop) => {}
+            }
+            if self.hold.ctl_closed {
+                self.parked = false;
+            }
+        }
+        !self.stopped()
+    }
+
+    fn took(&mut self, r: Result<Vec<Value>, String>) -> bool {
+        match r {
+            Ok(m) if m.is_empty() => true,
+            Ok(m) => {
+                self.agent.pending.extend(m);
+                self.progress();
+                true
+            }
+            Err(e) => {
+                eprintln!("regisseur: {}: waiting on its inbox: {e}", self.agent.vm);
+                false
+            }
+        }
+    }
+
     /// The next prompt: what's pending, or what arrives, waiting as long as
-    /// it takes. None if stopped meanwhile.
+    /// it takes. Parked, it starts nothing: it says `WakeNeeded` when
+    /// there's something to start on, and waits for `Go`. None if stopped
+    /// meanwhile.
     async fn next_messages(&mut self) -> Option<String> {
         let vm = self.agent.vm.clone();
+        let mut stop = self.stop.clone();
         // A `proposed` is an answer, not work: held until something else
         // arrives, so it costs no turn and wakes nobody in review.
-        while only_proposed(&self.agent.pending) {
+        loop {
             if self.stopped() {
                 return None;
             }
-            match self.host.wait(&vm, WAIT).await {
-                Ok(m) if m.is_empty() => {}
-                Ok(m) => {
-                    self.agent.pending.extend(m);
-                    self.progress();
-                }
-                Err(e) => {
-                    eprintln!("regisseur: {vm}: waiting on its inbox: {e}");
-                    let mut stop = self.stop.clone();
-                    let _ = tokio::time::timeout(Duration::from_secs(WAIT), stop.changed()).await;
-                }
+            let ready = !only_proposed(&self.agent.pending);
+            if ready && !self.parked {
+                break;
             }
+            if ready && !self.hold.wake_sent {
+                self.hold.wake_sent = true;
+                let _ = self.reports.send(Report::WakeNeeded { vm: vm.clone() });
+            }
+            if self.hold.waiting.is_none() {
+                let (host, v) = (self.host.clone(), vm.clone());
+                self.hold.waiting = Some(Box::pin(async move { host.wait(&v, WAIT).await }));
+            }
+            let waiting = self.hold.waiting.as_mut().unwrap();
+            tokio::select! {
+                r = waiting => {
+                    self.hold.waiting = None;
+                    if !self.took(r) {
+                        let _ = tokio::time::timeout(
+                            Duration::from_secs(WAIT_ERROR),
+                            stopping(&mut stop),
+                        )
+                        .await;
+                    }
+                }
+                c = self.ctl.recv(), if !self.hold.ctl_closed => match c {
+                    Some(c) => self.control(c),
+                    None => {
+                        self.hold.ctl_closed = true;
+                        self.parked = false;
+                    }
+                },
+                _ = stopping(&mut stop) => {}
+            }
+        }
+        // A wait still running isn't dropped with what it may have taken: it
+        // gets a moment to hand it over.
+        if let Some(mut w) = self.hold.waiting.take()
+            && let Ok(r) = tokio::time::timeout(Duration::from_millis(100), &mut w).await
+        {
+            self.took(r);
         }
         let n = batch(&self.agent.pending);
         let messages: Vec<Value> = self.agent.pending.drain(..n).collect();

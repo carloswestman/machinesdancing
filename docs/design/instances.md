@@ -109,6 +109,10 @@ turns = 30
 turn_minutes = 60
 tokens = 5_000_000
 
+[roles.worker.parking]               # optional; without it nothing is parked
+review = "10m"                       # keys: in-flight, review (ticket states) and question
+question = "30m"                     # durations: 30s, 10m, 1h
+
 [[mime.channels]]
 from = "system"
 to = "worker"
