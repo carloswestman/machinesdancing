@@ -384,48 +384,45 @@ async fn a_wake_that_fails_is_tried_three_times_then_blocks_the_ticket_and_frees
     assert_eq!(lab.status(&b), Status::Active);
 }
 
+/// The host rebooted: these VMs are stopped, and jete says so.
+fn rebooted(lab: &Lab, vms: &[&String]) {
+    std::fs::write(lab.dir.join("fake/vms"), "").unwrap();
+    let all: String = vms.iter().map(|v| format!("{v}\n")).collect();
+    std::fs::write(lab.dir.join("fake/stopped"), all).unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread")]
-async fn after_a_reboot_active_agents_are_parked_not_blocked_and_wake_on_their_next_message() {
+async fn after_a_reboot_an_active_agent_is_woken_not_blocked_and_gets_its_messages() {
     let mut lab = Lab::with("reboot", 60, false, "", 3).await;
+    let mut rx = lab.r.events.subscribe();
     let vm = lab.worker("w-1").await;
     lab.until_turn().await;
-    // The host restarted: its VM is stopped, and regisseur didn't see it happen.
-    std::fs::write(lab.dir.join("fake/vms"), "").unwrap();
-    std::fs::write(lab.dir.join("fake/stopped"), format!("{vm}\n")).unwrap();
+    rebooted(&lab, &[&vm]);
     lab.r.pass().await;
-    assert_eq!(lab.status(&vm), Status::Parked);
-    assert_eq!(
-        lab.r.agents[&vm].parked_reason.as_deref(),
-        Some("host-restart")
-    );
-    assert_eq!(lab.state("w-1"), State::InFlight);
-    assert_eq!(lab.r.running(), 0);
-    // Its turn wasn't cut short: it waits for a message.
-    lab.r.pass().await;
-    assert!(lab.lines("start.log").is_empty());
-    lab.message(&vm, "01N00000000000000000000001").await;
-    lab.r.pass().await;
+    // Parked as `host-restart`, and woken at once (mime lost it in the
+    // reboot: only a running VM can be attached again).
+    let es = events(&mut rx);
+    let parked = es.iter().find(|e| e["event"] == "agent.parked").unwrap();
+    assert_eq!(parked["reason"], "host-restart");
+    assert_eq!(count(&es, "agent.woken"), 1);
     assert_eq!(lab.status(&vm), Status::Active);
+    assert_eq!(lab.state("w-1"), State::InFlight);
+    assert_eq!(lab.lines("start.log").len(), 1);
+    assert!(lab.dir.join("fake/attach").read_dir().unwrap().count() >= 2);
+    // Its runner is back and takes what arrives.
+    lab.deliver(&vm, "01N00000000000000000000001");
     lab.until_turn().await;
     assert!(lab.fake("prompts/2").contains("note 01N"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn after_a_reboot_an_agent_whose_turn_was_cut_short_wakes_at_once() {
+async fn after_a_reboot_an_agent_whose_turn_was_cut_short_is_told_so() {
     let mut lab = Lab::with("cut", 60, false, "", 3).await;
     let vm = lab.worker("w-1").await;
     lab.until_turn().await;
-    {
-        let a = lab.r.agents.get_mut(&vm).unwrap();
-        a.in_turn = true;
-    }
+    lab.r.agents.get_mut(&vm).unwrap().in_turn = true;
     lab.r.save(&vm);
-    std::fs::write(lab.dir.join("fake/vms"), "").unwrap();
-    std::fs::write(lab.dir.join("fake/stopped"), format!("{vm}\n")).unwrap();
-    lab.r.pass().await;
-    assert_eq!(lab.status(&vm), Status::Parked);
-    // Its new runner finds the turn was cut short, and asks to be woken.
-    lab.until(|r| matches!(r, Report::WakeNeeded { .. })).await;
+    rebooted(&lab, &[&vm]);
     lab.r.pass().await;
     assert_eq!(lab.status(&vm), Status::Active);
     lab.until_turn().await;
@@ -434,6 +431,61 @@ async fn after_a_reboot_an_agent_whose_turn_was_cut_short_wakes_at_once() {
         "{}",
         lab.fake("prompts/2")
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn after_a_reboot_there_are_more_agents_than_slots_and_the_rest_wake_as_slots_free() {
+    let mut lab = Lab::with("reboot-slots", 60, false, LONG, 2).await;
+    let a = lab.worker("w-1").await;
+    lab.until_turn().await;
+    lab.park(&a).await;
+    let b = lab.worker("w-2").await;
+    lab.until_turn().await;
+    let c = lab.worker("w-3").await;
+    lab.until_turn().await;
+    // a was parked before the host booted; b and c were running.
+    lab.r.boot = crate::epoch() + 1000;
+    rebooted(&lab, &[&a, &b, &c]);
+    lab.r.pass().await;
+    lab.r.pass().await;
+    // Two slots: the first two are woken, the third waits, parked.
+    assert_eq!(lab.r.running(), 2);
+    assert_eq!(lab.status(&a), Status::Active);
+    assert_eq!(lab.status(&b), Status::Active);
+    assert_eq!(lab.status(&c), Status::Parked);
+    assert_eq!(
+        lab.r.agents[&c].parked_reason.as_deref(),
+        Some("host-restart")
+    );
+    assert_eq!(lab.state("w-3"), State::InFlight);
+    // A slot frees: the third wakes.
+    let s = lab
+        .ask(json!({"op": "stop", "ticket": "w-1", "via": "viewer"}))
+        .await;
+    assert_eq!(s["ok"], true, "{s}");
+    lab.r.pass().await;
+    lab.r.pass().await;
+    assert_eq!(lab.status(&c), Status::Active);
+    assert_eq!(lab.r.running(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_parked_agent_is_woken_after_a_reboot_only_if_it_was_parked_before_the_boot() {
+    let mut lab = Lab::with("boot", 60, false, LONG, 3).await;
+    let a = lab.worker("w-1").await;
+    lab.until_turn().await;
+    lab.park(&a).await;
+    // Parked after the host booted: a regisseur restart only, left alone.
+    lab.r.boot = crate::epoch() - 1000;
+    lab.r.pass().await;
+    lab.r.pass().await;
+    assert_eq!(lab.status(&a), Status::Parked);
+    assert!(lab.lines("start.log").is_empty());
+    // Parked before it booted: woken, so mime knows it again.
+    lab.r.boot = crate::epoch() + 1000;
+    lab.r.pass().await;
+    assert_eq!(lab.status(&a), Status::Active);
+    assert_eq!(lab.lines("start.log").len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]

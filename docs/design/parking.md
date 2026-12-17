@@ -43,10 +43,14 @@ Two separate things, built in this order:
 | regisseur | An agent has a new state, **parked**. Parking: the runner is between turns and waiting, so regisseur asks the runner to park, then stops the VM and revokes its barre policy and credentials (it stays attached to mime). Waking: a message arrives in its inbox (regisseur already waits on it), so regisseur starts the VM, allows and attaches it again, and the runner continues the session with what's there, as it would have without parking. Slots count **running** VMs: a parked agent holds none, and waking one waits for a slot like a queued ticket, ahead of new tickets. |
 | Events | `agent.parked` and `agent.woken`, with the VM and the reason, in regisseur's record; the web app shows a parked agent as such (the Graph, the ticket, the Lead tab) and the slot line counts it out. |
 
-**After a reboot**, regisseur finds its agents' VMs stopped, with their disks, and treats them as
-parked: each wakes when a message comes, or at once if its turn was cut short ("your last turn was
-interrupted; carry on", as on a regisseur restart). No ticket ends `blocked: VM gone` just because
-the host restarted.
+**After a reboot**, regisseur finds its agents' VMs stopped, with their disks. Each is **woken**, not
+left parked: mime's attachments are in `/run`, gone at the reboot like the VMs, and `mime attach` needs
+the VM running, so a parked agent would be unreachable (a review or answer refused: no recipient). The
+wake goes the normal way, slot-limited and ahead of the queue, with `parked_reason` `host-restart` until
+it happens; an agent whose turn was cut short is told so ("your last turn was interrupted; carry on",
+as on a regisseur restart). An agent parked before the host booted (`btime` in `/proc/stat`) is woken
+too; one parked since is left alone by a regisseur restart. With the policy on, an idle agent is parked
+again. No ticket ends `blocked: VM gone` just because the host restarted.
 
 **Disk**: a parked VM keeps its copy-on-write disk, which grows with the clone, the dependencies and
 the builds. The host's disk is what limits how many can be parked; `ls` and the web app show each

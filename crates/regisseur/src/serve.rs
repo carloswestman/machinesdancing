@@ -113,6 +113,9 @@ struct Regisseur {
     /// Where the VMs' disks are, and the least free space parking needs.
     vm_dir: PathBuf,
     min_free: u64,
+    /// When the host booted, in epoch seconds: a VM stopped before it was
+    /// stopped by the reboot, and mime forgot it (its attachments are in /run).
+    boot: u64,
     refreshed: HashMap<String, Instant>,
     bots: HashMap<String, u64>,
     polled: Option<Instant>,
@@ -230,6 +233,7 @@ pub async fn serve(config: Config, paths: Paths) -> Result<(), String> {
         skipped: HashMap::new(),
         vm_dir: PathBuf::from(crate::parking::VM_DIR),
         min_free: crate::parking::MIN_FREE_BYTES,
+        boot: crate::parking::boot_time(),
         refreshed: HashMap::new(),
         bots: HashMap::new(),
         polled: None,
@@ -667,7 +671,9 @@ impl Regisseur {
     /// costs a turn it can't have, so mime refuses it, with the reason.
     async fn close_notes(&mut self, vm: &str) {
         let Some(a) = self.agents.get(vm) else { return };
-        // Parked, it has no VM to attach to; waking attaches it, closed or not.
+        // Parked, its VM is stopped and can't be attached to again; waking
+        // attaches it with the config as it is then (`attach_config`, which
+        // includes closed notes), so a closing while parked isn't lost.
         if a.status == Status::Parked {
             return;
         }
@@ -832,6 +838,7 @@ impl Regisseur {
         }
         a.parked_since = None;
         a.parked_reason = None;
+        a.parked_at = None;
         a.status = Status::Blocked {
             reason: reason.clone(),
             kind: kind.to_string(),
@@ -958,6 +965,7 @@ impl Regisseur {
         a.status = Status::Parked;
         a.parked_since = Some(crate::now());
         a.parked_reason = Some(why.to_string());
+        a.parked_at = Some(crate::epoch());
         let (ticket, role) = (a.ticket.clone(), a.role.clone());
         self.save(vm);
         self.event(json!({"event": "agent.parked", "vm": vm, "ticket": ticket, "role": role, "reason": why}));
@@ -1020,6 +1028,7 @@ impl Regisseur {
         };
         let was = agent.parked_reason.take();
         agent.parked_since = None;
+        agent.parked_at = None;
         agent.status = Status::Active;
         agent.woken_at = Some(crate::epoch());
         agent.idle_since = None;
@@ -1027,7 +1036,14 @@ impl Regisseur {
         self.save(vm);
         self.wake_tries.remove(vm);
         self.event(json!({"event": "agent.woken", "vm": vm, "ticket": ticket, "role": role, "was_parked_for": was}));
-        self.tell(vm, Control::Go);
+        if self.runners.contains_key(vm) {
+            self.tell(vm, Control::Go);
+        } else if let Err(e) = self.start_runner(vm).await {
+            // keep_running tries again.
+            self.event(
+                json!({"event": "error", "vm": vm, "error": format!("starting its runner: {e}")}),
+            );
+        }
         Ok(())
     }
 
@@ -1153,18 +1169,32 @@ impl Regisseur {
         }
     }
 
-    /// What was recorded against what jete says, each pass: an active agent
-    /// whose VM is stopped (a reboot) is parked; a parked one whose VM runs
-    /// (a wake cut short) is stopped again, unless it's about to be woken.
+    /// What was recorded against what jete says, each pass. A VM stopped by
+    /// a reboot is woken, not left parked: mime's attachments are in `/run`
+    /// and went with the reboot, so nothing could reach the agent, and
+    /// `mime attach` needs the VM running. The wake goes the normal way:
+    /// slot-limited, before the queue. An active agent whose VM is stopped
+    /// is parked (`host-restart`) and woken; a parked one that was parked
+    /// before the host booted is woken; one parked since is left alone (a
+    /// regisseur restart only). A parked agent whose VM runs (a wake cut
+    /// short) is stopped again, unless it's about to be woken.
     async fn reconcile_vms(&mut self) {
         let agents: Vec<Agent> = self.agents.values().cloned().collect();
         for a in agents {
             let vm = a.vm.as_str();
+            let stopped = self.vms.stopped.contains(vm);
             match a.status {
-                Status::Active if self.vms.stopped.contains(vm) => {
-                    // If its turn was cut short, its runner wakes it at once.
+                Status::Active if stopped => {
                     self.stop_runner(vm);
                     self.record_parked(vm, crate::parking::HOST_RESTART);
+                    self.wakes.push(vm.to_string());
+                }
+                Status::Parked if stopped => {
+                    let rebooted = a.parked_reason.as_deref() == Some(crate::parking::HOST_RESTART)
+                        || a.parked_at.is_none_or(|t| t < self.boot);
+                    if rebooted && !self.wakes.iter().any(|v| v == vm) {
+                        self.wakes.push(vm.to_string());
+                    }
                 }
                 Status::Parked if self.vms.vm_alive(vm) && !self.wakes.iter().any(|v| v == vm) => {
                     match self.host.vm_stop(vm).await {
@@ -2156,6 +2186,7 @@ impl Regisseur {
             woken: false,
             parked_since: None,
             parked_reason: None,
+            parked_at: None,
             idle_since: None,
             woken_at: None,
             started: crate::now(),
@@ -2531,6 +2562,7 @@ mod tests {
             woken: false,
             parked_since: None,
             parked_reason: None,
+            parked_at: None,
             idle_since: None,
             woken_at: None,
             started: String::new(),
@@ -2607,6 +2639,7 @@ mod tests {
             skipped: HashMap::new(),
             vm_dir: PathBuf::from(crate::parking::VM_DIR),
             min_free: crate::parking::MIN_FREE_BYTES,
+            boot: 0,
             refreshed: HashMap::new(),
             bots: HashMap::new(),
             polled: None,
@@ -2667,6 +2700,7 @@ mod tests {
             skipped: HashMap::new(),
             vm_dir: PathBuf::from(crate::parking::VM_DIR),
             min_free: crate::parking::MIN_FREE_BYTES,
+            boot: 0,
             refreshed: HashMap::new(),
             bots: HashMap::new(),
             polled: None,
@@ -2705,6 +2739,7 @@ mod tests {
             woken: false,
             parked_since: None,
             parked_reason: None,
+            parked_at: None,
             idle_since: None,
             woken_at: None,
             started: String::new(),
@@ -2947,6 +2982,7 @@ mod tests {
             skipped: HashMap::new(),
             vm_dir: PathBuf::from(crate::parking::VM_DIR),
             min_free: crate::parking::MIN_FREE_BYTES,
+            boot: 0,
             refreshed: HashMap::new(),
             bots: HashMap::new(),
             polled: None,

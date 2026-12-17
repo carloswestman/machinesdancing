@@ -268,6 +268,7 @@ impl Lab {
             skipped: HashMap::new(),
             vm_dir: dir.clone(),
             min_free: 0,
+            boot: 0,
             refreshed: HashMap::new(),
             bots: HashMap::new(),
             // Nothing to poll: GitHub isn't there.

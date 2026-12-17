@@ -123,6 +123,9 @@ pub struct Agent {
     pub parked_since: Option<String>,
     #[serde(default)]
     pub parked_reason: Option<String>,
+    /// When it was parked, in epoch seconds: compared with the host's boot.
+    #[serde(default)]
+    pub parked_at: Option<u64>,
     /// When its last turn ended, in epoch seconds: what parking counts idle
     /// from. None until one has, and after a wake.
     #[serde(default)]

@@ -264,8 +264,12 @@ in-flight = "30m"    # the ticket is in flight, and the agent is between turns
   ticket is `blocked` with kind `wake-failed` and the error. The VM is left stopped for you, and
   holds no slot; `state: queued` starts a fresh agent.
 - Below 10 GB free on `/var/lib/vms` nothing is parked: the event `parking.skipped` says why.
-- After a reboot, agents whose VMs are stopped are parked with reason `host-restart`, not blocked;
-  one whose turn was cut short wakes at once.
+- **After a reboot**, every agent whose VM is stopped is woken, whatever the policy: mime forgets
+  its attachments at a reboot, and a stopped VM can't be attached again, so a parked agent would
+  be unreachable. Each is woken the normal way (slot-limited, before the queue), with
+  `parked_reason` `host-restart` until then, and one whose turn was cut short is told so. With the
+  policy on, an agent that is idle again is parked again. A parked agent parked since the host
+  booted is left alone by a regisseur restart.
 - A ticket that is done or cancelled removes its parked VM.
 
 ## When something's wrong

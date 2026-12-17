@@ -110,6 +110,18 @@ pub fn to_make_room<'a>(candidates: &[Candidate<'a>], now: u64) -> Option<&'a Ag
         .map(|(_, a)| a)
 }
 
+/// When the host booted, in epoch seconds (`btime` in `/proc/stat`); 0 if
+/// that can't be read.
+pub fn boot_time() -> u64 {
+    std::fs::read_to_string("/proc/stat")
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find_map(|l| l.strip_prefix("btime ")?.trim().parse().ok())
+        })
+        .unwrap_or(0)
+}
+
 /// Free bytes on the filesystem holding `path`.
 pub fn free_bytes(path: &std::path::Path) -> Result<u64, String> {
     let s = rustix::fs::statvfs(path).map_err(|e| format!("{}: {e}", path.display()))?;

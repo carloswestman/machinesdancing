@@ -307,6 +307,7 @@ mod tests {
             woken: false,
             parked_since: None,
             parked_reason: None,
+            parked_at: None,
             idle_since: None,
             woken_at: None,
             started: String::new(),
