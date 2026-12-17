@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+# deploy: after a merge, installs on the VM hosts whatever changed since the
+# last deploy, through the install-* scripts, in dependency order:
+# jete, barre, mime, regisseur, webapp. Run it from a clean main.
+#
+#   scripts/deploy              pull, then install what changed
+#   scripts/deploy --dry-run    pull, then only say what it would install
+#   scripts/deploy --all        install every component
+#   scripts/deploy --only regisseur [--only webapp ...]
+#                               install just those; the record isn't moved
+#   scripts/deploy --since COMMIT   what changed since COMMIT, whatever the
+#                               hosts recorded (a first deploy, say)
+#   scripts/deploy --yes        don't ask before restarting regisseur
+#                               while an agent is in a turn
+#
+# The last deployed commit is kept on each host, in
+# /var/lib/machinesdancing/deployed, and written only once every install
+# has passed: a failed deploy is simply run again. With no record (a first
+# deploy), or hosts that disagree, it installs everything.
+#
+# The instance regisseur runs is MD_INSTANCE, or else the path in
+# ~/.config/machinesdancing/instance. Nothing about it is written here.
+#
+# Not done here, only pointed out: rebuilding the guest image
+# (scripts/build-rootfs) and configuring hosts (ansible/site.yml).
+
+set -euo pipefail
+
+repo=$(cd "$(dirname "$0")/.." && pwd)
+order=(jete barre mime regisseur webapp)
+record=/var/lib/machinesdancing/deployed
+
+dry=0 all=0 yes=0 only=() from=""
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    --dry-run) dry=1 ;;
+    --all) all=1 ;;
+    --yes) yes=1 ;;
+    --since)
+      [[ $# -ge 2 ]] || { echo "deploy: --since takes a commit" >&2; exit 2; }
+      from=$2; shift ;;
+    --only)
+      [[ $# -ge 2 && " ${order[*]} " == *" $2 "* ]] ||
+        { echo "deploy: --only takes one of: ${order[*]}" >&2; exit 2; }
+      only+=("$2"); shift ;;
+    -h|--help) sed -n '2,/^$/s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    *) echo "deploy: unknown argument $1 (see --help)" >&2; exit 2 ;;
+  esac
+  shift
+done
+
+say() { printf 'deploy: %s\n' "$*"; }
+die() { printf 'deploy: %s\n' "$*" >&2; exit 1; }
+# Runs a command on every VM host, as root, printing "host<TAB>output" lines.
+on_hosts() {
+  (cd "$repo/ansible" &&
+    ANSIBLE_LOAD_CALLBACK_PLUGINS=1 ANSIBLE_STDOUT_CALLBACK=ansible.posix.json ANSIBLE_DEPRECATION_WARNINGS=0 \
+      ansible vm_hosts --become -m ansible.builtin.shell -a "$1" 2>/dev/null) |
+    python3 -c '
+import json, sys
+for play in json.load(sys.stdin)["plays"]:
+    for task in play["tasks"]:
+        for host, r in task["hosts"].items():
+            if r.get("rc") != 0:
+                sys.exit(f"deploy: on {host}: " + (r.get("stderr") or r.get("msg") or "failed"))
+            print(f"{host}\t" + r.get("stdout", "").replace("\n", " "))'
+}
+
+# --- A clean, current main ---------------------------------------------------
+cd "$repo"
+[[ $(git branch --show-current) == main ]] || die "not on main: deploy what's merged"
+[[ -z $(git status --porcelain) ]] || die "the working tree has changes: commit or stash them"
+git pull --ff-only --quiet || die "git pull failed"
+head=$(git rev-parse HEAD)
+
+# --- The instance -----------------------------------------------------------
+if [[ -z ${MD_INSTANCE:-} && -f ~/.config/machinesdancing/instance ]]; then
+  MD_INSTANCE=$(sed -e 's/[[:space:]]*$//' -e "s|^~|$HOME|" ~/.config/machinesdancing/instance)
+fi
+export MD_INSTANCE=${MD_INSTANCE:-}
+
+# --- What changed ------------------------------------------------------------
+want=()
+since=""
+if [[ ${#only[@]} -gt 0 ]]; then
+  want=("${only[@]}")
+elif [[ $all -eq 1 ]]; then
+  want=("${order[@]}")
+else
+  if [[ -n $from ]]; then
+    since=$(git rev-parse --verify --quiet "$from^{commit}") || die "--since: no commit $from"
+  else
+    since=$(on_hosts "cat $record 2>/dev/null || true" | cut -f2 | sort -u)
+  fi
+  if [[ -z $since || $(wc -l <<<"$since") -gt 1 ]] || ! git cat-file -e "$since^{commit}" 2>/dev/null; then
+    say "no single deployed commit recorded on the hosts: installing everything"
+    since=""
+    want=("${order[@]}")
+  elif [[ $since == "$head" ]]; then
+    say "already deployed: $(git log -1 --format='%h %s' "$head")"
+    exit 0
+  else
+    changed=$(git diff --name-only "$since" "$head")
+    add() { for c in "$@"; do [[ " ${want[*]-} " == *" $c "* ]] || want+=("$c"); done; }
+    while read -r f; do
+      case $f in
+        Cargo.lock|Cargo.toml|.cargo/*|ansible/group_vars/*|ansible/host_vars/*|ansible/inventory.yml|ansible/ansible.cfg)
+          add "${order[@]}" ;;
+        crates/jete/*|crates/jete-cli/*|crates/jete-protocol/*|ansible/jete.yml|ansible/roles/jete/*|scripts/install-jete)
+          add jete barre mime ;;   # barre and mime are built with the jete crate
+        crates/barre/*|ansible/barre.yml|ansible/roles/barre/*|scripts/install-barre) add barre ;;
+        crates/mime/*|ansible/mime.yml|ansible/roles/mime/*|scripts/install-mime) add mime ;;
+        crates/regisseur/*|ansible/regisseur.yml|ansible/roles/regisseur/*|scripts/install-regisseur) add regisseur ;;
+        crates/webapp/*|web/*|ansible/webapp.yml|ansible/roles/webapp/*|scripts/install-webapp) add webapp ;;
+      esac
+    done <<<"$changed"
+  fi
+fi
+
+# In dependency order, whatever order they were asked in.
+plan=()
+for c in "${order[@]}"; do [[ " ${want[*]-} " == *" $c "* ]] && plan+=("$c"); done
+
+# --- What it doesn't do -------------------------------------------------------
+if [[ -n $since ]]; then
+  grep -qE '^(images/|crates/jete-agent/)' <<<"$changed" &&
+    say "the guest image changed (images/ or jete-agent): rebuild it with scripts/build-rootfs"
+  grep -qE '^(ansible/site\.yml|ansible/roles/(access|base|tailscale|network|vm_storage|firecracker|guest_images|credentials)/)' <<<"$changed" &&
+    say "host setup changed: run ansible-playbook site.yml in ansible/"
+fi
+
+if [[ ${#plan[@]} -eq 0 ]]; then
+  say "nothing to install for $(git log -1 --format='%h' "$head") (since ${since:0:7})"
+  [[ $dry -eq 1 ]] || on_hosts "mkdir -p ${record%/*} && echo $head > $record" >/dev/null
+  exit 0
+fi
+say "to install: ${plan[*]}${since:+ (changes since ${since:0:7})}"
+[[ $dry -eq 1 ]] && exit 0
+
+# --- Before restarting regisseur ---------------------------------------------
+if [[ " ${plan[*]} " == *" regisseur "* ]]; then
+  [[ -n $MD_INSTANCE && -f $MD_INSTANCE/instance.toml ]] ||
+    die "regisseur needs the instance: set MD_INSTANCE, or put its path in ~/.config/machinesdancing/instance"
+  turning=$(on_hosts "regisseur ls --json 2>/dev/null | python3 -c 'import json,sys; print(\" \".join(t[\"ticket\"] for t in json.load(sys.stdin) for a in t.get(\"agents\",[]) if a.get(\"in_turn\")))' || true" | cut -f2 | xargs)
+  if [[ -n $turning && $yes -eq 0 ]]; then
+    say "in a turn now: $turning. Restarting regisseur cuts the turn short; the agent is told and carries on."
+    read -r -p "deploy: restart regisseur anyway? [y/N] " ok
+    [[ $ok == [yY]* ]] || die "stopped before installing anything"
+  fi
+fi
+
+# --- Install ------------------------------------------------------------------
+for c in "${plan[@]}"; do
+  say "installing $c"
+  "$repo/scripts/install-$c" || die "installing $c failed; fix it and run deploy again"
+done
+
+# --only installed a part: the record still says where the rest is.
+if [[ ${#only[@]} -eq 0 ]]; then
+  on_hosts "mkdir -p ${record%/*} && echo $head > $record" >/dev/null
+fi
+say "deployed $(git log -1 --format='%h %s' "$head"): ${plan[*]}"

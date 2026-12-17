@@ -57,6 +57,9 @@ GitHub App and a `[mime]` section. Then, once:
    MD_INSTANCE=~/path/to/instance scripts/install-regisseur
    ```
 
+   Later updates go with everything else through `scripts/deploy`
+   ([development.md](development.md#everyday-commands)).
+
 ## A ticket
 
 Commit a file to the work repo's `tickets/`, named for the ticket:
