@@ -275,6 +275,19 @@ in-flight = "30m"    # the ticket is in flight, and the agent is between turns
   booted is left alone by a regisseur restart.
 - A ticket that is done or cancelled removes its parked VM.
 
+## A restart in the middle of a turn
+
+A turn is for the messages it was started with. Regisseur keeps them in the agent's saved state
+(`turn_messages`) until the turn ends, and a turn that ends normally clears them. If regisseur
+restarts (or is stopped) while a turn runs, that turn is redone: the prompt says it was cut short
+and that it was for these messages, gives them as usual, and carries the preamble when the agent
+has no session yet. The agent is told to check what it already did (git status, git log, the pull
+request). A later turn resumes its session (`--resume`); a first turn, which has no session to
+resume, starts a new one with the preamble and the task. Nothing is sent to mime again. An agent
+parked by `host-restart` wakes first, then redoes the turn. (`claude -p --session-id` would let
+regisseur pick the session up front, but a session that was never written can't be resumed and
+one that was can't be started again under the same id, so regisseur doesn't use it.)
+
 ## When something's wrong
 
 - `regisseur ls` shows a ticket it can't read as `invalid`, with why: fix the file. The reason is

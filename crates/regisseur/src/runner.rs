@@ -209,10 +209,7 @@ impl Runner {
     pub async fn run(mut self) {
         let vm = self.agent.vm.clone();
         self.hold.wake_sent = false;
-        let mut redo = self.agent.in_turn.then(|| {
-            "Your last turn was cut short, as regisseur restarted. Carry on with your task."
-                .to_string()
-        });
+        let mut redo = self.agent.in_turn.then(|| self.redo_prompt());
         loop {
             if self.stopped() {
                 return;
@@ -273,10 +270,11 @@ impl Runner {
             let began = std::time::Instant::now();
             let ran = self.turn(&prompt).await;
             let seconds = began.elapsed().as_secs();
-            self.agent.in_turn = false;
+            self.agent.in_turn = !matches!(ran, Turn::Ran(_) | Turn::TimedOut);
             self.agent.turns += 1;
             let outcome = match ran {
                 Turn::Stopped => {
+                    // Cut short: the next run redoes it, with what it was for.
                     self.progress();
                     return;
                 }
@@ -292,6 +290,7 @@ impl Runner {
                 }
                 Turn::Ran(o) => o,
             };
+            self.agent.turn_messages.clear();
             if let Some(o) = &outcome {
                 self.agent.tokens += o.tokens;
                 if let Some(s) = &o.session {
@@ -519,11 +518,32 @@ impl Runner {
         }
         self.agent.note_turn = messages.iter().all(|m| m["type"] == "note");
         self.agent.turn_for = turn_for(&messages);
-        let mut prompt = render(&messages);
-        if self.agent.session.is_none() {
-            prompt = format!("{}\n\n{prompt}", self.preamble);
-        }
+        let prompt = self.with_preamble(render(&messages));
+        self.agent.turn_messages = messages;
         Some(prompt)
+    }
+
+    /// The preamble goes before the prompt of a turn that has no session yet.
+    fn with_preamble(&self, prompt: String) -> String {
+        if self.agent.session.is_none() {
+            format!("{}\n\n{prompt}", self.preamble)
+        } else {
+            prompt
+        }
+    }
+
+    /// The prompt for a turn cut short: what it was for, again.
+    fn redo_prompt(&self) -> String {
+        if self.agent.turn_messages.is_empty() {
+            return "Your last turn was cut short, as regisseur restarted. Carry on with your task."
+                .to_string();
+        }
+        let p = format!(
+            "Your last turn was cut short, as regisseur restarted. It was for these messages; \
+             carry on with them, checking what you already did (git status, git log, the pull request).\n\n{}",
+            render(&self.agent.turn_messages)
+        );
+        self.with_preamble(p)
     }
 
     /// One turn, in the VM, as the harness's user, in its home.

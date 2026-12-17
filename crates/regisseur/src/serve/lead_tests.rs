@@ -77,6 +77,7 @@ case "$cmd" in
     esac
     n=$(ls "$d/prompts" | wc -l)
     printf '%s' "${@: -1}" > "$d/prompts/$((n + 1))"
+    printf '%s' "${*:1:$#-1}" > "$d/argv-$((n + 1))"
     while [ -e "$d/hold" ]; do sleep 0.05; done
     echo '{"type":"result","is_error":false,"result":"ok","session_id":"s-1","usage":{"input_tokens":1,"output_tokens":1}}'
     exit 0 ;;

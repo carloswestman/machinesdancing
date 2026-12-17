@@ -294,6 +294,7 @@ mod tests {
             turns: 0,
             tokens: 0,
             in_turn: false,
+            turn_messages: Vec::new(),
             failures: 0,
             nudges: 0,
             asked: None,
