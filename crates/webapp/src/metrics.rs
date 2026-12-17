@@ -195,6 +195,8 @@ const TIMELINE: &[&str] = &[
     "ticket.state",
     "agent.spawned",
     "agent.removed",
+    "agent.parked",
+    "agent.woken",
     "turn.started",
     "turn.ended",
     "not-ready",
@@ -1199,6 +1201,16 @@ mod tests {
         assert_eq!(iso(t + 3_661_000), "2026-03-01T01:01:01Z");
         assert_eq!(parse_time("garbage"), None);
         assert_eq!(parse_time("2026-13-01T00:00:00Z"), None);
+    }
+
+    #[test]
+    fn the_timeline_holds_parked_and_woken() {
+        let mut st = State::default();
+        for (i, name) in ["agent.parked", "agent.woken"].iter().enumerate() {
+            st.fold_regisseur(&json!({"id": format!("{i}"), "at": format!("2026-12-17T19:0{i}:00Z"), "event": name, "vm": "v", "ticket": "t-a", "reason": "review"}));
+        }
+        let (events, _) = st.timeline("t-a").unwrap();
+        assert_eq!(events.len(), 2);
     }
 
     #[test]

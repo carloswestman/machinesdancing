@@ -138,8 +138,7 @@ function StateWord({ n, now }: { n: AgentNode; now: number }) {
       <span aria-hidden>{w.glyph} </span>
       {w.word}
       {n.state === "question" && n.question?.at !== undefined ? `, ${formatWait(Math.max(0, now - n.question.at))}` : ""}
-      {n.state === "parked" && n.parkedSince !== undefined ? ` ${formatWait(Math.max(0, now - n.parkedSince))}` : ""}
-      {n.state === "parked" && n.parkedReason ? ` · ${n.parkedReason}` : ""}
+      {n.parked ? ` · parked${n.parked.since !== undefined ? ` ${formatWait(Math.max(0, now - n.parked.since))}` : ""}${n.parked.reason ? ` · ${n.parked.reason}` : ""}` : ""}
     </span>
   );
 }
@@ -179,7 +178,7 @@ function GraphList({ graph, selected, onSelect, now }: { graph: GraphStore; sele
                 .filter((e): e is Edge => !!e && (graph.count(e, now) > 0 || graph.marked(e.lastRefusal, now)))
                 .map((e) => ({ id: e.id, vm: e.vm, hub: e.hub, count: graph.count(e, now), refused: graph.marked(e.lastRefusal, now) }));
               const waited = n.state === "question" && n.question?.at !== undefined ? Math.max(0, now - n.question.at) : undefined;
-              const row: RowData = { lead: !!agentLook(n).tag, ticket: n.ticket, vm: n.vm, id: n.id, state: n.state, waited: waited === undefined ? undefined : formatWait(waited), parked: n.state === "parked" && n.parkedSince !== undefined ? formatWait(Math.max(0, now - n.parkedSince)) : undefined, reason: n.reason, checked: graph.nodeRefusal(n, now), edges, selected: same(selected, sel) ? "node" : edges.find((e) => same(selected, { edge: e.id, vm: e.vm, hub: e.hub }))?.id };
+              const row: RowData = { lead: !!agentLook(n).tag, ticket: n.ticket, vm: n.vm, id: n.id, state: n.state, waited: waited === undefined ? undefined : formatWait(waited), parked: n.parked ? { since: n.parked.since !== undefined ? formatWait(Math.max(0, now - n.parked.since)) : undefined, reason: n.parked.reason } : undefined, reason: n.reason, checked: graph.nodeRefusal(n, now), edges, selected: same(selected, sel) ? "node" : edges.find((e) => same(selected, { edge: e.id, vm: e.vm, hub: e.hub }))?.id };
               return <AgentRow key={n.id} row={row} onSelect={onSelect} />;
             })}
           </ul>

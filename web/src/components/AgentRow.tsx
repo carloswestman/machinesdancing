@@ -11,8 +11,8 @@ export interface RowData {
   waited?: string;
   reason?: string;
   checked: boolean;
-  /** "12m": how long it has been parked. */
-  parked?: string;
+  /** Set while its VM is parked: "12m", how long, and why. Beside its state. */
+  parked?: { since?: string; reason?: string };
   edges: { id: string; vm: string; hub: Hub; count: number; refused: boolean }[];
   /** "node", or the id of the selected edge of this row. */
   selected?: string;
@@ -33,7 +33,7 @@ export const AgentRow = memo(
             <span aria-hidden>{w.glyph} </span>
             {w.word}
             {row.waited ? `, ${row.waited}` : ""}
-            {row.state === "parked" && row.parked ? ` ${row.parked}` : ""}
+            {row.parked ? ` · parked${row.parked.since ? ` ${row.parked.since}` : ""}${row.parked.reason ? ` · ${row.parked.reason}` : ""}` : ""}
           </span>
           {row.checked && (
             <span className="font-semibold text-refused">

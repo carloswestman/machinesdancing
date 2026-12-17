@@ -24,10 +24,10 @@ export const MIN_FONT = 11;
 const PARKED_DIM = 0.5;
 const PARKED_TEXT = 0.75;
 
-const stateColour = { question: accents.human, review: accents.human, blocked: accents.blocked, turn: accents.active, waiting: text.muted, parked: text.muted, gone: text.muted } as const;
-const fill = { question: "#4a3510", review: "#4a3510", blocked: "#2a1d44", turn: "#0f3342", waiting: surfaces.panel, parked: surfaces.panel, gone: surfaces.panel } as const;
+const stateColour = { question: accents.human, review: accents.human, blocked: accents.blocked, turn: accents.active, waiting: text.muted, gone: text.muted } as const;
+const fill = { question: "#4a3510", review: "#4a3510", blocked: "#2a1d44", turn: "#0f3342", waiting: surfaces.panel, gone: surfaces.panel } as const;
 /** The light and the shadow under a node: what needs the human glows and casts the most. */
-const glow: Record<AgentState, { blur: number; shadow: number }> = { question: { blur: 26, shadow: 18 }, review: { blur: 26, shadow: 18 }, blocked: { blur: 12, shadow: 14 }, turn: { blur: 6, shadow: 11 }, waiting: { blur: 0, shadow: 9 }, parked: { blur: 0, shadow: 0 }, gone: { blur: 0, shadow: 5 } };
+const glow: Record<AgentState, { blur: number; shadow: number }> = { question: { blur: 26, shadow: 18 }, review: { blur: 26, shadow: 18 }, blocked: { blur: 12, shadow: 14 }, turn: { blur: 6, shadow: 11 }, waiting: { blur: 0, shadow: 9 }, gone: { blur: 0, shadow: 5 } };
 
 type Ctx = CanvasRenderingContext2D;
 type Box = { x: number; y: number; w: number; h: number };
@@ -180,7 +180,7 @@ function label(ctx: Ctx, n: AgentNode, r: Box, detail: "name" | "full", k: numbe
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillStyle = text.fg;
-  if (n.state === "parked") ctx.globalAlpha = PARKED_TEXT;
+  if (n.parked) ctx.globalAlpha = PARKED_TEXT;
   if (detail === "name") {
     ctx.fillText(fit(ctx, `${MIN_FONT}px ${MONO}`, n.ticket || n.vm, Math.max(10, r.w - 10)), r.x + r.w / 2, r.y + r.h / 2 + 0.5);
     ctx.globalAlpha = 1;
@@ -198,8 +198,8 @@ function label(ctx: Ctx, n: AgentNode, r: Box, detail: "name" | "full", k: numbe
     ctx.fillText(fit(ctx, WORD, "ticket unknown", room, WORDZ), r.x + r.w / 2, r.y + 24 * k);
   }
   const tag = agentLook(n).tag;
-  const word = (tag ? `${tag} · ` : "") + (n.state === "question" && n.question?.at !== undefined ? `? ${formatWait(Math.max(0, now - n.question.at))}` : `${STATE_WORD[n.state].glyph} ${n.state === "turn" ? "turn" : STATE_WORD[n.state].word}`);
-  ctx.fillStyle = n.state === "waiting" || n.state === "parked" || n.state === "gone" ? text.muted : c;
+  const word = (tag ? `${tag} · ` : "") + (n.state === "question" && n.question?.at !== undefined ? `? ${formatWait(Math.max(0, now - n.question.at))}` : `${STATE_WORD[n.state].glyph} ${n.state === "turn" ? "turn" : STATE_WORD[n.state].word}`) + (n.parked ? " · parked" : "");
+  ctx.fillStyle = n.state === "waiting" || n.state === "gone" ? text.muted : c;
   ctx.fillText(fit(ctx, WORD, word, room, WORDZ), r.x + r.w / 2, r.y + (unknown ? 37 : 32) * k);
   if (n.checkFailedAt !== undefined && n.checkFailedAt > now - REFUSAL_WINDOW_MS) {
     ctx.fillStyle = accents.refused;
@@ -214,9 +214,9 @@ function label(ctx: Ctx, n: AgentNode, r: Box, detail: "name" | "full", k: numbe
 }
 
 /** A node's body in one state at scale `s`: its light and shadow, its shape, its fill and its outline. `alpha` is for a transition. */
-function body(ctx: Ctx, state: AgentState, r: Box, res: number, flat: boolean, alpha: number, s = 1) {
+function body(ctx: Ctx, state: AgentState, r: Box, res: number, flat: boolean, alpha: number, s = 1, parked = false) {
   if (alpha <= 0) return;
-  ctx.globalAlpha = state === "parked" ? alpha * PARKED_DIM : alpha;
+  ctx.globalAlpha = parked && state !== "question" && state !== "review" ? alpha * PARKED_DIM : alpha;
   const sp = flat ? undefined : sprite(state, spriteRes(res, s));
   if (sp) (ctx as unknown as { drawImage(i: unknown, x: number, y: number, w: number, h: number): void }).drawImage(sp.canvas, r.x - sp.pad * s, r.y - sp.pad * s, (NODE_W + 2 * sp.pad) * s, (NODE_H + 2 * sp.pad) * s);
   shape(ctx, state, r, s);
@@ -458,7 +458,7 @@ export function drawGraph(ctx: Ctx, g: GraphStore, sel: Selection | undefined, f
         ctx.globalAlpha = 1;
       }
       ctx.fillStyle = c;
-      if (n.state === "parked") ctx.globalAlpha = PARKED_TEXT;
+      if (n.parked) ctx.globalAlpha = PARKED_TEXT;
       ctx.beginPath();
       ctx.arc(cx, cy, rad, 0, Math.PI * 2);
       ctx.fill();
@@ -480,7 +480,7 @@ export function drawGraph(ctx: Ctx, g: GraphStore, sel: Selection | undefined, f
       }
       continue;
     }
-    body(ctx, n.state, r, res, flat, 1, k);
+    body(ctx, n.state, r, res, flat, 1, k, !!n.parked);
     if (agentLook(n).doubleOutline) lead(ctx, n.state, r, k);
     if (selected) {
       ctx.lineWidth = 2;
@@ -615,7 +615,7 @@ export function drawMotion(ctx: Ctx, g: GraphStore, clock: number, w: number, h:
     const r = onScreen(cam, n);
     if (r.x + r.w < -40 || r.y + r.h < -40 || r.x > w + 40 || r.y > h + 40) continue;
     if (detail !== "dot" && n.prev !== undefined && n.changedAt !== undefined && clock - n.changedAt < TRANSITION_MS) {
-      body(ctx, n.prev, r, res, false, 1 - (clock - n.changedAt) / TRANSITION_MS, k);
+      body(ctx, n.prev, r, res, false, 1 - (clock - n.changedAt) / TRANSITION_MS, k, !!n.parked);
       // The old body covers the text under it on the scene: say it again.
       label(ctx, n, r, detail, k, g.now(), stateColour[n.state]);
       grow(r.x + r.w / 2, r.y + r.h / 2, r.w / 2 + 40 * k);
@@ -658,7 +658,7 @@ export function drawMotion(ctx: Ctx, g: GraphStore, clock: number, w: number, h:
     if (detail === "dot") continue;
     const a = 1 - (clock - l.at) / FADE_MS;
     const r = onScreen(cam, l.node);
-    body(ctx, l.node.state, r, res, false, a, k);
+    body(ctx, l.node.state, r, res, false, a, k, !!l.node.parked);
     ctx.globalAlpha = a;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";

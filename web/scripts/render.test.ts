@@ -369,9 +369,14 @@ test("a parked agent: the Agents section says since when and why, in the system'
 });
 
 test("a parked agent's row in the graph list says parked, and since when", () => {
-  const html = flat(render("agentrow", { ticket: "t", vm: "vm1", id: "a:vm1", state: "parked", parked: "12m", checked: false, edges: [] }));
+  const html = flat(render("agentrow", { ticket: "t", vm: "vm1", id: "a:vm1", state: "waiting", parked: { since: "12m", reason: "in-flight" }, checked: false, edges: [] }));
+  assert.match(html, /waiting · parked 12m · in-flight/);
+});
+
+test("a parked agent that waits on the human says both: PR to review, parked", () => {
+  const html = flat(render("agentrow", { ticket: "t", vm: "vm1", id: "a:vm1", state: "review", parked: { since: "12m", reason: "review" }, checked: false, edges: [] }));
   assert.match(html, /parked 12m/);
-  assert.doesNotMatch(html, /waiting/);
+  assert.match(html, /review/);
 });
 
 test("the timeline has parked · review and woken", () => {
