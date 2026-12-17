@@ -497,6 +497,7 @@ impl Regisseur {
                 a.turns = p.turns;
                 a.tokens = p.tokens;
                 a.in_turn = p.in_turn;
+                a.turn_messages = p.turn_messages;
                 a.failures = p.failures;
                 a.note_turn = p.note_turn;
                 a.turn_for = p.turn_for;
@@ -2173,6 +2174,7 @@ impl Regisseur {
             turns: 0,
             tokens: 0,
             in_turn: false,
+            turn_messages: Vec::new(),
             failures: 0,
             nudges: 0,
             asked: None,
@@ -2549,6 +2551,7 @@ mod tests {
             turns: 0,
             tokens: 0,
             in_turn: false,
+            turn_messages: Vec::new(),
             failures: 0,
             nudges: 0,
             asked: None,
@@ -2726,6 +2729,7 @@ mod tests {
             turns: 0,
             tokens: 0,
             in_turn: false,
+            turn_messages: Vec::new(),
             failures: 0,
             nudges: 0,
             asked: None,
