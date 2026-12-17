@@ -2,8 +2,8 @@
 
 **Parking** stops an agent's VM while it has nothing to do and keeps its disk, so it gives back its
 memory and its slot; **waking** boots it again from that disk when there's something for it. The
-agent doesn't notice: its next turn starts as every turn does. This is designed, not built: the
-first of the next steps in [build-order.md](../build-order.md#designed-not-built). It answers
+agent doesn't notice: its next turn starts as every turn does. Built, and on for workers in this
+repo's instance: [build-order.md](../build-order.md), step 11. It answers
 [regisseur.md](regisseur.md#open-questions)'s questions 1 (waiting VMs) and 2 (after a reboot),
 and architecture's question 9 ([architecture.md](../architecture.md#open-questions)).
 
@@ -92,12 +92,22 @@ goes into the first turn: the clone, `npm ci`, `cargo fetch`, the first build. S
 
 | | Goal | Done when |
 |---|---|---|
-| K1 | Parking on one host | With `review = "1m"` for the worker, a real ticket's worker reaches review and is parked within a minute or two: its VM is stopped (`jete ls`), it holds no slot (the next queued ticket starts), and the web app shows it parked. The human requests changes; the review wakes it, and it addresses the review in the same session, pushes, and is in review again. Rebooting hemlock with a parked agent and an in-flight one: both come back, and neither ticket is blocked. |
+| K1, **done** 17 December 2026 | Parking on one host | With `review = "1m"` for the worker, a real ticket's worker reaches review and is parked within a minute or two: its VM is stopped (`jete ls`), it holds no slot (the next queued ticket starts), and the web app shows it parked. The human requests changes; the review wakes it, and it addresses the review in the same session, pushes, and is in review again. Rebooting hemlock with a parked agent and an in-flight one: both come back, and neither ticket is blocked. |
+
+K1 was run on a throwaway ticket, with failures on purpose, rather than waiting for a reboot:
+parked a minute after review, woken by a review in 4 s once regisseur saw it (about 30 s of GitHub
+polling before that), in the same session each time; a wake cut short (the VM started behind
+regisseur's back) stopped again; a park cut short (the VM stopped mid-turn) parked as
+`host-restart`, woken, and told its turn was cut short; with one slot, an idle agent waiting on a
+question was parked to make room; with the policy removed, a parked agent still woke on its review;
+with barre down, three tries, then `wake-failed` with the slot freed. The reboot itself and the disk
+floor weren't run on the host; the tests cover both. The web app keeps a parked agent's question
+or pull request in Needs you: parking may show, quietly, but never hides what waits on the human.
 
 ## Open questions
 
 1. **How long a parked VM is kept** when its ticket stays open for weeks: forever (its disk is the
    cost), or until a limit, after which the ticket is told and blocked.
-2. **Waking order** when several parked agents and queued tickets wait for one slot: parked agents
-   first (they're further along), then the queue, oldest first. To check against real use.
+2. ~~**Waking order**~~ Built so: wakes first, in the order their messages came, then the queue;
+   with every slot running, the agent idle longest whose role has a policy is parked to make room.
 3. **The lead's parking** default: off until the human turns it on.
