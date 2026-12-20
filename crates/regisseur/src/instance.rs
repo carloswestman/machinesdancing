@@ -217,6 +217,75 @@ pub fn github_repo(url: &str) -> Option<String> {
     crate::is_repo(r).then(|| r.to_string())
 }
 
+/// The required fields of regisseur's own type `name`, from its schema, as
+/// "`field` (description), ...": what an agent is told in its preamble, so
+/// no hand-written list can drift from the schema.
+pub fn required_fields(name: &str) -> String {
+    let schema: Value = BUILTIN
+        .iter()
+        .find(|(b, _)| *b == name)
+        .and_then(|(_, s)| serde_json::from_str(s).ok())
+        .unwrap_or_default();
+    let props = &schema["properties"];
+    schema["required"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(|f| match props[f]["description"].as_str() {
+            Some(d) => format!("`{f}` ({})", d.trim_end_matches('.')),
+            None => format!("`{f}`"),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The properties of `schema`, at any depth, with no `description` (a
+/// property that is a local `$ref` has its target's), as dotted paths.
+pub fn undescribed_fields(schema: &Value) -> Vec<String> {
+    fn described(root: &Value, v: &Value) -> bool {
+        if v.get("description")
+            .is_some_and(|d| d.as_str().is_some_and(|d| !d.trim().is_empty()))
+        {
+            return true;
+        }
+        v.get("$ref")
+            .and_then(Value::as_str)
+            .and_then(|r| r.strip_prefix('#'))
+            .and_then(|p| root.pointer(p))
+            .is_some_and(|t| described(root, t))
+    }
+    fn walk(root: &Value, v: &Value, path: &str, out: &mut Vec<String>) {
+        let Some(o) = v.as_object() else { return };
+        if let Some(props) = o.get("properties").and_then(Value::as_object) {
+            for (k, p) in props {
+                let at = if path.is_empty() {
+                    k.clone()
+                } else {
+                    format!("{path}.{k}")
+                };
+                if !described(root, p) {
+                    out.push(at.clone());
+                }
+                walk(root, p, &at, out);
+            }
+        }
+        for k in ["items", "additionalProperties"] {
+            if let Some(i) = o.get(k) {
+                walk(root, i, path, out);
+            }
+        }
+        if let Some(defs) = o.get("$defs").and_then(Value::as_object) {
+            for (k, d) in defs {
+                walk(root, d, &format!("$defs.{k}"), out);
+            }
+        }
+    }
+    let mut out = vec![];
+    walk(schema, schema, "", &mut out);
+    out
+}
+
 impl Instance {
     /// Reads and checks `dir/instance.toml`.
     pub fn load(dir: &Path) -> Result<Instance, String> {
@@ -343,6 +412,40 @@ impl Instance {
             self.mime_config(name)?;
         }
         Ok(())
+    }
+
+    /// Warnings, one per field without a `description` in a type a channel
+    /// carries, regisseur's own or the instance's: the type, the field and
+    /// the file. Not errors: an instance that hasn't described its fields
+    /// yet still loads.
+    pub fn description_warnings(&self) -> Vec<String> {
+        let Some(mime) = &self.mime else {
+            return vec![];
+        };
+        let names: BTreeSet<&String> = mime.channels.iter().flat_map(|c| &c.types).collect();
+        let mut out = vec![];
+        for t in names {
+            let (file, text) = if let Some((_, s)) = BUILTIN.iter().find(|(b, _)| b == t) {
+                (format!("regisseur's types/{t}.json"), s.to_string())
+            } else if let Some(f) = mime.types.get(t) {
+                let path = self.dir.join(f);
+                match std::fs::read_to_string(&path) {
+                    Ok(s) => (path.display().to_string(), s),
+                    Err(_) => continue, // mime_config reports it
+                }
+            } else {
+                continue;
+            };
+            let Ok(schema) = serde_json::from_str::<Value>(&text) else {
+                continue;
+            };
+            for field in undescribed_fields(&schema) {
+                out.push(format!(
+                    "type {t}: field {field} has no description ({file})"
+                ));
+            }
+        }
+        out
     }
 
     pub fn settings(&self) -> &Settings {
@@ -513,6 +616,40 @@ from = "worker"
 to = "system"
 types = ["ready-for-review"]
 "#;
+
+    #[test]
+    fn every_field_of_regisseurs_own_types_has_a_description() {
+        let mut bad = vec![];
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("types");
+        for e in std::fs::read_dir(dir).unwrap() {
+            let path = e.unwrap().path();
+            let schema: Value =
+                serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            for f in undescribed_fields(&schema) {
+                bad.push(format!("{}: {f}", path.display()));
+            }
+        }
+        assert!(bad.is_empty(), "undescribed fields: {bad:#?}");
+    }
+
+    #[test]
+    fn an_undescribed_field_in_an_instance_type_warns_but_loads() {
+        let dir = std::env::temp_dir().join(format!("regisseur-describe-{}", std::process::id()));
+        let inst = sample(&dir, "", SYSTEM).unwrap();
+        assert!(inst.description_warnings().is_empty());
+        std::fs::write(
+            dir.join("mime/question.json"),
+            r#"{"type": "object", "properties": {"text": {"type": "string"}, "ok": {"description": "d", "type": "string"}}}"#,
+        )
+        .unwrap();
+        let w = Instance::load(&dir).unwrap().description_warnings();
+        assert_eq!(w.len(), 1, "{w:?}");
+        assert!(
+            w[0].contains("type question") && w[0].contains("field text"),
+            "{w:?}"
+        );
+        assert!(w[0].contains("question.json"), "{w:?}");
+    }
 
     #[test]
     fn a_parking_policy_names_real_states_and_durations() {

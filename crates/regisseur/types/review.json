@@ -6,9 +6,9 @@
   "required": ["pull_request", "review", "state", "by"],
   "additionalProperties": false,
   "properties": {
-    "pull_request": {"type": "string", "pattern": "^https://github\\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+$"},
-    "review": {"type": "string", "minLength": 1},
-    "state": {"enum": ["changes-requested", "commented"]},
-    "by": {"type": "string", "minLength": 1}
+    "pull_request": {"description": "The URL of your pull request.", "type": "string", "pattern": "^https://github\\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+$"},
+    "review": {"description": "The review's text, or where to read it.", "type": "string", "minLength": 1},
+    "state": {"description": "changes-requested or commented.", "enum": ["changes-requested", "commented"]},
+    "by": {"description": "Who reviewed.", "type": "string", "minLength": 1}
   }
 }

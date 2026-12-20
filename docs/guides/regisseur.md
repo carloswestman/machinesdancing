@@ -140,6 +140,17 @@ from `system`, a sentence with the ticket's file and pull request in `refs`. It 
 `system → ROLE` carrying `progress` for each role that can propose, and the instance doesn't load
 without it. `progress` is the instance's own type; its schema has to accept `{"text": "..."}`.
 
+## Message types and their schemas
+
+Each message type's schema is the one place its fields are described. regisseur's own types
+(`task`, `ready-for-review`, `note`, ...) live in `crates/regisseur/types/`; the instance's own
+(like `progress`) are the files named in its `[mime.types]`. **Every field needs a `description`**:
+agents read it, with `mime types TYPE` and in the error of a refused message, and the worker
+preamble's list of `ready-for-review`'s fields is generated from it. `regisseur check` warns, naming
+the type, the field and the file, for each field of a type a channel carries that has none; it's a
+warning, so an instance without descriptions yet still loads. A test makes it an error for
+regisseur's own types.
+
 ## A lead
 
 A role with `delivers = "messages"` is a lead: an agent the human talks with, that proposes tickets

@@ -104,8 +104,13 @@ impl Compiled {
         if errors.is_empty() {
             Ok(())
         } else {
+            let schema = self
+                .config
+                .types
+                .get(type_)
+                .map_or_else(String::new, |s| s.to_string());
             Err(format!(
-                "body doesn't match the schema of {type_}: {}",
+                "body doesn't match the schema of {type_}: {}; expected: {schema}",
                 errors.join("; ")
             ))
         }
@@ -195,6 +200,16 @@ mod tests {
         let e = c.check_body("question", &json!({"txt": "x"})).unwrap_err();
         assert!(e.contains("text"), "{e}");
         assert!(c.check_body("nope", &json!({})).is_err());
+        // The error ends with the schema, on one line.
+        let e = c
+            .check_body("question", &json!({"commit": "x"}))
+            .unwrap_err();
+        let (_, schema) = e.split_once("; expected: ").unwrap();
+        assert!(!schema.contains('\n'));
+        assert_eq!(
+            serde_json::from_str::<Value>(schema).unwrap(),
+            c.config.types["question"]
+        );
     }
 
     #[test]
@@ -227,5 +242,33 @@ mod tests {
         assert!(!is_vm_id("330789CE"));
         assert!(!is_vm_id("../x"));
         assert!(!is_vm_id(""));
+    }
+}
+
+#[cfg(test)]
+mod refusal_tests {
+    use super::*;
+
+    #[test]
+    fn a_body_with_commit_is_refused_with_head_in_the_schema() {
+        let mut c = tests_config();
+        c.types.insert(
+            "ready-for-review".into(),
+            json!({"type": "object", "required": ["head"], "additionalProperties": false,
+                   "properties": {"head": {"description": "the output of git rev-parse HEAD", "type": "string"}}}),
+        );
+        let c = Compiled::new(c).unwrap();
+        let e = c
+            .check_body("ready-for-review", &json!({"commit": "abc"}))
+            .unwrap_err();
+        let (_, schema) = e.split_once("; expected: ").unwrap();
+        assert!(schema.contains("\"head\""), "{e}");
+    }
+
+    fn tests_config() -> Config {
+        Config {
+            role: "worker".into(),
+            ..Default::default()
+        }
     }
 }

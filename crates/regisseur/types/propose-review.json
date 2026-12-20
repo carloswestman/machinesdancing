@@ -6,8 +6,8 @@
   "required": ["pull_request", "verdict", "text"],
   "additionalProperties": false,
   "properties": {
-    "pull_request": {"type": "string", "pattern": "^https://github\\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+$"},
-    "verdict": {"enum": ["approve", "changes", "comment"]},
-    "text": {"type": "string", "minLength": 1, "maxLength": 65536}
+    "pull_request": {"description": "The URL of the pull request reviewed.", "type": "string", "pattern": "^https://github\\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+$"},
+    "verdict": {"description": "approve, changes or comment.", "enum": ["approve", "changes", "comment"]},
+    "text": {"description": "The review, as Markdown: the commit reviewed, what you ran and its results, what you saw (for a web change), what you couldn't check.", "type": "string", "minLength": 1, "maxLength": 65536}
   }
 }

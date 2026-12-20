@@ -104,6 +104,9 @@ async fn run(cli: Cli) -> Result<(), String> {
                 instance.display(),
                 inst.roles.keys().collect::<Vec<_>>()
             );
+            for w in inst.description_warnings() {
+                eprintln!("warning: {w}");
+            }
             if let Some(w) = work {
                 let c = regisseur::work::Checkout::new("", &w);
                 let mut bad = 0;
