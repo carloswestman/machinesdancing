@@ -108,6 +108,11 @@ async fn run(cli: Cli) -> Result<(), String> {
                 .description_warnings()
                 .into_iter()
                 .chain(inst.headline_warnings())
+                .chain(
+                    inst.roles
+                        .keys()
+                        .flat_map(|r| regisseur::instructions::check_role(&inst, r).1),
+                )
             {
                 eprintln!("warning: {w}");
             }

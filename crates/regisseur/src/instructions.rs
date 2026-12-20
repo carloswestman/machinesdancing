@@ -1,0 +1,333 @@
+//! What an agent is told first (docs/design/instructions.md): the role's
+//! instructions (the instance's file, or the lifecycle's default), then the
+//! contract regisseur generates, then the task message.
+//!
+//! The contract is the lifecycle's own sentences and one sentence for each
+//! protocol type the role has a channel for. It is always there: regisseur's
+//! code relies on it.
+
+use std::collections::BTreeSet;
+use std::path::{Component, Path};
+
+use crate::instance::{self, Instance};
+
+/// The default instructions of a lifecycle, for a role with none of its own.
+const DEFAULT_PULL_REQUEST: &str = include_str!("../roles/pull-request.md");
+const DEFAULT_MESSAGES: &str = include_str!("../roles/messages.md");
+
+/// Placeholders every lifecycle fills.
+const COMMON: &[&str] = &["role", "ticket", "workspace"];
+const PULL_REQUEST: &[&str] = &["repo", "branch"];
+const MESSAGES: &[&str] = &["clones", "work"];
+
+/// What a type's sentence says, once, for every role that has a channel for
+/// the type. `{fields}` is the required fields of `ready-for-review`, from
+/// its schema. Types with no sentence here (`task`, which is the message
+/// below; an instance's own types) say what they are in `mime types`.
+const SENTENCES: &[(&str, &str)] = &[
+    (
+        "question",
+        "If you're blocked on a decision that's the human's, ask with `question` and end your turn: \
+         the answer comes back as your next prompt.",
+    ),
+    (
+        "ready-for-review",
+        "When the pull request is open and your last commit is pushed, send ready-for-review to \
+         system, with the fields {fields}, and end your turn. The system checks it; if something's \
+         missing, it says what.",
+    ),
+    (
+        "not-ready",
+        "If the system answers with `not-ready`, it names what's missing: fix that, push, and send \
+         ready-for-review again.",
+    ),
+    (
+        "review",
+        "After that, the system may send you a `review` of your pull request (read it with `gh`). \
+         Address it, push, and send ready-for-review again.",
+    ),
+    (
+        "conflict",
+        "The system may send you a `conflict` with main. Resolve it, push, and send \
+         ready-for-review again.",
+    ),
+    (
+        "note",
+        "The human may send a note. It isn't a new task: answer it in that same turn with a `reply` \
+         to human naming it (`\"note\"` set to its id in the body), and then carry on.",
+    ),
+    (
+        "propose-ticket",
+        "If you find work outside your own ticket, propose a ticket with `propose-ticket` to system \
+         (the mime skill says how) and don't do it in your own work. It becomes a draft that only \
+         the human can queue, edit or discard.",
+    ),
+    (
+        "proposed",
+        "The system answers each proposal with `proposed`: the ticket's id and what became of it.",
+    ),
+    (
+        "progress",
+        "The system tells you what became of the tickets you proposed (queued, in review, done, \
+         blocked, cancelled, discarded) with `progress`.",
+    ),
+    (
+        "propose-review",
+        "Send your review of a pull request to the human as `propose-review`.",
+    ),
+];
+
+/// The facts of one agent, for the placeholders and the contract.
+pub struct Facts<'a> {
+    pub role: &'a str,
+    pub ticket: &'a str,
+    pub workspace: &'a str,
+    /// OWNER/REPO and branch: a role that delivers a pull request.
+    pub repo: &'a str,
+    pub branch: &'a str,
+    /// The read-only clones' repos and the work repo: a role that delivers
+    /// messages.
+    pub repos: &'a [String],
+    pub work: &'a str,
+}
+
+/// The placeholders an instructions file of a role that delivers
+/// `delivers` may use.
+pub fn placeholders(delivers: &str) -> Vec<&'static str> {
+    let own = if delivers == "messages" {
+        MESSAGES
+    } else {
+        PULL_REQUEST
+    };
+    COMMON.iter().chain(own).copied().collect()
+}
+
+/// The `{name}` placeholders in `text`: lowercase letters and underscores
+/// between braces, so JSON in an example isn't taken for one.
+fn names(text: &str) -> Vec<&str> {
+    let mut out = vec![];
+    let mut rest = text;
+    while let Some(i) = rest.find('{') {
+        rest = &rest[i + 1..];
+        if let Some(j) = rest.find('}') {
+            let n = &rest[..j];
+            if !n.is_empty() && n.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
+                out.push(n);
+            }
+        }
+    }
+    out
+}
+
+/// The placeholders in `text` that a role delivering `delivers` doesn't have.
+pub fn unknown_placeholders(text: &str, delivers: &str) -> Vec<String> {
+    let known = placeholders(delivers);
+    let mut bad: Vec<String> = names(text)
+        .into_iter()
+        .filter(|n| !known.contains(n))
+        .map(|n| format!("{{{n}}}"))
+        .collect();
+    bad.dedup();
+    bad
+}
+
+fn clones(f: &Facts) -> String {
+    if f.repos.is_empty() {
+        "none".to_string()
+    } else {
+        f.repos
+            .iter()
+            .map(|r| format!("{}/{r}", f.workspace))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
+/// `text` with its placeholders replaced.
+fn fill(text: &str, delivers: &str, f: &Facts) -> String {
+    let mut out = text.to_string();
+    let mut values = vec![
+        ("role", f.role.to_string()),
+        ("ticket", f.ticket.to_string()),
+        ("workspace", f.workspace.to_string()),
+    ];
+    if delivers == "messages" {
+        values.push(("clones", clones(f)));
+        values.push(("work", f.work.to_string()));
+    } else {
+        values.push(("repo", f.repo.to_string()));
+        values.push(("branch", f.branch.to_string()));
+    }
+    for (k, v) in values {
+        out = out.replace(&format!("{{{k}}}"), &v);
+    }
+    out
+}
+
+/// The types `role` has a channel for, sending or receiving.
+fn role_types<'a>(inst: &'a Instance, role: &str) -> BTreeSet<&'a str> {
+    inst.mime
+        .iter()
+        .flat_map(|m| &m.channels)
+        .filter(|c| c.from == role || c.to == role)
+        .flat_map(|c| c.types.iter().map(String::as_str))
+        .collect()
+}
+
+/// The contract: the lifecycle's sentences, then one for each type the
+/// role has a channel for, then the pointer to the task.
+pub fn contract(inst: &Instance, role: &str, f: &Facts) -> String {
+    let messages = inst.delivers_messages(role);
+    let mut lines: Vec<String> = if messages {
+        vec![
+            format!(
+                "There's no branch and no pull request: your ticket stays open until the human \
+                 stops it. Read-only clones of the repos you work with, on their default branch, \
+                 are in {}: {}. You can't push, open a pull request, merge, or change a ticket's \
+                 state; git and gh are signed in to read.",
+                f.workspace,
+                clones(f)
+            ),
+            format!(
+                "The work repo, {}, has the tickets in `tickets/`: read them with `gh` to see \
+                 what exists and what became of it.",
+                f.work
+            ),
+        ]
+    } else {
+        vec![
+            format!(
+                "Your workspace is {}, a clone of https://github.com/{}, on the branch {}, with \
+                 git and gh signed in for it.",
+                f.workspace, f.repo, f.branch
+            ),
+            format!(
+                "Deliver the work as a pull request from {}. You can't merge: the human does.",
+                f.branch
+            ),
+        ]
+    };
+    lines.push(
+        "You reach the human and the system with the mime command (the mime skill says how; \
+         `mime types` says what you may send)."
+            .into(),
+    );
+    let types = role_types(inst, role);
+    for (t, sentence) in SENTENCES {
+        if types.contains(t) {
+            lines
+                .push(sentence.replace("{fields}", &instance::required_fields("ready-for-review")));
+        }
+    }
+    if messages {
+        lines.push(
+            "There's no ready-for-review for you. When you've said what you have to say, end your \
+             turn: the next message wakes you."
+                .into(),
+        );
+    }
+    let mut out: String = lines.iter().map(|l| format!("- {l}\n")).collect();
+    out.push_str("\nYour task is the message below.");
+    out
+}
+
+/// The role's instructions: its file in the instance, or the lifecycle's
+/// default, with the placeholders filled.
+pub fn instructions(inst: &Instance, role: &str, f: &Facts) -> Result<String, String> {
+    let r = inst
+        .roles
+        .get(role)
+        .ok_or_else(|| format!("no role {role}"))?;
+    let text = match &r.instructions {
+        Some(path) => {
+            let p = inst.dir.join(path);
+            std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?
+        }
+        None if r.delivers == "messages" => DEFAULT_MESSAGES.to_string(),
+        None => DEFAULT_PULL_REQUEST.to_string(),
+    };
+    Ok(fill(text.trim(), &r.delivers, f))
+}
+
+/// What the agent is told before its task: the instructions, then the
+/// contract.
+pub fn preamble(inst: &Instance, role: &str, f: &Facts) -> Result<String, String> {
+    let i = instructions(inst, role, f)?;
+    let c = contract(inst, role, f);
+    Ok(if i.is_empty() {
+        c
+    } else {
+        format!("{i}\n\n{c}")
+    })
+}
+
+/// A path in the instance repo, as `instructions` names it: relative, and
+/// staying inside the repo.
+pub fn relative(path: &str) -> bool {
+    let p = Path::new(path);
+    !path.is_empty()
+        && p.components()
+            .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+}
+
+/// The problems with a role's `instructions` (errors), and the types its
+/// text names in backticks that the role has no channel for (warnings).
+pub fn check_role(inst: &Instance, role: &str) -> (Vec<String>, Vec<String>) {
+    let (mut errors, mut warnings) = (vec![], vec![]);
+    let Some(r) = inst.roles.get(role) else {
+        return (errors, warnings);
+    };
+    let Some(path) = &r.instructions else {
+        return (errors, warnings);
+    };
+    if !relative(path) {
+        errors.push(format!(
+            "role {role}: instructions {path} must be a path inside the instance repo"
+        ));
+        return (errors, warnings);
+    }
+    let p = inst.dir.join(path);
+    let text = match std::fs::read_to_string(&p) {
+        Ok(t) => t,
+        Err(e) => {
+            errors.push(format!("role {role}: instructions {}: {e}", p.display()));
+            return (errors, warnings);
+        }
+    };
+    for n in unknown_placeholders(&text, &r.delivers) {
+        errors.push(format!(
+            "role {role}: {path} uses {n}, which a role that delivers {} doesn't have; there are: {}",
+            r.delivers,
+            placeholders(&r.delivers)
+                .iter()
+                .map(|n| format!("{{{n}}}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    let mine = role_types(inst, role);
+    let mut known: BTreeSet<&str> = instance::BUILTIN.iter().map(|(n, _)| *n).collect();
+    known.extend(
+        inst.mime
+            .iter()
+            .flat_map(|m| m.types.keys().map(String::as_str)),
+    );
+    known.extend(
+        inst.mime
+            .iter()
+            .flat_map(|m| &m.channels)
+            .flat_map(|c| c.types.iter().map(String::as_str)),
+    );
+    let mut seen = BTreeSet::new();
+    for (i, part) in text.split('`').enumerate() {
+        if i % 2 == 1 && known.contains(part) && !mine.contains(part) && seen.insert(part) {
+            warnings.push(format!(
+                "role {role}: {path} names `{part}`, which {role} has no channel to send or receive"
+            ));
+        }
+    }
+    (errors, warnings)
+}
+
+#[cfg(test)]
+mod tests;

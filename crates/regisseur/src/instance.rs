@@ -86,6 +86,10 @@ pub struct Role {
     pub harness: String,
     #[serde(default = "pull_request")]
     pub delivers: String,
+    /// A Markdown file in the instance repo: what the role is for and how
+    /// the team works. The lifecycle's default if it's left out.
+    #[serde(default)]
+    pub instructions: Option<String>,
     #[serde(default)]
     pub budget: Budget,
     /// How many open drafts (`state: draft`, proposed by it) one VM of the
@@ -420,6 +424,10 @@ impl Instance {
             }
             // And the attach configuration must build.
             self.mime_config(name)?;
+            let (errors, _) = crate::instructions::check_role(self, name);
+            if let Some(e) = errors.into_iter().next() {
+                return Err(e);
+            }
         }
         Ok(())
     }
