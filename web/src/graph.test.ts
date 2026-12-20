@@ -594,3 +594,24 @@ test("the events agent.wake-failing and agent.woken set and clear wakeFailing", 
   g.apply(line("regisseur", "w", { event: "agent.woken", at: T(4), vm: "a", ticket: "t-a", failing_since: T(3) }));
   assert.equal(g.nodes.get("a")!.wakeFailing, undefined);
 });
+
+test("a parked node whose wake keeps failing says so and is not drawn quiet, with or without a wait", async () => {
+  const { nodeWord, quiet } = await import("./graphDraw.ts");
+  const g = new GraphStore(false);
+  const R = "01JAAAAAAAAAAAAAAAAAAAAAAA";
+  const base = { role: "worker", status: "parked", turns: 1, tokens: 1, in_turn: false, parked_since: T(1), parked_reason: "in-flight" };
+  const wake_failing = { since: T(2), error: "boom" };
+  g.syncTickets([
+    { ticket: "t-q", state: "in-flight", agents: [{ ...base, vm: "q" }] },
+    { ticket: "t-f", state: "in-flight", agents: [{ ...base, vm: "f", wake_failing }] },
+    { ticket: "t-r", state: "review", pull_request: "https://github.com/x/y/pull/1", agents: [{ ...base, vm: "r", wake_failing, waiting_for_human: { message: R, type: "ready-for-review" } }] },
+  ] as never);
+  const now = Date.now();
+  const [q, f, r] = ["q", "f", "r"].map((v) => g.nodes.get(v)!);
+  assert.equal(nodeWord(q, now), "◌ parked");
+  assert.equal(quiet(q), true);
+  assert.equal(nodeWord(f, now), "parked · can't wake");
+  assert.equal(quiet(f), false);
+  assert.equal(nodeWord(r, now), "? review · parked · can't wake");
+  assert.equal(quiet(r), false);
+});

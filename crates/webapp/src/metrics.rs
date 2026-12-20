@@ -197,6 +197,7 @@ const TIMELINE: &[&str] = &[
     "agent.removed",
     "agent.parked",
     "agent.woken",
+    "agent.wake-failing",
     "turn.started",
     "turn.ended",
     "not-ready",
@@ -1206,11 +1207,11 @@ mod tests {
     #[test]
     fn the_timeline_holds_parked_and_woken() {
         let mut st = State::default();
-        for (i, name) in ["agent.parked", "agent.woken"].iter().enumerate() {
+        for (i, name) in ["agent.parked", "agent.woken", "agent.wake-failing"].iter().enumerate() {
             st.fold_regisseur(&json!({"id": format!("{i}"), "at": format!("2026-12-17T19:0{i}:00Z"), "event": name, "vm": "v", "ticket": "t-a", "reason": "review"}));
         }
         let (events, _) = st.timeline("t-a").unwrap();
-        assert_eq!(events.len(), 2);
+        assert_eq!(events.len(), 3, "agent.wake-failing is on the Timeline");
     }
 
     #[test]

@@ -112,7 +112,7 @@ const NeedsList = memo(
                     {a.kind === "question" ? `${m.label}${a.waited === undefined ? "" : `, ${formatWait(a.waited)}`}` : m.label}
                   </span>
                   <span className="shrink-0 font-mono">{a.ticket || a.vm}</span>
-                  <span className="min-w-0 truncate text-muted">{a.kind === "question" ? graph.title(a.ticket ?? "") ?? a.text : a.kind === "wake-failing" ? `· ${a.text}${a.waited === undefined ? "" : ` · since ${formatWait(a.waited)}`}` : a.text}</span>
+                  <span className="min-w-0 truncate text-muted">{a.kind === "question" ? graph.title(a.ticket ?? "") ?? a.text : a.kind === "wake-failing" ? `· ${a.text}${a.waited === undefined ? "" : ` · for ${formatWait(a.waited)}`}` : a.text}</span>
                 </button>
               </li>
             );
@@ -549,7 +549,7 @@ export const GraphPage = memo(function GraphPage({ live, list }: { live: Live; l
           {showCanvas && <GraphCanvas graph={g} selected={sel} onSelect={select} attached={!!live.time} />}
           {live.time && <TimeBar time={live.time} attached={showCanvas} />}
           <p className="mt-1 text-xs text-muted">
-            <span aria-hidden>● </span>in a turn · <span aria-hidden>○ </span>waiting · <span aria-hidden>◌ </span>parked · <span aria-hidden>■ </span>blocked · <span aria-hidden>? </span>question waiting · <span aria-hidden>✕ </span>refused · <span aria-hidden>∅ </span>gone
+            <span aria-hidden>● </span>in a turn · <span aria-hidden>○ </span>waiting · <span aria-hidden>◌ </span>parked · <span aria-hidden>■ </span>blocked · <span aria-hidden>◌ </span>can't wake · <span aria-hidden>? </span>question waiting · <span aria-hidden>✕ </span>refused · <span aria-hidden>∅ </span>gone
           </p>
           {live.time && <Marks time={live.time} />}
         </div>
