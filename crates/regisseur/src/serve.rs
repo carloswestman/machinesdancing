@@ -3071,7 +3071,7 @@ mod tests {
     fn the_preamble_names_the_fields_from_the_schema() {
         let p = preamble(&test_agent());
         assert!(
-            p.contains("`head` (The output of `git rev-parse HEAD` after the last push"),
+            p.contains("`head` (the output of `git rev-parse HEAD` after the last push"),
             "{p}"
         );
         assert!(

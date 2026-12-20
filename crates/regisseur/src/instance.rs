@@ -233,7 +233,17 @@ pub fn required_fields(name: &str) -> String {
         .flatten()
         .filter_map(Value::as_str)
         .map(|f| match props[f]["description"].as_str() {
-            Some(d) => format!("`{f}` ({})", d.trim_end_matches('.')),
+            Some(d) => {
+                // Lower-case a first word's capital, so it reads mid-sentence.
+                let mut c = d.trim_end_matches('.').chars();
+                let text = match (c.next(), c.clone().next()) {
+                    (Some(a), Some(b)) if a.is_uppercase() && b.is_lowercase() => {
+                        format!("{}{}", a.to_lowercase(), c.as_str())
+                    }
+                    _ => d.trim_end_matches('.').to_string(),
+                };
+                format!("`{f}` ({text})")
+            }
             None => format!("`{f}`"),
         })
         .collect::<Vec<_>>()
@@ -620,13 +630,11 @@ types = ["ready-for-review"]
     #[test]
     fn every_field_of_regisseurs_own_types_has_a_description() {
         let mut bad = vec![];
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("types");
-        for e in std::fs::read_dir(dir).unwrap() {
-            let path = e.unwrap().path();
-            let schema: Value =
-                serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let ticket = ("ticket", include_str!("../types/ticket.json"));
+        for (name, text) in BUILTIN.iter().chain([&ticket]) {
+            let schema: Value = serde_json::from_str(text).unwrap();
             for f in undescribed_fields(&schema) {
-                bad.push(format!("{}: {f}", path.display()));
+                bad.push(format!("types/{name}.json: {f}"));
             }
         }
         assert!(bad.is_empty(), "undescribed fields: {bad:#?}");
