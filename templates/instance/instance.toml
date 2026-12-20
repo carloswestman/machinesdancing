@@ -1,7 +1,6 @@
 # The instance: one team's setup of machinesdancing (docs/design/instances.md).
 # This file is complete as it stands. Change what the README's "Change first" says;
 # `regisseur check .` tells you whether it still loads.
-#
 # OWNER, CODE-REPO and WORK-REPO are placeholders: scripts/new-instance fills them in.
 name = "example"
 
