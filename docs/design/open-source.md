@@ -31,6 +31,29 @@ Not built.
 | Build from source | Mac → hemlock | On the Linux host itself, natively; the Mac loop stays as one developer option |
 | Run agents for their team | Copy the author's instance and guess | Copy the **instance template**, fill in the GitHub Apps and the Claude token |
 
+## Where machinesdancing stops
+
+Today `ansible/site.yml` takes a fresh Ubuntu Server and manages the whole machine: who may log in
+and with which keys (removing any other), passwordless sudo, the hostname, unattended upgrades,
+the network cards, an LVM volume it formats, the tailnet. That's right for a machine given over to
+it, and wrong to ask of a stranger: they'd need a box just for trying the project.
+
+So machinesdancing **installs onto a Linux machine you already run, beside what's there**, and
+doesn't manage the machine. A host that also serves something else, like the pool's
+[shared hosts](pool.md#decisions), is the normal case.
+
+| Stays in machinesdancing (running it) | Moves to your inventory repo (your machine) |
+|---|---|
+| Firecracker and the jailer, the guest kernel and image, the VMs' routing and firewall rules, VM storage, credentials' directories, jete, barre, mime, regisseur, the web app | Admin users and SSH keys (`access`), hostname, timezone, upgrades (`base`), Tailscale, the network cards (`network`'s wired interfaces) |
+
+**VM storage** needs XFS with reflinks, for instant per-VM copies. Today the role creates an LVM
+volume on `ubuntu-vg` and formats it. It will take one of three, in this order of preference: a
+mount point you give that's already XFS with reflinks; an LVM volume group to make one in (today's
+way); or, with neither, a file-backed XFS image on any disk, slower but enough to try.
+
+The roles move out as they are: an owner's inventory repo can keep using them from its own
+checkout, as it uses any role.
+
 ## Three repos for a user
 
 What changed for agents in [instructions.md](instructions.md) applies to hosts too: the tools are
@@ -39,13 +62,21 @@ this repo's, and everything about one owner's setup lives in that owner's repos.
 | Repo | Holds | Who has one |
 |---|---|---|
 | **machinesdancing** (this one) | The tools, the Ansible roles, the guest image's recipe, the templates, the releases | Everyone uses the same |
-| **A pool repo** (new) | The owner's hosts: inventory, per-host settings (network card, disks, memory budget), admin keys, how the web app is reached, which release to install | One per owner, as [pool.md](pool.md) defines a pool |
+| **An inventory repo** (new) | The owner's hosts: inventory, per-host settings (network card, disks, memory budget), admin keys, how the web app is reached, which release to install | One per owner, as [pool.md](pool.md) defines a pool |
 | **An instance repo** (as today) | Roles, channels, message types, instructions and skills, budgets, parking | One per team or project, plus its work repo |
 
-The author's own setup becomes a private pool repo (hemlock) and the existing instance repo. This
-repo keeps only **templates**, under `templates/pool/` and `templates/instance/`: complete and
+An owner's inventory repo takes machinesdancing's roles at a released version (`ansible-galaxy` requirements pointing at a tag), so upgrading is changing one line. This
+repo keeps only **templates**, under `templates/inventory/` and `templates/instance/`: complete and
 working, with placeholders, versioned with the tools, so a template always matches the release it
-came with. `scripts/new-pool DIR` and `scripts/new-instance DIR` copy them and say what to fill in.
+came with. `scripts/new-inventory DIR` and `scripts/new-instance DIR` copy them into new repos and say what to
+fill in.
+
+Templates in this repo, not one combined repo, because the parts can't share one: this repo is
+public and the same for everyone, an inventory repo holds keys and host names, and regisseur reads
+an instance from its own repo, which decides who may change an agent's rules. Templates here are
+also the best example a reader can browse, and they're versioned with the release they match.
+GitHub template repos would add a "Use this template" button, but drift from the release; a
+script does the same from the right version.
 
 ## Releases
 
@@ -56,9 +87,9 @@ its front end. That makes releases simple:
   and the web app (with `web/dist` embedded), builds the guest image, and publishes them as a
   GitHub release with a `SHA256SUMS` file. The guest kernel is already a pinned download; the
   release names its version and checksum.
-- **Ansible installs a release.** The pool repo says `machinesdancing_version: v0.1.0`; the roles
+- **Ansible installs a release.** The inventory repo says `machinesdancing_version: v0.1.0`; the roles
   download that release's assets, check them against `SHA256SUMS`, and install them. The roles stay
-  in this repo; the pool repo's playbook pulls them in at the matching version.
+  in this repo; the inventory repo's playbook pulls them in at the matching version.
 - **Building from source stays.** `machinesdancing_version: source` builds on the host itself
   (rustup, a C toolchain, Node), as an unprivileged user. On Linux, `cargo test` already runs in
   place, so a contributor on a Linux machine with KVM can run every test there. The Mac loop
@@ -88,7 +119,7 @@ three. Tailscale stays an optional role for SSH and the web app.
 1. **What you need:** an x86_64 Linux machine with KVM (`/dev/kvm`), Ubuntu Server 26.04 (the one
    tested), a disk or partition for VM images (XFS with reflinks), a machine to run Ansible from,
    a GitHub account for the Apps, and a Claude token.
-2. **Pool:** `scripts/new-pool`, fill in the host, run the playbook. The tools are installed from
+2. **Pool:** `scripts/new-inventory`, fill in the host, run the playbook. The tools are installed from
    a release.
 3. **Smoke test:** boot a µVM, run a command in it, see barre refuse a name it wasn't given, see
    mime deliver a message. No GitHub or Claude needed yet.
@@ -104,9 +135,9 @@ Three, in this order: binaries, configuration templates, and a script to try it.
 
 | | Milestone | Done when |
 |---|---|---|
-| O1 | **Nothing personal, and templates** | `ansible/` has no inventory, host vars, keys or user of anyone's; guides and designs say "the host" (hemlock is only the example name; the talks stay as given); `templates/pool/` and `templates/instance/` exist; the author's hemlock and instance run from their own pool and instance repos, unchanged; `host-run` takes its host from `MD_HOST`. |
-| O2 | **Releases** | A version tag publishes the binaries, the guest image and `SHA256SUMS`; the pool template installs a release; hemlock is upgraded to one through its pool repo. |
-| O3 | **Try it** | `scripts/new-pool`, one playbook run and a smoke test (boot a µVM, see barre refuse a name, see mime deliver a message), then `scripts/new-instance` and a sample ticket, with the getting-started guide. Followed on a clean machine by someone who only reads the guide: the pool's second host is that run. |
+| O1 | **Nothing personal, and templates** | `ansible/` has no inventory, host vars, keys or user of anyone's; guides and designs say "the host" (hemlock is only the example name; the talks stay as given); `templates/inventory/` and `templates/instance/` exist; the author's hemlock and instance run from their own pool and instance repos, unchanged; `host-run` takes its host from `MD_HOST`. |
+| O2 | **Releases** | A version tag publishes the binaries, the guest image and `SHA256SUMS`; the pool template installs a release; hemlock is upgraded to one through its inventory repo. |
+| O3 | **Try it** | `scripts/new-inventory`, one playbook run and a smoke test (boot a µVM, see barre refuse a name, see mime deliver a message), then `scripts/new-instance` and a sample ticket, with the getting-started guide. Followed on a clean machine by someone who only reads the guide: the pool's second host is that run. |
 
 O3 then leads into the pool: the second host is installed the stranger's way, and joins the pool
 next ([pool.md](pool.md#milestones), P1).
@@ -129,13 +160,12 @@ Useful for contributors and readers, but not needed to try the project:
   theme, but a newcomer shouldn't need it; later, as dogfooding.
 - **Production promises.** The README keeps saying it's an experiment.
 
-## Open questions
+## Decisions
 
-1. **Signing releases.** `SHA256SUMS` over HTTPS from GitHub is the floor. Signing (minisign, or
-   GitHub's artifact attestations) protects against a compromised release. It costs a key to keep,
-   or nothing with attestations. Proposed: attestations.
-2. **Where templates live.** Here, under `templates/`, versioned with the tools, as proposed; or
-   GitHub template repos, which are easier to start from but drift from the release they match.
-3. **The guest image in releases.** It's large (Chromium, Node, Claude Code). A release could ship
-   it compressed, or ship only its recipe and build it on the host. Proposed: ship it, as building
-   it needs root and takes minutes.
+1. **Signing:** GitHub's artifact attestations. One step in the release workflow, no key to keep;
+   anyone checks a download with `gh attestation verify FILE --repo OWNER/machinesdancing`, which
+   proves it was built by this repo's workflow from a given commit. `SHA256SUMS` stays for a quick
+   check.
+2. **Templates:** in this repo, copied into separate repos by a script (above).
+3. **The guest image ships in releases,** compressed, for adoption: building it needs root and
+   takes minutes. Its recipe stays here for whoever wants to build their own.
