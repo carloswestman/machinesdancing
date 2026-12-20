@@ -807,8 +807,16 @@ async fn a_first_turn_cut_short_is_redone_with_the_preamble_and_its_task() {
     assert_eq!(lab.r.agents[&vm].session, None);
     assert_eq!(lab.r.agents[&vm].turn_messages.len(), 1);
     let first = lab.fake("prompts/1");
+    let mut rx = lab.r.events.subscribe();
     lab.r.pass().await;
     lab.until_turn().await;
+    // The redone turn is said to start, once, with what it's for.
+    let es = events(&mut rx);
+    let started: Vec<&Value> = es.iter().filter(|e| e["event"] == "turn.started").collect();
+    assert_eq!(started.len(), 1, "{es:?}");
+    assert_eq!(started[0]["redo"], true);
+    assert_eq!(started[0]["turn"], 1);
+    assert_eq!(started[0]["for"], json!(["task"]));
     let redo = lab.fake("prompts/2");
     assert!(redo.contains("last turn was cut short"), "{redo}");
     assert!(redo.contains("It was for these messages"), "{redo}");

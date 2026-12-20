@@ -41,6 +41,10 @@ async fn stopping(stop: &mut watch::Receiver<bool>) {
 pub enum Report {
     /// Its own fields of the agent changed: save them.
     Progress(Box<Agent>),
+    /// A turn cut short (regisseur restarted) is starting again: sent just
+    /// before the `Progress` that says it's in a turn, which regisseur can't
+    /// tell from the saved state, already in a turn.
+    Redo { vm: String },
     /// A turn ended.
     Turn {
         vm: String,
@@ -210,6 +214,8 @@ impl Runner {
         let vm = self.agent.vm.clone();
         self.hold.wake_sent = false;
         let mut redo = self.agent.in_turn.then(|| self.redo_prompt());
+        // Said once, when the redone turn starts (a retry below reuses `redo`).
+        let mut cut_short = self.agent.in_turn;
         loop {
             if self.stopped() {
                 return;
@@ -266,12 +272,19 @@ impl Runner {
                 None
             };
             self.agent.in_turn = true;
+            if std::mem::take(&mut cut_short) {
+                let _ = self.reports.send(Report::Redo { vm: vm.clone() });
+            }
             self.progress();
             let began = std::time::Instant::now();
             let ran = self.turn(&prompt).await;
             let seconds = began.elapsed().as_secs();
             self.agent.in_turn = !matches!(ran, Turn::Ran(_) | Turn::TimedOut);
-            self.agent.turns += 1;
+            // A turn cut short isn't counted: it's redone as the same turn,
+            // as it is when regisseur was killed before it could count it.
+            if !matches!(ran, Turn::Stopped) {
+                self.agent.turns += 1;
+            }
             let outcome = match ran {
                 Turn::Stopped => {
                     // Cut short: the next run redoes it, with what it was for.

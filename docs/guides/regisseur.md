@@ -290,7 +290,9 @@ A turn is for the messages it was started with. Regisseur keeps them in the agen
 restarts (or is stopped) while a turn runs, that turn is redone: the prompt says it was cut short
 and that it was for these messages, gives them as usual, and carries the preamble when the agent
 has no session yet. The agent is told to check what it already did (git status, git log, the pull
-request). A later turn resumes its session (`--resume`); a first turn, which has no session to
+request). The redone turn is the same turn, counted once; its start is said with `turn.started`
+and `redo: true`, and the ticket's Timeline shows the first try cut short and the turn redone. A
+later turn resumes its session (`--resume`); a first turn, which has no session to
 resume, starts a new one with the preamble and the task. Nothing is sent to mime again. An agent
 parked by `host-restart` wakes first, then redoes the turn. (`claude -p --session-id` would let
 regisseur pick the session up front, but a session that was never written can't be resumed and

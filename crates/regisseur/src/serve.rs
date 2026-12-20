@@ -691,6 +691,15 @@ impl Regisseur {
             }
             Report::Blocked { vm, kind, reason } => self.block(&vm, kind, reason),
             Report::ParkReady { vm } => self.park(&vm).await,
+            // Its saved state already says it's in a turn, so `Progress`
+            // won't see a start: said here, with what it's for.
+            Report::Redo { vm } => {
+                if let Some(a) = self.agents.get(&vm) {
+                    let e = json!({"event": "turn.started", "vm": vm, "ticket": a.ticket,
+                        "turn": a.turns + 1, "note": a.note_turn, "for": a.turn_for, "redo": true});
+                    self.event(e);
+                }
+            }
             Report::Busy { vm } => {
                 self.asking.remove(&vm);
                 self.busy.insert(vm, Instant::now());

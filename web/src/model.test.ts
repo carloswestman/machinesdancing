@@ -272,3 +272,16 @@ test("the timeline words the wait", () => {
   assert.equal(timelineRow({ event: "wait.started", type: "ready-for-review", vm: "v" }).title, "waiting for you · review");
   assert.equal(timelineRow({ event: "wait.ended", type: "ready-for-review", why: "review", vm: "v" }).title, "your review arrived");
 });
+
+test("a turn cut short by a restart and redone: the first row says cut short, the second redone, with its end", () => {
+  const ev = [
+    { event: "turn.started", id: "1", at: "2026-12-20T02:45:33Z", vm: "v", turn: 1, for: ["task"] },
+    { event: "turn.started", id: "2", at: "2026-12-20T02:46:50Z", vm: "v", turn: 1, for: ["task"], redo: true },
+    { event: "turn.ended", id: "3", at: "2026-12-20T02:47:41Z", vm: "v", turn: 1, seconds: 51, tokens: 26628 },
+  ];
+  const rows = timelineRows(ev as never);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].title, "turn 1 · the task · cut short, regisseur restarted");
+  assert.match(rows[1].title, /^turn 1 · the task · redone · 51s · /);
+  assert.equal(rows[1].at, "2026-12-20T02:46:50Z");
+});
