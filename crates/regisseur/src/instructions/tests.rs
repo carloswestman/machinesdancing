@@ -313,15 +313,7 @@ const REWORDED: &[(&str, &str)] = &[
     ),
     (
         "If you find work outside your own ticket, propose a ticket (`propose-ticket`) as the mime skill says; don't do it in this pull request",
-        "propose a ticket with `propose-ticket` to system (the mime skill says how) and don't do it in your own work",
-    ),
-    (
-        "Propose each ticket with `propose-ticket` to system (the mime skill says how)",
-        "propose a ticket with `propose-ticket` to system (the mime skill says how)",
-    ),
-    (
-        "It becomes a draft that only the human can queue, edit or discard; you never queue",
-        "It becomes a draft that only the human can queue, edit or discard",
+        "If you find work outside your own ticket, propose it with `propose-ticket` rather than doing it in this pull request",
     ),
 ];
 
@@ -366,4 +358,46 @@ fn the_teams_files_keep_every_sentence_of_todays_prompts() {
         &old_lead(&l, "/w/o/r, /w/o/s"),
         &preamble(&inst, "lead", &l).unwrap(),
     );
+}
+
+#[test]
+fn a_sentence_is_for_the_end_of_the_channel_the_role_is_on() {
+    let d = dir("dir");
+    // The worker only receives question and sends progress; the lead sends
+    // question and propose-review, as before.
+    let ch = format!(
+        "{CHANNELS}\n[[mime.channels]]\nfrom = \"lead\"\nto = \"worker\"\ntypes = [\"question\", \"propose-review\"]\n\
+         [[mime.channels]]\nfrom = \"worker\"\nto = \"lead\"\ntypes = [\"progress\"]\n"
+    );
+    let ch = ch.replace(
+        "types = [\"question\", \"reply\"]\n[[mime.channels]]\nfrom = \"human\"\nto = \"worker\"",
+        "types = [\"reply\"]\n[[mime.channels]]\nfrom = \"human\"\nto = \"worker\"",
+    );
+    let inst = instance(&d, "", "", &ch).unwrap();
+    let w = contract(&inst, "worker", &facts("worker", &[]));
+    assert!(!w.contains("ask with `question`"), "{w}");
+    assert!(!w.contains("as `propose-review`"), "{w}");
+    assert!(!w.contains("`progress`"), "{w}");
+    let l = contract(&inst, "lead", &facts("lead", &[]));
+    assert!(
+        l.contains("ask with `question`") && l.contains("`progress`"),
+        "{l}"
+    );
+}
+
+#[test]
+fn the_lead_is_told_to_propose_each_ticket_not_only_outside_work() {
+    let d = dir("lead-propose");
+    let inst = instance(&d, "", "", CHANNELS).unwrap();
+    let l = contract(&inst, "lead", &facts("lead", &[]));
+    assert!(
+        l.contains("Propose each ticket with `propose-ticket` to system"),
+        "{l}"
+    );
+    assert!(
+        !l.contains("outside your own ticket") && !l.contains("pull request."),
+        "{l}"
+    );
+    let w = contract(&inst, "worker", &facts("worker", &[]));
+    assert!(w.contains("work outside your own ticket, propose it with `propose-ticket` rather than doing it in this pull request"), "{w}");
 }

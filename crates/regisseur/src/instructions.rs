@@ -24,58 +24,75 @@ const MESSAGES: &[&str] = &["clones", "work"];
 /// the type. `{fields}` is the required fields of `ready-for-review`, from
 /// its schema. Types with no sentence here (`task`, which is the message
 /// below; an instance's own types) say what they are in `mime types`.
-const SENTENCES: &[(&str, &str)] = &[
+const SENTENCES: &[(&str, Dir, &str)] = &[
     (
         "question",
+        Dir::Send,
         "If you're blocked on a decision that's the human's, ask with `question` and end your turn: \
          the answer comes back as your next prompt.",
     ),
     (
         "ready-for-review",
+        Dir::Send,
         "When the pull request is open and your last commit is pushed, send ready-for-review to \
          system, with the fields {fields}, and end your turn. The system checks it; if something's \
          missing, it says what.",
     ),
     (
         "not-ready",
+        Dir::Receive,
         "If the system answers with `not-ready`, it names what's missing: fix that, push, and send \
          ready-for-review again.",
     ),
     (
         "review",
+        Dir::Receive,
         "After that, the system may send you a `review` of your pull request (read it with `gh`). \
          Address it, push, and send ready-for-review again.",
     ),
     (
         "conflict",
+        Dir::Receive,
         "The system may send you a `conflict` with main. Resolve it, push, and send \
          ready-for-review again.",
     ),
     (
         "note",
+        Dir::Receive,
         "The human may send a note. It isn't a new task: answer it in that same turn with a `reply` \
          to human naming it (`\"note\"` set to its id in the body), and then carry on.",
     ),
     (
         "propose-ticket",
-        "If you find work outside your own ticket, propose a ticket with `propose-ticket` to system \
-         (the mime skill says how) and don't do it in your own work. It becomes a draft that only \
-         the human can queue, edit or discard.",
+        Dir::Send,
+        "Propose each ticket with `propose-ticket` to system (the mime skill says how). It becomes a \
+         draft that only the human can queue, edit or discard; you never queue.",
     ),
     (
         "proposed",
+        Dir::Receive,
         "The system answers each proposal with `proposed`: the ticket's id and what became of it.",
     ),
     (
         "progress",
+        Dir::Receive,
         "The system tells you what became of the tickets you proposed (queued, in review, done, \
          blocked, cancelled, discarded) with `progress`.",
     ),
     (
         "propose-review",
+        Dir::Send,
         "Send your review of a pull request to the human as `propose-review`.",
     ),
 ];
+
+/// Which end of a channel a role must be on for a type's sentence: the
+/// sentence is written for the sender or for the receiver.
+#[derive(Clone, Copy, PartialEq)]
+enum Dir {
+    Send,
+    Receive,
+}
 
 /// The facts of one agent, for the placeholders and the contract.
 pub struct Facts<'a> {
@@ -166,10 +183,20 @@ fn fill(text: &str, delivers: &str, f: &Facts) -> String {
 
 /// The types `role` has a channel for, sending or receiving.
 fn role_types<'a>(inst: &'a Instance, role: &str) -> BTreeSet<&'a str> {
+    types_on(inst, role, |c| c.from == role || c.to == role)
+}
+
+/// The types on the channels of `role` that `end` picks.
+fn types_on<'a>(
+    inst: &'a Instance,
+    role: &str,
+    end: impl Fn(&instance::Channel) -> bool,
+) -> BTreeSet<&'a str> {
+    let _ = role;
     inst.mime
         .iter()
         .flat_map(|m| &m.channels)
-        .filter(|c| c.from == role || c.to == role)
+        .filter(|c| end(c))
         .flat_map(|c| c.types.iter().map(String::as_str))
         .collect()
 }
@@ -212,12 +239,21 @@ pub fn contract(inst: &Instance, role: &str, f: &Facts) -> String {
          `mime types` says what you may send)."
             .into(),
     );
-    let types = role_types(inst, role);
-    for (t, sentence) in SENTENCES {
-        if types.contains(t) {
-            lines
-                .push(sentence.replace("{fields}", &instance::required_fields("ready-for-review")));
+    let sends = types_on(inst, role, |c| c.from == role);
+    let receives = types_on(inst, role, |c| c.to == role);
+    for (t, dir, sentence) in SENTENCES {
+        let on = if *dir == Dir::Send { &sends } else { &receives };
+        if !on.contains(t) {
+            continue;
         }
+        if *t == "propose-ticket" && !messages {
+            lines.push(
+                "If you find work outside your own ticket, propose it with `propose-ticket` \
+                 rather than doing it in this pull request."
+                    .into(),
+            );
+        }
+        lines.push(sentence.replace("{fields}", &instance::required_fields("ready-for-review")));
     }
     if messages {
         lines.push(
