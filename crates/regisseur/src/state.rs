@@ -130,8 +130,8 @@ pub struct Agent {
     /// When it was parked, in epoch seconds: compared with the host's boot.
     #[serde(default)]
     pub parked_at: Option<u64>,
-    /// When its last turn ended, in epoch seconds: what parking counts idle
-    /// from. None until one has, and after a wake.
+    /// When its last turn ended, or it was woken, in epoch seconds: what
+    /// parking counts idle from. None until a first turn has ended.
     #[serde(default)]
     pub idle_since: Option<u64>,
     /// When it was last woken, in epoch seconds.

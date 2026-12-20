@@ -30,12 +30,23 @@ use crate::work::{Checkout, Pushed};
 
 /// How often the work repo, the instance and GitHub are read.
 const POLL: Duration = Duration::from_secs(60);
-/// How many times a wake is tried before the ticket is blocked, and how long
-/// to wait after each failure.
+/// How many times a wake is tried quickly, and how long to wait after each
+/// failure; after that, it's said to be failing (`wake_failing`, for the
+/// human to see) and tried every `WAKE_RETRY` seconds, without end.
 const WAKE_TRIES: u32 = 3;
 const WAKE_BACKOFF: [u64; 2] = [2, 10];
+const WAKE_RETRY: u64 = 300;
+/// The same error, about the same thing, is said once in this long.
+const QUIET: Duration = Duration::from_secs(10 * 60);
 /// How often a VM's GitHub token is replaced; each lasts an hour.
 const REFRESH: Duration = Duration::from_secs(50 * 60);
+
+/// Why a parked agent was woken for regisseur's own work (`needs_vm`).
+#[derive(Clone, Debug)]
+struct WokenFor {
+    why: &'static str,
+    turns: u32,
+}
 
 /// regisseur's own configuration, from Ansible: which instance, as which
 /// App. Everything else is the instance's.
@@ -106,6 +117,14 @@ struct Regisseur {
     asking: HashMap<String, String>,
     /// Wakes that failed: how many times, and not again before.
     wake_tries: HashMap<String, (u32, Instant)>,
+    /// Wakes that kept failing, still tried: since when, and the last error.
+    wake_failing: HashMap<String, (String, String)>,
+    /// Parked agents woken for regisseur's own work in their VM (`needs_vm`):
+    /// why, and their turn count then. Parked again at once if nothing came
+    /// of it (`done_with_vm`).
+    woken_for: HashMap<String, WokenFor>,
+    /// When each error was last said.
+    said: std::sync::Mutex<HashMap<String, Instant>>,
     /// A runner said `busy` at this time: not asked again at once.
     busy: HashMap<String, Instant>,
     /// When `parking.skipped` was last said for an agent.
@@ -229,6 +248,9 @@ pub async fn serve(config: Config, paths: Paths) -> Result<(), String> {
         wakes: Vec::new(),
         asking: HashMap::new(),
         wake_tries: HashMap::new(),
+        wake_failing: HashMap::new(),
+        woken_for: HashMap::new(),
+        said: Default::default(),
         busy: HashMap::new(),
         skipped: HashMap::new(),
         vm_dir: PathBuf::from(crate::parking::VM_DIR),
@@ -395,6 +417,9 @@ fn agent_ref(m: &Value) -> Option<String> {
 impl Regisseur {
     /// Records an event, and streams it to whoever follows.
     fn event(&self, mut e: Value) {
+        if e["event"] == "error" && !self.first_said(&e) {
+            return;
+        }
         e["at"] = json!(crate::now());
         self.notice(&e);
         if let Err(err) = self.record.append(&mut e) {
@@ -402,6 +427,19 @@ impl Regisseur {
         }
         eprintln!("regisseur: {e}");
         let _ = self.events.send(e);
+    }
+
+    /// Whether this error is new, or wasn't said in the last `QUIET`: a
+    /// step that fails every pass says so once in a while, not every second.
+    fn first_said(&self, e: &Value) -> bool {
+        let key = format!("{}|{}|{}|{}", e["vm"], e["ticket"], e["repo"], e["error"]);
+        let mut said = self.said.lock().unwrap();
+        if said.get(&key).is_some_and(|t| t.elapsed() < QUIET) {
+            return false;
+        }
+        said.retain(|_, t| t.elapsed() < QUIET);
+        said.insert(key, Instant::now());
+        true
     }
 
     fn save(&self, vm: &str) {
@@ -878,6 +916,8 @@ impl Regisseur {
             .iter()
             .filter_map(|vm| self.agents.get(vm))
             .filter(|a| a.status == Status::Parked)
+            // One that keeps failing holds back no queued ticket.
+            .filter(|a| !self.wake_failing.contains_key(&a.vm))
             .filter(|a| {
                 self.ticket_state(&a.ticket)
                     .is_some_and(|s| !s.finished() && s != State::Blocked)
@@ -960,6 +1000,8 @@ impl Regisseur {
     }
 
     fn record_parked(&mut self, vm: &str, why: &str) {
+        // Woken for regisseur's work before: that's done or moot now.
+        self.woken_for.remove(vm);
         let Some(a) = self.agents.get_mut(vm) else {
             return;
         };
@@ -1032,11 +1074,17 @@ impl Regisseur {
         agent.parked_at = None;
         agent.status = Status::Active;
         agent.woken_at = Some(crate::epoch());
-        agent.idle_since = None;
+        // Idle from now: one woken for nothing parks again by its policy.
+        agent.idle_since = Some(crate::epoch());
         let (ticket, role) = (agent.ticket.clone(), agent.role.clone());
         self.save(vm);
         self.wake_tries.remove(vm);
-        self.event(json!({"event": "agent.woken", "vm": vm, "ticket": ticket, "role": role, "was_parked_for": was}));
+        let failing = self.wake_failing.remove(vm).map(|(since, _)| since);
+        let woken_for = self.woken_for.get(vm).map(|w| w.why);
+        self.event(
+            json!({"event": "agent.woken", "vm": vm, "ticket": ticket, "role": role,
+            "was_parked_for": was, "for": woken_for, "failing_since": failing}),
+        );
         if self.runners.contains_key(vm) {
             self.tell(vm, Control::Go);
         } else if let Err(e) = self.start_runner(vm).await {
@@ -1052,12 +1100,14 @@ impl Regisseur {
     /// are slots; if none is free, parks one early to make room.
     async fn wakes(&mut self) {
         // By the message each waits on, which orders them by arrival.
+        // Those with no message (to bring a branch up to main) after.
         let first = |s: &Self, vm: &String| {
-            s.agents
+            let id = s
+                .agents
                 .get(vm)
                 .and_then(|a| a.pending.first())
-                .and_then(|m| m["id"].as_str().map(String::from))
-                .unwrap_or_default()
+                .and_then(|m| m["id"].as_str().map(String::from));
+            (id.is_none(), id.unwrap_or_default())
         };
         let mut queue = self.wakes.clone();
         queue.sort_by_cached_key(|vm| first(self, vm));
@@ -1082,30 +1132,51 @@ impl Regisseur {
                 continue;
             }
             if self.running() >= self.max_agents() {
-                // No slot: the message waits in the inbox, and it stays parked.
-                self.make_room();
+                // No slot: the message waits in the inbox, and it stays
+                // parked. Only a message makes room: bringing a branch up,
+                // or a wake that keeps failing, waits for a free slot.
+                let message = !crate::runner::only_proposed(&a.pending);
+                if message && !self.wake_failing.contains_key(&vm) {
+                    self.make_room();
+                }
                 break;
             }
             match self.wake(&a).await {
                 Ok(()) => self.wakes.retain(|v| *v != vm),
                 Err(e) => {
                     let n = self.wake_tries.get(&vm).map_or(0, |t| t.0) + 1;
-                    self.event(json!({"event": "error", "vm": vm, "ticket": a.ticket,
-                        "error": format!("waking it (try {n} of {WAKE_TRIES}): {e}")}));
-                    if n >= WAKE_TRIES {
-                        self.wake_tries.remove(&vm);
-                        self.wakes.retain(|v| *v != vm);
-                        self.block(&vm, "wake-failed", format!("it couldn't be woken: {e}"));
+                    let wait = WAKE_BACKOFF
+                        .get(n as usize - 1)
+                        .copied()
+                        .unwrap_or(WAKE_RETRY);
+                    let wait = Duration::from_secs(wait);
+                    self.wake_tries
+                        .insert(vm.clone(), (n, Instant::now() + wait));
+                    if n == WAKE_TRIES {
+                        // Not given up on: tried again, and shown to the human.
+                        self.wake_failing
+                            .insert(vm.clone(), (crate::now(), e.clone()));
+                        self.event(
+                            json!({"event": "agent.wake-failing", "vm": vm, "ticket": a.ticket,
+                            "error": e, "retry_seconds": WAKE_RETRY}),
+                        );
                     } else {
-                        let wait = Duration::from_secs(WAKE_BACKOFF[n as usize - 1]);
-                        self.wake_tries
-                            .insert(vm.clone(), (n, Instant::now() + wait));
-                        let tick = self.wake.clone();
-                        tokio::spawn(async move {
-                            tokio::time::sleep(wait + Duration::from_millis(100)).await;
-                            let _ = tick.send(Event::Tick);
-                        });
+                        if let Some(f) = self.wake_failing.get_mut(&vm) {
+                            f.1 = e.clone();
+                        }
+                        let tries = if n < WAKE_TRIES {
+                            format!(" (try {n} of {WAKE_TRIES})")
+                        } else {
+                            String::new()
+                        };
+                        self.event(json!({"event": "error", "vm": vm, "ticket": a.ticket,
+                            "error": format!("waking it{tries}: {e}")}));
                     }
+                    let tick = self.wake.clone();
+                    tokio::spawn(async move {
+                        tokio::time::sleep(wait + Duration::from_millis(100)).await;
+                        let _ = tick.send(Event::Tick);
+                    });
                 }
             }
         }
@@ -1445,6 +1516,7 @@ impl Regisseur {
                                 "started": a.started,
                                 "waiting_for_answer": if a.in_turn { None } else { a.asked.clone() },
                                 "parked_since": a.parked_since, "parked_reason": a.parked_reason,
+                                "wake_failing": self.wake_failing.get(&a.vm).map(|(since, error)| json!({"since": since, "error": error})),
                                 "waiting_for_human": if a.in_turn { None } else { a.waiting.as_ref().map(|w| json!({"message": w.message, "type": w.kind})) },
                             })
                         })
@@ -1669,6 +1741,57 @@ impl Regisseur {
         }
     }
 
+    /// The gate for regisseur's own work in an agent's VM (`jete exec`),
+    /// work that can't wait for the agent's next message: true if the VM
+    /// runs and the work may go ahead now. A parked agent's VM is stopped:
+    /// it's woken for `why`, the usual way (slot-limited, retried), and the
+    /// work goes ahead on a later pass; then `done_with_vm`. Every such step
+    /// goes through here, so none runs in a stopped VM, and none is skipped.
+    /// Messages need nothing of this: any message wakes the agent itself.
+    fn needs_vm(&mut self, a: &Agent, why: &'static str) -> bool {
+        match a.status {
+            Status::Active => self.vms.vm_alive(&a.vm),
+            Status::Parked => {
+                if !self.wakes.contains(&a.vm) {
+                    self.wakes.push(a.vm.clone());
+                }
+                self.woken_for
+                    .entry(a.vm.clone())
+                    .or_insert_with(|| WokenFor {
+                        why,
+                        turns: a.turns,
+                    });
+                false
+            }
+            Status::Blocked { .. } => false,
+        }
+    }
+
+    /// regisseur's work in the VM is done: an agent woken only for it is
+    /// parked again at once, for what it waits on now, if nothing came
+    /// of it (no turn since, no message for one). The handshake still checks
+    /// it's idle. One with a turn to take (a conflict, a message) goes on.
+    fn done_with_vm(&mut self, vm: &str) {
+        let Some(w) = self.woken_for.remove(vm) else {
+            return;
+        };
+        let Some(a) = self.agents.get(vm).cloned() else {
+            return;
+        };
+        if a.status == Status::Active
+            && !a.in_turn
+            && a.turns == w.turns
+            && crate::runner::only_proposed(&a.pending)
+        {
+            let why = match self.ticket_state(&a.ticket) {
+                _ if a.asked.is_some() => "question",
+                Some(State::Review) => "review",
+                _ => "in-flight",
+            };
+            self.ask_to_park(&a, why);
+        }
+    }
+
     async fn review_rule(&mut self, t: &Ticket, a: &Agent, p: &Pull) -> Result<(), String> {
         let app = self.role_app(&a.role)?;
         let bot = format!("{app}[bot]");
@@ -1703,11 +1826,16 @@ impl Regisseur {
         }
 
         // Up to main, unless a turn is running: then the agent is at work
-        // in its clone, and this waits for the next pass.
+        // in its clone, and this waits for the next pass. A parked one is
+        // woken for it (`needs_vm`).
         let Some(head) = self.heads.get(&a.repo).cloned() else {
             return Ok(());
         };
-        if a.main.as_deref() == Some(head.as_str()) || a.in_turn {
+        if a.main.as_deref() == Some(head.as_str()) {
+            self.done_with_vm(&a.vm);
+            return Ok(());
+        }
+        if a.in_turn || !self.needs_vm(a, "main moved") {
             return Ok(());
         }
         let harness = Harness::get(&a.harness)?;
@@ -1732,14 +1860,20 @@ impl Regisseur {
         }
         self.save(&a.vm);
         match result {
-            Updated::Current => Ok(()),
+            Updated::Current => {
+                self.done_with_vm(&a.vm);
+                Ok(())
+            }
             Updated::Merged => {
                 self.event(
                     json!({"event": "branch.updated", "ticket": t.id, "vm": a.vm, "main": head}),
                 );
+                self.done_with_vm(&a.vm);
                 Ok(())
             }
             Updated::Conflict(files) => {
+                // It has a turn to take: not parked again.
+                self.woken_for.remove(&a.vm);
                 let body = json!({"pull_request": p.url, "main": head, "files": files});
                 self.host
                     .send("conflict", &a.vm, std::slice::from_ref(&p.url), &body)
@@ -2393,6 +2527,9 @@ impl Regisseur {
 
     async fn remove(&mut self, vm: &str) {
         self.stop_runner(vm);
+        self.wake_tries.remove(vm);
+        self.wake_failing.remove(vm);
+        self.woken_for.remove(vm);
         if self.vms.has(vm)
             && let Err(e) = self.host.vm_rm(vm).await
         {
@@ -2638,6 +2775,9 @@ mod tests {
             wakes: Vec::new(),
             asking: HashMap::new(),
             wake_tries: HashMap::new(),
+            wake_failing: HashMap::new(),
+            woken_for: HashMap::new(),
+            said: Default::default(),
             busy: HashMap::new(),
             skipped: HashMap::new(),
             vm_dir: PathBuf::from(crate::parking::VM_DIR),
@@ -2699,6 +2839,9 @@ mod tests {
             wakes: Vec::new(),
             asking: HashMap::new(),
             wake_tries: HashMap::new(),
+            wake_failing: HashMap::new(),
+            woken_for: HashMap::new(),
+            said: Default::default(),
             busy: HashMap::new(),
             skipped: HashMap::new(),
             vm_dir: PathBuf::from(crate::parking::VM_DIR),
@@ -2982,6 +3125,9 @@ mod tests {
             wakes: Vec::new(),
             asking: HashMap::new(),
             wake_tries: HashMap::new(),
+            wake_failing: HashMap::new(),
+            woken_for: HashMap::new(),
+            said: Default::default(),
             busy: HashMap::new(),
             skipped: HashMap::new(),
             vm_dir: PathBuf::from(crate::parking::VM_DIR),

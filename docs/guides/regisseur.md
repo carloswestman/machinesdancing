@@ -252,7 +252,7 @@ in-flight = "30m"    # the ticket is in flight, and the agent is between turns
   Anything else is refused by `regisseur check`. A key left out isn't parked.
 - Durations are `30s`, `10m` or `1h`.
 - The rule is the same for each key: the agent is **between turns**, in that state, for that long,
-  counted from when its last turn ended. A turn in progress is never stopped.
+  counted from when its last turn ended, or it was woken. A turn in progress is never stopped.
 - A parked agent shows `parked` in `regisseur ls`, with when and why (`parked_reason`: the key, or
   `making-room`, or `host-restart`). The slot line counts it out: `slots` has `used` (running) and
   `parked`.
@@ -263,9 +263,13 @@ in-flight = "30m"    # the ticket is in flight, and the agent is between turns
 - If every slot is held by a running agent and a wake waits, regisseur parks one early: the one
   idle longest that is between turns and whose role has a policy, unless it was woken in the last
   10 minutes. If none qualifies, the wake waits for a slot.
-- A wake that fails (the VM, its credentials or its mime attachment) is tried three times, then the
-  ticket is `blocked` with kind `wake-failed` and the error. The VM is left stopped for you, and
-  holds no slot; `state: queued` starts a fresh agent.
+- A wake that fails (the VM, its credentials or its mime attachment) is tried again after 2 s and
+  10 s, then every 5 minutes, without end: nothing is given up, and it wakes once the cause is
+  fixed, with its messages, session and disk. After the third failure the agent is shown as
+  `wake_failing` in `regisseur ls` (since when, and the last error), with the event
+  `agent.wake-failing`, and it no longer holds a slot back from queued tickets. A wake that then
+  succeeds says `failing_since` in `agent.woken`. A wake that keeps failing means a host problem
+  (barre down, the disk full): fix that, and it wakes on its own.
 - Below 10 GB free on `/var/lib/vms` nothing is parked: the event `parking.skipped` says why.
 - **After a reboot**, every agent whose VM is stopped is woken, whatever the policy: mime forgets
   its attachments at a reboot, and a stopped VM can't be attached again, so a parked agent would
@@ -274,6 +278,10 @@ in-flight = "30m"    # the ticket is in flight, and the agent is between turns
   policy on, an agent that is idle again is parked again. A parked agent parked since the host
   booted is left alone by a regisseur restart.
 - A ticket that is done or cancelled removes its parked VM.
+- **Main moves while an agent in review is parked**: it's woken for it (`agent.woken` says `for:
+  "main moved"`), its branch is brought up to main, and it's parked again at once if nothing came
+  of it, without spending a turn. A conflict sends it `conflict`, as for a running agent, and it
+  takes a turn. This wake waits for a free slot; it never parks another agent to make room.
 
 ## A restart in the middle of a turn
 
@@ -289,6 +297,9 @@ regisseur pick the session up front, but a session that was never written can't 
 one that was can't be started again under the same id, so regisseur doesn't use it.)
 
 ## When something's wrong
+
+- **The same error every pass** (a step that keeps failing) is said once in 10 minutes, in the
+  record and the journal, and again at once if the error changes.
 
 - `regisseur ls` shows a ticket it can't read as `invalid`, with why: fix the file. The reason is
   the schema's (`crates/regisseur/types/ticket.json`): the field and what's wrong with it, such as
