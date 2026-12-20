@@ -1702,11 +1702,12 @@ impl Regisseur {
         }
 
         // Up to main, unless a turn is running: then the agent is at work
-        // in its clone, and this waits for the next pass.
+        // in its clone, and this waits for the next pass. A parked agent's
+        // VM is stopped: it's brought up once it's woken, not woken for it.
         let Some(head) = self.heads.get(&a.repo).cloned() else {
             return Ok(());
         };
-        if a.main.as_deref() == Some(head.as_str()) || a.in_turn {
+        if a.main.as_deref() == Some(head.as_str()) || a.in_turn || a.status == Status::Parked {
             return Ok(());
         }
         let harness = Harness::get(&a.harness)?;

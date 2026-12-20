@@ -274,6 +274,9 @@ in-flight = "30m"    # the ticket is in flight, and the agent is between turns
   policy on, an agent that is idle again is parked again. A parked agent parked since the host
   booted is left alone by a regisseur restart.
 - A ticket that is done or cancelled removes its parked VM.
+- A parked agent in review isn't brought up to main: its VM is stopped, and it isn't woken for that.
+  Its branch is brought up once a message wakes it. Until then, a conflict with main shows on the
+  pull request, but the agent isn't told.
 
 ## When something's wrong
 

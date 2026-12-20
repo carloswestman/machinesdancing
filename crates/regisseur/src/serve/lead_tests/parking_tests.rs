@@ -639,3 +639,44 @@ async fn slots_count_running_agents_and_an_ended_ticket_removes_a_parked_vm() {
     assert!(lab.lines("stopped").is_empty());
     assert!(lab.r.agents.contains_key(&b));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_parked_agent_in_review_is_left_behind_main_while_parked() {
+    let mut lab = Lab::with("up-to-main", 60, false, LONG, 3).await;
+    let vm = lab.worker("w-1").await;
+    lab.until_turn().await;
+    lab.park(&vm).await;
+    let repo = lab.r.agents[&vm].repo.clone();
+    if let Some(Ok(t)) = lab.r.tickets.get_mut("w-1") {
+        t.state = State::Review;
+    }
+    lab.r.pulls.insert(
+        "w-1".into(),
+        Some(Pull {
+            url: "https://github.com/o/r/pull/1".into(),
+            number: 1,
+            open: true,
+            merged: false,
+            head: "abc".into(),
+            author: "example-worker[bot]".into(),
+        }),
+    );
+    // main moved while it's parked
+    lab.r.heads.insert(repo, "0123456789abcdef".into());
+    let mut rx = lab.r.events.subscribe();
+    let prompts = std::fs::read_dir(lab.dir.join("fake/prompts"))
+        .unwrap()
+        .count();
+    lab.r.rules().await;
+    lab.r.rules().await;
+    // Nothing run in its stopped VM, nothing failed, still behind main.
+    assert_eq!(count(&events(&mut rx), "error"), 0);
+    assert_eq!(
+        std::fs::read_dir(lab.dir.join("fake/prompts"))
+            .unwrap()
+            .count(),
+        prompts
+    );
+    assert_ne!(lab.r.agents[&vm].main.as_deref(), Some("0123456789abcdef"));
+    assert_eq!(lab.status(&vm), Status::Parked);
+}
