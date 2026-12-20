@@ -774,3 +774,132 @@ async fn bringing_a_branch_up_waits_for_a_free_slot_and_makes_no_room() {
     lab.r.pass().await;
     assert_eq!(lab.lines("update.log"), std::slice::from_ref(&a));
 }
+
+// ---- A turn cut short is redone with what it was for ----
+
+impl Lab {
+    /// Regisseur stops while a turn runs: the turn is killed, its runner gone.
+    async fn cut_the_turn(&mut self, vm: &str) {
+        self.until(|r| matches!(r, Report::Progress(p) if p.in_turn))
+            .await;
+        for _ in 0..100 {
+            if !self.fake("prompts/1").is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        self.r.stop_runner(vm);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        while let Ok(rep) = self.reports.try_recv() {
+            self.r.report(rep).await;
+        }
+        assert!(self.r.agents[vm].in_turn);
+        std::fs::remove_file(self.dir.join("fake/hold")).unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_first_turn_cut_short_is_redone_with_the_preamble_and_its_task() {
+    let mut lab = Lab::with("cut-first", 60, false, LONG, 3).await;
+    std::fs::write(lab.dir.join("fake/hold"), "").unwrap();
+    let vm = lab.worker("w-1").await;
+    lab.cut_the_turn(&vm).await;
+    assert_eq!(lab.r.agents[&vm].session, None);
+    assert_eq!(lab.r.agents[&vm].turn_messages.len(), 1);
+    let first = lab.fake("prompts/1");
+    lab.r.pass().await;
+    lab.until_turn().await;
+    let redo = lab.fake("prompts/2");
+    assert!(redo.contains("last turn was cut short"), "{redo}");
+    assert!(redo.contains("It was for these messages"), "{redo}");
+    assert!(redo.contains("Do it."), "{redo}");
+    // The preamble, as the first turn had it.
+    let preamble = first.split("\n\n").next().unwrap();
+    assert!(redo.contains(preamble), "{redo}");
+    assert!(!lab.fake("argv-2").contains("--resume"));
+    // Nothing sent twice to mime; the ended turn keeps nothing.
+    assert_eq!(lab.sent("task").len(), 1);
+    assert!(lab.r.agents[&vm].turn_messages.is_empty());
+    assert!(!lab.r.agents[&vm].in_turn);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_later_turn_cut_short_is_redone_with_its_messages_and_resumes_the_session() {
+    let mut lab = Lab::with("cut-later", 60, false, LONG, 3).await;
+    let vm = lab.worker("w-1").await;
+    lab.until_turn().await;
+    assert_eq!(lab.r.agents[&vm].session.as_deref(), Some("s-1"));
+    assert!(lab.r.agents[&vm].turn_messages.is_empty());
+    std::fs::write(lab.dir.join("fake/hold"), "").unwrap();
+    lab.deliver(&vm, "01N00000000000000000000001");
+    // The second turn is the one cut.
+    lab.until(|r| matches!(r, Report::Progress(p) if p.in_turn))
+        .await;
+    for _ in 0..100 {
+        if !lab.fake("prompts/2").is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    lab.r.stop_runner(&vm);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    while let Ok(rep) = lab.reports.try_recv() {
+        lab.r.report(rep).await;
+    }
+    std::fs::remove_file(lab.dir.join("fake/hold")).unwrap();
+    assert!(lab.r.agents[&vm].in_turn);
+    let sent_before = lab.sent("task").len();
+    lab.r.pass().await;
+    lab.until_turn().await;
+    let redo = lab.fake("prompts/3");
+    assert!(redo.contains("last turn was cut short"), "{redo}");
+    assert!(redo.contains("note 01N"), "{redo}");
+    assert!(
+        !redo.contains("You are"),
+        "no preamble when resumed: {redo}"
+    );
+    let argv = lab.fake("argv-3");
+    assert!(argv.contains("--resume s-1"), "{argv}");
+    assert_eq!(lab.sent("task").len(), sent_before);
+    assert!(lab.r.agents[&vm].turn_messages.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_parked_agent_cut_short_wakes_and_redoes_its_messages() {
+    let mut lab = Lab::with("cut-parked", 60, false, "", 3).await;
+    let vm = lab.worker("w-1").await;
+    lab.until_turn().await;
+    {
+        let a = lab.r.agents.get_mut(&vm).unwrap();
+        a.in_turn = true;
+        a.turn_messages =
+            vec![serde_json::from_str(note("01N00000000000000000000009").trim()).unwrap()];
+    }
+    lab.r.save(&vm);
+    rebooted(&lab, &[&vm]);
+    lab.r.pass().await;
+    lab.until_turn().await;
+    let redo = lab.fake("prompts/2");
+    assert!(redo.contains("It was for these messages"), "{redo}");
+    assert!(redo.contains("note 01N"), "{redo}");
+    assert!(lab.fake("argv-2").contains("--resume s-1"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_blocked_mid_turn_is_in_no_turn_once_the_runner_has_reported() {
+    let mut lab = Lab::with("block-mid", 60, false, LONG, 3).await;
+    std::fs::write(lab.dir.join("fake/hold"), "").unwrap();
+    let vm = lab.worker("w-1").await;
+    lab.until(|r| matches!(r, Report::Progress(p) if p.in_turn))
+        .await;
+    lab.r.block(&vm, "other", "the human blocked it".into());
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    while let Ok(rep) = lab.reports.try_recv() {
+        lab.r.report(rep).await;
+    }
+    let a = &lab.r.agents[&vm];
+    assert!(matches!(a.status, Status::Blocked { .. }));
+    assert!(!a.in_turn);
+    assert!(a.turn_messages.is_empty());
+    std::fs::remove_file(lab.dir.join("fake/hold")).unwrap();
+}

@@ -78,6 +78,10 @@ pub struct Agent {
     /// one says it was cut short.
     #[serde(default)]
     pub in_turn: bool,
+    /// The messages the running turn was started with, until it ends: a turn
+    /// cut short is redone with them. `pending` is what no turn has yet.
+    #[serde(default)]
+    pub turn_messages: Vec<Value>,
     /// Turns in a row that failed.
     #[serde(default)]
     pub failures: u32,
