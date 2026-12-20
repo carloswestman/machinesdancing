@@ -10,7 +10,7 @@ This design moves the second part to where it belongs: the platform says how its
 lifecycles work, generated from what it enforces; the instance says how its team works. Today
 both are written by hand in the platform. It continues [architecture.md](../architecture.md#knowledge-skills)
 ("each role is given its set of skills") and [instances.md](instances.md#scope) ("Later: the
-skills each role is given"). Step 2 is built (instructions and the generated contract); the rest isn't.
+skills each role is given"). Steps 2 and 3 are built (instructions and the generated contract; skills from the instance); the rest isn't.
 
 ## Why
 
@@ -108,7 +108,7 @@ directory the harness reads them from. That's a new key in the harness adapter, 
 |---|---|---|
 | 1 | **`mime-schemas`**: a description on every field, `mime types TYPE`, refusals that carry the schema, the field lists generated, `check` warns on undescribed fields | a worker (queued 20 December 2026) |
 | 2 | **Instructions from the instance.** `instructions` per role; the contract generated; today's text split into the platform's lifecycle defaults and the team's part. This repo's instance gets `roles/worker.md` and `roles/lead.md` with today's team-specific text, so the agents' first prompt is the same as before, which a test compares. | built (`instructions`, the generated contract, `check`); the instance files by the human |
-| 3 | **Skills from the instance.** `skills` per role, the harness adapter's `skills` directory, the copy at spawn; `seeing-a-page` and the lead's reviewing procedure move to this repo's instance. The image drops its skills (one rebuild). | a worker, then the instance files |
+| 3 | **Skills from the instance.** `skills` per role, the harness adapter's `skills` directory, the copy at spawn; `seeing-a-page` and the lead's reviewing procedure move to this repo's instance. The image drops its skills (one rebuild). | built (`skills`, the harness's `skills` directory, the copy at spawn, `check`; the tool skill `mime` is regisseur's); the instance files and the image rebuild by the human |
 | 4 | **Agents propose skills.** An agent that finds a repeatable procedure proposes it by pull request to the instance repo, and the human reviews it like code ([architecture.md](../architecture.md#knowledge-skills)). | later |
 
 **Done when** a new role is pure configuration: an instance adds a `tester` role that delivers a

@@ -72,6 +72,8 @@ case "$cmd" in
     esac
     # Not the last argument: a turn's prompt, which may say anything.
     case " ${*:1:$#-1} " in
+      # The skills: a tar on standard input, to the directory after "skills".
+      *" skills "*) echo "$*" >> "$d/skills.log"; mkdir -p "$d/skills/$2"; tar -x -C "$d/skills/$2"; exit $? ;;
       *" prepare "*) echo "$*" >> "$d/prepare.log"; exit 0 ;;
       # Bringing a branch up to main (lifecycle::UPDATE); its script says rev-parse too.
       *" update "*)
@@ -110,6 +112,7 @@ name = "example"
 
 [roles.worker]
 github_app = "example-worker"
+skills = ["alpha"]
 allow = ["api.anthropic.com@claude", "github.com@github-git", "api.github.com@github-api"]
 
 [roles.lead]
@@ -187,6 +190,19 @@ fn instance(
 ) -> Result<Instance, String> {
     std::fs::create_dir_all(dir.join("mime")).unwrap();
     std::fs::write(dir.join("mime/q.json"), r#"{"type": "object"}"#).unwrap();
+    for s in ["alpha", "beta"] {
+        std::fs::create_dir_all(dir.join("skills").join(s).join("refs")).unwrap();
+        std::fs::write(
+            dir.join("skills").join(s).join("SKILL.md"),
+            format!("---\nname: {s}\ndescription: the {s} skill\n---\nDo {s}.\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("skills").join(s).join("refs/more.txt"),
+            format!("more {s}"),
+        )
+        .unwrap();
+    }
     let text = INSTANCE
         .replace("TURNS", &turns.to_string())
         .replace("MAX", &max.to_string())
@@ -705,3 +721,141 @@ async fn with_its_budget_spent_the_ticket_is_blocked_and_a_note_is_refused() {
 
 #[cfg(test)]
 mod parking_tests;
+
+fn skill_files(lab: &Lab, vm: &str) -> Vec<String> {
+    let root = lab.dir.join("fake/skills").join(vm);
+    let mut out = vec![];
+    let mut todo = vec![root.clone()];
+    while let Some(d) = todo.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            if e.path().is_dir() {
+                todo.push(e.path());
+            } else {
+                out.push(
+                    e.path()
+                        .strip_prefix(&root)
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned(),
+                );
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_spawned_agent_gets_the_tool_skill_and_exactly_its_roles_skills() {
+    let mut lab = Lab::new("skills-worker", 5, false).await;
+    lab.write("t1", "worker", "queued").await;
+    lab.r.pass().await;
+    lab.r.pass().await;
+    let vm = lab.r.agents.values().next().unwrap().vm.clone();
+    assert_eq!(
+        skill_files(&lab, &vm),
+        ["alpha/SKILL.md", "alpha/refs/more.txt", "mime/SKILL.md"]
+    );
+    let root = lab.dir.join("fake/skills").join(&vm);
+    assert_eq!(
+        std::fs::read_to_string(root.join("alpha/refs/more.txt")).unwrap(),
+        "more alpha"
+    );
+    assert!(
+        std::fs::read_to_string(root.join("alpha/SKILL.md"))
+            .unwrap()
+            .contains("Do alpha.")
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("mime/SKILL.md")).unwrap(),
+        crate::skills::TOOL.1
+    );
+    // Under the harness's directory, as its user, named by folder.
+    let log = lab.fake("skills.log");
+    assert!(log.contains("runuser -u agent"), "{log}");
+    assert!(
+        log.contains("skills /home/agent/.claude/skills mime alpha"),
+        "{log}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_role_with_no_skills_gets_only_the_tool_skill() {
+    let mut lab = Lab::new("skills-lead", 5, false).await;
+    lab.write("t1", "lead", "queued").await;
+    lab.r.pass().await;
+    lab.r.pass().await;
+    let vm = lab.r.agents.values().next().unwrap().vm.clone();
+    assert_eq!(skill_files(&lab, &vm), ["mime/SKILL.md"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_missing_skill_blocks_the_spawn_before_a_vm_starts() {
+    let mut lab = Lab::new("skills-gone", 5, false).await;
+    std::fs::remove_dir_all(lab.dir.join("instance/skills/alpha")).unwrap();
+    lab.write("t1", "worker", "queued").await;
+    lab.r.pass().await;
+    assert!(lab.r.agents.is_empty());
+    assert!(lab.fake("vms").trim().is_empty());
+}
+
+fn load_with(name: &str, edit: impl Fn(&Path)) -> Result<Instance, String> {
+    let dir = std::env::temp_dir().join(format!("regisseur-skills-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    instance(&dir, 5, false, "", 3).unwrap();
+    edit(&dir);
+    Instance::load(&dir)
+}
+
+fn skill_md(dir: &Path, name: &str, text: &str) {
+    std::fs::write(dir.join("skills").join(name).join("SKILL.md"), text).unwrap();
+}
+
+#[test]
+fn check_refuses_a_skill_that_is_missing_has_no_front_matter_or_the_wrong_name() {
+    let err = |n: &str, f: &dyn Fn(&Path)| load_with(n, f).expect_err("an error");
+    let e = err("missing", &|d| {
+        std::fs::remove_dir_all(d.join("skills/alpha")).unwrap()
+    });
+    assert!(e.contains("skill alpha") && e.contains("SKILL.md"), "{e}");
+    let e = err("nofm", &|d| skill_md(d, "alpha", "just text"));
+    assert!(e.contains("name and a description"), "{e}");
+    let e = err("nodesc", &|d| {
+        skill_md(d, "alpha", "---\nname: alpha\n---\n")
+    });
+    assert!(e.contains("name and a description"), "{e}");
+    let e = err("name", &|d| {
+        skill_md(d, "alpha", "---\nname: beta\ndescription: x\n---\n")
+    });
+    assert!(e.contains("not the folder's"), "{e}");
+    let bad = |n: &str| {
+        let n = n.to_string();
+        load_with(&format!("bad{}", n.len()), move |d| {
+            let t = std::fs::read_to_string(d.join("instance.toml")).unwrap();
+            std::fs::write(
+                d.join("instance.toml"),
+                t.replace("[\"alpha\"]", &format!("[\"{n}\"]")),
+            )
+            .unwrap();
+        })
+        .expect_err("an error")
+    };
+    assert!(bad("Alpha").contains("isn't a name"));
+    assert!(bad("../x").contains("isn't a name"));
+    assert!(bad("mime").contains("regisseur's"));
+    // Well-formed skills load, one per role or several.
+    assert!(load_with("ok", |_| {}).is_ok());
+}
+
+#[test]
+fn check_warns_when_a_roles_skills_pass_a_megabyte() {
+    let i = load_with("big", |d| {
+        std::fs::write(d.join("skills/alpha/big.bin"), vec![0u8; 1_100_000]).unwrap()
+    })
+    .unwrap();
+    let w = crate::skills::check_role(&i, "worker").1;
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert!(w[0].contains("copied at every spawn"), "{w:?}");
+    let i = load_with("small", |_| {}).unwrap();
+    assert!(crate::skills::check_role(&i, "worker").1.is_empty());
+}

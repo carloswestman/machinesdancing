@@ -38,6 +38,10 @@ pub struct Harness {
     pub tokens_cache_write: Option<String>,
     #[serde(default)]
     pub tokens_cache_read: Option<String>,
+    /// Where the program reads skills from, in the VM; none if it has no
+    /// such directory.
+    #[serde(default)]
+    pub skills: Option<String>,
     #[serde(default)]
     pub credentials: Vec<String>,
     #[serde(default)]

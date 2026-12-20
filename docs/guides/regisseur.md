@@ -168,7 +168,7 @@ agent at the moments below, not at once:
 | Its budget | When its runner starts: at spawn, or when regisseur restarts |
 | The parking policy, the queue, `max_agents` | At once, on the next pass |
 | Its instructions and the task | At its first turn only |
-| Skills | With a new guest image, for agents started after it |
+| Skills | At spawn only: copied in, and a woken agent keeps the ones it started with |
 
 So after changing the instance, or deploying a change to a message type:
 
@@ -203,6 +203,21 @@ A role with no `instructions` gets its lifecycle's default (`crates/regisseur/ro
 The contract is generated and always added after the instructions, whatever they say: regisseur's code relies on it. It holds the lifecycle's own sentences (what the role delivers, how its ticket ends) and one sentence for each protocol type the role has a channel for (`ready-for-review` with its fields from the schema, `note`, `propose-ticket`, `review`, `conflict`, `progress`, and so on). A type with no channel for the role isn't mentioned, so adding or removing a channel changes what the agent is told.
 
 `regisseur check` reports an instructions file that doesn't exist (or leaves the instance repo) and a placeholder the role's lifecycle doesn't fill, as errors. A type named in backticks in the file, such as `` `propose-review` ``, that the role can neither send nor receive is a warning: the file was probably written for a channel that's gone.
+
+## Skills
+
+A skill is a folder `skills/NAME/` in the instance repo with a `SKILL.md` (front matter `name`, the same as the folder, and `description`) and any files beside it. Give a role its skills in `instance.toml`; it's optional:
+
+```toml
+[roles.lead]
+skills = ["reviewing-a-pull-request", "seeing-a-page"]
+```
+
+Names are lowercase letters, digits and dashes. Every role also gets regisseur's tool skill, `mime` (how to use the bus), which comes with regisseur (`crates/regisseur/skills/mime/SKILL.md`) and isn't named in `skills`. The guest image carries no skills.
+
+regisseur copies the tool skill and the role's skill folders into the directory the harness reads them from (`skills` in `harnesses/claude-code.toml`: `/home/agent/.claude/skills`), owned by the harness's user, after the clone and before the first turn. It happens at spawn only: a parked agent keeps its disk, so a woken agent has the skills it started with, and a changed skill reaches the next agent spawned. A folder of the same name already there (from an older image) is replaced.
+
+`regisseur check` reports as errors a skill named but missing, a `SKILL.md` without `name` and `description`, a `name` that isn't its folder's, and a name that isn't lowercase letters, digits and dashes. It warns when a role's skills total more than 1 MB, since they're copied at every spawn.
 
 ## A lead
 

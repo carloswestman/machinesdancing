@@ -322,7 +322,7 @@ and hands it to systemd to keep, so restarting the service, as installing a new 
 doesn't detach anything. `barre-vm rm` detaches the VM it removes.
 
 The guest image has the `mime` binary, the same one, and its skill, in `agent`'s
-`~/.claude/skills/mime` (source: `images/rootfs/overlay/etc/skel`).
+`~/.claude/skills/mime`, which regisseur copies in at spawn (source: `crates/regisseur/skills/mime/SKILL.md`).
 
 ## Milestones
 

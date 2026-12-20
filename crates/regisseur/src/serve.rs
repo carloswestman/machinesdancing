@@ -2297,6 +2297,17 @@ impl Regisseur {
             Vec::new()
         };
         let (scope, read_only) = self.github_scope(&role, &repo);
+        // The skills, read before a VM is started: a missing one blocks the
+        // ticket with no VM to remove.
+        let skills = match harness.skills.clone() {
+            None => None,
+            Some(dir) => match crate::skills::load(inst, &role)
+                .and_then(|(f, n)| Ok((dir, crate::skills::tar(&f)?, n)))
+            {
+                Ok(s) => Some(s),
+                Err(e) => return self.set_blocked(t, "spawn-failed", None, e).await,
+            },
+        };
 
         // A VM that won't boot blocks the ticket, with why, rather than
         // being tried again every pass.
@@ -2376,6 +2387,7 @@ impl Regisseur {
                 if out.code != Some(0) {
                     return Err(format!("preparing its clones: {}", out.stderr.trim()));
                 }
+                self.copy_skills(&vm, &harness.user, &skills).await?;
                 let body = json!({
                     "ticket": t.id, "title": t.title, "text": t.text,
                     "repos": clones, "workspace": workspace,
@@ -2398,6 +2410,7 @@ impl Regisseur {
             if out.code != Some(0) {
                 return Err(format!("preparing its clone: {}", out.stderr.trim()));
             }
+            self.copy_skills(&vm, &harness.user, &skills).await?;
             let body = json!({
                 "ticket": t.id, "title": t.title, "text": t.text, "repo": repo,
                 "branch": t.branch(), "workspace": workspace,
@@ -2420,6 +2433,40 @@ impl Regisseur {
             &format!("{role} in µVM {vm}"),
         )
         .await
+    }
+
+    /// Copies the tool skill and the role's into the harness's skills
+    /// directory, as its user: at spawn only, so a woken agent keeps what it
+    /// started with.
+    async fn copy_skills(
+        &self,
+        vm: &str,
+        user: &str,
+        skills: &Option<(String, Vec<u8>, Vec<String>)>,
+    ) -> Result<(), String> {
+        let Some((dir, tar, names)) = skills else {
+            return Ok(());
+        };
+        let mut argv: Vec<String> = [
+            "runuser",
+            "-u",
+            user,
+            "--",
+            "sh",
+            "-c",
+            crate::skills::INSTALL,
+            "skills",
+            dir,
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        argv.extend(names.iter().cloned());
+        let out = self.host.exec_with(vm, &argv, Some(tar)).await?;
+        if out.code != Some(0) {
+            return Err(format!("copying its skills: {}", out.stderr.trim()));
+        }
+        Ok(())
     }
 
     async fn start_runner(&mut self, vm: &str) -> Result<(), String> {

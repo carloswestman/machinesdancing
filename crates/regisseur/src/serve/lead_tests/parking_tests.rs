@@ -911,3 +911,22 @@ async fn an_agent_blocked_mid_turn_is_in_no_turn_once_the_runner_has_reported() 
     assert!(a.turn_messages.is_empty());
     std::fs::remove_file(lab.dir.join("fake/hold")).unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn waking_a_parked_agent_copies_no_skills() {
+    let mut lab = Lab::with("skills-wake", 60, false, LONG, 3).await;
+    let vm = lab.worker("w-1").await;
+    lab.until_turn().await;
+    assert_eq!(lab.lines("skills.log").len(), 1, "copied at spawn");
+    lab.park(&vm).await;
+    lab.message(&vm, "01N00000000000000000000001").await;
+    lab.r.pass().await;
+    assert_eq!(lab.status(&vm), Status::Active);
+    assert_eq!(lab.lines("start.log").len(), 1, "it was woken");
+    assert_eq!(
+        lab.lines("skills.log").len(),
+        1,
+        "{}",
+        lab.fake("skills.log")
+    );
+}
