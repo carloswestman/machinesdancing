@@ -73,6 +73,11 @@ case "$cmd" in
     # Not the last argument: a turn's prompt, which may say anything.
     case " ${*:1:$#-1} " in
       *" prepare "*) echo "$*" >> "$d/prepare.log"; exit 0 ;;
+      # Bringing a branch up to main (lifecycle::UPDATE); its script says rev-parse too.
+      *" update "*)
+        echo "$2" >> "$d/update.log"
+        if [ -e "$d/conflict" ]; then echo a.txt; exit 3; fi
+        echo merged; exit 0 ;;
       *" rev-parse "*) exit 1 ;;
     esac
     n=$(ls "$d/prompts" | wc -l)
@@ -264,6 +269,9 @@ impl Lab {
             wakes: Vec::new(),
             asking: HashMap::new(),
             wake_tries: HashMap::new(),
+            wake_failing: HashMap::new(),
+            woken_for: HashMap::new(),
+            said: Default::default(),
             busy: HashMap::new(),
             skipped: HashMap::new(),
             vm_dir: dir.clone(),

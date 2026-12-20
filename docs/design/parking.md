@@ -100,7 +100,8 @@ polling before that), in the same session each time; a wake cut short (the VM st
 regisseur's back) stopped again; a park cut short (the VM stopped mid-turn) parked as
 `host-restart`, woken, and told its turn was cut short; with one slot, an idle agent waiting on a
 question was parked to make room; with the policy removed, a parked agent still woke on its review;
-with barre down, three tries, then `wake-failed` with the slot freed. The reboot itself and the disk
+with barre down, three tries, then `wake-failed` with the slot freed (since #146 a failing wake is
+never given up: it is shown and tried every 5 minutes). The reboot itself and the disk
 floor weren't run on the host; the tests cover both. The web app keeps a parked agent's question
 or pull request in Needs you: parking may show, quietly, but never hides what waits on the human.
 
