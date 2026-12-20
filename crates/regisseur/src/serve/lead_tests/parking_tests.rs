@@ -336,7 +336,7 @@ async fn nobody_is_parked_to_make_room_when_none_qualifies() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_wake_that_fails_is_tried_three_times_then_blocks_the_ticket_and_frees_the_slot() {
+async fn a_wake_that_keeps_failing_is_shown_and_tried_again_until_it_wakes() {
     let mut lab = Lab::with("fail", 60, false, LONG, 1).await;
     let mut rx = lab.r.events.subscribe();
     let a = lab.worker("w-1").await;
@@ -345,43 +345,69 @@ async fn a_wake_that_fails_is_tried_three_times_then_blocks_the_ticket_and_frees
     std::fs::write(lab.dir.join("fake/fail-start"), "").unwrap();
     lab.message(&a, "01N00000000000000000000001").await;
 
-    for n in 1..=3 {
+    for n in 1..=4 {
         lab.r.pass().await;
         assert_eq!(lab.lines("start.log").len(), n);
-        if n < 3 {
-            assert_eq!(lab.status(&a), Status::Parked);
-            // Backing off: not again at once.
-            lab.r.pass().await;
-            assert_eq!(lab.lines("start.log").len(), n);
-            let t = lab.r.wake_tries.get_mut(&a).unwrap();
-            assert_eq!(t.0, n as u32);
-            t.1 = Instant::now();
+        assert_eq!(lab.status(&a), Status::Parked);
+        // Backing off: not again at once.
+        lab.r.pass().await;
+        assert_eq!(lab.lines("start.log").len(), n);
+        let t = lab.r.wake_tries.get_mut(&a).unwrap();
+        assert_eq!(t.0, n as u32);
+        if n >= 3 {
+            // After the third, every few minutes.
+            assert!(t.1 > Instant::now() + Duration::from_secs(WAKE_RETRY - 5));
         }
+        t.1 = Instant::now();
     }
-    let Status::Blocked { kind, reason } = lab.status(&a) else {
-        panic!("{:?}", lab.status(&a));
-    };
-    assert_eq!(kind, "wake-failed");
-    assert!(reason.contains("start failed"), "{reason}");
-    // The VM is left stopped, and holds no slot.
-    assert_eq!(lab.lines("stopped"), std::slice::from_ref(&a));
-    assert_eq!(lab.r.running(), 0);
-    lab.r.pass().await;
-    assert_eq!(lab.state("w-1"), State::Blocked);
+    // Not blocked: shown, once, and the ticket goes on.
+    assert_eq!(lab.state("w-1"), State::InFlight);
     let es = events(&mut rx);
-    assert_eq!(
-        es.iter()
-            .filter(|e| e["event"] == "agent.blocked" && e["kind"] == "wake-failed")
-            .count(),
-        1
+    assert_eq!(count(&es, "agent.wake-failing"), 1);
+    assert_eq!(count(&es, "agent.blocked"), 0);
+    let ls = lab.r.listing(Some("w-1")).pop().unwrap();
+    let failing = &ls["agents"][0]["wake_failing"];
+    assert!(
+        failing["error"].as_str().unwrap().contains("start failed"),
+        "{ls}"
     );
-    // Not tried again.
-    lab.r.pass().await;
-    lab.r.pass().await;
-    assert_eq!(lab.lines("start.log").len(), 3);
-    // The next ticket may use the slot.
+    assert!(failing["since"].is_string(), "{ls}");
+    // It holds back no queued ticket: the slot is free for the next one.
+    assert_eq!(lab.r.running(), 0);
     let b = lab.worker("w-2").await;
     assert_eq!(lab.status(&b), Status::Active);
+
+    // barre is back, and the slot frees: it wakes, with its message.
+    std::fs::remove_file(lab.dir.join("fake/fail-start")).unwrap();
+    // Its next try is due (a few minutes on).
+    lab.r.wake_tries.get_mut(&a).unwrap().1 = Instant::now();
+    lab.r
+        .ask(&json!({"op": "stop", "ticket": "w-2", "via": "viewer"}))
+        .await;
+    lab.r.pass().await;
+    lab.r.pass().await;
+    assert_eq!(lab.status(&a), Status::Active);
+    let es = events(&mut rx);
+    let woken = es.iter().find(|e| e["event"] == "agent.woken").unwrap();
+    assert!(woken["failing_since"].is_string(), "{woken}");
+    assert!(lab.r.wake_failing.is_empty());
+    let ls = lab.r.listing(Some("w-1")).pop().unwrap();
+    assert!(ls["agents"][0]["wake_failing"].is_null(), "{ls}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_same_error_every_pass_is_said_once_in_a_while() {
+    let lab = Lab::with("quiet", 60, false, LONG, 1).await;
+    let mut rx = lab.r.events.subscribe();
+    for _ in 0..5 {
+        lab.r
+            .event(json!({"event": "error", "ticket": "t", "error": "it broke"}));
+    }
+    lab.r
+        .event(json!({"event": "error", "ticket": "t", "error": "it broke otherwise"}));
+    lab.r
+        .event(json!({"event": "error", "ticket": "u", "error": "it broke"}));
+    assert_eq!(count(&events(&mut rx), "error"), 3);
 }
 
 /// The host rebooted: these VMs are stopped, and jete says so.
@@ -640,43 +666,111 @@ async fn slots_count_running_agents_and_an_ended_ticket_removes_a_parked_vm() {
     assert!(lab.r.agents.contains_key(&b));
 }
 
+// ---- A parked agent in review, when main moves ----
+
+impl Lab {
+    /// Puts w-1 in review with an open pull request, and moves main.
+    fn in_review_and_main_moved(&mut self, vm: &str) {
+        let repo = self.r.agents[vm].repo.clone();
+        if let Some(Ok(t)) = self.r.tickets.get_mut("w-1") {
+            t.state = State::Review;
+        }
+        self.r.pulls.insert(
+            "w-1".into(),
+            Some(Pull {
+                url: "https://github.com/o/r/pull/1".into(),
+                number: 1,
+                open: true,
+                merged: false,
+                head: "abc".into(),
+                author: "example-worker[bot]".into(),
+            }),
+        );
+        self.r.bots.insert("example-worker".into(), 1);
+        self.r.heads.insert(repo, "0123456789abcdef".into());
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
-async fn a_parked_agent_in_review_is_left_behind_main_while_parked() {
+async fn a_parked_agent_behind_main_is_woken_brought_up_and_parked_again() {
     let mut lab = Lab::with("up-to-main", 60, false, LONG, 3).await;
+    let mut rx = lab.r.events.subscribe();
     let vm = lab.worker("w-1").await;
     lab.until_turn().await;
     lab.park(&vm).await;
-    let repo = lab.r.agents[&vm].repo.clone();
-    if let Some(Ok(t)) = lab.r.tickets.get_mut("w-1") {
-        t.state = State::Review;
-    }
-    lab.r.pulls.insert(
-        "w-1".into(),
-        Some(Pull {
-            url: "https://github.com/o/r/pull/1".into(),
-            number: 1,
-            open: true,
-            merged: false,
-            head: "abc".into(),
-            author: "example-worker[bot]".into(),
-        }),
-    );
-    // main moved while it's parked
-    lab.r.heads.insert(repo, "0123456789abcdef".into());
-    let mut rx = lab.r.events.subscribe();
-    let prompts = std::fs::read_dir(lab.dir.join("fake/prompts"))
-        .unwrap()
-        .count();
+    lab.in_review_and_main_moved(&vm);
+
+    // Never run in its stopped VM: woken for it, first.
     lab.r.rules().await;
+    assert!(lab.lines("update.log").is_empty());
+    assert!(lab.r.wakes.contains(&vm));
+    lab.r.wakes().await;
+    assert_eq!(lab.status(&vm), Status::Active);
     lab.r.rules().await;
-    // Nothing run in its stopped VM, nothing failed, still behind main.
-    assert_eq!(count(&events(&mut rx), "error"), 0);
-    assert_eq!(
-        std::fs::read_dir(lab.dir.join("fake/prompts"))
-            .unwrap()
-            .count(),
-        prompts
-    );
-    assert_ne!(lab.r.agents[&vm].main.as_deref(), Some("0123456789abcdef"));
+    assert_eq!(lab.lines("update.log"), std::slice::from_ref(&vm));
+    assert_eq!(lab.r.agents[&vm].main.as_deref(), Some("0123456789abcdef"));
+
+    // Nothing came of it: parked again at once, not after its policy's hour.
+    lab.until(|r| matches!(r, Report::ParkReady { .. })).await;
     assert_eq!(lab.status(&vm), Status::Parked);
+    assert_eq!(lab.r.agents[&vm].parked_reason.as_deref(), Some("review"));
+    assert!(lab.r.woken_for.is_empty());
+    let es = events(&mut rx);
+    assert_eq!(count(&es, "error"), 0, "{es:?}");
+    let woken = es.iter().find(|e| e["event"] == "agent.woken").unwrap();
+    assert_eq!(woken["for"], "main moved");
+    // Up to main now: not woken again.
+    lab.r.rules().await;
+    assert!(!lab.r.wakes.contains(&vm));
+    // No turn was spent on it.
+    assert_eq!(lab.r.agents[&vm].turns, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_parked_agent_whose_branch_conflicts_with_main_is_woken_and_told() {
+    let mut lab = Lab::with("up-conflict", 60, false, LONG, 3).await;
+    let vm = lab.worker("w-1").await;
+    lab.until_turn().await;
+    lab.park(&vm).await;
+    lab.in_review_and_main_moved(&vm);
+    std::fs::write(lab.dir.join("fake/conflict"), "").unwrap();
+
+    lab.r.rules().await;
+    lab.r.wakes().await;
+    lab.r.rules().await;
+    // Told, and in flight again to fix it: not parked again.
+    let sent = lab.sent("conflict");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].0, vm);
+    assert_eq!(lab.state("w-1"), State::InFlight);
+    assert!(lab.r.woken_for.is_empty());
+    assert!(!lab.r.asking.contains_key(&vm));
+    assert_eq!(lab.status(&vm), Status::Active);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bringing_a_branch_up_waits_for_a_free_slot_and_makes_no_room() {
+    let mut lab = Lab::with("up-wait", 60, false, LONG, 1).await;
+    let a = lab.worker("w-1").await;
+    lab.until_turn().await;
+    lab.park(&a).await;
+    let b = lab.worker("w-2").await;
+    lab.until_turn().await;
+    lab.r.agents.get_mut(&b).unwrap().idle_since = Some(1);
+    lab.in_review_and_main_moved(&a);
+
+    lab.r.rules().await;
+    lab.r.wakes().await;
+    // w-2 holds the only slot: not parked for this, and a stays parked.
+    assert!(lab.r.asking.is_empty());
+    assert_eq!(lab.status(&a), Status::Parked);
+    assert!(lab.r.wakes.contains(&a));
+    // It doesn't count as a wake holding the slot for the queue either way;
+    // once w-2 ends, it wakes.
+    lab.r
+        .ask(&json!({"op": "stop", "ticket": "w-2", "via": "viewer"}))
+        .await;
+    lab.r.pass().await;
+    lab.r.pass().await;
+    assert_eq!(lab.lines("update.log"), std::slice::from_ref(&a));
 }

@@ -192,6 +192,21 @@ work repo, with Jira as a possible mirror.
 | System to external systems | Connectors, with credentials held by the control plane and the gateway, never by agents. Branch protection keeps merges for the human. | Principles 7, 8. |
 | Configuration | Files in the instance config repo, read by the control plane. | Declarative (principle 15). |
 
+### What reaches a parked agent
+
+A parked agent's VM is stopped ([parking.md](design/parking.md)); it stays attached to mime. What
+regisseur has for it is one of three kinds, and each has one way in, so a new message type, role or
+step needs no wake code of its own:
+
+| Kind | Examples | How it reaches a parked agent |
+|---|---|---|
+| A message to the agent | a review, an answer, a note, a conflict; any type, from anyone | Its runner waits on its inbox, parked or not, and any message (but `proposed`) wakes it. Nothing per type. |
+| A setting regisseur puts in the VM | GitHub tokens, mime's config (notes closed) | Put in again at every wake. Never needs a wake. |
+| regisseur's own work in the VM, that can't wait for a message | bringing a branch up to main | Through one gate, `needs_vm`: the VM runs, so go ahead; or the agent is parked, so it's woken the usual way (slot-limited, retried), the work is done, and it's parked again if nothing came of it. |
+
+regisseur never runs `jete exec` in an existing agent's VM outside the runner (a turn) or that gate.
+jete refusing a stopped VM is right; the gate makes sure it isn't asked.
+
 ## How a ticket becomes an agent
 
 regisseur does the orchestration; each step is an action on a tool, through its interface
