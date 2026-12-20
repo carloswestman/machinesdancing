@@ -2433,13 +2433,22 @@ impl Regisseur {
         let budget = role.budget.clone();
         let wait_after = inst.wait_after();
         let (repos, work) = (inst.repos_of(&a.role), inst.settings().work.clone());
+        let preamble = crate::instructions::preamble(
+            inst,
+            &a.role,
+            &crate::instructions::Facts {
+                role: &a.role,
+                ticket: &a.ticket,
+                workspace: &a.workspace,
+                repo: &a.repo,
+                branch: &a.branch,
+                repos: &repos,
+                work: &work,
+            },
+        )
+        .map_err(|e| format!("its instructions: {e}"))?;
         let app = self.role_app(&a.role)?;
         let (_, email) = self.bot(&app).await?;
-        let preamble = if a.delivers_messages() {
-            lead_preamble(&a, &repos, &work)
-        } else {
-            preamble(&a)
-        };
         let (stop, stop_rx) = watch::channel(false);
         let (ctl_tx, ctl) = mpsc::unbounded_channel();
         let parked = a.status == Status::Parked;
@@ -2607,84 +2616,6 @@ fn finished_listing(
         .collect()
 }
 
-/// What a lead is told before its first message: its own, as it delivers
-/// messages, not a pull request.
-fn lead_preamble(a: &Agent, repos: &[String], work: &str) -> String {
-    let clones = if repos.is_empty() {
-        "none".to_string()
-    } else {
-        repos
-            .iter()
-            .map(|r| format!("{}/{r}", a.workspace))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    format!(
-        "You're an agent in the {role} role, working on ticket {ticket}. You talk with the human, and \
-    propose tickets for others to do. There's no branch and no pull request: your ticket stays open \
-    until the human stops it.\n\n\
-    - Read-only clones of the repos you work with, on their default branch, are in {ws}: {clones}. You \
-    can't push, open a pull request, merge, or change a ticket's state; git and gh are signed in to read.\n\
-    - The work repo, {work}, has the tickets in `tickets/`: read them with `gh` to see what exists \
-    and what became of it.\n\
-    - You reach the human and the system with the mime command (the mime skill says how; `mime types` \
-    says what you may send). When you need a decision that's the human's, ask with `question` and end \
-    your turn: the answer comes back as your next prompt.\n\
-    - Propose each ticket with `propose-ticket` to system (the mime skill says how). It becomes a draft \
-    that only the human can queue, edit or discard; you never queue.\n\
-    - The system tells you what became of the tickets you proposed (queued, in review, done, blocked, \
-    cancelled, discarded) with `progress`.\n\
-    - When the system tells you a ticket you proposed is in review, review its pull request (the \
-    mime skill's \"Reviewing a pull request\" says how): fetch the branch into your clone and check it \
-    out, read the ticket and the diff, run what the ticket's done-when names, and for a web change \
-    build it and look at it at 1280 and 390 wide. Then send `propose-review` to the human, saying \
-    what you couldn't check. Never review the same commit twice. You never post on GitHub, and never \
-    send to the worker.\n\
-    - The ticket's done-when is the least a change must do, not what makes it good. A change that \
-    leaves the page or the code worse than before (an empty gap, a lost control, a new way to fail), \
-    or that you couldn't see when it's a web change, is `changes` or `comment`, not `approve`, even \
-    when the done-when passes. Say what's worse and what would fix it.\n\
-    - The human may send a note. It isn't a new task: answer it in that same turn with a `reply` to \
-    human naming it (`\"note\"` set to its id in the body), and then carry on.\n\
-    - There's no ready-for-review for you. When you've said what you have to say, end your turn: the \
-    next message wakes you.\n\n\
-    Your task is the message below.",
-        role = a.role,
-        ticket = a.ticket,
-        ws = a.workspace,
-        clones = clones,
-        work = work,
-    )
-}
-
-/// What an agent is told before its first message.
-fn preamble(a: &Agent) -> String {
-    format!(
-        "You're an agent in the {role} role, working on ticket {ticket}. Your workspace is {ws}, \
-    a clone of https://github.com/{repo}, on the branch {branch}, with git and gh signed in for it.\n\n\
-    - Deliver the work as a pull request from {branch}. You can't merge: the human does.\n\
-    - You reach the human and the system with the mime command (the mime skill says how; `mime types` \
-    says what you may send). If you're blocked on a decision that's the human's, ask with mime and end \
-    your turn: the answer comes back as your next prompt.\n\
-    - When the pull request is open and your last commit is pushed, send ready-for-review to system, \
-    with the fields {fields}, and end your turn. \
-    The system checks it; if something's missing, it says what.\n\
-    - After that, the system may send you a review of your pull request (read it with `gh`) or a \
-    conflict with main. Address it, push, and send ready-for-review again.\n\
-    - The human may send a note. It isn't a new task: answer it in that same turn with a `reply` to \
-    human naming it (`\"note\"` set to its id in the body), and then carry on.\n\
-    - If you find work outside your own ticket, propose a ticket (`propose-ticket`) as the mime skill \
-    says; don't do it in this pull request.\n\n\
-    Your task is the message below.",
-        role = a.role,
-        ticket = a.ticket,
-        ws = a.workspace,
-        repo = a.repo,
-        branch = a.branch,
-        fields = crate::instance::required_fields("ready-for-review"),
-    )
-}
-
 #[cfg(test)]
 mod lead_tests;
 
@@ -2728,42 +2659,6 @@ mod tests {
             woken_at: None,
             started: String::new(),
         }
-    }
-
-    #[test]
-    fn the_preamble_covers_notes_and_proposing() {
-        let a = test_agent();
-        let p = preamble(&a);
-        assert!(p.contains("The human may send a note"), "{p}");
-        assert!(p.contains("`\"note\"` set to its id"), "{p}");
-        assert!(p.contains("`propose-ticket`"), "{p}");
-    }
-
-    #[test]
-    fn the_preamble_names_the_ready_for_review_fields() {
-        let p = preamble(&test_agent());
-        for f in [
-            "`pull_request`",
-            "`head`",
-            "`summary`",
-            "`git rev-parse HEAD`",
-        ] {
-            assert!(p.contains(f), "{f}: {p}");
-        }
-        assert!(!p.contains("the commit"), "{p}");
-    }
-
-    #[test]
-    fn the_lead_preamble_says_done_when_is_the_least() {
-        let mut a = test_agent();
-        a.role = "lead".into();
-        let p = lead_preamble(&a, &[], "o/w");
-        assert!(p.contains("done-when is the least a change must do"), "{p}");
-        assert!(
-            p.contains("is `changes` or `comment`, not `approve`"),
-            "{p}"
-        );
-        assert!(p.contains("Say what's worse and what would fix it"), "{p}");
     }
 
     #[tokio::test]
@@ -3069,19 +2964,6 @@ mod tests {
         assert_eq!(
             not_ready_event("t", "vm", "r", "check")["event"],
             "not-ready"
-        );
-    }
-
-    #[test]
-    fn the_preamble_names_the_fields_from_the_schema() {
-        let p = preamble(&test_agent());
-        assert!(
-            p.contains("`head` (the output of `git rev-parse HEAD` after the last push"),
-            "{p}"
-        );
-        assert!(
-            p.contains("`pull_request`") && p.contains("`summary`"),
-            "{p}"
         );
     }
 

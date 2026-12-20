@@ -178,6 +178,32 @@ So after changing the instance, or deploying a change to a message type:
 - **To revoke access at once,** such as a channel or a site you've removed, stop the tickets of the
   agents that had it. Until it restarts, an agent keeps what it was given.
 
+## What a role is told
+
+An agent's first prompt is three parts: the role's **instructions**, the **contract**, then the task message.
+
+Give a role instructions in `instance.toml` with a path in the instance repo; it's optional:
+
+```toml
+[roles.lead]
+delivers = "messages"
+instructions = "roles/lead.md"
+```
+
+The file is Markdown with placeholders, replaced when the agent is spawned. There's no other syntax: no conditionals, no loops.
+
+| Placeholder | For | Value |
+|---|---|---|
+| `{role}`, `{ticket}`, `{workspace}` | every role | the role's name, the ticket's id, the agent's workspace |
+| `{repo}`, `{branch}` | `delivers = "pull-request"` | OWNER/REPO and the ticket's branch |
+| `{clones}`, `{work}` | `delivers = "messages"` | the read-only clones (paths, comma-separated) and the work repo |
+
+A role with no `instructions` gets its lifecycle's default (`crates/regisseur/roles/pull-request.md` or `messages.md`): short and generic, with no team practice. Say how your team works in your own file.
+
+The contract is generated and always added after the instructions, whatever they say: regisseur's code relies on it. It holds the lifecycle's own sentences (what the role delivers, how its ticket ends) and one sentence for each protocol type the role has a channel for (`ready-for-review` with its fields from the schema, `note`, `propose-ticket`, `review`, `conflict`, `progress`, and so on). A type with no channel for the role isn't mentioned, so adding or removing a channel changes what the agent is told.
+
+`regisseur check` reports an instructions file that doesn't exist (or leaves the instance repo) and a placeholder the role's lifecycle doesn't fill, as errors. A type named in backticks in the file, such as `` `propose-review` ``, that the role can neither send nor receive is a warning: the file was probably written for a channel that's gone.
+
 ## A lead
 
 A role with `delivers = "messages"` is a lead: an agent the human talks with, that proposes tickets

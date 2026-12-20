@@ -14,6 +14,7 @@ pub mod github;
 pub mod harness;
 pub mod host;
 pub mod instance;
+pub mod instructions;
 pub mod lifecycle;
 pub mod parking;
 pub mod runner;
