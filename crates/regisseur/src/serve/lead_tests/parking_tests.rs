@@ -884,3 +884,22 @@ async fn a_parked_agent_cut_short_wakes_and_redoes_its_messages() {
     assert!(redo.contains("note 01N"), "{redo}");
     assert!(lab.fake("argv-2").contains("--resume s-1"));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_blocked_mid_turn_is_in_no_turn_once_the_runner_has_reported() {
+    let mut lab = Lab::with("block-mid", 60, false, LONG, 3).await;
+    std::fs::write(lab.dir.join("fake/hold"), "").unwrap();
+    let vm = lab.worker("w-1").await;
+    lab.until(|r| matches!(r, Report::Progress(p) if p.in_turn))
+        .await;
+    lab.r.block(&vm, "other", "the human blocked it".into());
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    while let Ok(rep) = lab.reports.try_recv() {
+        lab.r.report(rep).await;
+    }
+    let a = &lab.r.agents[&vm];
+    assert!(matches!(a.status, Status::Blocked { .. }));
+    assert!(!a.in_turn);
+    assert!(a.turn_messages.is_empty());
+    std::fs::remove_file(lab.dir.join("fake/hold")).unwrap();
+}

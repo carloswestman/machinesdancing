@@ -536,6 +536,10 @@ impl Regisseur {
                 a.tokens = p.tokens;
                 a.in_turn = p.in_turn;
                 a.turn_messages = p.turn_messages;
+                if matches!(a.status, Status::Blocked { .. }) {
+                    a.in_turn = false;
+                    a.turn_messages.clear();
+                }
                 a.failures = p.failures;
                 a.note_turn = p.note_turn;
                 a.turn_for = p.turn_for;
@@ -878,6 +882,9 @@ impl Regisseur {
         a.parked_since = None;
         a.parked_reason = None;
         a.parked_at = None;
+        // A blocked agent never runs again: no turn is left to redo.
+        a.in_turn = false;
+        a.turn_messages.clear();
         a.status = Status::Blocked {
             reason: reason.clone(),
             kind: kind.to_string(),
