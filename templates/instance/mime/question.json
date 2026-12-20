@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "question",
+  "x-headline": "text",
+  "description": "From an agent to the human: a question you need answered before you can go on. Ask only what the ticket and the code don't tell you, and say what you would do if there were no answer.",
+  "type": "object",
+  "required": ["text"],
+  "additionalProperties": false,
+  "properties": {
+    "text": {"description": "The question, in a few sentences a person can answer without reading the code.", "type": "string", "minLength": 1},
+    "options": {"description": "The answers you can see, if there are a few; optional.", "type": "array", "items": {"type": "string"}}
+  }
+}

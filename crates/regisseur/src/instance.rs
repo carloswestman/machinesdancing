@@ -440,6 +440,19 @@ impl Instance {
         Ok(())
     }
 
+    /// Every warning `regisseur check` prints for a loaded instance.
+    pub fn warnings(&self) -> Vec<String> {
+        let mut w = self.description_warnings();
+        w.extend(self.headline_warnings());
+        for r in self.roles.keys() {
+            w.extend(crate::instructions::check_role(self, r).1);
+        }
+        for r in self.roles.keys() {
+            w.extend(crate::skills::check_role(self, r).1);
+        }
+        w
+    }
+
     /// Warnings, one per field without a `description` in a type a channel
     /// carries, regisseur's own or the instance's: the type, the field and
     /// the file. Not errors: an instance that hasn't described its fields

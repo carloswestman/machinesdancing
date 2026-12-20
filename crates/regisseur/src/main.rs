@@ -104,21 +104,7 @@ async fn run(cli: Cli) -> Result<(), String> {
                 instance.display(),
                 inst.roles.keys().collect::<Vec<_>>()
             );
-            for w in inst
-                .description_warnings()
-                .into_iter()
-                .chain(inst.headline_warnings())
-                .chain(
-                    inst.roles
-                        .keys()
-                        .flat_map(|r| regisseur::instructions::check_role(&inst, r).1)
-                        .chain(
-                            inst.roles
-                                .keys()
-                                .flat_map(|r| regisseur::skills::check_role(&inst, r).1),
-                        ),
-                )
-            {
+            for w in inst.warnings() {
                 eprintln!("warning: {w}");
             }
             if let Some(w) = work {

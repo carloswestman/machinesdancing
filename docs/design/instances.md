@@ -32,6 +32,11 @@ harness. It's the *instance config* store of [architecture.md](../architecture.m
 
 ## Format
 
+**The starting point is a template**, `templates/instance/` in this repo: a complete instance with a
+lead and a worker, which `scripts/new-instance DIR` copies into a new repo. A test loads it with
+the checks of `regisseur check`, so it stays valid as the format changes. The sections below
+describe the parts it is made of.
+
 What step 4 ([repo-access.md](repo-access.md)) needs, and no more:
 
 ```toml

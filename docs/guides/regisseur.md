@@ -8,8 +8,11 @@ pull request, and removes the µVM when the work is merged or stopped.
 ## What you need
 
 Everything [claude-code.md](claude-code.md) needs for working on a repo and talking over mime:
-barre and mime on hemlock, a guest image with Claude Code and mime, and an instance with a role, its
-GitHub App and a `[mime]` section. Then, once:
+barre and mime on hemlock, a guest image with Claude Code and mime, and an instance. Start the
+instance from the template: `scripts/new-instance DIR` copies `templates/instance/` (a lead and a
+worker, their channels, budgets, parking, message types, an example skill and a README), asks for your
+GitHub owner, the repos the roles work on and the work repo, and makes a git repo of it. The template
+passes `regisseur check` as it is, and a test keeps it so. Then, once:
 
 1. **The Claude token on hemlock.** regisseur starts agents on the host, so the token has to be
    there: `scripts/install-claude-token` copies it from the Mac, over ssh's stdin, to
@@ -26,31 +29,13 @@ GitHub App and a `[mime]` section. Then, once:
 
    Install it on the work repo, the instance repo and the repos the roles work on. Its tokens are
    narrowed per repo: write on the work repo, read elsewhere.
-4. **The instance says so.** A `[regisseur]` section, and the channels with `system`
-   ([instances.md](../design/instances.md#format)):
-
-   ```toml
-   [regisseur]
-   work = "https://github.com/OWNER/example-work"
-   github_app = "example-regisseur"
-   max_agents = 2
-
-   [[mime.channels]]
-   from = "system"
-   to = "worker"
-   types = ["task", "not-ready"]
-
-   [[mime.channels]]
-   from = "worker"
-   to = "system"
-   types = ["ready-for-review"]
-   ```
-
-   `task`, `ready-for-review`, `not-ready`, `propose-ticket`, `propose-review` and `proposed` are regisseur's own types: name them in channels,
-   don't define them. To let a worker propose tickets, add `proposed` to the types of the existing
-   `system → worker` channel and `propose-ticket` to the existing `worker → system` one; don't replace
-   them ([instances.md](../design/instances.md#format)). Push the instance: regisseur reads it from GitHub, not from your Mac. Check it
-   first with `regisseur check` ([development.md](development.md#running-regisseur)).
+4. **The instance.** `scripts/new-instance` made it, with the `[regisseur]` section (the work repo,
+   regisseur's App, `max_agents`) and the channels with `system` already in it; the template's
+   README says what each file is and what to change first. `task`, `ready-for-review`, `not-ready`,
+   `propose-ticket`, `propose-review` and `proposed` are regisseur's own types: name them in
+   channels, don't define them ([instances.md](../design/instances.md#format) describes each
+   piece). Check it with `regisseur check` ([development.md](development.md#running-regisseur)),
+   then push it: regisseur reads it from GitHub, not from your Mac.
 5. **Apply `site.yml`**, for `github-token --read` and `agent-credentials`, then install regisseur:
 
    ```bash

@@ -1,0 +1,124 @@
+# The instance: one team's setup of machinesdancing (docs/design/instances.md).
+# This file is complete as it stands. Change what the README's "Change first" says;
+# `regisseur check .` tells you whether it still loads.
+#
+# OWNER, CODE-REPO and WORK-REPO are placeholders: scripts/new-instance fills them in.
+name = "example"
+
+# --- Roles ------------------------------------------------------------------
+# Each role is an agent in its own µVM. `github_app` names a GitHub App by its
+# slug (never a key); `allow` is the list of sites barre lets its VM reach.
+
+# The lead talks with you and proposes tickets. It reads, and writes no code.
+[roles.lead]
+github_app = "OWNER-lead"            # contents: read, pull requests: read
+delivers = "messages"
+instructions = "roles/lead.md"
+allow = ["api.anthropic.com@claude", "github.com@github-git", "api.github.com@github-api"]
+drafts = 10                          # open ticket drafts it may have
+
+[roles.lead.budget]
+turns = 60
+turn_minutes = 60
+tokens = 10_000_000
+
+# The worker takes a ticket, works on a branch and delivers a pull request.
+[roles.worker]
+github_app = "OWNER-worker"          # contents: write, pull requests: write
+delivers = "pull-request"
+instructions = "roles/worker.md"
+skills = ["writing-a-pull-request"]
+allow = ["api.anthropic.com@claude", "github.com@github-git", "api.github.com@github-api"]
+
+[roles.worker.budget]
+turns = 30
+turn_minutes = 60
+tokens = 5_000_000
+
+# When an idle worker's VM is put to sleep to free its slot (it wakes when
+# there is something to do). Leave a key out and that state is never parked.
+[roles.worker.parking]
+review = "10m"                       # waiting for your review
+question = "30m"                     # waiting for your answer
+
+# --- Repos ------------------------------------------------------------------
+# The repos the roles work on; add one [[repos]] block for each.
+# repos:begin
+[[repos]]
+url = "https://github.com/OWNER/CODE-REPO"
+roles = ["lead", "worker"]
+# repos:end
+
+# --- Messages ---------------------------------------------------------------
+# Your own types are the files named here; regisseur's own (task, note, reply,
+# ready-for-review, ...) are only named in channels.
+[mime]
+wait_after = ["question"]            # an agent waits for your answer after a question
+
+[mime.types]
+question = "mime/question.json"
+answer = "mime/answer.json"
+progress = "mime/progress.json"
+
+# You and the lead.
+[[mime.channels]]
+from = "human"
+to = "lead"
+types = ["answer", "note"]
+
+[[mime.channels]]
+from = "lead"
+to = "human"
+types = ["question", "reply", "progress", "propose-review"]
+
+# You and the worker.
+[[mime.channels]]
+from = "human"
+to = "worker"
+types = ["answer", "note"]
+
+[[mime.channels]]
+from = "worker"
+to = "human"
+types = ["question", "reply"]
+
+# regisseur ("system") and the lead: the task, what became of its proposals.
+[[mime.channels]]
+from = "system"
+to = "lead"
+types = ["task", "proposed", "progress"]
+
+[[mime.channels]]
+from = "lead"
+to = "system"
+types = ["propose-ticket"]
+
+# regisseur and the worker: the task, the pull request, reviews and conflicts.
+[[mime.channels]]
+from = "system"
+to = "worker"
+types = ["task", "not-ready", "review", "conflict"]
+
+[[mime.channels]]
+from = "worker"
+to = "system"
+types = ["ready-for-review"]
+
+# --- regisseur --------------------------------------------------------------
+[regisseur]
+work = "https://github.com/OWNER/WORK-REPO"   # private repo for the tickets
+github_app = "OWNER-regisseur"       # contents: write, pull requests: read
+max_agents = 2                       # agents at once
+
+# What regisseur does besides the lifecycle.
+[[regisseur.rules]]
+on = "review.submitted"              # your review reaches the worker
+do = "send-review"
+
+[[regisseur.rules]]
+on = "main.updated"                  # a merge that conflicts with a branch reaches its worker
+do = "update-branches"
+
+[[regisseur.rules]]
+on = "ticket.state"                  # the lead hears what became of its proposals
+do = "notify-proposer"
