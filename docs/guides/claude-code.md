@@ -74,7 +74,7 @@ With an instance ([instances.md](../design/instances.md)), the agent works on on
 
 1. Create the role's App: `scripts/create-github-app NAME`, then install it on the repos the role
    works on, and only those.
-2. Put its key on hemlock: apply `site.yml` (the `credentials` role), then
+2. Put its key on hemlock: apply `site.yml` (the `credentials` role; `scripts/md-ansible site.yml`), then
    `scripts/install-github-app NAME`. Check with
    `ssh hemlock 'sudo github-token NAME OWNER/REPO >/dev/null && echo ok'`.
 3. Protect the repo's `main` with a ruleset: restrict updates, with only Repository admin (you)

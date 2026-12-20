@@ -1,0 +1,55 @@
+# Which way vm_storage takes, per input, and which task files each way runs.
+# Needs no host and no root: run it with
+#   ansible-playbook -i localhost, ansible/tests/vm_storage.yml
+# (scripts/test-ansible does, with the syntax checks). The mode is picked by
+# roles/vm_storage/tasks/mode.yml; main.yml's `when` lines pick the task
+# file from it, checked here by reading them. The tasks inside each file
+# are checked against a host with --check, see ansible/README.md.
+- name: vm_storage picks one of three ways
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    cases:
+      - name: a mount point wins over everything
+        vars: {vm_storage_mount_existing: /data/vms, vm_storage_vg: vg0}
+        expect: existing
+      - name: a volume group, without a mount point
+        vars: {vm_storage_mount_existing: "", vm_storage_vg: vg0}
+        expect: lvm
+      - name: a volume group, mount point unset
+        vars: {vm_storage_vg: vg0}
+        expect: lvm
+      - name: neither is a file-backed image
+        vars: {vm_storage_mount_existing: "", vm_storage_vg: ""}
+        expect: file
+      - name: the defaults are a file-backed image
+        vars: {}
+        expect: file
+  tasks:
+    - name: Pick the mode for each case
+      ansible.builtin.include_tasks: vm_storage_case.yml
+      vars:
+        case: "{{ item }}"
+      loop: "{{ cases }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Read what the role runs
+      ansible.builtin.set_fact:
+        vm_storage_main: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../roles/vm_storage/tasks/main.yml') }}"
+
+    - name: Require each mode to run its own task file, only in that mode
+      ansible.builtin.assert:
+        that:
+          - (vm_storage_main | regex_search('include_tasks: ' ~ item.value ~ '\\n  when: vm_storage_mode == ' ~ "'" ~ item.key ~ "'")) is not none
+        fail_msg: "main.yml does not run {{ item.value }} only when the mode is {{ item.key }}"
+        quiet: true
+      loop: "{{ {'existing': 'existing.yml', 'lvm': 'lvm.yml', 'file': 'file.yml'} | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+
+    - name: Require the reflink check to run in every mode
+      ansible.builtin.assert:
+        that: "'include_tasks: check.yml\\n' in vm_storage_main"
+        quiet: true

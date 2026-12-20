@@ -1,7 +1,29 @@
 # Storage for VM images, per-VM disks and snapshots. XFS with reflinks makes
 # a per-VM disk an instant copy-on-write copy of its base image.
-vm_storage_vg: ubuntu-vg
+#
+# It takes one of three, the first that is set:
+#   1. vm_storage_mount_existing: a mount point that is already XFS with
+#      reflinks. Checked and left as it is.
+#   2. vm_storage_vg: an LVM volume group to create a logical volume in.
+#   3. neither: a file-backed XFS image, vm_storage_file, mounted through a
+#      loop device. Slower, but works on any disk.
+
+# Path of a mounted XFS filesystem with reflinks. If it is not
+# vm_storage_mount, it is bind-mounted there (jete and the roles after this
+# one use vm_storage_mount).
+vm_storage_mount_existing: ""
+
+# Volume group to create the volume in (e.g. ubuntu-vg).
+vm_storage_vg: ""
 vm_storage_lv: vms
-# Can grow by raising this and re-running. Never shrinks.
+
+# Image file for the third way.
+vm_storage_file: /var/lib/machinesdancing/vm-storage.img
+
+# Size of the volume or image file. Can grow the volume by raising this and
+# re-running; never shrinks. The image file is sparse, and not grown once
+# formatted.
 vm_storage_size: 80g
+
+# Where VM storage is mounted. The rest of machinesdancing expects it here.
 vm_storage_mount: /var/lib/vms

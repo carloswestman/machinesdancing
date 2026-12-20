@@ -14,7 +14,7 @@ webapp_listen_address: ""
 webapp_port: 8080
 
 # Host names the app answers to besides the address, e.g. the host's
-# MagicDNS name ("hemlock.tail1234.ts.net"). A request with any other Host is
+# MagicDNS name ("host.example.ts.net"). A request with any other Host is
 # refused.
 webapp_allowed_hosts: []
 

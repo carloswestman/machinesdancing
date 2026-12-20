@@ -1,0 +1,14 @@
+# One case of vm_storage.yml: run the mode choice and check the answer.
+- name: "Pick the mode: {{ case.name }}"
+  ansible.builtin.include_role:
+    name: vm_storage
+    tasks_from: mode
+  vars:
+    vm_storage_mount_existing: "{{ case.vars.vm_storage_mount_existing | default('') }}"
+    vm_storage_vg: "{{ case.vars.vm_storage_vg | default('') }}"
+
+- name: "Require {{ case.expect }}: {{ case.name }}"
+  ansible.builtin.assert:
+    that: vm_storage_mode == case.expect
+    fail_msg: "{{ case.name }}: expected {{ case.expect }}, got {{ vm_storage_mode }}"
+    quiet: true

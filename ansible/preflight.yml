@@ -1,0 +1,18 @@
+# Every playbook starts here: stop early, and say how, when there is no
+# inventory. The inventory is the owner's, kept outside this repo; the
+# scripts find it (MD_INVENTORY, or the path in
+# ~/.config/machinesdancing/inventory) and ansible.cfg passes it on.
+- name: Check for an inventory
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Require hosts in vm_hosts
+      ansible.builtin.assert:
+        that: groups['vm_hosts'] | default([]) | length > 0
+        fail_msg: >-
+          No inventory with a vm_hosts group. Point MD_INVENTORY at your inventory (a file or a
+          directory), or write its path in ~/.config/machinesdancing/inventory and run through
+          the scripts (scripts/install-*, scripts/md-ansible). To make one, run
+          scripts/new-inventory DIR.
+        quiet: true

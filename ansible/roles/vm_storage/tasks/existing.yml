@@ -1,0 +1,32 @@
+# A mount point the owner gave: checked, never changed.
+- name: Read the filesystem at the given mount point
+  ansible.builtin.command: findmnt --noheadings --output FSTYPE --target {{ vm_storage_mount_existing | quote }}
+  register: vm_storage_existing_fstype
+  changed_when: false
+  check_mode: false
+
+- name: Require XFS at the given mount point
+  ansible.builtin.assert:
+    that: vm_storage_existing_fstype.stdout | trim == 'xfs'
+    fail_msg: >-
+      {{ vm_storage_mount_existing }} is {{ vm_storage_existing_fstype.stdout | trim | default('not a filesystem', true) }},
+      not XFS. Give a mount point that is XFS with reflinks, or unset vm_storage_mount_existing
+      and set vm_storage_vg (an LVM volume group) to have a volume made.
+    quiet: true
+
+- name: Create the mount point machinesdancing uses
+  ansible.builtin.file:
+    path: "{{ vm_storage_mount }}"
+    state: directory
+    mode: "0755"
+  when: vm_storage_mount_existing != vm_storage_mount
+
+# The same filesystem seen at vm_storage_mount, so reflinks still work.
+- name: Bind the given mount point to the VM storage mount
+  ansible.posix.mount:
+    path: "{{ vm_storage_mount }}"
+    src: "{{ vm_storage_mount_existing }}"
+    fstype: none
+    opts: bind
+    state: mounted
+  when: vm_storage_mount_existing != vm_storage_mount

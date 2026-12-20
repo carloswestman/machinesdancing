@@ -41,20 +41,20 @@ From a fresh clone, on the Mac. The guides call the Linux host `hemlock`, so the
 too.
 
 1. **Set up the Mac and the host.** Install the tools as in
-   [development setup](docs/guides/development.md#mac-setup), then take over the host (an Ubuntu
-   Server install you can reach with `ssh-copy-id`, added to `ansible/inventory.yml`) and
-   configure it:
+   [development setup](docs/guides/development.md#mac-setup). The host is a Linux machine you run,
+   reachable over SSH with `sudo`. Make an inventory for it (yours, outside this repo), point the
+   scripts at it, and install what machinesdancing needs:
 
    ```bash
-   cd ansible
-   ansible-galaxy collection install -r requirements.yml
-   ansible-playbook site.yml
-   cd ..
+   scripts/new-inventory ~/work/my-inventory      # then fill in what it says
+   export MD_INVENTORY=~/work/my-inventory/inventory.yml
+   ansible-galaxy collection install -r ansible/requirements.yml
+   scripts/md-ansible site.yml
    ```
 
-   See [ansible/README.md](ansible/README.md#taking-over-a-new-host). On a new host, the first run
-   also needs a Tailscale auth key and `-K` for the `sudo` password:
-   [joining the tailnet](ansible/README.md#joining-a-host-to-the-tailnet).
+   See [ansible/README.md](ansible/README.md#your-machine-your-inventory). machinesdancing doesn't
+   manage the machine itself (users, keys, updates, Tailscale); the inventory has optional roles
+   for that.
 
 2. **Build the guest image and install jete.** The image is built on the host; jete is built on
    the Mac and copied over:

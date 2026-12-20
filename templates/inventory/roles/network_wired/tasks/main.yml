@@ -1,0 +1,18 @@
+# The host's wired links.
+
+- name: Configure wired interfaces
+  ansible.builtin.template:
+    src: 60-wired.yaml.j2
+    dest: /etc/netplan/60-wired.yaml
+    owner: root
+    group: root
+    mode: "0600"
+  when: network_wired_interfaces | length > 0
+  notify: Apply netplan
+
+- name: Remove wired interface config when none are listed
+  ansible.builtin.file:
+    path: /etc/netplan/60-wired.yaml
+    state: absent
+  when: network_wired_interfaces | length == 0
+  notify: Apply netplan

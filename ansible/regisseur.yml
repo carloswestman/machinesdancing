@@ -2,6 +2,8 @@
 # Mac. Run it through scripts/install-regisseur, which builds a release first
 # and says which instance it runs. Kept out of site.yml so configuring a host
 # never depends on a local build or an instance.
+- import_playbook: preflight.yml
+
 - name: Install regisseur on VM hosts
   hosts: vm_hosts
   become: true

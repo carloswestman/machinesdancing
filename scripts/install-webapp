@@ -9,6 +9,7 @@
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
+. "$repo/scripts/md-inventory.sh"
 
 command -v npm >/dev/null || { echo "install-webapp: npm not found: the front end is built with Node (see docs/guides/development.md)" >&2; exit 1; }
 # From the lock file, no install scripts (npm's supply chain stays off the host);

@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# md-ansible: runs ansible or ansible-playbook from ansible/ against your
+# inventory (MD_INVENTORY, or the path in ~/.config/machinesdancing/inventory).
+#
+#   scripts/md-ansible site.yml --check --diff      ansible-playbook
+#   scripts/md-ansible -m ping vm_hosts             ansible (the first argument is not a .yml)
+
+set -euo pipefail
+
+repo=$(cd "$(dirname "$0")/.." && pwd)
+. "$repo/scripts/md-inventory.sh"
+cd "$repo/ansible"
+if [[ ${1:-} == *.yml ]]; then
+  exec ansible-playbook "$@"
+else
+  exec ansible "$@"
+fi

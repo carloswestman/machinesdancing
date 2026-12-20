@@ -1,21 +1,6 @@
-# The host's links, and routing for VMs' networks (jete's tap devices).
-
-- name: Configure wired interfaces
-  ansible.builtin.template:
-    src: 60-wired.yaml.j2
-    dest: /etc/netplan/60-wired.yaml
-    owner: root
-    group: root
-    mode: "0600"
-  when: network_wired_interfaces | length > 0
-  notify: Apply netplan
-
-- name: Remove wired interface config when none are listed
-  ansible.builtin.file:
-    path: /etc/netplan/60-wired.yaml
-    state: absent
-  when: network_wired_interfaces | length == 0
-  notify: Apply netplan
+# Routing and firewall tooling for VMs' networks (jete's tap devices). The
+# host's own links are the owner's: see the optional network_wired role in
+# templates/inventory/roles.
 
 # jete creates its own nftables table (inet jete) at runtime and touches
 # nothing else.

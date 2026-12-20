@@ -1,0 +1,14 @@
+# Your hosts. machinesdancing installs onto the machines listed in vm_hosts.
+# Copy the example host, rename it, and delete this one.
+all:
+  children:
+    vm_hosts:
+      hosts:
+        example:
+          # How Ansible reaches it: a DNS name, a Tailscale name or an address.
+          ansible_host: example.invalid
+          ansible_user: ubuntu
+          # Ubuntu 26.04 defaults to sudo-rs, whose password prompt Ansible does
+          # not recognize. Classic sudo is still installed as sudo.ws. Remove
+          # this on a machine with plain sudo.
+          ansible_become_exe: sudo.ws

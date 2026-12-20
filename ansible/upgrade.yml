@@ -1,5 +1,7 @@
 # Full package upgrade, run on demand. Kept out of site.yml so applying
 # configuration never upgrades packages as a side effect.
+- import_playbook: preflight.yml
+
 - name: Upgrade packages on VM hosts
   hosts: vm_hosts
   become: true

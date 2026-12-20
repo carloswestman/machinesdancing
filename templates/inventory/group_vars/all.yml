@@ -1,0 +1,9 @@
+# Values for every host. A host's own file in host_vars/ overrides these.
+
+# Needed only by the optional `access` role (see README.md).
+admin_user: ubuntu
+
+# Public key files (paths relative to host.yml) that may log in as admin_user.
+# `access` keeps exactly these and removes any other key. Put them in keys/.
+admin_ssh_keys: []
+#  - keys/laptop.pub
