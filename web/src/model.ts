@@ -19,6 +19,8 @@ export interface Agent {
   /** When (RFC 3339) and why an agent with `status: "parked"` was parked; the why is the policy key. */
   parked_since?: string | null;
   parked_reason?: string | null;
+  /** Set while its wake keeps failing (after the third try): since when (RFC 3339) and the last error. Gone when it wakes. */
+  wake_failing?: { since?: string | null; error?: string | null } | null;
   /** What it waits on the human for: its question, or its pull request for review. */
   waiting_for_human?: { message: string; type: "question" | "ready-for-review" | string } | null;
 }
@@ -101,6 +103,32 @@ export function agentStatus(a: Agent): { blocked: boolean; reason?: string } {
 export function parkedOf(a: Agent): { since?: string; reason?: string } | undefined {
   if (a.status !== "parked") return undefined;
   return { since: a.parked_since ?? undefined, reason: a.parked_reason ?? undefined };
+}
+
+/** Whether the agent's wake keeps failing, since when and why, as the API says them. */
+export function wakeFailingOf(a: Agent): { since?: string; error: string } | undefined {
+  const w = a.wake_failing;
+  if (!w) return undefined;
+  return { since: w.since ?? undefined, error: w.error || "unknown error" };
+}
+
+/** The time of day (UTC, like every time on the page) of an RFC 3339 time, as "12:03"; the text itself when it isn't one. */
+function hhmm(at: string): string {
+  const d = new Date(at);
+  return Number.isNaN(d.getTime()) ? at : d.toISOString().slice(11, 16);
+}
+
+/** "can't wake" beside the agent's state. */
+export const CANT_WAKE = "can't wake";
+
+/** "can't wake: <error>, tried every 5 min": the row for the event, in Activity and the Timeline. */
+export function wakeFailingText(error?: string): string {
+  return `${CANT_WAKE}${error ? `: ${error}` : ""}, tried every 5 min`;
+}
+
+/** "woken", or "woken after failing since 12:03" when the event says so. */
+export function wokenText(failingSince?: string, clock: (iso: string) => string = (i) => i): string {
+  return failingSince ? `woken after failing since ${clock(failingSince)}` : "woken";
 }
 
 /** "parked · review", or "parked" when the API gave no reason. */
@@ -391,8 +419,9 @@ export function feedItem(source: Source | "barre", id: string | null, e: Record<
   for (const k of ["reason", "error", "review", "state", "role"]) if (e[k] != null) bits.push(s(e[k]));
   if (name === "agent.parked" || name === "agent.woken") {
     const who = ticket ?? s(e.vm);
-    return item(name === "agent.parked" ? `${who} ${parkedWord(s(e.reason) || undefined)}` : `${who} woken`);
+    return item(name === "agent.parked" ? `${who} ${parkedWord(s(e.reason) || undefined)}` : `${who} ${wokenText(s(e.failing_since) || undefined, hhmm)}`);
   }
+  if (name === "agent.wake-failing") return item(`${ticket ?? s(e.vm)} ${wakeFailingText(s(e.error) || undefined)}`, "fault");
   if (name === "parking.skipped") {
     const why = s(e.reason) || s(e.why);
     return item(`parking skipped${why ? `: ${why}` : ""}`, "plain");
@@ -578,7 +607,9 @@ export function timelineRow(e: TicketEvent, index = 0): TimelineRow {
     case "agent.parked":
       return row("plain", parkedWord(str(e.reason)), vm);
     case "agent.woken":
-      return row("plain", "woken", vm);
+      return row("plain", wokenText(str(e.failing_since), hhmm), vm);
+    case "agent.wake-failing":
+      return row("fault", wakeFailingText(str(e.error)), vm);
     case "parking.skipped":
       return row("plain", "parking skipped", str(e.reason));
     case "turn.started":
