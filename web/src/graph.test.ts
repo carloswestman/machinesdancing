@@ -559,3 +559,59 @@ test("a parked agent that waits on the human still needs the human: in attention
   assert.deepEqual(g.attention().map((i) => i.kind), ["question", "review"]);
   assert.deepEqual(g.ordered().map((n) => n.vm), ["q", "r", "p"]);
 });
+
+test("a parked agent whose wake keeps failing is in attention with the error, beside a review wait; it clears when it wakes", () => {
+  const g = new GraphStore(false);
+  const R = "01JAAAAAAAAAAAAAAAAAAAAAAA";
+  const agent = (vm: string, o: object): Agent => ({ role: "worker", vm, status: "parked", turns: 1, tokens: 1, in_turn: false, parked_since: T(1), parked_reason: "in-flight", ...o }) as Agent;
+  const wake_failing = { since: T(2), error: "no space left" };
+  g.syncTickets([
+    { ticket: "t-f", state: "in-flight", agents: [agent("f", { wake_failing })] },
+    { ticket: "t-r", state: "review", pull_request: "https://github.com/x/y/pull/1", agents: [agent("r", { wake_failing, waiting_for_human: { message: R, type: "ready-for-review" } })] },
+    { ticket: "t-p", state: "in-flight", agents: [agent("p", {})] },
+  ] as never);
+  const items = g.attention();
+  assert.deepEqual(items.map((i) => `${i.kind}:${i.vm}`), ["review:r", "wake-failing:f", "wake-failing:r"]);
+  assert.equal(items[1].text, "no space left");
+  assert.equal(g.ticket("t-f")!.agents![0].wake_failing?.error, "no space left");
+  assert.deepEqual(g.ordered().map((n) => n.vm), ["r", "f", "p"]);
+  g.syncTickets([{ ticket: "t-f", state: "in-flight", agents: [agent("f", {})] }] as never);
+  assert.equal(g.nodes.get("f")!.wakeFailing, undefined);
+  assert.deepEqual(g.attention().map((i) => `${i.kind}:${i.vm}`), ["review:r", "wake-failing:r"]);
+});
+
+test("without wake_failing nothing changes: a parked agent is not in attention", () => {
+  const g = new GraphStore(false);
+  g.syncTickets([{ ticket: "t-p", state: "in-flight", agents: [{ role: "worker", vm: "p", status: "parked", turns: 1, tokens: 1, in_turn: false, parked_since: T(1), parked_reason: "in-flight" }] }] as never);
+  assert.deepEqual(g.attention(), []);
+});
+
+test("the events agent.wake-failing and agent.woken set and clear wakeFailing", () => {
+  const g = new GraphStore(false);
+  g.syncTickets([{ ticket: "t-a", state: "in-flight", agents: [{ role: "worker", vm: "a", status: "parked", turns: 1, tokens: 1, in_turn: false }] }] as never);
+  g.apply(line("regisseur", "f", { event: "agent.wake-failing", at: T(3), vm: "a", ticket: "t-a", error: "boom", retry_seconds: 300 }));
+  assert.equal(g.nodes.get("a")!.wakeFailing?.error, "boom");
+  g.apply(line("regisseur", "w", { event: "agent.woken", at: T(4), vm: "a", ticket: "t-a", failing_since: T(3) }));
+  assert.equal(g.nodes.get("a")!.wakeFailing, undefined);
+});
+
+test("a parked node whose wake keeps failing says so and is not drawn quiet, with or without a wait", async () => {
+  const { nodeWord, quiet } = await import("./graphDraw.ts");
+  const g = new GraphStore(false);
+  const R = "01JAAAAAAAAAAAAAAAAAAAAAAA";
+  const base = { role: "worker", status: "parked", turns: 1, tokens: 1, in_turn: false, parked_since: T(1), parked_reason: "in-flight" };
+  const wake_failing = { since: T(2), error: "boom" };
+  g.syncTickets([
+    { ticket: "t-q", state: "in-flight", agents: [{ ...base, vm: "q" }] },
+    { ticket: "t-f", state: "in-flight", agents: [{ ...base, vm: "f", wake_failing }] },
+    { ticket: "t-r", state: "review", pull_request: "https://github.com/x/y/pull/1", agents: [{ ...base, vm: "r", wake_failing, waiting_for_human: { message: R, type: "ready-for-review" } }] },
+  ] as never);
+  const now = Date.now();
+  const [q, f, r] = ["q", "f", "r"].map((v) => g.nodes.get(v)!);
+  assert.equal(nodeWord(q, now), "◌ parked");
+  assert.equal(quiet(q), true);
+  assert.equal(nodeWord(f, now), "parked · can't wake");
+  assert.equal(quiet(f), false);
+  assert.equal(nodeWord(r, now), "? review · parked · can't wake");
+  assert.equal(quiet(r), false);
+});

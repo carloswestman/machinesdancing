@@ -4,7 +4,7 @@
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useEgress, useEvents, useGraphVersion, useMessages, useTicket, type Live, type Loaded } from "../hooks.ts";
-import { askable, barreReason, barreTarget, collapseLookups, endpoints, formatWait, isFinished, mergeMessages, related, safeUrl, type Message, type TicketEvent, type TicketList } from "../model.ts";
+import { CANT_WAKE, askable, barreReason, barreTarget, collapseLookups, endpoints, formatWait, isFinished, mergeMessages, related, safeUrl, type Message, type TicketEvent, type TicketList } from "../model.ts";
 import { STATE_WORD, hubLabel, agentLook, isBarreRefusal, same, type AgentNode, type Attention, type BarreLine, type Edge, type GraphStore, type Hub, type Selection } from "../graph.ts";
 import { prLabel } from "../metrics.ts";
 import * as write from "../write.ts";
@@ -31,7 +31,7 @@ function useWide(): boolean {
   return wide;
 }
 
-const KIND_MEANING = { question: MEANING.question, review: MEANING.review, blocked: MEANING.blocked, refused: MEANING.refused } as const;
+const KIND_MEANING = { question: MEANING.question, review: MEANING.review, blocked: MEANING.blocked, "wake-failing": MEANING["cant-wake"], refused: MEANING.refused } as const;
 
 /** What needs the human, in the order of weight: the side panel's when nothing is selected, and a box of fixed height on a phone. */
 const NEEDS_SHOWN = 12;
@@ -112,7 +112,7 @@ const NeedsList = memo(
                     {a.kind === "question" ? `${m.label}${a.waited === undefined ? "" : `, ${formatWait(a.waited)}`}` : m.label}
                   </span>
                   <span className="shrink-0 font-mono">{a.ticket || a.vm}</span>
-                  <span className="min-w-0 truncate text-muted">{a.kind === "question" ? graph.title(a.ticket ?? "") ?? a.text : a.text}</span>
+                  <span className="min-w-0 truncate text-muted">{a.kind === "question" ? graph.title(a.ticket ?? "") ?? a.text : a.kind === "wake-failing" ? `· ${a.text}${a.waited === undefined ? "" : ` · for ${formatWait(a.waited)}`}` : a.text}</span>
                 </button>
               </li>
             );
@@ -139,6 +139,7 @@ function StateWord({ n, now }: { n: AgentNode; now: number }) {
       {n.parked && n.state === "waiting" ? "" : w.word}
       {n.state === "question" && n.question?.at !== undefined ? `, ${formatWait(Math.max(0, now - n.question.at))}` : ""}
       {n.parked ? `${n.state === "waiting" ? "parked" : " · parked"}${n.parked.since !== undefined ? ` ${formatWait(Math.max(0, now - n.parked.since))}` : ""}${n.parked.reason ? ` · ${n.parked.reason}` : ""}` : ""}
+      {n.wakeFailing ? ` · ${CANT_WAKE}` : ""}
     </span>
   );
 }
@@ -178,7 +179,7 @@ function GraphList({ graph, selected, onSelect, now }: { graph: GraphStore; sele
                 .filter((e): e is Edge => !!e && (graph.count(e, now) > 0 || graph.marked(e.lastRefusal, now)))
                 .map((e) => ({ id: e.id, vm: e.vm, hub: e.hub, count: graph.count(e, now), refused: graph.marked(e.lastRefusal, now) }));
               const waited = n.state === "question" && n.question?.at !== undefined ? Math.max(0, now - n.question.at) : undefined;
-              const row: RowData = { lead: !!agentLook(n).tag, ticket: n.ticket, vm: n.vm, id: n.id, state: n.state, waited: waited === undefined ? undefined : formatWait(waited), parked: n.parked ? { since: n.parked.since !== undefined ? formatWait(Math.max(0, now - n.parked.since)) : undefined, reason: n.parked.reason } : undefined, reason: n.reason, checked: graph.nodeRefusal(n, now), edges, selected: same(selected, sel) ? "node" : edges.find((e) => same(selected, { edge: e.id, vm: e.vm, hub: e.hub }))?.id };
+              const row: RowData = { lead: !!agentLook(n).tag, ticket: n.ticket, vm: n.vm, id: n.id, state: n.state, waited: waited === undefined ? undefined : formatWait(waited), wakeFailing: n.wakeFailing ? n.wakeFailing.error : undefined, parked: n.parked ? { since: n.parked.since !== undefined ? formatWait(Math.max(0, now - n.parked.since)) : undefined, reason: n.parked.reason } : undefined, reason: n.reason, checked: graph.nodeRefusal(n, now), edges, selected: same(selected, sel) ? "node" : edges.find((e) => same(selected, { edge: e.id, vm: e.vm, hub: e.hub }))?.id };
               return <AgentRow key={n.id} row={row} onSelect={onSelect} />;
             })}
           </ul>
@@ -548,7 +549,7 @@ export const GraphPage = memo(function GraphPage({ live, list }: { live: Live; l
           {showCanvas && <GraphCanvas graph={g} selected={sel} onSelect={select} attached={!!live.time} />}
           {live.time && <TimeBar time={live.time} attached={showCanvas} />}
           <p className="mt-1 text-xs text-muted">
-            <span aria-hidden>● </span>in a turn · <span aria-hidden>○ </span>waiting · <span aria-hidden>◌ </span>parked · <span aria-hidden>■ </span>blocked · <span aria-hidden>? </span>question waiting · <span aria-hidden>✕ </span>refused · <span aria-hidden>∅ </span>gone
+            <span aria-hidden>● </span>in a turn · <span aria-hidden>○ </span>waiting · <span aria-hidden>◌ </span>parked · <span aria-hidden>■ </span>blocked · <span aria-hidden>◌ </span>can't wake · <span aria-hidden>? </span>question waiting · <span aria-hidden>✕ </span>refused · <span aria-hidden>∅ </span>gone
           </p>
           {live.time && <Marks time={live.time} />}
         </div>

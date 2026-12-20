@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { prLabel, plural, utc } from "../metrics.ts";
-import { agentStatus, parkedOf, attention, isDraft, proposedBy, splitTickets, waiting, ApiError, type Agent, type Ticket, type TicketList } from "../model.ts";
+import { agentStatus, parkedOf, wakeFailingOf, attention, isDraft, proposedBy, splitTickets, waiting, ApiError, type Agent, type Ticket, type TicketList } from "../model.ts";
 import type { Loaded } from "../hooks.ts";
 import { Badge, Link, MEANING, Notice, cn, time } from "./ui.tsx";
 import { inline } from "../markdown.tsx";
@@ -24,16 +24,20 @@ function Meter({ label, used, max }: { label: string; used: number; max?: number
 export function AgentLine({ a }: { a: Agent }) {
   const st = agentStatus(a);
   const parked = parkedOf(a);
+  const wf = wakeFailingOf(a);
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
       <span className="font-mono text-xs">
         {a.role} <span className="text-muted">{a.vm}</span>
       </span>
-      {parked ? (
+      {parked && wf ? (
+        <Badge kind="cant-wake">{["parked · can't wake", wf.since && `since ${time(wf.since).slice(0, 5)}`].filter(Boolean).join(" ")}</Badge>
+      ) : parked ? (
         <Badge kind="quiet">{["parked", parked.since && `since ${time(parked.since).slice(0, 5)}`].filter(Boolean).join(" ")}{parked.reason ? ` · ${parked.reason}` : ""}</Badge>
       ) : st.blocked ? <Badge kind="blocked" /> : a.in_turn ? <Badge kind="active">in a turn</Badge> : <Badge kind="quiet">waiting</Badge>}
       <Meter label="turns" used={a.turns} max={a.budget?.turns} />
       <Meter label="tokens" used={a.tokens} max={a.budget?.tokens} />
+      {wf && <span className="text-xs text-muted [overflow-wrap:anywhere]">{wf.error}</span>}
       {st.reason && <span className="text-xs text-muted">{st.reason}</span>}
     </div>
   );

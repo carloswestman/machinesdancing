@@ -1,5 +1,6 @@
 import { memo } from "react";
 import { STATE_WORD, type AgentState, type Hub, type Selection } from "../graph.ts";
+import { CANT_WAKE } from "../model.ts";
 import { MEANING, cn } from "./ui.tsx";
 
 export interface RowData {
@@ -11,6 +12,8 @@ export interface RowData {
   waited?: string;
   reason?: string;
   checked: boolean;
+  /** Set while its wake keeps failing: the error. */
+  wakeFailing?: string;
   /** Set while its VM is parked: "12m", how long, and why. Beside its state. */
   parked?: { since?: string; reason?: string };
   edges: { id: string; vm: string; hub: Hub; count: number; refused: boolean }[];
@@ -34,6 +37,7 @@ export const AgentRow = memo(
             {row.parked && row.state === "waiting" ? "" : w.word}
             {row.waited ? `, ${row.waited}` : ""}
             {row.parked ? `${row.state === "waiting" ? "parked" : " · parked"}${row.parked.since ? ` ${row.parked.since}` : ""}${row.parked.reason ? ` · ${row.parked.reason}` : ""}` : ""}
+            {row.wakeFailing !== undefined ? ` · ${CANT_WAKE}` : ""}
           </span>
           {row.checked && (
             <span className="font-semibold text-refused">
@@ -43,6 +47,7 @@ export const AgentRow = memo(
           {row.lead && <span className="chip">lead</span>}
           <span className="font-mono text-xs text-muted">{row.vm}</span>
         </div>
+        {row.wakeFailing && <p className="text-xs text-muted [overflow-wrap:anywhere]">{row.wakeFailing}</p>}
         {row.state === "blocked" && row.reason && <p className="text-xs text-muted [overflow-wrap:anywhere]">{row.reason}</p>}
         {row.edges.length > 0 && (
           <div className="flex flex-wrap gap-2 text-xs">

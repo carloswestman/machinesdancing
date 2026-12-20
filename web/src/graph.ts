@@ -4,7 +4,7 @@
 // events, a VM's egress), so a replay never reads the live instance. Positions are in the graph's
 // CSS pixels (the graph is as wide as its container), and a node keeps its place for as long as it exists.
 
-import { barreReason, barreTarget, isDnsRefusal, isRefused, LookupRefusals, ulidTime, waitOf, type Agent, type Message, type Ticket, type TicketEvent } from "./model.ts";
+import { barreReason, barreTarget, isDnsRefusal, isRefused, LookupRefusals, ulidTime, waitOf, wakeFailingOf, type Agent, type Message, type Ticket, type TicketEvent } from "./model.ts";
 import type { ReplayLine } from "./replay.ts";
 import { Camera, NAME_ZOOM } from "./camera.ts";
 
@@ -69,6 +69,8 @@ export interface AgentNode {
   reason?: string;
   /** Set while its VM is parked: when (ms) and why (the policy key). Beside its state, not instead of it: a parked agent can still wait on the human. */
   parked?: { since?: number; reason?: string };
+  /** Set while its wake keeps failing: since when (ms) and the last error. Beside its state too: it can still wait on the human. */
+  wakeFailing?: { since?: number; error: string };
   question?: Question;
   review?: ReviewWait;
   turns: number;
@@ -219,7 +221,7 @@ interface TicketRec {
 
 /** An item of "what needs the human", in the order of weight. */
 export interface Attention {
-  kind: "question" | "review" | "blocked" | "refused";
+  kind: "question" | "review" | "blocked" | "wake-failing" | "refused";
   /** What it's on: an agent node or an edge. */
   target: { node: string } | { edge: string };
   ticket?: string;
@@ -709,7 +711,10 @@ export class GraphStore {
         if (n) n.parked = { since: at, reason: str(e.reason) || undefined };
         break;
       case "agent.woken":
-        if (n) n.parked = undefined;
+        if (n) (n.parked = undefined), (n.wakeFailing = undefined);
+        break;
+      case "agent.wake-failing":
+        if (n) n.wakeFailing = { since: n.wakeFailing?.since ?? at, error: str(e.error) || "unknown error" };
         break;
       case "agent.blocked":
         if (n) {
@@ -830,7 +835,7 @@ export class GraphStore {
     const seen = new Set<string>();
     let structural = false;
     // The page's first list places the agents that need the human first (they are what Fit shows first); a place is kept after.
-    const need = (a: Agent, t: Ticket) => (waitOf(a)?.kind === "question" ? 0 : waitOf(a) ? 1 : (typeof a.status === "object" && a.status !== null && "blocked" in a.status) || t.state === "blocked" ? 2 : 3);
+    const need = (a: Agent, t: Ticket) => (waitOf(a)?.kind === "question" ? 0 : waitOf(a) ? 1 : (typeof a.status === "object" && a.status !== null && "blocked" in a.status) || t.state === "blocked" || a.wake_failing ? 2 : 3);
     const agents = list.flatMap((t) => (t.agents ?? []).map((a) => ({ t, a })));
     if (first) agents.sort((x, y) => need(x.a, x.t) - need(y.a, y.t));
     for (const { t, a } of agents) {
@@ -851,6 +856,8 @@ export class GraphStore {
       const blocked = typeof a.status === "object" && a.status !== null && "blocked" in a.status;
       const gone = a.status === "gone";
       const w = waitOf(a);
+      const wf = wakeFailingOf(a);
+      n.wakeFailing = wf ? { since: wf.since ? Date.parse(wf.since) || undefined : undefined, error: wf.error } : undefined;
       n.parked = a.status === "parked" ? { since: a.parked_since ? Date.parse(a.parked_since) || undefined : undefined, reason: a.parked_reason ?? undefined } : undefined;
       if (w?.kind === "question") {
         if (n.question?.id !== w.message) n.question = { id: w.message, at: ulidTime(w.message), text: "" };
@@ -886,6 +893,7 @@ export class GraphStore {
         status: n.state === "blocked" ? { blocked: { reason: n.reason } } : n.parked ? "parked" : "active",
         parked_since: n.parked?.since ? new Date(n.parked.since).toISOString() : null,
         parked_reason: n.parked?.reason ?? null,
+        wake_failing: n.wakeFailing ? { since: n.wakeFailing.since ? new Date(n.wakeFailing.since).toISOString() : null, error: n.wakeFailing.error } : null,
         turns: n.turns,
         tokens: n.tokens,
         in_turn: n.state === "turn",
@@ -916,7 +924,9 @@ export class GraphStore {
     const q: Attention[] = [];
     const rv: Attention[] = [];
     const b: Attention[] = [];
+    const wf: Attention[] = [];
     for (const n of this.nodes.values()) {
+      if (n.wakeFailing) wf.push({ kind: "wake-failing", target: { node: n.id }, ticket: n.ticket, vm: n.vm, text: n.wakeFailing.error, waited: n.wakeFailing.since === undefined ? undefined : Math.max(0, now - n.wakeFailing.since), at: n.wakeFailing.since });
       if (n.state === "question" && n.question) {
         q.push({ kind: "question", target: { node: n.id }, ticket: n.ticket, vm: n.vm, text: n.question.text, waited: n.question.at === undefined ? undefined : Math.max(0, now - n.question.at), at: n.question.at });
       } else if (n.state === "review" && n.review) {
@@ -929,18 +939,19 @@ export class GraphStore {
     q.sort((x, y) => (y.waited ?? -1) - (x.waited ?? -1) || (x.ticket ?? "").localeCompare(y.ticket ?? ""));
     rv.sort((x, y) => (y.waited ?? -1) - (x.waited ?? -1) || (x.ticket ?? "").localeCompare(y.ticket ?? ""));
     b.sort((x, y) => (x.ticket ?? "").localeCompare(y.ticket ?? ""));
+    wf.sort((x, y) => (y.waited ?? -1) - (x.waited ?? -1) || (x.ticket ?? "").localeCompare(y.ticket ?? ""));
     const r: Attention[] = [];
     for (const f of this.refusals) {
       if (!this.marked(f, now)) continue;
       if (!this.nodes.has(f.vm)) continue;
       r.push({ kind: "refused", target: f.edge ? { edge: f.edge } : { node: nodeId(f.vm) }, ticket: f.ticket, vm: f.vm, text: f.text, at: f.at });
     }
-    return [...q, ...rv, ...b, ...r];
+    return [...q, ...rv, ...b, ...wf, ...r];
   }
 
   /** Agents in the order of weight: the same order as the list. */
   ordered(now = this.now()): AgentNode[] {
-    const w = (n: AgentNode) => (n.state === "question" ? 0 : n.state === "review" ? 1 : n.state === "blocked" ? 2 : this.nodeRefusal(n, now) ? 3 : n.state === "turn" ? 4 : n.parked ? 6 : 5);
+    const w = (n: AgentNode) => (n.state === "question" ? 0 : n.state === "review" ? 1 : n.state === "blocked" ? 2 : n.wakeFailing ? 2.5 : this.nodeRefusal(n, now) ? 3 : n.state === "turn" ? 4 : n.parked ? 6 : 5);
     return [...this.nodes.values()].sort((a, b) => w(a) - w(b) || a.ticket.localeCompare(b.ticket));
   }
 }

@@ -12,7 +12,7 @@
 // out of the frame isn't drawn.
 
 import { accents, lines as lineColours, surfaces, text } from "./style/tokens.ts";
-import { formatWait } from "./model.ts";
+import { CANT_WAKE, formatWait } from "./model.ts";
 import { detailAt, type Cam } from "./camera.ts";
 import { agentLook, hubLabel, hubLines, FADE_MS, FLIGHT_MS, HEAT_HALF_MS, HUB_H, HUB_W, NODE_H, NODE_W, REFUSAL_WINDOW_MS, REFUSED_AT, STATE_WORD, TRANSITION_MS, agentRect, centre, edgeEnds, hubRect, type AgentNode, type AgentState, type GraphStore, type Hub, type Selection } from "./graph.ts";
 
@@ -173,6 +173,17 @@ export function warmSprites(res: number): () => void {
  * A node's text (its name, and its state's word when the zoom shows the whole node). The scene draws it,
  * and the motion layer draws it again over a state change's fading body, which would otherwise cover it.
  */
+/** A parked agent is drawn quieter, unless its wake keeps failing: that one must stand out. */
+export function quiet(n: AgentNode): boolean {
+  return !!n.parked && !n.wakeFailing;
+}
+
+/** The word on a node: its state, then "parked", then "can't wake" when its wake keeps failing. */
+export function nodeWord(n: AgentNode, now: number): string {
+  const base = n.state === "question" && n.question?.at !== undefined ? `? ${formatWait(Math.max(0, now - n.question.at))}` : n.parked && n.state === "waiting" ? (n.wakeFailing ? "parked" : "◌ parked") : `${STATE_WORD[n.state].glyph} ${n.state === "turn" ? "turn" : STATE_WORD[n.state].word}`;
+  return base + (n.parked && n.state !== "waiting" ? " · parked" : "") + (n.wakeFailing ? (n.parked ? "" : " ·") + ` · ${CANT_WAKE}` : "");
+}
+
 function label(ctx: Ctx, n: AgentNode, r: Box, detail: "name" | "full", k: number, now: number, c: string): void {
   const tk = Math.max(1, k);
   const NAME = `12px ${MONO}`;
@@ -180,7 +191,7 @@ function label(ctx: Ctx, n: AgentNode, r: Box, detail: "name" | "full", k: numbe
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillStyle = text.fg;
-  if (n.parked) ctx.globalAlpha = PARKED_TEXT;
+  if (quiet(n)) ctx.globalAlpha = PARKED_TEXT;
   if (detail === "name") {
     ctx.fillText(fit(ctx, `${MIN_FONT}px ${MONO}`, n.ticket || n.vm, Math.max(10, r.w - 10)), r.x + r.w / 2, r.y + r.h / 2 + 0.5);
     ctx.globalAlpha = 1;
@@ -198,8 +209,10 @@ function label(ctx: Ctx, n: AgentNode, r: Box, detail: "name" | "full", k: numbe
     ctx.fillText(fit(ctx, WORD, "ticket unknown", room, WORDZ), r.x + r.w / 2, r.y + 24 * k);
   }
   const tag = agentLook(n).tag;
-  const word = (tag ? `${tag} · ` : "") + (n.state === "question" && n.question?.at !== undefined ? `? ${formatWait(Math.max(0, now - n.question.at))}` : n.parked && n.state === "waiting" ? "◌ parked" : `${STATE_WORD[n.state].glyph} ${n.state === "turn" ? "turn" : STATE_WORD[n.state].word}`) + (n.parked && n.state !== "waiting" ? " · parked" : "");
-  ctx.fillStyle = n.state === "waiting" || n.state === "gone" ? text.muted : c;
+  let word = (tag ? `${tag} · ` : "") + nodeWord(n, now);
+  // On a node too narrow for the whole word, what matters most is kept: that it can't wake.
+  if (n.wakeFailing && width(ctx, WORD, word) > room) word = `${tag ? `${tag} · ` : ""}${CANT_WAKE}`;
+  ctx.fillStyle = n.wakeFailing ? accents.blocked : n.state === "waiting" || n.state === "gone" ? text.muted : c;
   ctx.fillText(fit(ctx, WORD, word, room, WORDZ), r.x + r.w / 2, r.y + (unknown ? 37 : 32) * k);
   if (n.checkFailedAt !== undefined && n.checkFailedAt > now - REFUSAL_WINDOW_MS) {
     ctx.fillStyle = accents.refused;
@@ -214,7 +227,7 @@ function label(ctx: Ctx, n: AgentNode, r: Box, detail: "name" | "full", k: numbe
 }
 
 /** A node's body in one state at scale `s`: its light and shadow, its shape, its fill and its outline. `alpha` is for a transition. */
-function body(ctx: Ctx, state: AgentState, r: Box, res: number, flat: boolean, alpha: number, s = 1, parked = false) {
+function body(ctx: Ctx, state: AgentState, r: Box, res: number, flat: boolean, alpha: number, s = 1, parked = false, cant = false) {
   if (alpha <= 0) return;
   ctx.globalAlpha = parked && state !== "question" && state !== "review" ? alpha * PARKED_DIM : alpha;
   const sp = flat ? undefined : sprite(state, spriteRes(res, s));
@@ -222,9 +235,9 @@ function body(ctx: Ctx, state: AgentState, r: Box, res: number, flat: boolean, a
   shape(ctx, state, r, s);
   ctx.fillStyle = fill[state];
   ctx.fill();
-  ctx.lineWidth = Math.max(1, (state === "question" || state === "review" ? 3 : state === "blocked" ? 2.5 : 1.5) * Math.min(s, 1.5));
+  ctx.lineWidth = Math.max(1, (state === "question" || state === "review" ? 3 : state === "blocked" || cant ? 2.5 : 1.5) * Math.min(s, 1.5));
   ctx.setLineDash(state === "gone" ? [4, 3] : []);
-  ctx.strokeStyle = stateColour[state];
+  ctx.strokeStyle = cant ? accents.blocked : stateColour[state];
   ctx.stroke();
   ctx.setLineDash([]);
   ctx.globalAlpha = 1;
@@ -458,7 +471,7 @@ export function drawGraph(ctx: Ctx, g: GraphStore, sel: Selection | undefined, f
         ctx.globalAlpha = 1;
       }
       ctx.fillStyle = c;
-      if (n.parked) ctx.globalAlpha = PARKED_TEXT;
+      if (quiet(n)) ctx.globalAlpha = PARKED_TEXT;
       ctx.beginPath();
       ctx.arc(cx, cy, rad, 0, Math.PI * 2);
       ctx.fill();
@@ -480,7 +493,7 @@ export function drawGraph(ctx: Ctx, g: GraphStore, sel: Selection | undefined, f
       }
       continue;
     }
-    body(ctx, n.state, r, res, flat, 1, k, !!n.parked);
+    body(ctx, n.state, r, res, flat, 1, k, quiet(n), !!n.wakeFailing);
     if (agentLook(n).doubleOutline) lead(ctx, n.state, r, k);
     if (selected) {
       ctx.lineWidth = 2;
@@ -615,7 +628,7 @@ export function drawMotion(ctx: Ctx, g: GraphStore, clock: number, w: number, h:
     const r = onScreen(cam, n);
     if (r.x + r.w < -40 || r.y + r.h < -40 || r.x > w + 40 || r.y > h + 40) continue;
     if (detail !== "dot" && n.prev !== undefined && n.changedAt !== undefined && clock - n.changedAt < TRANSITION_MS) {
-      body(ctx, n.prev, r, res, false, 1 - (clock - n.changedAt) / TRANSITION_MS, k, !!n.parked);
+      body(ctx, n.prev, r, res, false, 1 - (clock - n.changedAt) / TRANSITION_MS, k, quiet(n), !!n.wakeFailing);
       // The old body covers the text under it on the scene: say it again.
       label(ctx, n, r, detail, k, g.now(), stateColour[n.state]);
       grow(r.x + r.w / 2, r.y + r.h / 2, r.w / 2 + 40 * k);
@@ -658,7 +671,7 @@ export function drawMotion(ctx: Ctx, g: GraphStore, clock: number, w: number, h:
     if (detail === "dot") continue;
     const a = 1 - (clock - l.at) / FADE_MS;
     const r = onScreen(cam, l.node);
-    body(ctx, l.node.state, r, res, false, a, k, !!l.node.parked);
+    body(ctx, l.node.state, r, res, false, a, k, quiet(l.node), !!l.node.wakeFailing);
     ctx.globalAlpha = a;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";

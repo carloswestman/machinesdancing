@@ -273,6 +273,16 @@ test("the timeline words the wait", () => {
   assert.equal(timelineRow({ event: "wait.ended", type: "ready-for-review", why: "review", vm: "v" }).title, "your review arrived");
 });
 
+test("Activity and the Timeline say a wake keeps failing, and a woken row says since when", () => {
+  const f = { event: "agent.wake-failing", at: "2026-12-17T17:42:00Z", vm: "vmA", ticket: "t-a", error: "no space", retry_seconds: 300 };
+  assert.equal(timelineRow(f as never).title, "can't wake: no space, tried every 5 min");
+  assert.equal(feedItem("regisseur", "1", f).text, "t-a can't wake: no space, tried every 5 min");
+  const w = { event: "agent.woken", at: "2026-12-17T18:00:00Z", vm: "vmA", ticket: "t-a", failing_since: "2026-12-17T17:42:00Z" };
+  assert.equal(timelineRow(w as never).title, "woken after failing since 17:42");
+  assert.equal(feedItem("regisseur", "2", w).text, "t-a woken after failing since 17:42");
+  assert.equal(timelineRow({ ...w, failing_since: undefined } as never).title, "woken");
+});
+
 test("a turn cut short by a restart and redone: the first row says cut short, the second redone, with its end", () => {
   const ev = [
     { event: "turn.started", id: "1", at: "2026-12-20T02:45:33Z", vm: "v", turn: 1, for: ["task"] },
