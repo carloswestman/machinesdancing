@@ -364,10 +364,9 @@ how. They stay here, struck through, with the answer, so the reasoning isn't los
    spends the model account until someone notices. The runner or regisseur needs a limit per task,
    set by role; barre's log already counts requests to the model's name, which can check it.
    Needed before agents start without a human watching (step 7).
-9. **Waiting costs a running VM.** Designed in [parking.md](design/parking.md): stop the VM
-   keeping its disk, and wake it when a message comes; an agent lives on its disk between turns,
-   so no snapshot is needed. Not built: an agent waiting hours for an answer keeps its VM, and its
-   memory, running.
+9. **Waiting costs a running VM.** Answered, and built: parking ([parking.md](design/parking.md))
+   stops the VM keeping its disk, and wakes it when a message comes; an agent lives on its disk
+   between turns, so no snapshot is needed.
 10. ~~**How many agents at once.**~~ Answered: `max_agents` in the instance, counting every agent,
     the lead included, and a queue for tickets waiting for a slot
     ([regisseur.md](design/regisseur.md#budgets)). The question was: hemlock's memory and CPUs set

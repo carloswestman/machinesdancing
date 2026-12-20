@@ -20,6 +20,7 @@ harness can work on other repos later ([instances.md](design/instances.md)).
 | 8. The human's view | The web app: agents running, their messages and connections, live; answering an agent as the human. | Done: W1 to W4, on hemlock and the human's laptop, by 30 November 2026 (W1: on hemlock, from the laptop: the tickets, a ticket's conversation and the live stream; a wrong `Host` or `Origin` refused; a µVM refused by barre; W2: the human answered an agent's question and stopped a ticket from the app, each in the records with `via: "viewer"`, and a `POST` without the token or from another origin refused; W3: on a day of real tickets (2026-11-29, 15 tickets, 28 turns) the dashboard's numbers agreed with `regisseur ls`, regisseur's event record and mime's log, after one miscount fixed, and the page was looked at rendered, wide and narrow; W4: on the real ticket `w4-steady` a message mime refused was drawn stopping on its edge and listed in Needs you, the second was accepted; a question, a block and a refusal were checked unmistakable by the human, live and in replay; each ticket has its timeline; a replayed day of 140 tickets at 720× held 60 fps in Chrome on a Mac and 57 fps at 4× CPU throttle, with nothing on the page moving; reduced motion checked; the style guide is in the repo) ([milestones W1 to W4](design/web-app.md#milestones)). Designed in [web-app.md](design/web-app.md), milestones W0 to W4. Next: step 10, the lead. |
 | 9. Widening | More rules, more harness adapters (OpenCode first), the Jira connector, a skills disk, jete's daemon and speed (snapshots, a warm pool) when spawning on demand needs them. | Not started. |
 | 10. The lead | Tickets written and queued from the web app; notes to a running agent; then a `lead` role the human works with there, which proposes tickets as drafts and reviews pull requests with evidence, all as drafts the human acts on. | Done: L1 to L4, by 3 December 2026 ([milestones](design/lead.md#milestones)). L1: tickets written, edited and queued from the web app (#99, #101). L2: notes to a running agent, and its replies (#104, #105). L3: proposed tickets as drafts (#106), the `lead` role in regisseur (#112), and the Lead tab (#115). L4: a headless Chromium in the guest image (#117), and the lead's proposed reviews (#118). Since then: the lead approves only a change that leaves things better, not one that merely meets its done-when (#121); the Graph names and draws a lead right, live and in replay (#122, #123); the Lead tab says which slot the lead holds (#124). Designed in [lead.md](design/lead.md). |
+| 11. Parking | An agent's VM stops while it waits, keeping its disk, and boots again when a message comes; slots count running VMs. The ability in jete, barre and regisseur; when to park is the instance's policy. | Done: K1, on hemlock, on 17 December 2026 ([milestone](design/parking.md#milestone)). Built: `jete stop`/`start` and `barre-vm stop`/`start` (#136), regisseur's parked state, handshakes, policy, wake order, making room and reconcile (#139, #141), and the web app's view of it (#143). On a throwaway ticket, failures on purpose: parked a minute after review and woken 4 s after the review was seen, in the same session; a wake cut short and a park cut short (the VM stopped mid-turn) both came back; with one slot, an idle agent was parked to make room; with the policy removed, a parked agent still woke; with barre down, three tries then `wake-failed`, the slot freed. The instance parks workers after 10 minutes in review or on a question. Not drilled: a real reboot, and the disk floor (both unit-tested). |
 
 Steps 3 and 4 finish together: step 3 is done when a real task, from a ticket written as for a
 person, ends in a pull request that the human reviews and merges. That needs step 4.
@@ -33,7 +34,6 @@ left" has one place to look. Not all of it will be built: each waits for a need.
 
 | Design | Where | What it is | Notes |
 |---|---|---|---|
-| Parking | [parking.md](design/parking.md) | Stop an idle agent's VM keeping its disk, wake it on a message. Frees the slots of agents waiting for review or an answer, and keeps work through a reboot | The **ability** first (jete stop and start, regisseur's parked state); the **policy** of when to park is the instance's. Needs jete's M3, first part. |
 | The pool | [pool.md](design/pool.md) | One owner's machines as one capacity: slots per host, a daemon per host, placement by regisseur, one web app over all of them | Starts with a second host (a 32 GB Ubuntu machine that also serves a local model). Needs jete's M3, second part. |
 | Several instances | [instances.md](design/instances.md#several-instances), on the pool | regisseur once per instance, an instance picker in the web app | After the pool. All instances on a pool are the same owner's. |
 | Local models | [pool.md](design/pool.md#local-models-later) | Roles on a model served by a host (llama.cpp), through an OpenCode adapter and a narrow barre rule | Later. |
@@ -86,12 +86,13 @@ git over HTTPS fetches and pushes through it without change.
 
 Small things that don't block a step, recorded so they're not forgotten.
 
-- **Workers waiting for review hold their slot.** Slots are global, and a worker keeps its VM while
-  its pull request waits for the human, so two tickets in review stop the queue. The way out is
-  parking ([regisseur.md](design/regisseur.md#open-questions), question 1), which needs jete to stop
-  and start a VM with its disk.
-- **After a reboot,** every in-flight ticket ends `blocked: VM gone`
-  ([regisseur.md](design/regisseur.md#open-questions), question 2).
+- **A regisseur restart during an agent's first turn loses its task**: the turn is redone with only
+  "carry on", in a new session. A deploy that restarts regisseur can do it. Ticket
+  `turn-cut-short`.
+- **A wake waiting for a slot isn't shown**: the agent reads "parked", with the message in its
+  inbox, until a slot frees. Rare with three slots; to show if it happens.
+- **After `wake-failed`**, the way on is `state: queued`, a fresh agent, though the parked disk and
+  session are intact. A "wake again" would keep them.
 - **barre keeps no durable record.** Its viewer holds recent lines in memory, so a replayed day
   shows only the connections barre refused, which `/api/history` keeps.
 - **What a lead reads first** ([lead.md](design/lead.md#open-questions), question 4): each lead
