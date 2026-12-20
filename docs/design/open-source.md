@@ -51,8 +51,8 @@ volume on `ubuntu-vg` and formats it. It will take one of three, in this order o
 mount point you give that's already XFS with reflinks; an LVM volume group to make one in (today's
 way); or, with neither, a file-backed XFS image on any disk, slower but enough to try.
 
-The roles move out as they are: an owner's inventory repo can keep using them from its own
-checkout, as it uses any role.
+The roles move out as they are, into the inventory template as optional roles (see
+[the getting-started guide](#the-getting-started-guide)).
 
 ## Three repos for a user
 
@@ -114,16 +114,52 @@ three. Tailscale stays an optional role for SSH and the web app.
 
 ## The getting-started guide
 
-`docs/guides/getting-started.md`, written for someone who has never seen the project:
+`docs/guides/getting-started.md`, written for someone who has never seen the project. It opens
+with two short sections, and the README's "What you need" becomes a summary that links to them.
 
-1. **What you need:** an x86_64 Linux machine with KVM (`/dev/kvm`), Ubuntu Server 26.04 (the one
-   tested), a disk or partition for VM images (XFS with reflinks), a machine to run Ansible from,
-   a GitHub account for the Apps, and a Claude token.
-2. **Pool:** `scripts/new-inventory`, fill in the host, run the playbook. The tools are installed from
+**Requirements**, with what we measured on the host the project runs on (three agents at once):
+
+| | Required | Notes |
+|---|---|---|
+| CPU | x86_64 with hardware virtualization, `/dev/kvm` present | arm64 isn't supported. A 6-core desktop CPU runs three agents. |
+| OS | Ubuntu Server 26.04 | The one tested. Others may work; the roles assume `apt` and systemd. |
+| Memory | 3 GiB per agent at once, plus what the host's own services use | About 3.5 GiB for the host's services: 16 GB runs three agents. Parked agents take none. |
+| Disk | XFS with reflinks for VM storage: an existing mount, a volume group to make one in, or a file | A guest image takes about 2 GB on disk (a 12 GiB sparse file); each agent's disk grows with its builds. 40 GB to try, 80 GB to work. Old images are kept until removed. |
+| Access | `sudo` on the machine, SSH to it from where you run Ansible | |
+| Network | Outbound HTTPS to GitHub and Anthropic, and to package registries for agents' builds | Nothing needs to be reachable from the internet. |
+| Accounts | A GitHub account or organization for the Apps (one per role), a Claude subscription or API key | Not needed for the smoke test. |
+| Control machine | Ansible 2.x, from Linux or macOS | |
+
+Optional: Tailscale, to reach the web app and SSH from anywhere; a Mac with zig, for the
+developer loop that builds there and runs tests on the host.
+
+**How we run it.** What the project's own host looks like, as one way to do it, not a requirement:
+
+- **A machine given over to agents,** or shared with a memory budget for them. It's managed
+  entirely from a private inventory repo: nothing is changed on it by hand, so it can be rebuilt
+  from scratch.
+- **Its access is narrow:** key-only SSH for one admin user, whose keys are the only ones allowed;
+  passwordless sudo for that user; unattended security upgrades; a capped journal.
+- **On a tailnet:** SSH and the web app listen only on the tailnet address. Nothing is exposed to
+  the internet or the LAN.
+- **VM storage on its own LVM volume,** formatted XFS with reflinks.
+- **Each team's setup in a private instance repo,** and its tickets in a work repo next to it. One
+  GitHub App per role, installed only on the repos that role works on. Branch protection: only a
+  human merges.
+- **Parking on** for workers, so waiting agents give back their memory.
+- **After every merge, `scripts/deploy`;** after a change to the image, a rebuild.
+
+The roles that do the first three (`access`, `base`, `tailscale`) move out of `ansible/`, as
+above, and ship with the inventory template as **optional** roles. An owner turns them on for a
+machine that's given over to the project, and leaves them off for one that's managed some other way.
+
+The steps then follow:
+
+1. **Pool:** `scripts/new-inventory`, fill in the host, run the playbook. The tools are installed from
    a release.
-3. **Smoke test:** boot a µVM, run a command in it, see barre refuse a name it wasn't given, see
+2. **Smoke test:** boot a µVM, run a command in it, see barre refuse a name it wasn't given, see
    mime deliver a message. No GitHub or Claude needed yet.
-4. **Instance:** `scripts/new-instance`, create the GitHub Apps with the existing scripts, install
+3. **Instance:** `scripts/new-instance`, create the GitHub Apps with the existing scripts, install
    the Claude token, queue the template's sample ticket, and watch it in the web app.
 
 **Done when** it has been followed from start to end on a clean machine by someone, or something,
