@@ -305,7 +305,7 @@ test("ready-for-review shows its summary first, then its pull request and commit
   assert.match(html, /<a [^>]*href="https:\/\/github.com\/o\/r\/pull\/128"[^>]*>#128<\/a>/);
   assert.match(html, /head<\/dt><dd[^>]*><span class="font-mono">0123456</);
   assert.ok(!html.includes("0123456789"));
-  assert.ok(html.indexOf("Did &lt;b&gt;it&lt;/b&gt;") < html.indexOf("pull_request"), "the headline comes first");
+  assert.ok(html.indexOf("Did &lt;b&gt;it&lt;/b&gt;") < html.indexOf("pull request"), "the headline comes first");
   assert.ok(!html.includes("&quot;head&quot;"));
 });
 
@@ -323,7 +323,7 @@ test("a task shows its title as the headline and its text folded, without the ti
 test("a conflict shows its files joined and its pull request", () => {
   const body = { pull_request: "https://github.com/o/r/pull/9", files: ["a.rs", "b.rs"] };
   const html = chat([{ id: "1", from: "system", to: "worker:v", type: "conflict", body }]);
-  assert.match(html, /a\.rs, b\.rs/);
+  assert.match(html, /<li>a\.rs<\/li><li>b\.rs<\/li>/);
   assert.match(html, />#9<\/a>/);
 });
 
@@ -332,7 +332,7 @@ test("an instance type with an x-headline renders with no code for it", () => {
   const html = render("chat", { messages: [{ id: "1", from: "a", to: "b", type: "sighting", body: { where: "https://example.com/z", what: "A heron", tags: ["x", "y"] } }], types: { sighting: made } });
   assert.ok(html.indexOf("A heron") < html.indexOf("example.com/z"));
   assert.match(html, /href="https:\/\/example.com\/z"/);
-  assert.match(html, /x, y/);
+  assert.match(html, /<li>x<\/li><li>y<\/li>/);
 });
 
 test("a type with no schema falls back to its text, or JSON", () => {
@@ -445,4 +445,13 @@ test("the feed has a row for agent.parked, agent.woken and parking.skipped", asy
   assert.equal(text({ event: "agent.woken", ticket: "gui-calm-6", vm: "v", was_parked_for: "review" }), "gui-calm-6 woken");
   assert.equal(text({ event: "parking.skipped", ticket: "gui-calm-6", vm: "v", why: "question", reason: "disk below 10 GB" }), "parking skipped: disk below 10 GB");
   assert.match(render("feed", [feedItem("regisseur", "1", { event: "agent.parked", ticket: "gui-calm-6", reason: "review" })]), /gui-calm-6 parked · review/);
+});
+
+test("a refused message shows its reason without mime's schema, and a long headline is not bold", () => {
+  const html = chat([
+    { id: "1", from: "a", to: "system", type: "note", outcome: "refused", reason: `body doesn't match; expected: {"type":"object","SCHEMA":1}`, body: { text: "word ".repeat(40) } },
+  ]);
+  assert.match(html, /refused: body doesn&#x27;t match/);
+  assert.doesNotMatch(html, /SCHEMA/);
+  assert.doesNotMatch(html, /font-semibold">(<!-- -->)?word/);
 });

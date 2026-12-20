@@ -10,10 +10,13 @@ export type Value =
   | { kind: "text"; text: string }
   | { kind: "link"; href: string; text: string }
   | { kind: "mono"; text: string }
-  | { kind: "long"; text: string };
+  | { kind: "long"; text: string }
+  | { kind: "list"; items: string[] };
 
 export type Row = { label: string; value: Value };
-export type Read = { headline?: Value; rows: Row[] };
+export type Read = { headline?: Value; /** Whether the headline is short enough to be bold: one line. */ bold?: boolean; rows: Row[] };
+
+const HEADLINE_MAX = 120;
 
 const PULL = /^https:\/\/github\.com\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/pull\/\d+$/;
 const FOLD_LINES = 6;
@@ -28,8 +31,8 @@ export function isLong(s: string): boolean {
 export function format(v: unknown, field?: FieldSchema): Value | undefined {
   if (v === undefined || v === null) return undefined;
   if (Array.isArray(v)) {
-    const text = v.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join(", ");
-    return text ? { kind: "text", text } : undefined;
+    const items = v.map((x) => (typeof x === "string" ? x : JSON.stringify(x)));
+    return items.length ? { kind: "list", items } : undefined;
   }
   if (typeof v === "string") {
     if (v === "") return undefined;
@@ -58,7 +61,14 @@ export function read(body: unknown, schema: Schema | undefined): Read | undefine
     if (name === head && headline) continue;
     if (props[name]?.["x-hide"] === true) continue;
     const value = format(o[name], props[name]);
-    if (value) rows.push({ label: name, value });
+    if (value) rows.push({ label: name.replace(/_/g, " "), value });
   }
-  return { headline, rows };
+  const bold = headline?.kind === "text" && headline.text.length <= HEADLINE_MAX && !headline.text.includes("\n");
+  return { headline, bold, rows };
+}
+
+/** A refusal's reason without mime's `; expected: {schema}`: the schema is for the agent. */
+export function shortReason(reason: string): string {
+  const i = reason.indexOf("; expected:");
+  return i < 0 ? reason : reason.slice(0, i);
 }

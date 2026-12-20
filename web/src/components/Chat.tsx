@@ -3,7 +3,7 @@ import { bodyText, endpointTitle, isRefused, openQuestions, visibleRefs, type Me
 import { Link, Scroll, MEANING, cn, time } from "./ui.tsx";
 import { answerKey } from "../drafts.ts";
 import { AnswerBox } from "./Actions.tsx";
-import { read, type Read, type Schemas, type Value } from "../fields.ts";
+import { read, shortReason, type Read, type Schemas, type Value } from "../fields.ts";
 import { useTypes } from "../hooks.ts";
 import { asReview } from "../review.ts";
 import { VerdictChip } from "./Review.tsx";
@@ -36,6 +36,14 @@ function Val({ v }: { v: Value }) {
   if (v.kind === "link") return <Link href={v.href}>{v.text}</Link>;
   if (v.kind === "mono") return <span className="font-mono">{v.text}</span>;
   if (v.kind === "long") return <Folded text={v.text} />;
+  if (v.kind === "list")
+    return (
+      <ul>
+        {v.items.map((x, i) => (
+          <li key={i}>{x}</li>
+        ))}
+      </ul>
+    );
   return <>{v.text}</>;
 }
 
@@ -57,9 +65,9 @@ function Fields({ r }: { r: Read }) {
   return (
     <>
       {r.headline && (
-        <p className="mt-1 whitespace-pre-wrap text-sm font-semibold [overflow-wrap:anywhere]">
+        <div className={cn("mt-1 whitespace-pre-wrap text-sm [overflow-wrap:anywhere]", r.bold && "font-semibold")}>
           <Val v={r.headline} />
-        </p>
+        </div>
       )}
       {r.rows.length > 0 && (
         <dl className="mt-1 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-sm">
@@ -109,7 +117,7 @@ export function Bubble({ m, open, answer, note, ticket, types }: { m: Message; o
           )}
           {refused && (
             <span className={cn("font-semibold", MEANING.refused.text)}>
-              <span aria-hidden>✕ </span>{`refused${m.reason ? `: ${m.reason}` : ""}`}
+              <span aria-hidden>✕ </span>{`refused${m.reason ? `: ${shortReason(m.reason)}` : ""}`}
             </span>
           )}
           <span className="ml-auto font-mono">{time(m.at)}</span>
