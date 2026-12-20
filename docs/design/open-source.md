@@ -27,11 +27,9 @@ Not built.
 | They want to… | Today | After this stage |
 |---|---|---|
 | Read it | Long design docs, no map | A docs index and a README that shows what it does and how the parts fit, with a picture |
-| Check a change builds | Only on a Mac with zig, running tests on hemlock over SSH | CI on every pull request, with no KVM: fmt, clippy, the tests that don't need a VM, the web app's tests and build |
 | Try it on a Linux box | Not possible without adapting the Ansible and the scripts | Install a **release** on their own Ubuntu machine with one playbook run, then a smoke test |
 | Build from source | Mac → hemlock | On the Linux host itself, natively; the Mac loop stays as one developer option |
 | Run agents for their team | Copy the author's instance and guess | Copy the **instance template**, fill in the GitHub Apps and the Claude token |
-| Contribute | CONTRIBUTING, a PR | The same, plus issue and PR templates, a code of conduct and a stance on sign-off |
 
 ## Three repos for a user
 
@@ -69,17 +67,12 @@ its front end. That makes releases simple:
 - **Versions** are `v0.x.y` while there's no compatibility promise. A release's notes say what
   changed for the pool and the instance (a new key, a removed one), which is what an upgrade needs.
 
-## CI
+## Building the releases
 
-On every pull request, on GitHub's runners, so contributors get the same answer we do:
-`cargo fmt --check`, clippy with `-D warnings`, `cargo test` for everything that doesn't need a VM
-(the jete tests that do are already `#[ignore]`d, and stay so), the web app's `npm test`, `tsc` and
-build, and `cargo deny` for licenses and advisories. Dependabot keeps cargo, npm and Actions
-current. The release workflow reuses the same jobs. Branch protection can then require CI to pass.
-That's a stronger check than a worker's own "tests pass", and it doesn't depend on hemlock.
-
-Tests that need KVM keep running on a real host, by hand or through `host-run`. A self-hosted runner
-for them is later, and only if needed.
+The release workflow runs on GitHub's runners, so building no longer depends on hemlock or a Mac.
+It runs the tests that don't need a VM before it publishes (the jete tests that do are already
+`#[ignore]`d). Running the same jobs on every pull request is a small step from there, listed
+under [Later](#later).
 
 ## Reaching the web app
 
@@ -105,35 +98,27 @@ three. Tailscale stays an optional role for SSH and the web app.
 **Done when** it has been followed from start to end on a clean machine by someone, or something,
 that only reads the guide. The pool's second host is the natural first run.
 
-## Tidying for readers
-
-Small, and each easy to review:
-
-- `CODE_OF_CONDUCT.md`, issue forms and a pull request template (which points at PRINCIPLES).
-- A sign-off decision in CONTRIBUTING (DCO or none), and how reviews work here (agents write, a
-  human reviews and merges).
-- `rustfmt.toml` and lint settings committed, `.editorconfig`.
-- `docs/README.md`: an index of the guides and designs, and what's built.
-- README: a picture of the parts, what works today, a short demo, links to the guide.
-- **hemlock in the text:** guides and designs say "the host" and use `hemlock` only as the example
-  name. The talks under `docs/talks/` stay as they were given.
-- **Personal data:** the author's host, user, key and tailnet addresses leave the repo, into the
-  private pool repo. The key is public and the addresses are tailnet-only, so there's no secret
-  to purge from history; a check confirms no token or private key was ever committed.
-
 ## Milestones
+
+Three, in this order: binaries, configuration templates, and a script to try it.
 
 | | Milestone | Done when |
 |---|---|---|
-| O1 | **Nothing personal in this repo** | `ansible/` has no inventory, host vars, keys or user of anyone's; `templates/pool/` and `templates/instance/` exist; the author's hemlock and instance run from their own pool and instance repos, unchanged; `host-run` takes its host from `MD_HOST`. |
-| O2 | **CI** | Every pull request runs the CI jobs, and the main branch requires them. |
-| O3 | **Releases** | A tag publishes the binaries, the guest image and `SHA256SUMS`; the pool template installs a release; hemlock is upgraded to one through its pool repo. |
-| O4 | **A stranger's path** | The getting-started guide, followed on a clean machine (the pool's second host), ends with an agent's pull request in the web app. |
-| O5 | **Tidy** | The reader items above. They can go alongside O1 to O4. |
+| O1 | **Nothing personal, and templates** | `ansible/` has no inventory, host vars, keys or user of anyone's; guides and designs say "the host" (hemlock is only the example name; the talks stay as given); `templates/pool/` and `templates/instance/` exist; the author's hemlock and instance run from their own pool and instance repos, unchanged; `host-run` takes its host from `MD_HOST`. |
+| O2 | **Releases** | A version tag publishes the binaries, the guest image and `SHA256SUMS`; the pool template installs a release; hemlock is upgraded to one through its pool repo. |
+| O3 | **Try it** | `scripts/new-pool`, one playbook run and a smoke test (boot a µVM, see barre refuse a name, see mime deliver a message), then `scripts/new-instance` and a sample ticket, with the getting-started guide. Followed on a clean machine by someone who only reads the guide: the pool's second host is that run. |
 
-O1 comes first: CI, releases and the guide all assume a repo that describes no one's machine. O4
-then leads into the pool: the second host is installed the stranger's way, and joins the pool
+O3 then leads into the pool: the second host is installed the stranger's way, and joins the pool
 next ([pool.md](pool.md#milestones), P1).
+
+## Later
+
+Useful for contributors and readers, but not needed to try the project:
+
+- **CI on every pull request:** the release workflow's jobs (fmt, clippy, the tests without KVM, the
+  web app's tests and build), `cargo deny` and Dependabot, required by branch protection.
+- **Tidying:** a code of conduct, issue and PR templates, a sign-off stance in CONTRIBUTING, lint
+  settings committed, a docs index, a README picture and demo.
 
 ## Not in this stage
 
@@ -149,10 +134,8 @@ next ([pool.md](pool.md#milestones), P1).
 1. **Signing releases.** `SHA256SUMS` over HTTPS from GitHub is the floor. Signing (minisign, or
    GitHub's artifact attestations) protects against a compromised release. It costs a key to keep,
    or nothing with attestations. Proposed: attestations.
-2. **Sign-off.** DCO (a `Signed-off-by` line, checked in CI) or nothing beyond Apache-2.0's
-   inbound=outbound. Agents' commits would need it too.
-3. **Where templates live.** Here, under `templates/`, versioned with the tools, as proposed; or
+2. **Where templates live.** Here, under `templates/`, versioned with the tools, as proposed; or
    GitHub template repos, which are easier to start from but drift from the release they match.
-4. **The guest image in releases.** It's large (Chromium, Node, Claude Code). A release could ship
+3. **The guest image in releases.** It's large (Chromium, Node, Claude Code). A release could ship
    it compressed, or ship only its recipe and build it on the host. Proposed: ship it, as building
    it needs root and takes minutes.
