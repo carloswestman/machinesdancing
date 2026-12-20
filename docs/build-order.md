@@ -34,6 +34,7 @@ left" has one place to look. Not all of it will be built: each waits for a need.
 
 | Design | Where | What it is | Notes |
 |---|---|---|---|
+| What an agent is told | [instructions.md](design/instructions.md) | Role instructions and skills from the instance, the contract generated from what's enforced (schemas, channels, lifecycle); no skills in the image | Step 1 is ticket `mime-schemas`. Before several instances: a second instance needs instructions of its own. |
 | The pool | [pool.md](design/pool.md) | One owner's machines as one capacity: slots per host, a daemon per host, placement by regisseur, one web app over all of them | Starts with a second host (a 32 GB Ubuntu machine that also serves a local model). Needs jete's M3, second part. |
 | Several instances | [instances.md](design/instances.md#several-instances), on the pool | regisseur once per instance, an instance picker in the web app | After the pool. All instances on a pool are the same owner's. |
 | Local models | [pool.md](design/pool.md#local-models-later) | Roles on a model served by a host (llama.cpp), through an OpenCode adapter and a narrow barre rule | Later. |
