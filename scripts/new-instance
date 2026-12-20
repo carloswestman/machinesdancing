@@ -69,6 +69,7 @@ def main():
     text, n = re.subn(r"(?s)# repos:begin\n.*?# repos:end\n", lambda _: block.rstrip("\n") + "\n", text)
     if n != 1:
         sys.exit("new-instance: the template has lost its repos markers")
+    text = re.sub(r"(?m)^# OWNER, CODE-REPO and WORK-REPO are placeholders.*\n", "", text)
     text = text.replace("WORK-REPO", work).replace("OWNER", owner)
     text = text.replace('name = "example"', f'name = "{owner}"', 1)
     toml.write_text(text)

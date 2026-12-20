@@ -93,16 +93,17 @@ from = "lead"
 to = "system"
 types = ["propose-ticket"]
 
-# regisseur and the worker: the task, the pull request, reviews and conflicts.
+# regisseur and the worker: the task, the pull request, reviews and conflicts,
+# and tickets the worker proposes.
 [[mime.channels]]
 from = "system"
 to = "worker"
-types = ["task", "not-ready", "review", "conflict"]
+types = ["task", "not-ready", "review", "conflict", "proposed", "progress"]
 
 [[mime.channels]]
 from = "worker"
 to = "system"
-types = ["ready-for-review"]
+types = ["ready-for-review", "propose-ticket"]
 
 # --- regisseur --------------------------------------------------------------
 [regisseur]
