@@ -35,6 +35,9 @@ enum Command {
         /// On the host: human (the default) or system
         #[arg(long = "as")]
         as_: Option<String>,
+        /// Only this type: to whom it goes, and its schema
+        #[arg(value_name = "TYPE")]
+        type_: Option<String>,
     },
     /// Send a message of TYPE; its body is the JSON on standard input.
     /// Prints its id, or why it was refused
@@ -122,9 +125,12 @@ async fn main() -> ExitCode {
 
 async fn run(cli: Cli) -> io::Result<ExitCode> {
     match cli.command {
-        Command::Types { as_ } => {
+        Command::Types { as_, type_ } => {
             let mut r = call(&Request::Types { as_ }).await?;
             r.as_object_mut().map(|o| o.remove("ok"));
+            if let Some(t) = type_ {
+                r = one_type(&r, &t).map_err(io::Error::other)?;
+            }
             println!("{}", serde_json::to_string_pretty(&r)?);
         }
         Command::Send {
@@ -205,6 +211,34 @@ async fn run(cli: Cli) -> io::Result<ExitCode> {
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// The `mime types` answer narrowed to the one type `t` the caller may send:
+/// who it goes to, and its schema.
+fn one_type(r: &Value, t: &str) -> Result<Value, String> {
+    let sends: Vec<&Value> = r["send"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|s| s["type"] == t)
+        .collect();
+    if sends.is_empty() {
+        let all: Vec<&str> = r["send"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|s| s["type"].as_str())
+            .collect();
+        return Err(format!(
+            "failed: you may not send a type {t:?}: no such type, or no channel lets you send it; you may send: {}",
+            if all.is_empty() {
+                "nothing".into()
+            } else {
+                all.join(", ")
+            }
+        ));
+    }
+    Ok(serde_json::json!({ "send": sends }))
 }
 
 /// A group's id, from /etc/group.
@@ -404,5 +438,25 @@ async fn log(
             current = newest;
             pos = 0;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn one_type_prints_only_that_type() {
+        let r = json!({"as": "worker:1", "send": [
+            {"type": "ready-for-review", "to": "system", "schema": {"x": 1}},
+            {"type": "question", "to": "human", "schema": {}}],
+            "receive": [{"type": "task", "from": "system"}]});
+        let one = one_type(&r, "ready-for-review").unwrap();
+        assert_eq!(one["send"].as_array().unwrap().len(), 1);
+        assert_eq!(one["send"][0]["to"], "system");
+        assert!(one.get("receive").is_none());
+        let e = one_type(&r, "task").unwrap_err();
+        assert!(e.contains("may not send") && e.contains("question"), "{e}");
     }
 }

@@ -20,6 +20,10 @@ It prints, as JSON, the types you may `send` (each with its recipient and its JS
 types you may `receive`, and from whom. Read it before your first message: types and schemas
 differ from one setup to another, and nothing here replaces them.
 
+For one type, `mime types TYPE` prints only it: where it goes and its schema, each field with what it
+is. Run it before you send a type you haven't sent yet. When a body is refused for not matching, the
+error ends with `expected: {...}`, the schema, so the next try needs no lookup.
+
 ## Sending
 
 The body is JSON on standard input. `--ref` names what the message concerns (a pull request URL,
@@ -67,11 +71,7 @@ next prompt, with its id. In that same turn:
 1. Send a `reply` to `human` with `"note"` set to the note's id, and `--ref` the note's own refs
    (the ticket it concerns):
 
-   ```bash
-   mime send reply --to human --ref TICKET_URL <<'BODY'
-   {"text": "Switched to the old API; pushed in abc1234.", "note": "NOTE_ID"}
-   BODY
-   ```
+   (`mime types reply` shows the fields.)
 
 2. Then carry on with your task. A note isn't a new task unless it says so. If it changes your
    plan, say so in the reply.
@@ -81,14 +81,7 @@ If you were waiting on a question, the note isn't its answer: it's still open.
 ## Saying the work is ready
 
 When the pull request is open and your last commit is pushed, send `ready-for-review` to `system`
-with exactly these fields (`mime types` shows the schema): `pull_request` (the pull request's URL),
-`head` (the output of `git rev-parse HEAD`, not `commit`) and `summary`.
-
-```bash
-mime send ready-for-review --to system <<'BODY'
-{"pull_request": "PR_URL", "head": "40-hex-chars", "summary": "What changed."}
-BODY
-```
+with exactly the fields `mime types ready-for-review` shows.
 
 ## Proposing a ticket
 
@@ -97,17 +90,9 @@ your pull request and don't leave it as a line in the description. If `mime type
 `propose-ticket`, send one: it lands as a draft that the human queues, edits or discards.
 
 - Propose only what is outside your ticket. Your ticket's own work stays in your pull request.
-- Write it as the human would want to read it: what to do, why, and when it is done. `id` is
-  lowercase letters, digits and dashes, and not one a ticket has used; `repo` and `role` are
-  optional. Nothing else is taken: no state, no other field.
+- Write it as the human would want to read it: what to do, why, and when it is done. The fields
+  are in `mime types propose-ticket`; nothing else is taken: no state, no other field.
 - Name it in your pull request's description, then carry on with your task.
-
-```bash
-mime send propose-ticket --to system <<'BODY'
-{"id": "graph-replay-jump", "title": "The graph jumps when a replay starts",
- "text": "What: ...\n\nWhy: ...\n\nDone when: ..."}
-BODY
-```
 
 You get a `proposed` message back: `outcome` `draft`, with the ticket file's URL in its refs, or
 `refused` with the reason (an id in use, an unknown repo, too many open drafts of yours). It is not
@@ -128,11 +113,7 @@ you proposed is in review, with the pull request in its refs:
    seeing-a-page skill), and look at the PNGs yourself.
 5. Send `propose-review` to `human`, with `--ref` the pull request and the ticket:
 
-   ```bash
-   mime send propose-review --to human --ref PR_URL --ref TICKET_URL <<'BODY'
-   {"pull_request": "PR_URL", "verdict": "approve|changes|comment", "text": "Markdown..."}
-   BODY
-   ```
+   (`mime types propose-review` shows the fields.)
 
    The text is the review as the human would post it. Evidence stays text: say which commit you
    reviewed, what you ran and its results, what you saw at 1280 and at 390, and **what you couldn't

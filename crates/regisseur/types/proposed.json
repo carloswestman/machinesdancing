@@ -7,7 +7,7 @@
   "additionalProperties": false,
   "properties": {
     "ticket": {"type": "string", "description": "The id you proposed."},
-    "outcome": {"enum": ["draft", "refused"]},
-    "reason": {"type": "string", "minLength": 1}
+    "outcome": {"description": "draft: it was written as a draft. refused: reason says why.", "enum": ["draft", "refused"]},
+    "reason": {"description": "Why it was refused.", "type": "string", "minLength": 1}
   }
 }

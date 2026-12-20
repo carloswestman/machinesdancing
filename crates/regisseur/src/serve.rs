@@ -2662,8 +2662,7 @@ fn preamble(a: &Agent) -> String {
     says what you may send). If you're blocked on a decision that's the human's, ask with mime and end \
     your turn: the answer comes back as your next prompt.\n\
     - When the pull request is open and your last commit is pushed, send ready-for-review to system, \
-    with the fields `pull_request` (the pull request's URL), `head` (the output of `git rev-parse HEAD`) \
-    and `summary`, and end your turn. \
+    with the fields {fields}, and end your turn. \
     The system checks it; if something's missing, it says what.\n\
     - After that, the system may send you a review of your pull request (read it with `gh`) or a \
     conflict with main. Address it, push, and send ready-for-review again.\n\
@@ -2677,6 +2676,7 @@ fn preamble(a: &Agent) -> String {
         ws = a.workspace,
         repo = a.repo,
         branch = a.branch,
+        fields = crate::instance::required_fields("ready-for-review"),
     )
 }
 
@@ -3064,6 +3064,19 @@ mod tests {
         assert_eq!(
             not_ready_event("t", "vm", "r", "check")["event"],
             "not-ready"
+        );
+    }
+
+    #[test]
+    fn the_preamble_names_the_fields_from_the_schema() {
+        let p = preamble(&test_agent());
+        assert!(
+            p.contains("`head` (the output of `git rev-parse HEAD` after the last push"),
+            "{p}"
+        );
+        assert!(
+            p.contains("`pull_request`") && p.contains("`summary`"),
+            "{p}"
         );
     }
 

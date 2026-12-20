@@ -6,12 +6,12 @@
   "required": ["ticket", "title", "text", "workspace"],
   "additionalProperties": false,
   "properties": {
-    "ticket": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
-    "title": {"type": "string", "minLength": 1},
-    "text": {"type": "string"},
-    "repo": {"type": "string", "pattern": "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$"},
-    "branch": {"type": "string", "minLength": 1},
-    "repos": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$"}},
-    "workspace": {"type": "string", "minLength": 1}
+    "ticket": {"description": "The ticket's id.", "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
+    "title": {"description": "The ticket's title.", "type": "string", "minLength": 1},
+    "text": {"description": "The ticket, as the human wrote it.", "type": "string"},
+    "repo": {"description": "OWNER/REPO of the clone you deliver a pull request in.", "type": "string", "pattern": "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$"},
+    "branch": {"description": "The branch to deliver from.", "type": "string", "minLength": 1},
+    "repos": {"description": "OWNER/REPO of each read-only clone you work with.", "type": "array", "items": {"type": "string", "pattern": "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$"}},
+    "workspace": {"description": "The directory holding the clone or clones.", "type": "string", "minLength": 1}
   }
 }

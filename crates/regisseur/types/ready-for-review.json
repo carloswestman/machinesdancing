@@ -6,8 +6,8 @@
   "required": ["pull_request", "head", "summary"],
   "additionalProperties": false,
   "properties": {
-    "pull_request": {"type": "string", "pattern": "^https://github\\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+$"},
-    "head": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
-    "summary": {"type": "string", "minLength": 1, "maxLength": 2000}
+    "pull_request": {"description": "The URL of the pull request, https://github.com/OWNER/REPO/pull/N.", "type": "string", "pattern": "^https://github\\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+$"},
+    "head": {"description": "The output of `git rev-parse HEAD` after the last push: 40 hex characters.", "type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "summary": {"description": "What changed, in a few sentences.", "type": "string", "minLength": 1, "maxLength": 2000}
   }
 }

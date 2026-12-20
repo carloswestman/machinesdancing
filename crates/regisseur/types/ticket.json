@@ -8,7 +8,7 @@
   "properties": {
     "title": {"$ref": "#/$defs/authored/properties/title"},
     "repo": {"$ref": "#/$defs/authored/properties/repo"},
-    "role": {"$ref": "#/$defs/authored/properties/role"},
+    "role": {"description": "The role that does the ticket.", "$ref": "#/$defs/authored/properties/role"},
     "origin": {"description": "Who proposed the ticket, <role>:<vm>: set by regisseur, never by an author.", "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*:[A-Za-z0-9._-]+$"},
     "state": {
       "description": "One of regisseur's states (docs/design/regisseur.md#states).",
@@ -21,12 +21,12 @@
         "type": "object",
         "required": ["vm"],
         "additionalProperties": false,
-        "properties": {"vm": {"type": "string", "minLength": 1}}
+        "properties": {"vm": {"description": "The VM the agent runs in.", "type": "string", "minLength": 1}}
       }
     },
     "branch": {"description": "Always ticket/<id>; regisseur checks that, a schema can't.", "type": "string", "minLength": 1},
-    "pull_request": {"type": "string", "minLength": 1},
-    "reason": {"type": "string"}
+    "pull_request": {"description": "The URL of the ticket's pull request.", "type": "string", "minLength": 1},
+    "reason": {"description": "Why the ticket is blocked or cancelled.", "type": "string"}
   },
   "$defs": {
     "authored": {
@@ -35,11 +35,11 @@
       "required": ["id", "title", "text"],
       "additionalProperties": false,
       "properties": {
-        "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$", "maxLength": 64},
-        "title": {"type": "string", "minLength": 1},
-        "text": {"type": "string"},
+        "id": {"description": "The new ticket's id: lowercase letters, digits and dashes, not one a ticket has used.", "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$", "maxLength": 64},
+        "title": {"description": "The ticket's title, one line.", "type": "string", "minLength": 1},
+        "text": {"description": "The ticket's body: what to do, why, and when it is done.", "type": "string"},
         "repo": {"description": "OWNER/REPO", "type": "string", "pattern": "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$"},
-        "role": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$", "maxLength": 64}
+        "role": {"description": "The role that should do it; optional.", "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$", "maxLength": 64}
       }
     }
   }

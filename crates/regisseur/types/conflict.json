@@ -6,8 +6,8 @@
   "required": ["pull_request", "main", "files"],
   "additionalProperties": false,
   "properties": {
-    "pull_request": {"type": "string", "pattern": "^https://github\\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+$"},
-    "main": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
-    "files": {"type": "array", "items": {"type": "string"}}
+    "pull_request": {"description": "The URL of your pull request.", "type": "string", "pattern": "^https://github\\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+$"},
+    "main": {"description": "The commit of main (40 hex characters) that conflicts with your branch.", "type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "files": {"description": "The files that conflict.", "type": "array", "items": {"type": "string"}}
   }
 }
