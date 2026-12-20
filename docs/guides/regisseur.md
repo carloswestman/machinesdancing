@@ -151,6 +151,28 @@ the type, the field and the file, for each field of a type a channel carries tha
 warning, so an instance without descriptions yet still loads. A test makes it an error for
 regisseur's own types.
 
+## When the configuration changes
+
+regisseur reads the instance from GitHub every minute, and a deploy restarts it. A change reaches an
+agent at the moments below, not at once:
+
+| What | Reaches an agent |
+|---|---|
+| Its channels and the schemas of its types (mime) | When it starts or wakes from parking |
+| Where it may connect (barre's rules) | When its VM starts: at spawn, or when it wakes |
+| Its budget | When its runner starts: at spawn, or when regisseur restarts |
+| The parking policy, the queue, `max_agents` | At once, on the next pass |
+| Its instructions and the task | At its first turn only |
+| Skills | With a new guest image, for agents started after it |
+
+So after changing the instance, or deploying a change to a message type:
+
+- **Workers** pick it up at their next wake. With parking on, that's after their next quiet spell.
+- **The lead** has no parking policy, so it keeps what it started with: stop it, and the next one
+  starts with the new configuration.
+- **To revoke access at once,** such as a channel or a site you've removed, stop the tickets of the
+  agents that had it. Until it restarts, an agent keeps what it was given.
+
 ## A lead
 
 A role with `delivers = "messages"` is a lead: an agent the human talks with, that proposes tickets
