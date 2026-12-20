@@ -1,17 +1,18 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "task",
+  "x-headline": "title",
   "description": "The work, from the system: a ticket, as the human wrote it, and where its clone is. A role that delivers a pull request has a repo and a branch; one that delivers messages has repos, read only, and no branch.",
   "type": "object",
   "required": ["ticket", "title", "text", "workspace"],
   "additionalProperties": false,
   "properties": {
-    "ticket": {"description": "The ticket's id.", "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
+    "ticket": {"x-hide": true, "description": "The ticket's id.", "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
     "title": {"description": "The ticket's title.", "type": "string", "minLength": 1},
     "text": {"description": "The ticket, as the human wrote it.", "type": "string"},
     "repo": {"description": "OWNER/REPO of the clone you deliver a pull request in.", "type": "string", "pattern": "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$"},
     "branch": {"description": "The branch to deliver from.", "type": "string", "minLength": 1},
     "repos": {"description": "OWNER/REPO of each read-only clone you work with.", "type": "array", "items": {"type": "string", "pattern": "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$"}},
-    "workspace": {"description": "The directory holding the clone or clones.", "type": "string", "minLength": 1}
+    "workspace": {"x-hide": true, "description": "The directory holding the clone or clones.", "type": "string", "minLength": 1}
   }
 }

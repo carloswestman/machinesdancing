@@ -151,6 +151,11 @@ the type, the field and the file, for each field of a type a channel carries tha
 warning, so an instance without descriptions yet still loads. A test makes it an error for
 regisseur's own types.
 
+The web app renders each message from its type's schema (`GET /api/types`): a top-level
+`"x-headline": "FIELD"` names the field the message leads with, and `"x-hide": true` on a field
+leaves it out where the conversation already shows it. `regisseur check` warns for a type a channel
+carries with no `x-headline`, or one naming a field the type doesn't have.
+
 ## A lead
 
 A role with `delivers = "messages"` is a lead: an agent the human talks with, that proposes tickets

@@ -1,6 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "ready-for-review",
+  "x-headline": "summary",
   "description": "The work is done: its pull request is open, and its last commit is pushed. The system checks both.",
   "type": "object",
   "required": ["pull_request", "head", "summary"],

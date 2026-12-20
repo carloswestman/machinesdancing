@@ -1,6 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "conflict",
+  "x-headline": "files",
   "description": "From the system: main moved, and merging it into your branch conflicts. Merge it yourself, resolve the files, push, and send ready-for-review again.",
   "type": "object",
   "required": ["pull_request", "main", "files"],

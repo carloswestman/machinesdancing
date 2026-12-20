@@ -1,6 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "review",
+  "x-headline": "state",
   "description": "From the system: someone reviewed your pull request. Read it with gh, address it, push, and send ready-for-review again.",
   "type": "object",
   "required": ["pull_request", "review", "state", "by"],

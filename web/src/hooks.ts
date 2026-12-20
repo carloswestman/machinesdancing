@@ -271,6 +271,11 @@ export function useTickets(tick: number): Loaded<TicketList> {
   return useFetched((s) => api.tickets(s), tick, "tickets");
 }
 
+/** The schema of every type a channel carries, which a message is rendered from. */
+export function useTypes(): Loaded<{ types: import("./fields.ts").Schemas }> {
+  return useFetched((s) => api.types(s), 0, "types");
+}
+
 /** The dashboard's numbers for a range; they are computed once on the server, so asking is cheap. */
 export function useMetrics(range: Range): Loaded<Metrics> {
   return useFetched((s) => api.metrics(range, s), 0, `metrics-${range}`);

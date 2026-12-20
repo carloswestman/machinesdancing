@@ -1,6 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "reply",
+  "x-headline": "text",
   "description": "To the human: your answer to a note they sent. Name the note's id in note. If the note changes your plan, say so.",
   "type": "object",
   "required": ["text", "note"],
