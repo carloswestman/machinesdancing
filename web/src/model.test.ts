@@ -282,3 +282,16 @@ test("Activity and the Timeline say a wake keeps failing, and a woken row says s
   assert.equal(feedItem("regisseur", "2", w).text, "t-a woken after failing since 17:42");
   assert.equal(timelineRow({ ...w, failing_since: undefined } as never).title, "woken");
 });
+
+test("a turn cut short by a restart and redone: the first row says cut short, the second redone, with its end", () => {
+  const ev = [
+    { event: "turn.started", id: "1", at: "2026-12-20T02:45:33Z", vm: "v", turn: 1, for: ["task"] },
+    { event: "turn.started", id: "2", at: "2026-12-20T02:46:50Z", vm: "v", turn: 1, for: ["task"], redo: true },
+    { event: "turn.ended", id: "3", at: "2026-12-20T02:47:41Z", vm: "v", turn: 1, seconds: 51, tokens: 26628 },
+  ];
+  const rows = timelineRows(ev as never);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].title, "turn 1 · the task · cut short, regisseur restarted");
+  assert.match(rows[1].title, /^turn 1 · the task · redone · 51s · /);
+  assert.equal(rows[1].at, "2026-12-20T02:46:50Z");
+});

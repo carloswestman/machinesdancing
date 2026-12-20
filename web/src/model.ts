@@ -660,7 +660,11 @@ export function timelineRows(events: TicketEvent[]): TimelineRow[] {
     const id = `${str(e.vm) ?? ""}|${n ?? ""}`;
     const label = `turn${n === undefined ? "" : ` ${n}`}`;
     if (e.event === "turn.started") {
-      const why = turnFor(e.for);
+      // A turn cut short by a regisseur restart is redone as the same turn: its first row ends there.
+      const redo = e.redo === true;
+      const cut = redo ? open.get(id) : undefined;
+      if (cut) rows[cut.at] = { ...rows[cut.at], title: `${label}${cut.why} · cut short, regisseur restarted` };
+      const why = `${turnFor(e.for)}${redo ? " · redone" : ""}`;
       rows.push({ key, at: str(e.at), kind: "plain", title: `${label}${why} · running` });
       open.set(id, { at: rows.length - 1, why });
       return;
