@@ -19,6 +19,7 @@ pub mod lifecycle;
 pub mod parking;
 pub mod runner;
 pub mod serve;
+pub mod skills;
 pub mod state;
 pub mod ticket;
 pub mod work;

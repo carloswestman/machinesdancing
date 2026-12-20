@@ -90,6 +90,10 @@ pub struct Role {
     /// the team works. The lifecycle's default if it's left out.
     #[serde(default)]
     pub instructions: Option<String>,
+    /// Folders of `skills/` in the instance repo, copied into the agent's
+    /// VM at spawn, with the tool skill every role gets.
+    #[serde(default)]
+    pub skills: Vec<String>,
     #[serde(default)]
     pub budget: Budget,
     /// How many open drafts (`state: draft`, proposed by it) one VM of the
@@ -425,6 +429,10 @@ impl Instance {
             // And the attach configuration must build.
             self.mime_config(name)?;
             let (errors, _) = crate::instructions::check_role(self, name);
+            if let Some(e) = errors.into_iter().next() {
+                return Err(e);
+            }
+            let (errors, _) = crate::skills::check_role(self, name);
             if let Some(e) = errors.into_iter().next() {
                 return Err(e);
             }

@@ -111,7 +111,12 @@ async fn run(cli: Cli) -> Result<(), String> {
                 .chain(
                     inst.roles
                         .keys()
-                        .flat_map(|r| regisseur::instructions::check_role(&inst, r).1),
+                        .flat_map(|r| regisseur::instructions::check_role(&inst, r).1)
+                        .chain(
+                            inst.roles
+                                .keys()
+                                .flat_map(|r| regisseur::skills::check_role(&inst, r).1),
+                        ),
                 )
             {
                 eprintln!("warning: {w}");

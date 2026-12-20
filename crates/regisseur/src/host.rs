@@ -266,9 +266,19 @@ impl Host {
 
     /// Runs `argv` in `vm`, as root there; standard input is empty.
     pub async fn exec(&self, vm: &str, argv: &[String]) -> Result<Output, String> {
+        self.exec_with(vm, argv, None).await
+    }
+
+    /// Like `exec`, with `stdin` passed through to the command (jete does).
+    pub async fn exec_with(
+        &self,
+        vm: &str,
+        argv: &[String],
+        stdin: Option<&[u8]>,
+    ) -> Result<Output, String> {
         let mut all = vec![JETE, "exec", vm, "--"];
         all.extend(argv.iter().map(String::as_str));
-        self.raw(&all, None).await
+        self.raw(&all, stdin).await
     }
 
     /// Starts `argv` in `vm`, for the caller to wait on or stop: SIGTERM to
