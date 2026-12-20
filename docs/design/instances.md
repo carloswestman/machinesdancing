@@ -13,7 +13,7 @@ harness. It's the *instance config* store of [architecture.md](../architecture.m
 - Roles: what an agent in each role may reach (barre rules) and which credentials it uses.
 - Channels and message schemas, for mime.
 - The work repo, rules, harnesses and budgets, for regisseur ([regisseur.md](regisseur.md#configuration)).
-- Later: the skills each role is given.
+- Later: each role's instructions and the skills it's given ([instructions.md](instructions.md)).
 
 **Does not hold**
 

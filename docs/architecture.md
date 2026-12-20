@@ -166,9 +166,10 @@ For example:
 Procedures are shared knowledge (principle 12), written as skills: a folder per skill with a
 `SKILL.md`, the format Claude Code uses and other agent programs are adopting.
 
-- Each role is given its set of skills (deny by default applies to knowledge too).
-- They reach the VM as a read-only disk that jete attaches, so jete still knows nothing about
-  skills.
+- Each role is given its set of skills (deny by default applies to knowledge too): named in the
+  instance, with the role's instructions ([instructions.md](design/instructions.md)).
+- They're copied into the VM at spawn, as credentials are, so jete still knows nothing about
+  skills (a read-only disk was the first idea; [instructions.md](design/instructions.md#how-skills-reach-the-vm)).
 - An agent that finds a repeatable workflow proposes it as a new skill, by pull request to the
   knowledge repo. The human reviews it like code.
 
