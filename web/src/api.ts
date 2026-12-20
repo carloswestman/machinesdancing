@@ -29,5 +29,7 @@ export const messages = (id: string, s?: AbortSignal) =>
 export const events = (id: string, s?: AbortSignal) =>
   getJson<{ events: TicketEvent[]; truncated?: boolean }>(`/api/tickets/${encodeURIComponent(id)}/events`, s);
 
+export const types = (s?: AbortSignal) => getJson<{ types: import("./fields.ts").Schemas }>("/api/types", s);
+
 export const metrics = (range: Range, s?: AbortSignal) => getJson<Metrics>(`/api/metrics?range=${range}`, s);
 export const egress = (vm: string, s?: AbortSignal) => getJson<{ lines: import("./graph.ts").BarreLine[] }>(`/api/egress?vm=${encodeURIComponent(vm)}&n=200`, s);

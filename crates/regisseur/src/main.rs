@@ -104,7 +104,11 @@ async fn run(cli: Cli) -> Result<(), String> {
                 instance.display(),
                 inst.roles.keys().collect::<Vec<_>>()
             );
-            for w in inst.description_warnings() {
+            for w in inst
+                .description_warnings()
+                .into_iter()
+                .chain(inst.headline_warnings())
+            {
                 eprintln!("warning: {w}");
             }
             if let Some(w) = work {

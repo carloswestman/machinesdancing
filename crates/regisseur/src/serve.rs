@@ -1326,6 +1326,11 @@ impl Regisseur {
                     "choices": self.choices(),
                 })
             }
+            Some("types") => match self.instance.as_ref().map(|i| i.all_types()) {
+                Some(Ok(types)) => json!({"ok": true, "types": types}),
+                Some(Err(e)) => json!({"ok": false, "error": e}),
+                None => json!({"ok": true, "types": {}}),
+            },
             Some("show") => {
                 let id = req["ticket"].as_str().unwrap_or_default();
                 match self.listing(Some(id)).pop() {

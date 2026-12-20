@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { readFileSync, readdirSync } from "node:fs";
 import { build } from "vite";
 import { colors } from "../src/style/tokens.ts";
 
@@ -298,17 +299,51 @@ test("a conversation hides the ref to its own ticket and keeps the others", () =
   assert.ok(render("chat", messages).includes(own));
 });
 
-test("ready-for-review shows its pull request, commit and summary as fields", () => {
-  const body = { pull_request: "https://github.com/o/r/pull/128", head: "0123456789abcdef", summary: "Did <b>it</b>" };
-  const html = render("chat", [{ id: "1", from: "worker:v", to: "system", type: "ready-for-review", body }]);
-  assert.match(html, /Pull request/);
+test("ready-for-review shows its summary first, then its pull request and commit as fields", () => {
+  const body = { pull_request: "https://github.com/o/r/pull/128", head: "0123456789abcdef0123456789abcdef01234567", summary: "Did <b>it</b>" };
+  const html = chat([{ id: "1", from: "worker:v", to: "system", type: "ready-for-review", body }]);
   assert.match(html, /<a [^>]*href="https:\/\/github.com\/o\/r\/pull\/128"[^>]*>#128<\/a>/);
-  assert.match(html, /Commit<\/dt><dd[^>]*font-mono[^>]*>0123456</);
+  assert.match(html, /head<\/dt><dd[^>]*><span class="font-mono">0123456</);
   assert.ok(!html.includes("0123456789"));
-  assert.match(html, /Summary/);
-  assert.ok(html.includes("Did &lt;b&gt;it&lt;/b&gt;"));
+  assert.ok(html.indexOf("Did &lt;b&gt;it&lt;/b&gt;") < html.indexOf("pull request"), "the headline comes first");
   assert.ok(!html.includes("&quot;head&quot;"));
 });
+
+test("a task shows its title as the headline and its text folded, without the ticket and workspace", () => {
+  const text = Array.from({ length: 30 }, (_, i) => `ticket line ${i}`).join("\n");
+  const body = { ticket: "messages-read", title: "Every message reads well", text, workspace: "/home/agent/w", repo: "o/r", branch: "ticket/x" };
+  const html = chat([{ id: "1", from: "system", to: "worker:v", type: "task", body }]);
+  assert.ok(html.indexOf("Every message reads well") < html.indexOf("ticket line 0"));
+  assert.match(html, /line-clamp-6/);
+  assert.match(html, /show more/);
+  assert.doesNotMatch(html, /\/home\/agent\/w|>workspace<|>ticket</);
+  assert.match(html, />branch</);
+});
+
+test("a conflict shows its files joined and its pull request", () => {
+  const body = { pull_request: "https://github.com/o/r/pull/9", files: ["a.rs", "b.rs"] };
+  const html = chat([{ id: "1", from: "system", to: "worker:v", type: "conflict", body }]);
+  assert.match(html, /<li>a\.rs<\/li><li>b\.rs<\/li>/);
+  assert.match(html, />#9<\/a>/);
+});
+
+test("an instance type with an x-headline renders with no code for it", () => {
+  const made = { "x-headline": "what", properties: { what: {}, where: {}, tags: {} } };
+  const html = render("chat", { messages: [{ id: "1", from: "a", to: "b", type: "sighting", body: { where: "https://example.com/z", what: "A heron", tags: ["x", "y"] } }], types: { sighting: made } });
+  assert.ok(html.indexOf("A heron") < html.indexOf("example.com/z"));
+  assert.match(html, /href="https:\/\/example.com\/z"/);
+  assert.match(html, /<li>x<\/li><li>y<\/li>/);
+});
+
+test("a type with no schema falls back to its text, or JSON", () => {
+  const html = chat([
+    { id: "1", from: "a", to: "b", type: "gone", body: { text: "plain words" } },
+    { id: "2", from: "a", to: "b", type: "gone", body: { k: 1 } },
+  ]);
+  assert.match(html, /plain words/);
+  assert.match(html, /&quot;k&quot;: 1/);
+});
+
 
 test("an error row says error once", () => {
   const html = render("feed", [{ key: "k", source: "regisseur", kind: "fault", text: "error · GitHub GET /x · 502" }]);
@@ -350,14 +385,17 @@ test("the timeline has one entry for a turn, no \"ticket seen\", and \"written\"
 });
 
 test("a review message to the worker shows its fields, not JSON", () => {
-  const html = render("chat", [{ id: "1", at: "2026-12-12T10:00:00Z", from: "system", to: "worker:v", type: "review", body: { by: "carloswestman", pull_request: "https://github.com/o/r/pull/130", review: "https://github.com/o/r/pull/130#pullrequestreview-9", state: "changes_requested" } }]);
-  assert.match(html, /Review/);
-  assert.match(html, /on #130/);
-  assert.match(html, /href="https:\/\/github.com\/o\/r\/pull\/130#pullrequestreview-9"/);
+  const html = chat([{ id: "1", at: "2026-12-12T10:00:00Z", from: "system", to: "worker:v", type: "review", body: { by: "carloswestman", pull_request: "https://github.com/o/r/pull/130", review: "https://github.com/o/r/pull/130#pullrequestreview-9", state: "changes_requested" } }]);
+  assert.match(html, /href="https:\/\/github.com\/o\/r\/pull\/130#pullrequestreview-9"[^>]*>#130</);
   assert.match(html, /carloswestman/);
   assert.match(html, /changes requested/);
   assert.doesNotMatch(html, /changes_requested|&quot;by&quot;/);
 });
+
+/** regisseur's own schemas, as GET /api/types serves them. */
+const typesDir = join(import.meta.dirname, "../../crates/regisseur/types");
+const types = Object.fromEntries(readdirSync(typesDir).map((f) => [f.replace(/\.json$/, ""), JSON.parse(readFileSync(join(typesDir, f), "utf8"))]));
+const chat = (messages: unknown[], extra: Record<string, unknown> = {}) => render("chat", { messages, types, ...extra });
 
 const flat = (html: string) => html.replace(/<!-- -->/g, "");
 const parkedWorker = { role: "worker", vm: "vm1", status: "parked", parked_since: "2026-12-17T17:42:10Z", parked_reason: "review", turns: 1, tokens: 5, in_turn: false };
@@ -407,4 +445,13 @@ test("the feed has a row for agent.parked, agent.woken and parking.skipped", asy
   assert.equal(text({ event: "agent.woken", ticket: "gui-calm-6", vm: "v", was_parked_for: "review" }), "gui-calm-6 woken");
   assert.equal(text({ event: "parking.skipped", ticket: "gui-calm-6", vm: "v", why: "question", reason: "disk below 10 GB" }), "parking skipped: disk below 10 GB");
   assert.match(render("feed", [feedItem("regisseur", "1", { event: "agent.parked", ticket: "gui-calm-6", reason: "review" })]), /gui-calm-6 parked · review/);
+});
+
+test("a refused message shows its reason without mime's schema, and a long headline is not bold", () => {
+  const html = chat([
+    { id: "1", from: "a", to: "system", type: "note", outcome: "refused", reason: `body doesn't match; expected: {"type":"object","SCHEMA":1}`, body: { text: "word ".repeat(40) } },
+  ]);
+  assert.match(html, /refused: body doesn&#x27;t match/);
+  assert.doesNotMatch(html, /SCHEMA/);
+  assert.doesNotMatch(html, /font-semibold">(<!-- -->)?word/);
 });

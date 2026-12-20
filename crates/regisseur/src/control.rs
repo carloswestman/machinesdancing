@@ -25,7 +25,7 @@ pub type Ask = (Value, oneshot::Sender<Value>);
 
 /// What the viewer socket may ask.
 pub const VIEWER_OPS: &[&str] = &[
-    "ls", "show", "follow", "events", "stop", "write", "queue", "discard",
+    "ls", "show", "types", "follow", "events", "stop", "write", "queue", "discard",
 ];
 
 /// What only the viewer socket takes: tickets written from the web app.

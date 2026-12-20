@@ -445,6 +445,23 @@ async fn an_embedded_front_end_is_served_with_its_routes() {
 // ---- Routes against fake sockets ----
 
 #[tokio::test]
+async fn types_are_regisseurs_types() {
+    let s = start("types", &[]).await;
+    fake(&s.sock("regisseur"), |req| {
+        match req["op"].as_str().unwrap() {
+            "types" => Reply::Lines(vec![
+                json!({"ok": true, "types": {"note": {"x-headline": "text"}}}),
+            ]),
+            op => panic!("{op}"),
+        }
+    });
+    let r = s.get("/api/types", &[]).await;
+    assert_eq!(r.status, 200);
+    assert_eq!(r.json()["types"]["note"]["x-headline"], "text");
+    assert!(r.json().get("ok").is_none());
+}
+
+#[tokio::test]
 async fn tickets_and_a_ticket() {
     let s = start("tickets", &[]).await;
     fake(&s.sock("regisseur"), |req| {

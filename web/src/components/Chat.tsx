@@ -1,9 +1,10 @@
-import { Fragment, useEffect, useRef } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { bodyText, endpointTitle, isRefused, openQuestions, visibleRefs, type Message } from "../model.ts";
 import { Link, Scroll, MEANING, cn, time } from "./ui.tsx";
 import { answerKey } from "../drafts.ts";
 import { AnswerBox } from "./Actions.tsx";
-import { prLabel } from "../metrics.ts";
+import { read, shortReason, type Read, type Schemas, type Value } from "../fields.ts";
+import { useTypes } from "../hooks.ts";
 import { asReview } from "../review.ts";
 import { VerdictChip } from "./Review.tsx";
 
@@ -31,40 +32,61 @@ function isOwnTicket(ref: string, ticket?: string): boolean {
   }
 }
 
-type Fields = { label: string; value?: string; link?: { href: string; text: string }; mono?: boolean }[];
-
-/** The fields of a structured body (ready-for-review, review, conflict) as label and value; undefined for any other body. */
-function bodyFields(m: Message): Fields | undefined {
-  const b = m.body;
-  if (!b || typeof b !== "object" || Array.isArray(b)) return undefined;
-  const o = b as Record<string, unknown>;
-  const s = (v: unknown) => (typeof v === "string" ? v : undefined);
-  const pr = s(o.pull_request);
-  const prField = { label: "Pull request", link: pr ? { href: pr, text: prLabel(pr) } : undefined };
-  if (m.type === "ready-for-review") return [prField, { label: "Commit", value: s(o.head)?.slice(0, 7), mono: true }, { label: "Summary", value: s(o.summary) }];
-  if (m.type === "review") {
-    const r = s(o.review);
-    return [{ label: "Review", link: r ? { href: r, text: `on ${prLabel(pr ?? r)}` } : undefined }, { label: "By", value: s(o.by) }, { label: "State", value: s(o.state)?.replace(/_/g, " ") }];
-  }
-  if (m.type === "conflict") return [prField, { label: "Files", value: Array.isArray(o.files) ? o.files.filter((f): f is string => typeof f === "string").join(", ") : undefined }];
-  return undefined;
+function Val({ v }: { v: Value }) {
+  if (v.kind === "link") return <Link href={v.href}>{v.text}</Link>;
+  if (v.kind === "mono") return <span className="font-mono">{v.text}</span>;
+  if (v.kind === "long") return <Folded text={v.text} />;
+  if (v.kind === "list")
+    return (
+      <ul>
+        {v.items.map((x, i) => (
+          <li key={i}>{x}</li>
+        ))}
+      </ul>
+    );
+  return <>{v.text}</>;
 }
 
-function ReadyFields({ f }: { f: Fields }) {
+/** A long text, folded to a few lines, with "show more" in place. */
+function Folded({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
   return (
-    <dl className="mt-1 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-sm">
-      {f.map((x) => (
-        <Fragment key={x.label}>
-          <dt className="text-muted">{x.label}</dt>
-          <dd className={cn("min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]", x.mono && "font-mono")}>{x.link ? <Link href={x.link.href}>{x.link.text}</Link> : (x.value ?? "—")}</dd>
-        </Fragment>
-      ))}
-    </dl>
+    <>
+      <div className={cn(!open && "line-clamp-6")}>{text}</div>
+      <button type="button" className="mt-0.5 block text-xs text-muted underline" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {open ? "show less" : "show more"}
+      </button>
+    </>
   );
 }
 
-export function Bubble({ m, open, answer, note, ticket }: { m: Message; open: boolean; answer?: Answer; note?: string; ticket?: string }) {
-  const fields = bodyFields(m);
+/** A body read through its type's schema: the headline, then the other fields as label and value. */
+function Fields({ r }: { r: Read }) {
+  return (
+    <>
+      {r.headline && (
+        <div className={cn("mt-1 whitespace-pre-wrap text-sm [overflow-wrap:anywhere]", r.bold && "font-semibold")}>
+          <Val v={r.headline} />
+        </div>
+      )}
+      {r.rows.length > 0 && (
+        <dl className="mt-1 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-sm">
+          {r.rows.map((x) => (
+            <Fragment key={x.label}>
+              <dt className="text-muted">{x.label}</dt>
+              <dd className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">
+                <Val v={x.value} />
+              </dd>
+            </Fragment>
+          ))}
+        </dl>
+      )}
+    </>
+  );
+}
+
+export function Bubble({ m, open, answer, note, ticket, types }: { m: Message; open: boolean; answer?: Answer; note?: string; ticket?: string; types?: Schemas }) {
+  const fields = read(m.body, types?.[m.type]);
   const refs = visibleRefs(m).filter((r) => !isOwnTicket(r, ticket));
   const { name, side } = who(m.from);
   const refused = isRefused(m);
@@ -95,13 +117,13 @@ export function Bubble({ m, open, answer, note, ticket }: { m: Message; open: bo
           )}
           {refused && (
             <span className={cn("font-semibold", MEANING.refused.text)}>
-              <span aria-hidden>✕ </span>{`refused${m.reason ? `: ${m.reason}` : ""}`}
+              <span aria-hidden>✕ </span>{`refused${m.reason ? `: ${shortReason(m.reason)}` : ""}`}
             </span>
           )}
           <span className="ml-auto font-mono">{time(m.at)}</span>
         </header>
         {/* Agent text, as text: no markup, no style. */}
-        {fields ? <ReadyFields f={fields} /> : <p className="mt-1 whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{bodyText(m)}</p>}
+        {fields && (fields.headline || fields.rows.length > 0) ? <Fields r={fields} /> : <p className="mt-1 whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{bodyText(m)}</p>}
         {note && (
           <p className="mt-1 text-xs">
             <a
@@ -134,7 +156,9 @@ export function Bubble({ m, open, answer, note, ticket }: { m: Message; open: bo
 }
 
 /** `ticket`: the ticket this is the conversation of; a ref to its own page isn't shown. */
-export function Chat({ messages, answer, className, ticket }: { messages: Message[]; answer?: Answer; className?: string; ticket?: string }) {
+export function Chat({ messages, answer, className, ticket, types }: { messages: Message[]; answer?: Answer; className?: string; ticket?: string; types?: Schemas }) {
+  const fetched = useTypes().data?.types;
+  const schemas = types ?? fetched;
   const open = openQuestions(messages);
   const ids = new Set(messages.map((m) => m.id));
   const end = useRef<HTMLLIElement>(null);
@@ -147,7 +171,7 @@ export function Chat({ messages, answer, className, ticket }: { messages: Messag
     <Scroll className={className ?? "h-[60vh] min-h-72"}>
       <ol className="space-y-3 p-3" aria-label="Conversation">
         {messages.map((m) => (
-          <Bubble key={m.id} m={m} open={open.has(m.id)} answer={answer} note={noteOf(m, ids)} ticket={ticket} />
+          <Bubble key={m.id} m={m} open={open.has(m.id)} answer={answer} note={noteOf(m, ids)} ticket={ticket} types={schemas} />
         ))}
         <li ref={end} aria-hidden />
       </ol>

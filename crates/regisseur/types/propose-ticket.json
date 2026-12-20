@@ -1,6 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "propose-ticket",
+  "x-headline": "title",
   "description": "From an agent: a ticket for work outside your own ticket. It lands as a draft that the human queues, edits or discards; regisseur answers with `proposed`. Write it as the human would want to read it: what to do, why, and when it is done. Your own ticket's work stays in your pull request. Give an id of lowercase letters, digits and dashes that no ticket has used; `repo` (OWNER/REPO) and `role` are optional. Nothing else is taken: no state, no other field.",
   "type": "object",
   "required": ["id", "title", "text"],

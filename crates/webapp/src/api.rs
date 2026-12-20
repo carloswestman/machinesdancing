@@ -72,6 +72,7 @@ pub async fn route(
         ["tickets", id] if valid_ticket(id) => ticket(app, id).await,
         ["tickets", id, "messages"] if valid_ticket(id) => messages(app, id).await,
         ["tickets", id, "events"] if valid_ticket(id) => events(app, id).await,
+        ["types"] => tool(app.regisseur.call(&json!({"op": "types"})), &app.regisseur).await,
         ["metrics"] => metrics(app, &query).await,
         ["history"] => history(app, &query).await,
         ["session"] => session(app),

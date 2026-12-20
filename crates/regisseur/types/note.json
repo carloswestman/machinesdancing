@@ -1,6 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "note",
+  "x-headline": "text",
   "description": "From the human: something to tell you, not an answer to a question. Answer it with a reply that same turn, naming this message's id in note, then carry on with your task.",
   "type": "object",
   "required": ["text"],

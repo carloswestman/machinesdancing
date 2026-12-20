@@ -470,6 +470,56 @@ impl Instance {
             .unwrap_or_else(|| vec!["question".into()])
     }
 
+    /// The schema of a type, regisseur's own or the instance's.
+    fn type_schema(&self, t: &str) -> Result<Value, String> {
+        let mime = self.mime.as_ref().ok_or("no [mime] section")?;
+        if let Some((_, s)) = BUILTIN.iter().find(|(b, _)| *b == t) {
+            return Ok(serde_json::from_str(s).unwrap());
+        }
+        let file = mime
+            .types
+            .get(t)
+            .ok_or_else(|| format!("a mime channel carries {t}, which isn't in [mime.types]"))?;
+        let path = self.dir.join(file);
+        let text = std::fs::read_to_string(&path)
+            .map_err(|e| format!("mime type {t}: {}: {e}", path.display()))?;
+        serde_json::from_str(&text).map_err(|e| format!("mime type {t}: {}: {e}", path.display()))
+    }
+
+    /// `{TYPE: SCHEMA}` for every type any channel carries: what the web
+    /// app renders a message from.
+    pub fn all_types(&self) -> Result<Value, String> {
+        let mime = self.mime.as_ref().ok_or("no [mime] section")?;
+        let names: BTreeSet<&String> = mime.channels.iter().flat_map(|c| &c.types).collect();
+        let mut types = serde_json::Map::new();
+        for t in names {
+            types.insert(t.clone(), self.type_schema(t)?);
+        }
+        Ok(Value::Object(types))
+    }
+
+    /// Warnings, one per type a channel carries that has no `x-headline`,
+    /// or names a field the type doesn't have.
+    pub fn headline_warnings(&self) -> Vec<String> {
+        let Ok(Value::Object(types)) = self.all_types() else {
+            return vec![];
+        };
+        types
+            .iter()
+            .filter_map(|(t, schema)| match schema.get("x-headline") {
+                None => Some(format!(
+                    "type {t}: no x-headline (the field its message leads with)"
+                )),
+                Some(Value::String(f)) if schema.pointer(&format!("/properties/{f}")).is_some() => {
+                    None
+                }
+                Some(h) => Some(format!(
+                    "type {t}: x-headline {h} is not a field of the type"
+                )),
+            })
+            .collect()
+    }
+
     /// For `mime attach`: the channels to and from `role`, and the schemas
     /// of the types they carry.
     pub fn mime_config(&self, role: &str) -> Result<Value, String> {
@@ -482,19 +532,7 @@ impl Instance {
         let names: BTreeSet<&String> = channels.iter().flat_map(|c| &c.types).collect();
         let mut types = serde_json::Map::new();
         for t in names {
-            let schema = if let Some((_, s)) = BUILTIN.iter().find(|(b, _)| *b == t.as_str()) {
-                serde_json::from_str(s).unwrap()
-            } else {
-                let file = mime.types.get(t).ok_or_else(|| {
-                    format!("a mime channel carries {t}, which isn't in [mime.types]")
-                })?;
-                let path = self.dir.join(file);
-                let text = std::fs::read_to_string(&path)
-                    .map_err(|e| format!("mime type {t}: {}: {e}", path.display()))?;
-                serde_json::from_str(&text)
-                    .map_err(|e| format!("mime type {t}: {}: {e}", path.display()))?
-            };
-            types.insert(t.clone(), schema);
+            types.insert(t.clone(), self.type_schema(t)?);
         }
         Ok(json!({"types": types, "channels": channels}))
     }
@@ -657,6 +695,47 @@ types = ["ready-for-review"]
             "{w:?}"
         );
         assert!(w[0].contains("question.json"), "{w:?}");
+    }
+
+    #[test]
+    fn every_type_of_regisseurs_own_names_a_headline_that_is_a_field() {
+        for (name, text) in BUILTIN {
+            let schema: Value = serde_json::from_str(text).unwrap();
+            let f = schema["x-headline"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{name}: no x-headline"));
+            assert!(schema["properties"].get(f).is_some(), "{name}: {f}");
+        }
+    }
+
+    #[test]
+    fn a_type_without_a_headline_or_with_a_missing_one_warns() {
+        let dir = std::env::temp_dir().join(format!("regisseur-headline-{}", std::process::id()));
+        let inst = sample(&dir, "", SYSTEM).unwrap();
+        let w = inst.headline_warnings();
+        assert!(
+            w.iter().any(|w| w.contains("type question: no x-headline")),
+            "{w:?}"
+        );
+        std::fs::write(
+            dir.join("mime/question.json"),
+            r#"{"x-headline": "nope", "type": "object", "properties": {"text": {"type": "string"}}}"#,
+        )
+        .unwrap();
+        let w = Instance::load(&dir).unwrap().headline_warnings();
+        assert!(
+            w.iter()
+                .any(|w| w.contains("type question") && w.contains("not a field")),
+            "{w:?}"
+        );
+        std::fs::write(
+            dir.join("mime/question.json"),
+            r#"{"x-headline": "text", "type": "object", "properties": {"text": {"type": "string"}}}"#,
+        )
+        .unwrap();
+        let inst = Instance::load(&dir).unwrap();
+        assert!(inst.headline_warnings().is_empty());
+        assert!(inst.all_types().unwrap()["question"].is_object());
     }
 
     #[test]
