@@ -155,7 +155,7 @@ machine that's given over to the project, and leaves them off for one that's man
 
 The steps then follow:
 
-1. **Pool:** `scripts/new-inventory`, fill in the host, run the playbook. The tools are installed from
+1. **Inventory:** `scripts/new-inventory`, fill in the host, run the playbook. The tools are installed from
    a release.
 2. **Smoke test:** boot a µVM, run a command in it, see barre refuse a name it wasn't given, see
    mime deliver a message. No GitHub or Claude needed yet.
