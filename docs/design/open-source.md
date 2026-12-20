@@ -136,7 +136,7 @@ Three, in this order: binaries, configuration templates, and a script to try it.
 | | Milestone | Done when |
 |---|---|---|
 | O1 | **Nothing personal, and templates** | `ansible/` has no inventory, host vars, keys or user of anyone's; guides and designs say "the host" (hemlock is only the example name; the talks stay as given); `templates/inventory/` and `templates/instance/` exist; the author's hemlock and instance run from their own pool and instance repos, unchanged; `host-run` takes its host from `MD_HOST`. |
-| O2 | **Releases** | A version tag publishes the binaries, the guest image and `SHA256SUMS`; the pool template installs a release; hemlock is upgraded to one through its inventory repo. |
+| O2 | **Releases** | A version tag publishes the binaries, the guest image and `SHA256SUMS`; the pool template installs a release; an existing host is upgraded to one through its inventory repo. |
 | O3 | **Try it** | `scripts/new-inventory`, one playbook run and a smoke test (boot a µVM, see barre refuse a name, see mime deliver a message), then `scripts/new-instance` and a sample ticket, with the getting-started guide. Followed on a clean machine by someone who only reads the guide: the pool's second host is that run. |
 
 O3 then leads into the pool: the second host is installed the stranger's way, and joins the pool
