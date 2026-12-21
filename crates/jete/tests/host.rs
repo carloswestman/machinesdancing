@@ -1,5 +1,5 @@
 //! Smoke test for the development loop: this compiles on the Mac and must
-//! run on hemlock, through the cargo runner in `.cargo/config.toml`.
+//! run on the host, through the cargo runner in `.cargo/config.toml`.
 
 use std::path::Path;
 

@@ -11,8 +11,8 @@ feed. The graph's travelling messages and a page for the egress alone are not bu
 
 ## Opening it
 
-Open `http://ADDR:8080/` in a browser on the same private network as hemlock (its tailnet, on
-hemlock). `ADDR` is the address in `listen` in `/etc/webapp/config.toml`, or a name from its
+Open `http://ADDR:8080/` in a browser on the same private network as the host (its tailnet, on
+The host). `ADDR` is the address in `listen` in `/etc/webapp/config.toml`, or a name from its
 `allowed_hosts`. There is no login: whoever can reach it acts as you, so don't expose that address
 anywhere else. From outside the network it doesn't answer at all.
 
@@ -360,7 +360,7 @@ in red when the web app can't reach that tool (hover for the error). Also `live`
 event stream works, or `stream lost: …` / `connecting…` in violet when it doesn't.
 
 - **A tool down**: the web app is fine, the tool isn't, or its viewer socket is missing. The page
-  keeps showing what it last saw, with "Showing what was last seen", and retries. On hemlock:
+  keeps showing what it last saw, with "Showing what was last seen", and retries. On the host:
 
   ```bash
   systemctl status regisseur mime            # running?

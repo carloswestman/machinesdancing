@@ -1,6 +1,6 @@
 # Running Claude Code in a VM
 
-Claude Code runs in a jete VM on hemlock, behind barre, on your Claude subscription. The VM may
+Claude Code runs in a jete VM on the host, behind barre, on your Claude subscription. The VM may
 reach `api.anthropic.com` and whatever else you allow, by name, and nothing else. Every
 connection it makes, or is refused, is in barre's log.
 
@@ -9,7 +9,7 @@ started by hand, working on a repo.
 
 ## What you need
 
-- barre installed on hemlock (`scripts/install-barre`; see [development.md](development.md#running-barre)).
+- barre installed on the host (`scripts/install-barre`; see [development.md](development.md#running-barre)).
 - A guest image with Claude Code. `scripts/build-rootfs` adds it: the stable release, or the one
   `CLAUDE_CODE_VERSION` names (`stable`, `latest` or a version number), checked against its release
   manifest. It runs as the unprivileged user `agent`, and doesn't update itself.
@@ -36,7 +36,7 @@ the credential `claude`, then runs
 `claude -p --dangerously-skip-permissions PROMPT` in it as `agent`. There are no permission
 prompts: the VM and barre are what contain it, not Claude Code's own checks.
 
-The token never enters the VM. It goes over ssh's stdin to barre's credentials on hemlock (in
+The token never enters the VM. It goes over ssh's stdin to barre's credentials on the host (in
 `/run`, memory only, readable by barre alone), never on a command line. Claude Code in the VM holds
 a placeholder; barre terminates its TLS to `api.anthropic.com` with a certificate from its own
 authority, which the guest image trusts, and sets the real token on each request
@@ -55,7 +55,7 @@ which stops without it), and rebuild the image if the authority is ever made ane
 CLAUDE_VM_ALLOW="github.com:22,443 *.githubusercontent.com" scripts/claude-vm "clone ... and ..."
 ```
 
-To change what a running VM may reach, replace its whole policy on hemlock. `barre ls` shows each
+To change what a running VM may reach, replace its whole policy on the host. `barre ls` shows each
 VM's host-side address, which `allow` takes:
 
 ```bash
@@ -74,9 +74,9 @@ With an instance ([instances.md](../design/instances.md)), the agent works on on
 
 1. Create the role's App: `scripts/create-github-app NAME`, then install it on the repos the role
    works on, and only those.
-2. Put its key on hemlock: apply `site.yml` (the `credentials` role; `scripts/md-ansible site.yml`), then
+2. Put its key on the host: apply `site.yml` (the `credentials` role; `scripts/md-ansible site.yml`), then
    `scripts/install-github-app NAME`. Check with
-   `ssh hemlock 'sudo github-token NAME OWNER/REPO >/dev/null && echo ok'`.
+   `ssh "$MD_HOST" 'sudo github-token NAME OWNER/REPO >/dev/null && echo ok'`.
 3. Protect the repo's `main` with a ruleset: restrict updates, with only Repository admin (you)
    allowed to bypass, for pull requests; changes only by pull request, with a code owner's review;
    you the only code owner. Restricting updates is what keeps merging yours: the App's permissions
@@ -106,7 +106,7 @@ scripts/claude-vm --role worker --repo OWNER/REPO "..."    # when there is more 
 
 The rules name the credentials `claude-vm` gives barre: `claude`, `github-git` and `github-api`;
 it stops if one is missing. `claude-vm` boots the VM with the role's `allow` rules, mints the App's
-token on hemlock and gives it to barre there (it never reaches the Mac, nor the VM), and tells
+token on the host and gives it to barre there (it never reaches the Mac, nor the VM), and tells
 Claude Code which repo it works on and that its work goes in a pull request. The token lasts an
 hour; `claude-vm` replaces it every 50 minutes while Claude Code runs. Commits are authored by the
 App's bot, as `ROLE (µVM ID)`.
@@ -115,7 +115,7 @@ App's bot, as `ROLE (µVM ID)`.
 
 With a `[mime]` section in the instance ([instances.md](../design/instances.md#format)), the VM is
 on mime, the message bus ([mime.md](../design/mime.md)), and the agent can ask you a question in
-the middle of its work. That needs mime on hemlock (`scripts/install-mime`) and a guest image with
+the middle of its work. That needs mime on the host (`scripts/install-mime`) and a guest image with
 it (`scripts/build-rootfs`).
 
 `claude-vm` attaches the VM in its role, then runs Claude Code turn by turn. When the agent asks
@@ -123,8 +123,8 @@ it (`scripts/build-rootfs`).
 and waits:
 
 ```bash
-ssh hemlock sudo mime inbox                                      # the question, as JSON
-ssh hemlock "sudo mime send answer --to ID <<<'{\"text\": \"Merge them.\"}'"
+ssh "$MD_HOST" sudo mime inbox                                      # the question, as JSON
+ssh "$MD_HOST" "sudo mime send answer --to ID <<<'{\"text\": \"Merge them.\"}'"
 ```
 
 You can also answer in the [web app](web-app.md#answering-a-question).
@@ -133,15 +133,15 @@ The answer is the agent's next prompt, in the same session, and it carries on. W
 reaches its inbox while it works is delivered the same way, when its turn ends.
 `CLAUDE_VM_TURNS` caps the turns (20 by default).
 
-`ssh hemlock sudo mime log --from ID` shows every message the agent sent, accepted or refused, with
+`ssh "$MD_HOST" sudo mime log --from ID` shows every message the agent sent, accepted or refused, with
 the reason. The bus refuses a type no channel carries, a recipient there's no channel to, and a body
 that doesn't match its schema; the agent sees the reason and can fix the message.
 
 ## Seeing what it did
 
 ```bash
-ssh hemlock journalctl -u barre -o cat | grep ID       # each lookup and connection, allowed or refused, with the reason
-ssh hemlock sudo jete exec ID -- ls -la /home/agent    # what it left behind
+ssh "$MD_HOST" journalctl -u barre -o cat | grep ID       # each lookup and connection, allowed or refused, with the reason
+ssh "$MD_HOST" sudo jete exec ID -- ls -la /home/agent    # what it left behind
 ```
 
 A refused connection looks to Claude Code like a network error: a name that doesn't resolve, or a
@@ -153,8 +153,8 @@ for no clear reason, check the log for refusals, and allow what it legitimately 
 VMs stay running until removed:
 
 ```bash
-ssh hemlock sudo jete ls
-ssh hemlock sudo barre-vm rm ID      # removes its policy, detaches it from mime, then removes the VM
+ssh "$MD_HOST" sudo jete ls
+ssh "$MD_HOST" sudo barre-vm rm ID      # removes its policy, detaches it from mime, then removes the VM
 ```
 
 ## Limits, for now

@@ -308,8 +308,8 @@ mod tests {
     #[test]
     fn reads_reviews() {
         let body = br#"[{"id":11,"html_url":"https://github.com/o/r/pull/7#pullrequestreview-11",
-            "user":{"login":"carlos"},"state":"CHANGES_REQUESTED","body":"Shorter."},
-            {"id":12,"html_url":"u","user":{"login":"carlos"},"state":"APPROVED"}]"#;
+            "user":{"login":"reviewer"},"state":"CHANGES_REQUESTED","body":"Shorter."},
+            {"id":12,"html_url":"u","user":{"login":"reviewer"},"state":"APPROVED"}]"#;
         let r = reviews(body).unwrap();
         assert_eq!(r.len(), 2);
         assert_eq!((r[0].id, r[0].state.as_str()), (11, "CHANGES_REQUESTED"));

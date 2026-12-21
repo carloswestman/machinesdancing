@@ -92,7 +92,7 @@ goes into the first turn: the clone, `npm ci`, `cargo fetch`, the first build. S
 
 | | Goal | Done when |
 |---|---|---|
-| K1, **done** 17 December 2026 | Parking on one host | With `review = "1m"` for the worker, a real ticket's worker reaches review and is parked within a minute or two: its VM is stopped (`jete ls`), it holds no slot (the next queued ticket starts), and the web app shows it parked. The human requests changes; the review wakes it, and it addresses the review in the same session, pushes, and is in review again. Rebooting hemlock with a parked agent and an in-flight one: both come back, and neither ticket is blocked. |
+| K1, **done** 17 December 2026 | Parking on one host | With `review = "1m"` for the worker, a real ticket's worker reaches review and is parked within a minute or two: its VM is stopped (`jete ls`), it holds no slot (the next queued ticket starts), and the web app shows it parked. The human requests changes; the review wakes it, and it addresses the review in the same session, pushes, and is in review again. Rebooting the host with a parked agent and an in-flight one: both come back, and neither ticket is blocked. |
 
 K1 was run on a throwaway ticket, with failures on purpose, rather than waiting for a reboot:
 parked a minute after review, woken by a review in 4 s once regisseur saw it (about 30 s of GitHub

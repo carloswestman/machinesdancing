@@ -127,7 +127,7 @@ mod tests {
     fn guard() -> Guard {
         Guard::new(
             "100.64.1.2:8443".parse().unwrap(),
-            &["Hemlock.tail.ts.net".to_string()],
+            &["Host.example.ts.net".to_string()],
         )
     }
 
@@ -147,8 +147,8 @@ mod tests {
         let g = guard();
         for ok in [
             "100.64.1.2:8443",
-            "hemlock.tail.ts.net:8443",
-            "HEMLOCK.tail.ts.net.:8443",
+            "host.example.ts.net:8443",
+            "HOST.example.ts.net.:8443",
         ] {
             assert_eq!(
                 g.check(&Method::GET, &headers(Some(ok), None)),
@@ -162,7 +162,7 @@ mod tests {
             "100.64.1.2",
             "100.64.1.2:80",
             "100.64.1.2:8444",
-            "hemlock.tail.ts.net.evil.example:8443",
+            "host.example.ts.net.evil.example:8443",
             "100.64.1.2:8443@evil.example",
             "100.64.1.2:+8443",
             "127.0.0.1:8443",
@@ -198,7 +198,7 @@ mod tests {
         assert_eq!(
             g.check(
                 &Method::GET,
-                &headers(host, Some("http://hemlock.tail.ts.net:8443"))
+                &headers(host, Some("http://host.example.ts.net:8443"))
             ),
             Ok(())
         );

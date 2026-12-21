@@ -3,7 +3,7 @@
 The lead is an agent the human works with directly: it turns what the human wants into tickets,
 watches them run, reviews their pull requests with evidence, and drafts the human's reviews. Today
 that role is played by an assistant outside the system, on the human's laptop, with a shell on
-hemlock. This design brings it inside, as a role like any other: in a µVM, behind barre, talking
+The host. This design brings it inside, as a role like any other: in a µVM, behind barre, talking
 over mime, with less reach than the assistant has now.
 
 It comes with two things the human needs from the web app anyway, with or without a lead: writing
@@ -41,7 +41,7 @@ ephemeral as a worker**, and it adds no message types ([Message types](mime.md#m
   record of its conversation and the tickets it proposed (`origin: lead:<vm>`).
 - Push to any branch, or open a pull request. It reads repos; it doesn't write them.
 - Talk to a worker. No channel from `lead` to `worker` at first ([why](#security)).
-- Reach the host. It has no shell on hemlock, no viewer socket and no `sudo`. What it knows of the
+- Reach the host. It has no shell on the host, no viewer socket and no `sudo`. What it knows of the
   system comes over mime from `system`, and from GitHub through barre, read-only.
 - Install, or change a host. That stays with the human, through Ansible.
 
@@ -473,7 +473,7 @@ will one day follow them, and makes that harmless:
   `propose-review` in L4. A lead is a sandboxed agent under the same rules as a worker: barre's
   egress, mime's channels, the instance's configuration.
 
-The assistant outside the system has a shell on hemlock with `sudo`, and pushes to the work repo
+The assistant outside the system has a shell on the host with `sudo`, and pushes to the work repo
 with the human's credentials. The lead has neither. This is a step down in reach, not up.
 
 ## Milestones

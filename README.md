@@ -7,16 +7,14 @@ tools.
 > works today and what comes next is tracked in [docs/build-order.md](docs/build-order.md). Built
 > and tested so far: jete (Firecracker µVMs), barre (egress by name), mime (the agent message bus),
 > Claude Code running in a µVM behind barre, and regisseur, the control plane, which has taken a
-> ticket to merge unattended on hemlock (milestone R1).
+> ticket to merge unattended on the host (milestone R1).
 
 ## What you need
 
-- **A Linux host with KVM**, x86_64 (`/dev/kvm`). Tested on Ubuntu Server 26.04, configured
-  entirely by the playbooks in [`ansible/`](ansible/): Firecracker and its jailer, nftables, and
-  XFS with reflinks for µVM disks.
-- **A machine to build on** with [rustup](https://rustup.rs). The repo pins the toolchain and
-  builds static `x86_64-unknown-linux-musl` binaries; tests run on the host over SSH. Tested from
-  macOS on Apple Silicon. See [docs/guides/development.md](docs/guides/development.md).
+A Linux machine with KVM (x86_64, tested on Ubuntu Server 26.04) with `sudo` and SSH, and a
+machine to build on. The full requirements (CPU, memory, disk, network, accounts) are in the
+[design's requirements](docs/design/open-source.md#the-getting-started-guide); the
+getting-started guide will carry them once written.
 
 | Start here | |
 |---|---|
@@ -33,12 +31,12 @@ tools.
 | [docs/guides/claude-code.md](docs/guides/claude-code.md) | Running Claude Code in a VM behind barre, on your Claude subscription. |
 | [docs/guides/regisseur.md](docs/guides/regisseur.md) | Running regisseur. |
 | [docs/guides/web-app.md](docs/guides/web-app.md) | Using the web app day to day. |
-| [ansible/](ansible/) | Configuration of the hosts that run everything (currently hemlock). |
+| [ansible/](ansible/) | Installs machinesdancing on a host you run, from an inventory kept outside this repo. |
 
 ## Try it
 
-From a fresh clone, on the Mac. The guides call the Linux host `hemlock`, so the commands below do
-too.
+From a fresh clone, on the Mac. The commands below take the host from `MD_HOST`, the SSH name of
+the Linux host (`export MD_HOST=host.example.net`).
 
 1. **Set up the Mac and the host.** Install the tools as in
    [development setup](docs/guides/development.md#mac-setup). The host is a Linux machine you run,
@@ -67,9 +65,9 @@ too.
 3. **Boot a µVM and run a command in it:**
 
    ```bash
-   id=$(ssh hemlock sudo jete run)
-   ssh hemlock sudo jete exec $id -- uname -a
-   ssh hemlock sudo jete rm $id
+   id=$(ssh "$MD_HOST" sudo jete run)
+   ssh "$MD_HOST" sudo jete exec $id -- uname -a
+   ssh "$MD_HOST" sudo jete rm $id
    ```
 
    More in [running jete](docs/guides/development.md#running-jete).

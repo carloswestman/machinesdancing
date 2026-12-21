@@ -11,12 +11,12 @@
 # there, so it also installs a new token.
 #
 # Environment:
-#   JETE_HOST          SSH host (default: hemlock)
+#   MD_HOST          SSH host (required)
 #   CLAUDE_TOKEN_FILE  default: ~/.config/machinesdancing/claude-token
 
 set -euo pipefail
 
-host=${JETE_HOST:-hemlock}
+host=${MD_HOST:?set MD_HOST to the SSH name of the host (export MD_HOST=host.example.net)}
 token=${CLAUDE_TOKEN_FILE:-$HOME/.config/machinesdancing/claude-token}
 dest=/etc/machinesdancing/credentials/claude
 

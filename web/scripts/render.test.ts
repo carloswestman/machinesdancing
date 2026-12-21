@@ -385,9 +385,9 @@ test("the timeline has one entry for a turn, no \"ticket seen\", and \"written\"
 });
 
 test("a review message to the worker shows its fields, not JSON", () => {
-  const html = chat([{ id: "1", at: "2026-12-12T10:00:00Z", from: "system", to: "worker:v", type: "review", body: { by: "carloswestman", pull_request: "https://github.com/o/r/pull/130", review: "https://github.com/o/r/pull/130#pullrequestreview-9", state: "changes_requested" } }]);
+  const html = chat([{ id: "1", at: "2026-12-12T10:00:00Z", from: "system", to: "worker:v", type: "review", body: { by: "reviewer", pull_request: "https://github.com/o/r/pull/130", review: "https://github.com/o/r/pull/130#pullrequestreview-9", state: "changes_requested" } }]);
   assert.match(html, /href="https:\/\/github.com\/o\/r\/pull\/130#pullrequestreview-9"[^>]*>#130</);
-  assert.match(html, /carloswestman/);
+  assert.match(html, /reviewer/);
   assert.match(html, /changes requested/);
   assert.doesNotMatch(html, /changes_requested|&quot;by&quot;/);
 });

@@ -43,7 +43,7 @@ agents, roles, messages or GitHub. Higher-level tools build on its interface.
 
 ## Host
 
-hemlock: HP EliteDesk 800, i5-10500T (6 cores, 12 threads), 16 GB RAM, 238 GB NVMe, Ubuntu
+The host: HP EliteDesk 800, i5-10500T (6 cores, 12 threads), 16 GB RAM, 238 GB NVMe, Ubuntu
 Server 26.04, provisioned by `ansible/`. After the host's own needs, roughly 12 GB of RAM is left
 for VMs, which sets how many can run at once.
 
@@ -89,7 +89,7 @@ Done: `jete stop ID` and `jete start ID`, for [parking](parking.md).
 Checked: `cargo build`, `cargo test -p jete --lib` and clippy pass in a VM without KVM. The VM tests in
 `crates/jete/tests/vm.rs` (the disk survives; the address and user stay reserved; a flush without the guest's
 `sync`; a VM as a reboot leaves it; `rm` of a stopped VM) and `crates/barre/tests/barre_vm.rs` are written
-but **not yet run on hemlock**; the reviewer's run on hemlock fills in time-to-ready for `start` against `run`,
+but **not yet run on the host**; the reviewer's run on the host fills in time-to-ready for `start` against `run`,
 how long `stop` takes, and whether the clean shutdown or the fallback was used.
 
 ## M1 plan
@@ -97,15 +97,15 @@ how long `stop` takes, and whether the clean shutdown or the fallback was used.
 | Concern | Decision |
 |---|---|
 | Guest kernel | Firecracker CI's prebuilt 6.18 guest kernel (the newest LTS line they build), pinned by CI build and checksum and installed by the `guest_images` Ansible role as `/var/lib/vms/images/kernels/vmlinux`. It has virtio block, vsock, ext4, cgroups and namespaces built in, and supports modules. Building our own from their config comes later, when we need something it leaves out. To find a newer build: list `https://s3.amazonaws.com/spec.ccfc.min/?prefix=firecracker-ci/&delimiter=/&list-type=2`, take the newest dated prefix, and list `<prefix>x86_64/vmlinux-` in it. |
-| Root filesystem | Minimal Ubuntu 26.04 (`mmdebstrap --variant=minbase` plus systemd, udev, CA certificates and curl, about 120 packages), with Claude Code's native binary as `/usr/local/bin/claude` (the stable release unless `CLAUDE_CODE_VERSION` says otherwise, checked against its release manifest) and an unprivileged user `agent` to run it, as a 2 GB sparse ext4 image, about 520 MB on disk. Built on hemlock by [`images/rootfs/build`](../../images/rootfs/build), run from the Mac with `scripts/build-rootfs`, in about 30 seconds. Each build is a new, read-only, timestamped file in `/var/lib/vms/images/rootfs/` with its package manifest beside it; `ubuntu-26.04.ext4` points at the newest. systemd is the init: agents get a normal Ubuntu. The network is configured by the kernel from jete's boot line, root's password is locked, and the machine id is generated at first boot. It boots in 1.7 s under Firecracker (0.6 s kernel, 1.1 s userspace), the baseline M4 improves on. |
+| Root filesystem | Minimal Ubuntu 26.04 (`mmdebstrap --variant=minbase` plus systemd, udev, CA certificates and curl, about 120 packages), with Claude Code's native binary as `/usr/local/bin/claude` (the stable release unless `CLAUDE_CODE_VERSION` says otherwise, checked against its release manifest) and an unprivileged user `agent` to run it, as a 2 GB sparse ext4 image, about 520 MB on disk. Built on the host by [`images/rootfs/build`](../../images/rootfs/build), run from the Mac with `scripts/build-rootfs`, in about 30 seconds. Each build is a new, read-only, timestamped file in `/var/lib/vms/images/rootfs/` with its package manifest beside it; `ubuntu-26.04.ext4` points at the newest. systemd is the init: agents get a normal Ubuntu. The network is configured by the kernel from jete's boot line, root's password is locked, and the machine id is generated at first boot. It boots in 1.7 s under Firecracker (0.6 s kernel, 1.1 s userspace), the baseline M4 improves on. |
 | Guest agent | `jete-agent`: a static (musl) Rust binary, 765 KB, baked into the root filesystem and started by systemd as soon as local filesystems are mounted. It listens on vsock port 1024 and answers a ping (the time-to-ready signal) and runs processes, with pipes or a pseudo-terminal (which is what a shell is), streaming stdin, stdout and stderr and returning the exit status. It knows nothing about agents or messages; higher layers use other vsock ports. Measured time-to-ready: about 1.7 s from starting Firecracker, of which systemd's own startup takes about 0.9 s before it starts anything. |
 | Protocol | `crates/jete-protocol`, shared by both sides. One connection is one session: a request, then length-prefixed frames (raw bytes for data, JSON for control). Strict by design: an exact version match, unknown fields and frame kinds rejected, frames capped at 1 MiB, and only HUP, INT, QUIT, TERM and KILL accepted as signals. The agent accepts connections only from the host (vsock CID 2), so processes in the guest can't use it to become root. Each process starts from a minimal environment and leads its own process group; if the host disconnects, the whole group is killed. |
 | VM layout | Each VM gets a random 8-hex-digit id and its own user id (from 300000, allocated under a lock). Its jail, `/var/lib/vms/jailer/<firecracker binary>/<id>/root`, holds a hard link to the kernel, a reflinked copy of the root filesystem (writable only by the VM's user), the Firecracker config, and the API and vsock sockets. The jailer adds a cgroup, `/sys/fs/cgroup/jete/<id>`, capping memory at guest RAM plus 128 MiB, a new PID namespace and a `pivot_root` into the jail. jete's record (`vm.json`, including the resolved image paths and time-to-ready) and the console log live in `/var/lib/vms/state/<id>`. `jete rm` kills the process through a pidfd (so a reused pid is never hit), waits for it to exit, and deletes the cgroup, jail and state. |
-| Privileges | `jete` runs under `sudo` in M1, because the jailer starts as root (chroot, device nodes, cgroups) before dropping each VM to an unprivileged user. The admin user has passwordless `sudo` on hemlock (the `access` role), so tests that boot VMs run unattended. The daemon and its user model come in M3. |
+| Privileges | `jete` runs under `sudo` in M1, because the jailer starts as root (chroot, device nodes, cgroups) before dropping each VM to an unprivileged user. The admin user has passwordless `sudo` on the host (the `access` role), so tests that boot VMs run unattended. The daemon and its user model come in M3. |
 | Crates | One Cargo workspace: `crates/jete` (library, including the host side of the agent channel), `crates/jete-cli` (the `jete` binary), `crates/jete-agent` (guest agent), `crates/jete-protocol` (the wire protocol between them). The toolchain and the Linux target are pinned in `rust-toolchain.toml`. |
-| Build and test | Build on the Mac, test on hemlock. The Mac (Apple M4) compiles much faster, and hemlock carries no compilers. Everything targets `x86_64-unknown-linux-musl` by default (set in `.cargo/config.toml`), producing static Linux binaries. A cargo *runner* copies each test binary to hemlock and runs it there, because booting VMs needs KVM. See [development.md](../guides/development.md). `scripts/install-jete` installs a release build of `jete` on hemlock through Ansible (`ansible/jete.yml`); release builds in CI, pinned by version, come later. |
+| Build and test | Build on the Mac, test on the host. The Mac (Apple M4) compiles much faster, and the host carries no compilers. Everything targets `x86_64-unknown-linux-musl` by default (set in `.cargo/config.toml`), producing static Linux binaries. A cargo *runner* copies each test binary to the host and runs it there, because booting VMs needs KVM. See [development.md](../guides/development.md). `scripts/install-jete` installs a release build of `jete` on the host through Ansible (`ansible/jete.yml`); release builds in CI, pinned by version, come later. |
 
-**M1 is done when**, on hemlock (see [development.md](../guides/development.md#running-jete)):
+**M1 is done when**, on the host (see [development.md](../guides/development.md#running-jete)):
 
 ```bash
 sudo jete run --kernel <vmlinux> --rootfs <image>   # boots a jailed VM, prints its id and time-to-ready
@@ -133,9 +133,9 @@ is handed to ([Egress proxy](#egress-proxy)).
 | Teardown | `jete rm` also deletes the VM's tap and its rules. A test checks that neither is left. |
 | `jete ls` | Shows each VM's address, or `-` without a network. |
 | Host setup | A `network` Ansible role: turns on IPv4 forwarding and installs `nftables`, keeping its boot-time service off (it would flush every table, Tailscale's included). It also brings up the host's wired ports with DHCP, preferred over Wi-Fi. |
-| Tests | On hemlock: an allowed address is reachable and one not allowed isn't; a host port given is reachable and the host's SSH port isn't; the LAN and another networked VM aren't reachable; DNS works through an allowed resolver; a VM without network options has no network device; nothing is left after `rm`. |
+| Tests | On the host: an allowed address is reachable and one not allowed isn't; a host port given is reachable and the host's SSH port isn't; the LAN and another networked VM aren't reachable; DNS works through an allowed resolver; a VM without network options has no network device; nothing is left after `rm`. |
 
-**M2 is done when**, on hemlock:
+**M2 is done when**, on the host:
 
 ```bash
 id=$(sudo jete run --allow 1.1.1.1 --dns 1.1.1.1)

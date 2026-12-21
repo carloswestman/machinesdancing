@@ -10,11 +10,11 @@
 # what is there, so it also installs a new key after a rotation.
 #
 # Environment:
-#   JETE_HOST  SSH host (default: hemlock)
+#   MD_HOST  SSH host (required)
 
 set -euo pipefail
 
-host=${JETE_HOST:-hemlock}
+host=${MD_HOST:?set MD_HOST to the SSH name of the host (export MD_HOST=host.example.net)}
 
 [[ $# -eq 1 && $1 =~ ^[A-Za-z0-9._-]+$ && $1 != .* ]] || { echo "usage: install-github-app SLUG" >&2; exit 2; }
 slug=$1

@@ -8,13 +8,13 @@ pull request, and removes the µVM when the work is merged or stopped.
 ## What you need
 
 Everything [claude-code.md](claude-code.md) needs for working on a repo and talking over mime:
-barre and mime on hemlock, a guest image with Claude Code and mime, and an instance. Start the
+barre and mime on the host, a guest image with Claude Code and mime, and an instance. Start the
 instance from the template: `scripts/new-instance DIR` copies `templates/instance/` (a lead and a
 worker, their channels, budgets, parking, message types, an example skill and a README), asks for your
 GitHub owner, the repos the roles work on and the work repo, and makes a git repo of it. The template
 passes `regisseur check` as it is, and a test keeps it so. Then, once:
 
-1. **The Claude token on hemlock.** regisseur starts agents on the host, so the token has to be
+1. **The Claude token on the host.** regisseur starts agents on the host, so the token has to be
    there: `scripts/install-claude-token` copies it from the Mac, over ssh's stdin, to
    `/etc/machinesdancing/credentials/claude/token`, root only. regisseur never reads it:
    `agent-credentials` gives it to barre for each VM.
@@ -76,11 +76,11 @@ The [web app](web-app.md) shows all of this in a browser, and lets you answer an
 shell does the same:
 
 ```bash
-ssh hemlock sudo regisseur ls          # tickets, their agents, questions waiting for you
-ssh hemlock sudo regisseur ls --finished 10   # and the 10 most recently finished, newest first
-ssh hemlock sudo regisseur follow      # events as they happen
-ssh hemlock sudo mime inbox            # questions, as JSON
-ssh hemlock "sudo mime send answer --to ID <<<'{\"text\": \"...\"}'"
+ssh "$MD_HOST" sudo regisseur ls          # tickets, their agents, questions waiting for you
+ssh "$MD_HOST" sudo regisseur ls --finished 10   # and the 10 most recently finished, newest first
+ssh "$MD_HOST" sudo regisseur follow      # events as they happen
+ssh "$MD_HOST" sudo mime inbox            # questions, as JSON
+ssh "$MD_HOST" "sudo mime send answer --to ID <<<'{\"text\": \"...\"}'"
 ```
 
 When the agent's pull request is open, it sends `ready-for-review` to `system`. regisseur checks
@@ -273,7 +273,7 @@ is spent mime refuses it, and says why.
 
 ## Stopping one
 
-- `state: cancelled` in the ticket, `ssh hemlock sudo regisseur stop ID`, or **Stop this ticket**
+- `state: cancelled` in the ticket, `ssh "$MD_HOST" sudo regisseur stop ID`, or **Stop this ticket**
   in the [web app](web-app.md#stopping-a-ticket): its agent is removed.
 - A ticket regisseur `blocked` says why in `reason`: a budget spent, turns failing, a VM gone. The
   µVM is kept, so you can look (`sudo jete exec ID -- ...`). Set `state: queued` to start a fresh

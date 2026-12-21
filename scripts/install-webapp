@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # install-webapp: builds the front end (web/dist, with Node on this machine),
 # then webapp (release) with it embedded, and installs it on the VM hosts as
-# a service, through ansible/webapp.yml. hemlock never runs Node: the binary
+# a service, through ansible/webapp.yml. The host never runs Node: the binary
 # carries the pages. Arguments go to ansible-playbook, e.g. --check --diff
 # for a dry run, or --limit <host>, or
-# -e webapp_allowed_hosts='["hemlock.tailnet.ts.net"]'.
+# -e webapp_allowed_hosts='["host.example.ts.net"]'.
 
 set -euo pipefail
 

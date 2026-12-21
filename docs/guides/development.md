@@ -1,16 +1,17 @@
 # Development setup
 
-Code is written and compiled on the Mac and runs on hemlock. machinesdancing is installed on hosts from `ansible/`, using an inventory kept outside this repo (below).
+Code is written and compiled on the Mac and runs on the host. machinesdancing is installed on hosts from `ansible/`, using an inventory kept outside this repo (below).
 
 | Machine | Role |
 |---|---|
 | **Mac** (Apple Silicon) | Editing, compiling, linting, running Ansible. Not managed by Ansible; set up by hand with the steps below. |
-| **hemlock** (x86_64, Ubuntu Server) | Runs VMs and the tests that need them. What machinesdancing needs on it is installed by `ansible/`; the machine itself is yours. Has no compilers. |
+| **The host** (x86_64, Ubuntu Server) | Runs VMs and the tests that need them. What machinesdancing needs on it is installed by `ansible/`; the machine itself is yours. Has no compilers. |
 
 ## Mac setup
 
-Prerequisites: [Homebrew](https://brew.sh), and SSH access to hemlock with your key (`ssh hemlock`
-works without a password; see [`ansible/README.md`](../../ansible/README.md)).
+Prerequisites: [Homebrew](https://brew.sh), and SSH access to the host with your key. Name the host
+for the scripts and the test runner once: `export MD_HOST=host.example.net` (an SSH name that works
+without a password; see [`ansible/README.md`](../../ansible/README.md)).
 
 1. **Install the tools:**
 
@@ -49,16 +50,16 @@ works without a password; see [`ansible/README.md`](../../ansible/README.md)).
   and links with `rust-lld`, which ships with Rust. Plain `cargo build`, `cargo clippy` and your
   editor's rust-analyzer all target Linux. jete is Linux-only (KVM, the jailer, vsock, cgroups),
   so building for macOS is neither possible nor useful.
-- **Static binaries.** musl links everything in, so a binary runs on hemlock and inside any guest
+- **Static binaries.** musl links everything in, so a binary runs on the host and inside any guest
   image as-is.
-- **Tests run on hemlock.** `.cargo/config.toml` sets [`scripts/hemlock-run`](../../scripts/hemlock-run)
-  as the cargo *runner*. It copies each compiled test or binary to hemlock over SSH, runs it there
+- **Tests run on the host.** `.cargo/config.toml` sets [`scripts/host-run`](../../scripts/host-run)
+  as the cargo *runner*. It copies each compiled test or binary to the host over SSH, runs it there
   with the same arguments, streams the output back and passes the exit code through. `cargo test`
-  and `cargo run` on the Mac therefore execute on hemlock.
-- **hemlock needs no GitHub access.** Binaries are copied over SSH. Nothing is cloned there.
+  and `cargo run` on the Mac therefore execute on the host.
+- **The host needs no GitHub access.** Binaries are copied over SSH. Nothing is cloned there.
 
 The smoke test `crates/jete/tests/host.rs` checks that tests really run on a Linux host with
-`/dev/kvm`. If it fails, the runner is not reaching hemlock.
+`/dev/kvm`. If it fails, the runner is not reaching the host.
 
 Tests that boot VMs need root and a current guest image, so they are marked `#[ignore]` and run
 on request:
@@ -78,7 +79,7 @@ guest side is Python, so they don't need mime in the image. Its other tests
 
 ### Running `jete`
 
-On hemlock, `jete` is installed as `/usr/local/bin/jete` and runs as root:
+On the host, `jete` is installed as `/usr/local/bin/jete` and runs as root:
 
 ```bash
 id=$(sudo jete run)              # boots a VM; prints its id, and "ready in N ms" on stderr
@@ -103,7 +104,7 @@ scripts/install-jete --check --diff   # dry run
 scripts/install-jete                  # build, then install on the VM hosts
 ```
 
-From the Mac, run your working copy on hemlock through the runner instead, without installing it:
+From the Mac, run your working copy on the host through the runner instead, without installing it:
 
 ```bash
 alias jete='JETE_RUN_SUDO=1 cargo run -q --bin jete --'   # in the repo; add to your shell if you like
@@ -112,7 +113,7 @@ jete ls
 
 ### Running barre
 
-barre, the egress gateway ([barre.md](../design/barre.md)), runs on hemlock as the `barre` service, installed
+barre, the egress gateway ([barre.md](../design/barre.md)), runs on the host as the `barre` service, installed
 with `scripts/install-barre`. That also installs `barre-vm` in `/usr/local/bin`, a short script
 (source: `ansible/roles/barre/templates/barre-vm.j2`) that boots a VM behind the service with a
 policy, and removes both:
@@ -127,7 +128,7 @@ sudo barre-vm start $id example.com github.com:22   # jete start, then barre all
 sudo barre-vm rm $id                                # barre revoke, then jete rm
 ```
 
-From the Mac, run your working copy on hemlock through the runner instead, as with `jete`:
+From the Mac, run your working copy on the host through the runner instead, as with `jete`:
 
 ```bash
 alias barre='JETE_RUN_SUDO=1 cargo run -q --bin barre --'   # in the repo; add to your shell if you like
@@ -139,12 +140,12 @@ barre ls
 for it with that port and give it their policies by hand, as `barre-vm` would:
 
 ```bash
-ssh hemlock sudo mkdir -p /run/barre-dev
+ssh "$MD_HOST" sudo mkdir -p /run/barre-dev
 barre --policies /run/barre-dev serve --port 15002   # in one terminal; Ctrl-C stops it
 
 # in another:
 id=$(jete run --egress-proxy 15002)
-addr=$(ssh hemlock ip -4 -br addr show jete-$id | awk '{print $3}'); addr=${addr%/*}
+addr=$(ssh "$MD_HOST" ip -4 -br addr show jete-$id | awk '{print $3}'); addr=${addr%/*}
 barre --policies /run/barre-dev allow $addr --vm $id example.com
 jete exec $id -- curl -sI https://example.com
 jete rm $id
@@ -152,9 +153,9 @@ jete rm $id
 
 ### Running mime
 
-mime, the message bus ([mime.md](../design/mime.md)), runs on hemlock as the `mime` service,
+mime, the message bus ([mime.md](../design/mime.md)), runs on the host as the `mime` service,
 installed with `scripts/install-mime`. It keeps its record and inboxes in `/var/lib/mime`, and its
-control socket in `/run/mime`, which only root can use. `sudo mime` on hemlock talks to it as the
+control socket in `/run/mime`, which only root can use. `sudo mime` on the host talks to it as the
 human; in a VM, `mime` talks to it over vsock, as the VM, once the VM is attached:
 
 ```bash
@@ -177,7 +178,7 @@ build does) keeps VMs attached.
 
 ### Running regisseur
 
-regisseur, the control plane ([regisseur.md](../design/regisseur.md)), runs on hemlock as the
+regisseur, the control plane ([regisseur.md](../design/regisseur.md)), runs on the host as the
 `regisseur` service, under its own user, installed with `scripts/install-regisseur`, which needs
 `MD_INSTANCE`: it reads the instance's repo and regisseur's App from it, for this run only. It keeps
 its clones and its agents' state in `/var/lib/regisseur`, and its control socket in
@@ -210,7 +211,7 @@ with `{"ok": false, "error": ...}` and noted in the tool's journal.
 | barre | `/run/barre/viewer/viewer.sock` | `recent` and `follow` of its log; nothing else |
 | regisseur | `/run/regisseur/viewer.sock` | `ls`, `show`, `follow`, `events` and `stop`; nothing else |
 
-To check on hemlock that a member of the group can do what it should and nothing else, run a
+To check on the host that a member of the group can do what it should and nothing else, run a
 client as `nobody` with group `webapp`, so it has the group's access and no other. There's no
 generic client yet; this small one sends one request and prints the reply lines (`follow` never
 ends, so it stops after `N` lines, 1 by default):
@@ -284,7 +285,7 @@ cargo test -p webapp       # Host and Origin checks, tokens, writes, headers, ro
 ```
 
 The front end is in `web/` (React and TypeScript on Vite, Tailwind, Radix primitives). Node is for
-the build machine only: hemlock gets the static binary, with `web/dist` embedded in it.
+the build machine only: The host gets the static binary, with `web/dist` embedded in it.
 
 Node **22.18 or later** (`engines` in `web/package.json`, enforced by `.npmrc`): the tests are
 TypeScript files that Node runs itself, and `node --test` takes glob patterns from 21. An older
@@ -326,13 +327,13 @@ It runs as `webapp serve --config FILE`, with a TOML file:
 
 ```toml
 listen = "100.64.1.2:8080"            # the one address; never loopback, 0.0.0.0 or 10.200.0.0/16
-allowed_hosts = ["hemlock.tail1234.ts.net"]   # names besides the address; any other Host is refused
+allowed_hosts = ["host.example.ts.net"]   # names besides the address; any other Host is refused
 regisseur_socket = "/run/regisseur/viewer.sock"
 mime_socket = "/run/mime/viewer.sock"
 barre_socket = "/run/barre/viewer/viewer.sock"
 ```
 
-Installing it on hemlock (a release build, through `ansible/webapp.yml`; the role is
+Installing it on the host (a release build, through `ansible/webapp.yml`; the role is
 `ansible/roles/webapp`):
 
 ```bash
@@ -350,7 +351,7 @@ AF_UNIX`, and `IPAddressDeny=any` with `IPAddressAllow` for its address and the 
 `webapp_client_ranges`. The tools must run with `--viewer-group webapp`
 (`scripts/install-mime`, `install-barre` and `install-regisseur` do).
 
-To check it on hemlock, from the laptop on the tailnet (`ADDR` is the listening address):
+To check it on the host, from the laptop on the tailnet (`ADDR` is the listening address):
 
 ```bash
 systemctl status webapp; journalctl -u webapp -o cat       # running; one line per request
@@ -409,13 +410,13 @@ See [claude-code.md](claude-code.md).
 
 | Variable | Default | Effect |
 |---|---|---|
-| `JETE_HOST` | `hemlock` | SSH host the runner uses. |
-| `JETE_RUN_SUDO` | unset | Set to `1` to run the binary under `sudo` on the host, for code that needs root (the jailer). Runs unattended: the admin user has passwordless `sudo` on hemlock. |
+| `MD_HOST` | none | SSH host the runner uses; required on a Mac. On Linux without it, the binary runs in place. `JETE_HOST` still works as an alias, with a deprecation note. |
+| `JETE_RUN_SUDO` | unset | Set to `1` to run the binary under `sudo` on the host, for code that needs root (the jailer). Runs unattended: the admin user has passwordless `sudo` on the host. |
 | `RUST_BACKTRACE`, `RUST_LOG`, `RUST_TEST_THREADS` | | Forwarded to the host when set. |
 
 The runner keeps one SSH connection open for 60 seconds, so a test run with many binaries does not
 reconnect for each one. Uploads are gzip-compressed and named by content hash under
-`~/.cache/jete-run` on hemlock, and kept for a day: an unchanged binary is not sent again, and
+`~/.cache/jete-run` on the host, and kept for a day: an unchanged binary is not sent again, and
 concurrent runs never overwrite each other's copies. Debug builds keep only line tables
 (`[profile.dev]` in `Cargo.toml`) to stay small. An interactive terminal is passed through when you
 have one, which `jete shell` needs.
@@ -426,10 +427,10 @@ From the repo root:
 
 ```bash
 cargo build                 # static Linux binaries in target/x86_64-unknown-linux-musl/
-cargo run --bin jete        # build on the Mac, run on hemlock
+cargo run --bin jete        # build on the Mac, run on the host
 cargo clippy                # lint
 cargo fmt                   # format
-cargo test                  # compile on the Mac, run on hemlock
+cargo test                  # compile on the Mac, run on the host
 ```
 
 After a merge, install what changed on the VM hosts with one command, from a clean `main`:
@@ -454,7 +455,7 @@ mkdir -p ~/.config/machinesdancing && echo ~/path/to/instance > ~/.config/machin
 ```
 
 Building the guest root filesystem, with fresh release builds of `jete-agent` and `mime` inside
-(on hemlock, a few minutes; prints the new image's path):
+(on the host, a few minutes; prints the new image's path):
 
 ```bash
 scripts/build-rootfs
@@ -479,7 +480,7 @@ size of the files in the image at its end (`build: files in the image: …`); th
 adds the browser and its libraries to the image's files, and
 the image file itself stays `ROOTFS_SIZE`, sparse. So crates that build C (barre, regisseur,
 through `ring`) test in a VM with the repo's default target. In a VM, `cargo test` runs the
-tests in place (`scripts/hemlock-run` does that on Linux without `JETE_HOST`), so tests that need
+tests in place (`scripts/host-run` does that on Linux without `MD_HOST`), so tests that need
 KVM or root fail there. The crates come from `index.crates.io` and `static.crates.io` and npm's
 from `registry.npmjs.org`, which the role's `allow` must list. VMs started by `barre-vm` get 4
 vCPUs and 4 GiB (`barre_vm_vcpus`, `barre_vm_mem_mib` in the barre role).
@@ -489,41 +490,41 @@ The `agent` user's Claude Code settings come from the image too
 requests, since the worker's App is already their author. The empty strings, rather than
 `"attribution": false`, work with every Claude Code version.
 
-Installing `jete` on hemlock (release build, through `ansible/jete.yml`):
+Installing `jete` on the host (release build, through `ansible/jete.yml`):
 
 ```bash
 scripts/install-jete
 ```
 
-Installing barre, the egress gateway, on hemlock as a service, with `barre-vm` (release build,
+Installing barre, the egress gateway, on the host as a service, with `barre-vm` (release build,
 through `ansible/barre.yml`):
 
 ```bash
 scripts/install-barre
 ```
 
-Installing mime, the message bus, on hemlock as a service (release build, through
+Installing mime, the message bus, on the host as a service (release build, through
 `ansible/mime.yml`):
 
 ```bash
 scripts/install-mime
 ```
 
-Installing the web app on hemlock (see [Running the web app](#running-the-web-app)): builds the
+Installing the web app on the host (see [Running the web app](#running-the-web-app)): builds the
 front end with Node, then the binary with it embedded:
 
 ```bash
 scripts/install-webapp
 ```
 
-Installing regisseur, the control plane, on hemlock as a service, running an instance (release
+Installing regisseur, the control plane, on the host as a service, running an instance (release
 build, through `ansible/regisseur.yml`):
 
 ```bash
 MD_INSTANCE=~/path/to/instance scripts/install-regisseur
 ```
 
-Ansible copies files to hemlock piped through ssh (`transfer_method` in `ansible/ansible.cfg`),
+Ansible copies files to the host piped through ssh (`transfer_method` in `ansible/ansible.cfg`),
 not over sftp: some uploads over the tailnet stall for good on their exact bytes, and piped ones
 go through.
 

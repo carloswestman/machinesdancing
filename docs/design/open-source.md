@@ -1,7 +1,7 @@
 # Open to others — design
 
 machinesdancing is Apache-2.0 and public, but today only its author can run it. It builds on a
-Mac, deploys over SSH to one host called hemlock, and that host's configuration is committed here.
+Mac, deploys over SSH to one host called hemlock (the example name below), and that host's configuration is committed here.
 This stage makes it something a stranger can **read, try, install and contribute to**, on their
 own Linux machine, without our hardware or our habits. It comes before the pool's second host
 ([pool.md](pool.md)) and before several instances ([instances.md](instances.md#several-instances)):
@@ -93,14 +93,14 @@ its front end. That makes releases simple:
 - **Building from source stays.** `machinesdancing_version: source` builds on the host itself
   (rustup, a C toolchain, Node), as an unprivileged user. On Linux, `cargo test` already runs in
   place, so a contributor on a Linux machine with KVM can run every test there. The Mac loop
-  (zig, `scripts/hemlock-run`) is kept as a developer option, renamed `host-run`, with the host
+  (zig, `scripts/host-run`, then named `hemlock-run`) is kept as a developer option, renamed `host-run`, with the host
   from `MD_HOST` instead of a default name.
 - **Versions** are `v0.x.y` while there's no compatibility promise. A release's notes say what
   changed for the pool and the instance (a new key, a removed one), which is what an upgrade needs.
 
 ## Building the releases
 
-The release workflow runs on GitHub's runners, so building no longer depends on hemlock or a Mac.
+The release workflow runs on GitHub's runners, so building no longer depends on one machine or a Mac.
 It runs the tests that don't need a VM before it publishes (the jete tests that do are already
 `#[ignore]`d). Running the same jobs on every pull request is a small step from there, listed
 under [Later](#later).
