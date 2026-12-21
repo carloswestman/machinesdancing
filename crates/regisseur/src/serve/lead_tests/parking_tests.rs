@@ -933,3 +933,130 @@ async fn waking_a_parked_agent_copies_no_skills() {
         lab.fake("skills.log")
     );
 }
+
+// ---- A ready-for-review counts by message id ----
+
+const REVIEW_POLICY: &str = "\n[roles.worker.parking]\nreview = \"1s\"\n\
+    \n[[regisseur.rules]]\non = \"review.submitted\"\ndo = \"send-review\"\n";
+const PR: &str = "https://github.com/o/r/pull/1";
+
+fn ready(id: &str) -> Value {
+    json!({"id": id, "from": "worker:v", "type": "ready-for-review",
+        "body": {"pull_request": PR, "head": "abc"}})
+}
+
+impl Lab {
+    /// A worker whose ticket is in review, its pull request at `abc`.
+    async fn in_review(&mut self) -> String {
+        let vm = self.worker("w-1").await;
+        let mut ready = ready("01A00000000000000000000001");
+        ready["from"] = json!(format!("worker:{vm}"));
+        self.r.gh.fake_pulls = Some(vec![self.pull()]);
+        self.r.bus(vec![ready]).await;
+        self.r.pass().await;
+        assert_eq!(self.state("w-1"), State::Review);
+        vm
+    }
+
+    fn pull(&self) -> crate::github::Pull {
+        crate::github::Pull {
+            url: PR.into(),
+            number: 1,
+            open: true,
+            merged: false,
+            head: "abc".into(),
+            author: "example-worker[bot]".into(),
+        }
+    }
+
+    fn commits(&self) -> usize {
+        let out = Command::new("git")
+            .current_dir(self.dir.join("work"))
+            .args(["rev-list", "--count", "HEAD"])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().parse().unwrap()
+    }
+
+    fn review(&mut self, id: u64) {
+        self.r.reviews.insert(
+            "w-1".into(),
+            vec![crate::github::Review {
+                id,
+                url: format!("{PR}#r{id}"),
+                author: "someone".into(),
+                state: "COMMENTED".into(),
+            }],
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_ready_in_review_is_checked_changes_no_state_and_parks_the_agent_when_due() {
+    let mut lab = Lab::with("ready-in-review", 60, false, REVIEW_POLICY, 3).await;
+    let vm = lab.in_review().await;
+    let commits = lab.commits();
+    let mut ready = ready("01A00000000000000000000002");
+    ready["from"] = json!(format!("worker:{vm}"));
+    lab.r.bus(vec![ready]).await;
+    assert!(lab.r.agents[&vm].ready_counts());
+    lab.r.pass().await;
+    let a = &lab.r.agents[&vm];
+    assert_eq!(a.checked.as_deref(), Some("01A00000000000000000000002"));
+    assert!(a.ready.is_none());
+    assert_eq!(lab.state("w-1"), State::Review);
+    assert_eq!(lab.commits(), commits, "no ticket.state commit");
+    assert!(lab.sent("not-ready").is_empty());
+
+    // Checked, so nothing holds it: due once the policy's time has passed.
+    lab.r.agents.get_mut(&vm).unwrap().idle_since = Some(crate::epoch() - 5);
+    lab.r.agents.get_mut(&vm).unwrap().in_turn = false;
+    lab.r.pass().await;
+    assert_eq!(lab.r.asking.get(&vm).map(String::as_str), Some("review"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_ready_overtaken_by_a_review_is_ignored_and_the_next_one_moves_the_ticket() {
+    let mut lab = Lab::with("ready-overtaken", 60, false, REVIEW_POLICY, 3).await;
+    let vm = lab.in_review().await;
+    let mut late = ready("01A00000000000000000000002");
+    late["from"] = json!(format!("worker:{vm}"));
+    lab.r.bus(vec![late]).await;
+    // A review is sent before the second ready is checked.
+    lab.review(7);
+    lab.r.rules().await;
+    assert_eq!(lab.state("w-1"), State::InFlight);
+    let sent = lab.r.agents[&vm].review_sent.clone().unwrap();
+    assert!(sent.as_str() > "01A00000000000000000000002");
+    assert!(!lab.r.agents[&vm].ready_counts());
+    lab.r.pass().await;
+    lab.r.pass().await;
+    assert_eq!(lab.state("w-1"), State::InFlight, "not moved back");
+    assert!(lab.r.agents[&vm].checked.as_deref() != Some("01A00000000000000000000002"));
+
+    // The agent's own answer to the review counts.
+    let mut next = ready("01Z00000000000000000000003");
+    next["from"] = json!(format!("worker:{vm}"));
+    lab.r.bus(vec![next]).await;
+    lab.r.pass().await;
+    assert_eq!(lab.state("w-1"), State::Review);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_ending_in_flight_with_only_an_overtaken_ready_is_nudged() {
+    let mut lab = Lab::with("ready-nudge", 60, false, REVIEW_POLICY, 3).await;
+    let vm = lab.in_review().await;
+    let mut late = ready("01A00000000000000000000002");
+    late["from"] = json!(format!("worker:{vm}"));
+    lab.r.bus(vec![late]).await;
+    lab.review(7);
+    lab.r.rules().await;
+    assert_eq!(lab.state("w-1"), State::InFlight);
+    lab.until_turn().await;
+    lab.r.pass().await;
+    assert!(
+        lab.r.agents[&vm].nudges > 0 || lab.r.agents[&vm].turns > 0,
+        "the turn ended"
+    );
+    assert!(lab.r.agents[&vm].nudges > 0, "nudged");
+}

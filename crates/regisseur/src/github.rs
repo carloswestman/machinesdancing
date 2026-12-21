@@ -146,6 +146,9 @@ pub struct GitHub {
     host: Host,
     tokens: HashMap<(String, bool), (String, Instant)>,
     seen: HashMap<String, (String, Vec<u8>)>,
+    /// What `pulls_from` says, in place of GitHub.
+    #[cfg(test)]
+    pub fake_pulls: Option<Vec<Pull>>,
 }
 
 impl GitHub {
@@ -155,6 +158,8 @@ impl GitHub {
             host,
             tokens: HashMap::new(),
             seen: HashMap::new(),
+            #[cfg(test)]
+            fake_pulls: None,
         }
     }
 
@@ -207,6 +212,10 @@ impl GitHub {
         branch: &str,
         fresh: bool,
     ) -> Result<Vec<Pull>, String> {
+        #[cfg(test)]
+        if let Some(p) = &self.fake_pulls {
+            return Ok(p.clone());
+        }
         let owner = repo.split('/').next().unwrap();
         let path = format!(
             "/repos/{repo}/pulls?state=all&per_page=20&head={owner}:{}",
