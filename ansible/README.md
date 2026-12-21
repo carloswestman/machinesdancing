@@ -43,6 +43,7 @@ scripts/md-ansible upgrade.yml                # upgrade all packages, report if 
 scripts/install-jete                       # build jete on the Mac, install it (jete.yml)
 scripts/install-barre                      # build barre on the Mac, install and run it (barre.yml)
 scripts/install-github-app SLUG            # copy a GitHub App's key to the host, after site.yml
+scripts/md-ansible smoke.yml               # check the host: a VM boots, barre allows and refuses, mime delivers
 scripts/test-ansible                       # syntax checks, vm_storage tests, ansible-lint if installed
 ```
 
@@ -81,6 +82,24 @@ still builds it from the Mac.
 
 `scripts/test-ansible` checks that `release_asset` picks the release or the build (`tests/release_asset.yml`)
 and runs `--syntax-check` on the roles in both modes.
+
+## Smoke test
+
+`scripts/md-ansible smoke.yml` tells you the host works, before any GitHub or Claude setup. It needs
+only what `host.yml` installs (`jete`, `barre`, `mime`) and no instance. On each host in `vm_hosts`, in
+order, it checks that:
+
+1. a µVM boots behind barre (`barre-vm run example.com:443`) and runs `uname -a` (`jete exec`);
+2. barre lets through what it was given: `curl https://example.com` from the VM gets an HTTP answer;
+3. barre refuses what it wasn't given: `curl https://example.org` fails, and barre's log (the journal)
+   has a refusal for that VM and name, so a broken network doesn't pass for a working filter;
+4. mime delivers: the VM sends a `progress` message and the host reads it in `mime log`, then the host
+   sends one and the VM reads it with `mime inbox`. The playbook attaches the VM with the smallest
+   configuration (role `worker`, one channel each way, the type `progress`).
+
+It prints one line per check, `ok` or what failed and what to look at, and fails if any failed. It
+always removes the VM (`barre-vm rm`), also when a check fails; `jete ls` shows none left. With barre
+stopped, the VM boots without it (check 1 passes), check 2 fails and says to look at barre.
 
 ## VM storage
 

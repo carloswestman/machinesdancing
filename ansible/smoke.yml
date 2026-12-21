@@ -1,0 +1,216 @@
+# Smoke test: tells you the host works, before any GitHub or Claude setup.
+# Run it through scripts/md-ansible smoke.yml. On each host in vm_hosts it
+# checks, in order:
+#   1. a µVM boots behind barre and runs a command
+#   2. barre lets through the name it was given
+#   3. barre refuses a name it wasn't given (and logs the refusal)
+#   4. mime delivers a message from the VM to the host and from the host to the VM
+# It always removes the VM, prints one line per check, and fails if any failed.
+# It needs no regisseur, GitHub or Claude: only jete, barre and mime.
+- import_playbook: preflight.yml
+
+- name: Smoke test
+  hosts: vm_hosts
+  become: true
+  gather_facts: true
+  vars:
+    smoke_allowed: example.com
+    smoke_refused: example.org
+    smoke_token: "smoke-{{ ansible_facts['date_time']['epoch'] }}"
+    # mime's smallest attachment: the type `progress`, a channel each way.
+    smoke_mime_config:
+      types:
+        progress:
+          type: object
+          additionalProperties: false
+          required: [text]
+          properties:
+            text: {type: string}
+          x-headline: text
+      channels:
+        - {from: worker, to: human, types: [progress]}
+        - {from: human, to: worker, types: [progress]}
+  tasks:
+    - name: Start with no VM and no results
+      ansible.builtin.set_fact:
+        smoke_vm: ""
+        smoke_results: []
+
+    - name: Run the checks
+      block:
+        - name: "1. A µVM boots and runs a command"
+          block:
+            - name: Boot a VM behind barre, allowed one name
+              ansible.builtin.command: barre-vm run {{ smoke_allowed }}:443
+              register: smoke_run
+              changed_when: false
+              failed_when: false
+            - name: Without barre listening, boot a VM without it, so the checks still tell the two apart
+              ansible.builtin.command: jete run
+              register: smoke_plain
+              changed_when: false
+              when:
+                - smoke_run.rc != 0
+                - "'listening' in (smoke_run.stderr | default(''))"
+            - name: Remember the VM
+              ansible.builtin.set_fact:
+                smoke_vm: "{{ ((smoke_plain.stdout | default('')) if smoke_run.rc != 0 else smoke_run.stdout) | trim | split('\n') | last }}"
+              when: smoke_run.rc == 0 or (smoke_plain.rc | default(1)) == 0
+            - name: Fail when no VM came up
+              ansible.builtin.fail:
+                msg: "barre-vm run failed: {{ (smoke_run.stderr | default('')) | trim }}. Look at `systemctl status barre`, `journalctl -u barre` and `jete ls`"
+              when: smoke_vm == ""
+            - name: Run uname in it
+              ansible.builtin.command: jete exec {{ smoke_vm }} -- uname -a
+              register: smoke_uname
+              changed_when: false
+              failed_when: "'Linux' not in smoke_uname.stdout"
+            - name: Record check 1
+              ansible.builtin.set_fact:
+                smoke_results: "{{ smoke_results + ['ok      1. a µVM boots and runs a command (' + (smoke_uname.stdout | trim) + ')'] }}"
+          rescue:
+            - name: Record check 1 failed
+              ansible.builtin.set_fact:
+                smoke_results: >-
+                  {{ smoke_results + ['FAILED  1. a µVM boots and runs a command: '
+                  + (ansible_failed_result.msg | default('jete exec failed') | string | trim)
+                  + '. Look at `jete ls` and `journalctl -u barre`'] }}
+
+        - name: "2. barre lets through what it was given"
+          when: smoke_vm != ""
+          block:
+            - name: Fetch the allowed name from the VM
+              ansible.builtin.command:
+                argv: [jete, exec, "{{ smoke_vm }}", --, curl, -sS, --max-time, "20", -o, /dev/null, -w, "%{http_code}", "https://{{ smoke_allowed }}"]
+              register: smoke_allowed_out
+              changed_when: false
+              failed_when: smoke_allowed_out.rc != 0 or not (smoke_allowed_out.stdout | trim is match('^[1-5][0-9][0-9]$'))
+            - name: Record check 2
+              ansible.builtin.set_fact:
+                smoke_results: "{{ smoke_results + ['ok      2. barre lets through ' + smoke_allowed + ':443 (HTTP ' + (smoke_allowed_out.stdout | trim) + ')'] }}"
+          rescue:
+            - name: Record check 2 failed
+              ansible.builtin.set_fact:
+                smoke_results: >-
+                  {{ smoke_results + ['FAILED  2. barre lets through ' + smoke_allowed + ':443: '
+                  + ((smoke_allowed_out.stderr | default('')) | trim | default('no HTTP answer', true))
+                  + ' Look at barre: `systemctl status barre`, `journalctl -u barre -n 50`'] }}
+
+        - name: "3. barre refuses what it wasn't given"
+          when: smoke_vm != ""
+          block:
+            - name: Fetch a name that was not allowed
+              ansible.builtin.command:
+                argv: [jete, exec, "{{ smoke_vm }}", --, curl, -sS, --max-time, "20", -o, /dev/null, "https://{{ smoke_refused }}"]
+              register: smoke_refused_out
+              changed_when: false
+              failed_when: false
+            - name: Read barre's log for the refusal
+              ansible.builtin.command: journalctl -u barre -o cat --no-pager --since "-10min"
+              register: smoke_barre_log
+              changed_when: false
+              failed_when: false
+              ignore_errors: true
+              until: >-
+                smoke_barre_log.stdout_lines
+                | select('search', '"vm" *: *"' ~ smoke_vm ~ '"')
+                | select('search', '"decision" *: *"refuse"')
+                | select('search', smoke_refused) | list | length > 0
+              retries: 5
+              delay: 1
+            - name: Check it failed, and was refused
+              ansible.builtin.assert:
+                that:
+                  - smoke_refused_out.rc != 0
+                  - >-
+                    smoke_barre_log.stdout_lines
+                    | select('search', '"vm" *: *"' ~ smoke_vm ~ '"')
+                    | select('search', '"decision" *: *"refuse"')
+                    | select('search', smoke_refused) | list | length > 0
+                fail_msg: >-
+                  {{ 'curl to ' + smoke_refused + ' succeeded: barre let it through'
+                  if smoke_refused_out.rc == 0 else
+                  'curl to ' + smoke_refused + ' failed (' + (smoke_refused_out.stderr | trim)
+                  + '), but barre logged no refusal for it: the network may be broken, not filtered' }}
+            - name: Record check 3
+              ansible.builtin.set_fact:
+                smoke_results: "{{ smoke_results + ['ok      3. barre refuses ' + smoke_refused + ' and logs the refusal'] }}"
+          rescue:
+            - name: Record check 3 failed
+              ansible.builtin.set_fact:
+                smoke_results: >-
+                  {{ smoke_results + ['FAILED  3. barre refuses what it was not given: '
+                  + (ansible_failed_result.msg | default('failed') | string | trim)
+                  + '. Look at barre: `journalctl -u barre -n 50`, `barre ls`'] }}
+
+        - name: "4. mime delivers a message"
+          when: smoke_vm != ""
+          block:
+            - name: Attach the VM to mime as a worker
+              ansible.builtin.command: mime attach {{ smoke_vm }} --as worker
+              args:
+                stdin: "{{ smoke_mime_config | to_json }}"
+              changed_when: true
+            - name: The VM sends a message
+              ansible.builtin.command:
+                argv:
+                  - jete
+                  - exec
+                  - "{{ smoke_vm }}"
+                  - --
+                  - runuser
+                  - -u
+                  - agent
+                  - --
+                  - bash
+                  - -c
+                  - "echo '{\"text\": \"{{ smoke_token }}-up\"}' | mime send progress --to human"
+              changed_when: true
+            - name: The host reads it from the record
+              ansible.builtin.command: mime log
+              register: smoke_mime_log
+              changed_when: false
+              failed_when: (smoke_token ~ '-up') not in smoke_mime_log.stdout
+            - name: The host sends a message to the VM
+              ansible.builtin.command: mime send progress --to {{ smoke_vm }}
+              args:
+                stdin: '{"text": "{{ smoke_token }}-down"}'
+              changed_when: true
+            - name: The VM reads it
+              ansible.builtin.command:
+                argv: [jete, exec, "{{ smoke_vm }}", --, runuser, -u, agent, --, mime, inbox]
+              register: smoke_mime_inbox
+              changed_when: false
+              failed_when: (smoke_token ~ '-down') not in smoke_mime_inbox.stdout
+            - name: Record check 4
+              ansible.builtin.set_fact:
+                smoke_results: "{{ smoke_results + ['ok      4. mime delivers a message each way'] }}"
+          rescue:
+            - name: Record check 4 failed
+              ansible.builtin.set_fact:
+                smoke_results: >-
+                  {{ smoke_results + ['FAILED  4. mime delivers a message: '
+                  + (ansible_failed_result.msg | default('failed') | string | trim)
+                  + ' ' + ((ansible_failed_result.stderr | default('')) | trim)
+                  + '. Look at mime: `systemctl status mime`, `mime ls`, `mime log`'] }}
+      always:
+        - name: Remove the VM, whatever happened
+          ansible.builtin.shell: |
+            barre-vm rm {{ smoke_vm }} || { mime detach {{ smoke_vm }}; jete rm {{ smoke_vm }}; }
+          register: smoke_rm
+          changed_when: true
+          failed_when: false
+          when: smoke_vm != ""
+        - name: Say so when the VM could not be removed
+          ansible.builtin.set_fact:
+            smoke_results: "{{ smoke_results + ['FAILED  the VM ' + smoke_vm + ' is still there: ' + (smoke_rm.stderr | default('') | trim) + ' Remove it with `barre-vm rm ' + smoke_vm + '`'] }}"
+          when: smoke_vm != "" and smoke_rm.rc != 0
+
+    - name: What each check found
+      ansible.builtin.debug:
+        msg: "{{ smoke_results }}"
+
+    - name: Fail if any check failed
+      ansible.builtin.fail:
+        msg: "The smoke test failed on {{ inventory_hostname }}; see the lines above"
+      when: smoke_results | select('match', 'FAILED') | list | length > 0 or smoke_results | length < 4
