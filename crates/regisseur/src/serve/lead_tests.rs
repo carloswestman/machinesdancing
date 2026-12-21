@@ -33,7 +33,7 @@ case "$cmd" in
   */agent-credentials) echo "$*" >> "$d/creds.log"; exit 0 ;;
   */mime)
     case "$1" in
-      log) exit 0 ;;
+      log|ack) exit 0 ;;
       attach) cat > "$d/attach/$(next)"; exit 0 ;;
       send)
         shift 3; ty="$1"; shift; to=""; refs=""

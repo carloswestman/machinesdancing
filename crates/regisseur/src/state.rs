@@ -203,6 +203,21 @@ impl Store {
         write(&self.dir.join("agents").join(format!("{}.json", a.vm)), a)
     }
 
+    /// The last message to system that was handled and saved.
+    pub fn system_after(&self) -> Option<String> {
+        std::fs::read_to_string(self.dir.join("system-after"))
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    }
+
+    pub fn save_system_after(&self, id: &str) -> io::Result<()> {
+        let path = self.dir.join("system-after");
+        let tmp = path.with_extension("tmp");
+        std::fs::write(&tmp, format!("{id}\n"))?;
+        std::fs::rename(&tmp, path)
+    }
+
     pub fn forget(&self, vm: &str) -> io::Result<()> {
         match std::fs::remove_file(self.dir.join("agents").join(format!("{vm}.json"))) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
