@@ -137,6 +137,7 @@ fn agent() -> Agent {
         waiting: None,
         ready: None,
         checked: None,
+        review_sent: None,
         reviews_seen: 0,
         main: None,
         note_turn: false,

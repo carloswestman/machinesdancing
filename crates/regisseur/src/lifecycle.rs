@@ -60,6 +60,17 @@ pub struct Seen<'a> {
     pub held_by: Option<&'a str>,
 }
 
+/// Whether a ready-for-review counts: it's there, not checked yet, and newer
+/// than the last review sent to the agent (message ids are ULIDs from one
+/// generator, so they compare). One older than the review was overtaken: it
+/// says nothing about the agent's answer to it.
+pub fn ready_counts(ready: Option<&str>, checked: Option<&str>, review_sent: Option<&str>) -> bool {
+    match ready {
+        None => false,
+        Some(id) => checked != Some(id) && review_sent.is_none_or(|r| id > r),
+    }
+}
+
 pub fn decide(s: &Seen) -> Vec<Do> {
     use State::*;
     let t = s.ticket;
@@ -114,7 +125,7 @@ pub fn decide(s: &Seen) -> Vec<Do> {
                 ];
             }
             // A ticket that delivers messages has no pull request to check.
-            if t.state == InFlight && a.ready.is_some() && !a.delivers_messages() {
+            if a.ready_counts() && !a.delivers_messages() {
                 return vec![Do::CheckReady];
             }
             vec![]
@@ -301,6 +312,7 @@ mod tests {
             waiting: None,
             ready: None,
             checked: None,
+            review_sent: None,
             reviews_seen: 0,
             main: None,
             note_turn: false,
@@ -382,6 +394,11 @@ mod tests {
             head: "h".into(),
         });
         assert_eq!(decide(&seen(&t, Some(&ready), None)), [Do::CheckReady]);
+        let tr = ticket(Review);
+        assert_eq!(decide(&seen(&tr, Some(&ready), None)), [Do::CheckReady]);
+        ready.review_sent = Some("01B".into());
+        assert_eq!(decide(&seen(&tr, Some(&ready), None)), []);
+        ready.review_sent = None;
         let mut gone = seen(&t, Some(&active), None);
         gone.vm_alive = false;
         assert_eq!(
@@ -478,6 +495,16 @@ mod tests {
         assert!(!human_may(Some(InFlight), Queued));
         assert!(!human_may(Some(Done), Cancelled));
         assert!(!human_may(Some(Cancelled), Queued));
+    }
+
+    #[test]
+    fn ready_counts_by_id() {
+        assert!(!ready_counts(None, None, None));
+        assert!(ready_counts(Some("01B"), None, None));
+        assert!(ready_counts(Some("01C"), Some("01A"), Some("01B")));
+        assert!(!ready_counts(Some("01A"), None, Some("01B")));
+        assert!(!ready_counts(Some("01B"), None, Some("01B")));
+        assert!(!ready_counts(Some("01C"), Some("01C"), Some("01B")));
     }
 
     #[test]
