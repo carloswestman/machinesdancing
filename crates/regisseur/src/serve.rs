@@ -651,7 +651,7 @@ impl Regisseur {
                 // taking the message and saving what it said.
                 if let Some(m) = &ready
                     && let Some(r) = ready_of(m)
-                    && a.ready.is_none()
+                    && !a.ready_counts()
                     && a.checked.as_deref() != Some(r.id.as_str())
                     && state == Some(State::InFlight)
                 {
@@ -659,7 +659,7 @@ impl Regisseur {
                 }
                 let nudge = asked.is_none()
                     && ready.is_none()
-                    && a.ready.is_none()
+                    && !a.ready_counts()
                     && crate::runner::only_proposed(&a.pending)
                     && a.status == Status::Active
                     && !a.delivers_messages()
