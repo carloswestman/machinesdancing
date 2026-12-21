@@ -227,10 +227,24 @@ fn plan_write(
     let path = dir.join("tickets").join(format!("{id}.md"));
     let existing = std::fs::read_to_string(&path).ok();
     let mut origin = proposal.map(Proposal::origin);
+    let in_use = || format!("{id} is in use already: ids aren't used twice");
+    // A proposal read twice (regisseur died between handling it and
+    // acknowledging it) finds its own draft, word for word: not a clash.
+    let replay = match (&existing, proposal) {
+        (Some(raw), Some(p)) => ticket::parse(&id, raw)
+            .is_ok_and(|t| t.state == State::Draft && t.origin.as_deref() == Some(&p.origin())),
+        _ => false,
+    };
     let (from, why) = match &existing {
-        Some(_) if proposal.is_some() => {
-            return Err(format!("{id} is in use already: ids aren't used twice"));
-        }
+        Some(_) if proposal.is_some() && !replay => return Err(in_use()),
+        Some(_) if replay => (
+            Some(State::Draft),
+            format!(
+                "proposed by {} on {}",
+                origin.as_deref().unwrap_or_default(),
+                proposal.map_or("", |p| p.on.as_str())
+            ),
+        ),
         Some(raw) => match ticket::parse(&id, raw) {
             Ok(t) if t.state == State::Draft => {
                 // The human's edit doesn't remove who proposed it.
@@ -258,7 +272,7 @@ fn plan_write(
             None => (None, "written by the human, from the web app".to_string()),
         },
     };
-    if let Some(p) = proposal {
+    if let Some(p) = proposal.filter(|_| !replay) {
         let (o, cap) = (p.origin(), inst.roles.get(&p.role).map_or(3, |r| r.drafts));
         let open = open_drafts(dir, &o);
         if open >= cap {
@@ -287,6 +301,9 @@ fn plan_write(
     // What's written is what regisseur will read.
     ticket::parse(&id, &content).map_err(|e| format!("what would be written is invalid: {e}"))?;
     let unchanged = existing.as_deref() == Some(content.as_str());
+    if replay && !unchanged {
+        return Err(in_use());
+    }
     let subject = proposal.map(|_| format!("{id}: draft, {why}"));
     Ok(Change {
         id,

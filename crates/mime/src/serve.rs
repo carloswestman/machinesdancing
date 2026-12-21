@@ -245,7 +245,7 @@ impl Bus {
                     false
                 }
                 Request::Types { as_ } => as_.is_some(),
-                Request::Inbox { for_ } | Request::Wait { for_, .. } => for_.is_some(),
+                Request::Inbox { for_, .. } | Request::Wait { for_, .. } => for_.is_some(),
                 _ => {
                     return proto::error("only root on the host can do that");
                 }
@@ -295,12 +295,26 @@ impl Bus {
                 },
                 Err(e) => proto::error(e),
             },
-            Request::Inbox { for_ } => match self.reader(caller, for_.as_deref()) {
-                Ok(key) => self.inbox(&key),
+            Request::Inbox { for_, after } => match self.reader(caller, for_.as_deref()) {
+                Ok(key) => self.inbox(&key, after.as_deref()),
                 Err(e) => proto::error(e),
             },
-            Request::Wait { for_, timeout_s } => match self.reader(caller, for_.as_deref()) {
-                Ok(key) => self.wait(&key, timeout_s, stream).await,
+            Request::Wait {
+                for_,
+                after,
+                timeout_s,
+            } => match self.reader(caller, for_.as_deref()) {
+                Ok(key) => self.wait(&key, after.as_deref(), timeout_s, stream).await,
+                Err(e) => proto::error(e),
+            },
+            Request::Ack { for_, upto } => match self.reader(caller, for_.as_deref()) {
+                Ok(key) => {
+                    let _guard = self.inboxes.lock().unwrap();
+                    match self.store.ack(&key, &upto) {
+                        Ok(()) => proto::ok(json!({})),
+                        Err(e) => proto::error(format!("the bus couldn't acknowledge: {e}")),
+                    }
+                }
                 Err(e) => proto::error(e),
             },
             Request::Attach { vm, config } => {
@@ -629,9 +643,9 @@ impl Bus {
         Ok(())
     }
 
-    fn inbox(&self, key: &str) -> Value {
+    fn inbox(&self, key: &str, after: Option<&str>) -> Value {
         let _guard = self.inboxes.lock().unwrap();
-        match self.store.take(key) {
+        match self.store.list(key, after) {
             Ok(messages) => proto::ok(json!({ "messages": messages })),
             Err(e) => proto::error(format!("the bus couldn't read the inbox: {e}")),
         }
@@ -639,7 +653,13 @@ impl Bus {
 
     /// Waits until `key`'s inbox has messages, at most `timeout_s`, or until
     /// the caller leaves.
-    async fn wait(&self, key: &str, timeout_s: Option<u64>, stream: &UnixStream) -> Value {
+    async fn wait(
+        &self,
+        key: &str,
+        after: Option<&str>,
+        timeout_s: Option<u64>,
+        stream: &UnixStream,
+    ) -> Value {
         let notify = self
             .waiters
             .lock()
@@ -652,7 +672,7 @@ impl Bus {
             let notified = notify.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            let r = self.inbox(key);
+            let r = self.inbox(key, after);
             if r["ok"] != json!(true) || r["messages"].as_array().is_some_and(|m| !m.is_empty()) {
                 return r;
             }

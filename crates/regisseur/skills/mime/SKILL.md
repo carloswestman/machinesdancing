@@ -54,14 +54,15 @@ The answer comes back as your next prompt. Then carry on.
 
 ## Reading messages
 
-Messages sent to you arrive as your next prompt when your turn ends. You can also look yourself:
+Messages sent to you arrive as your next prompt when your turn ends: regisseur delivers them. You
+can also look yourself:
 
 ```bash
-mime inbox                  # the messages waiting, one JSON line each; they're then read
+mime inbox                  # the messages waiting, one JSON line each
 mime wait --timeout 600     # waits for a message and prints it; exit code 1 if none came
 ```
 
-A message is handed over once: whatever `mime inbox` printed won't arrive again.
+Looking takes nothing: a message you saw this way still arrives as a prompt.
 
 ## Notes from the human
 

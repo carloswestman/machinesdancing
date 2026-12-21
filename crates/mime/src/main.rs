@@ -54,16 +54,31 @@ enum Command {
         #[arg(long = "as")]
         as_: Option<String>,
     },
-    /// Print the messages waiting, one JSON line each; they're then read
+    /// Print the messages waiting, one JSON line each. They stay until
+    /// acknowledged (`mime ack`, on the host)
     Inbox {
         /// On the host: whose: human (the default), system or a VM's id
         #[arg(long = "for")]
         for_: Option<String>,
+        /// Only the messages after this id
+        #[arg(long)]
+        after: Option<String>,
+    },
+    /// On the host: remove the messages in an inbox up to and including an id
+    Ack {
+        /// Whose: human (the default), system or a VM's id
+        #[arg(long = "for")]
+        for_: Option<String>,
+        #[arg(long)]
+        upto: String,
     },
     /// Like inbox, but wait until there's a message
     Wait {
         #[arg(long = "for")]
         for_: Option<String>,
+        /// Only the messages after this id
+        #[arg(long)]
+        after: Option<String>,
         /// Give up after this many seconds, with exit code 1
         #[arg(long)]
         timeout: Option<u64>,
@@ -159,12 +174,20 @@ async fn run(cli: Cli) -> io::Result<ExitCode> {
             .await?;
             println!("{}", r["id"].as_str().unwrap_or_default());
         }
-        Command::Inbox { for_ } => {
-            print_messages(&call(&Request::Inbox { for_ }).await?)?;
+        Command::Inbox { for_, after } => {
+            print_messages(&call(&Request::Inbox { for_, after }).await?)?;
         }
-        Command::Wait { for_, timeout } => {
+        Command::Ack { for_, upto } => {
+            call(&Request::Ack { for_, upto }).await?;
+        }
+        Command::Wait {
+            for_,
+            after,
+            timeout,
+        } => {
             let r = call(&Request::Wait {
                 for_,
+                after,
                 timeout_s: timeout,
             })
             .await?;

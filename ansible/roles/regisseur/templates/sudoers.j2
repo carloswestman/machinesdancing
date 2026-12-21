@@ -15,6 +15,7 @@ regisseur ALL=(root) NOPASSWD: \
   /usr/local/bin/mime send --as system *, \
   /usr/local/bin/mime inbox --for *, \
   /usr/local/bin/mime wait --for *, \
+  /usr/local/bin/mime ack --for *, \
   /usr/local/bin/mime log *, \
   /usr/local/sbin/github-token --contents {{ regisseur_github_app }} *, \
   /usr/local/sbin/github-token --read {{ regisseur_github_app }} *, \

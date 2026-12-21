@@ -181,13 +181,17 @@ pub async fn serve(config: Config, paths: Paths) -> Result<(), String> {
         });
     }
     // Messages to system: pushed as they arrive.
+    // Read from its place, which is saved once a message is handled, and
+    // acknowledged then: a message read before a restart is read again.
     let bus = {
         let (tx, host) = (tx.clone(), host.clone());
+        let mut after = store.system_after();
         async move {
             loop {
-                match host.wait("system", 300).await {
+                match host.wait("system", after.as_deref(), 300).await {
                     Ok(m) if m.is_empty() => {}
                     Ok(m) => {
+                        after = m.last().and_then(|m| m["id"].as_str()).map(String::from);
                         let _ = tx.send(Event::Bus(m));
                     }
                     Err(e) => {
@@ -270,7 +274,13 @@ pub async fn serve(config: Config, paths: Paths) -> Result<(), String> {
     while let Some(event) = rx.recv().await {
         match event {
             Event::Tick => {}
-            Event::Bus(m) => r.bus(m).await,
+            Event::Bus(m) => {
+                let last = m.last().and_then(|m| m["id"].as_str()).map(String::from);
+                r.bus(m).await;
+                if let Some(id) = last {
+                    r.handled(&id).await;
+                }
+            }
             Event::Runner(report) => r.report(*report).await,
             Event::Ask((req, reply)) => {
                 let answer = r.ask(&req).await;
@@ -453,6 +463,19 @@ impl Regisseur {
     // ---- What arrives ----
 
     /// Messages to system.
+    /// Messages to system up to `id` are handled and saved: remember the
+    /// place, then acknowledge them.
+    async fn handled(&mut self, id: &str) {
+        if let Err(e) = self.store.save_system_after(id) {
+            eprintln!("regisseur: saving system's place: {e}");
+            return;
+        }
+        if let Err(e) = self.host.ack("system", id).await {
+            // Skipped by the place meanwhile; the next ack removes it.
+            eprintln!("regisseur: acknowledging {id}: {e}");
+        }
+    }
+
     async fn bus(&mut self, messages: Vec<Value>) {
         for m in messages {
             let ty = m["type"].as_str().unwrap_or_default().to_string();
@@ -522,6 +545,10 @@ impl Regisseur {
 
     async fn report(&mut self, report: Report) {
         match report {
+            Report::Received { agent, saved } => {
+                Box::pin(self.report(Report::Progress(agent))).await;
+                let _ = saved.send(());
+            }
             Report::Progress(p) => {
                 let Some(a) = self.agents.get_mut(&p.vm) else {
                     return;
@@ -3148,6 +3175,51 @@ mod tests {
             seconds: 1,
             moved: true,
         }
+    }
+
+    #[tokio::test]
+    async fn a_ready_for_review_is_acknowledged_once_handled_and_read_again_if_not() {
+        let (mut r, _sub, dir) = waiting_lab("system-ack");
+        let script = dir.join("sudo");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/bash\necho \"$*\" >> {}/calls\nexit 0\n",
+                dir.display()
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        r.host = Host {
+            sudo: vec![script.to_string_lossy().into_owned()],
+        };
+        let ready = json!({"id": "01R1", "from": "worker:v", "type": "ready-for-review",
+            "body": {"pull_request": "https://github.com/o/r/pull/1", "head": "abc"}});
+
+        // Handled, but regisseur died before it could say so: no place is
+        // saved, the message is read again, and the ticket moves to review.
+        r.bus(vec![ready.clone()]).await;
+        assert_eq!(r.agents["v"].ready.as_ref().unwrap().id, "01R1");
+        assert!(!dir.join("calls").exists());
+        assert_eq!(Store::new(&dir.join("state")).unwrap().system_after(), None);
+        r.agents.get_mut("v").unwrap().ready = None;
+        r.bus(vec![ready]).await;
+        assert_eq!(r.agents["v"].ready.as_ref().unwrap().id, "01R1");
+
+        // Handled and saved: the place is kept across a restart, and the
+        // message acknowledged.
+        r.handled("01R1").await;
+        assert_eq!(
+            Store::new(&dir.join("state"))
+                .unwrap()
+                .system_after()
+                .as_deref(),
+            Some("01R1")
+        );
+        let calls = std::fs::read_to_string(dir.join("calls")).unwrap();
+        assert!(calls.contains("ack --for system --upto 01R1"), "{calls}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

@@ -152,9 +152,17 @@ async fn a_vm_asks_and_the_human_answers() {
     assert_eq!(m["to"], "human");
     assert_eq!(m["refs"], json!(["https://github.com/o/r/pull/1"]));
     assert_eq!(m["body"], json!({"text": "Merge them?"}));
-    // Read once.
+    // Reading takes nothing; with `after` it's skipped; ack removes it.
     let again = call(&bus.control, json!({"op": "inbox"})).await;
-    assert_eq!(again["messages"], json!([]));
+    assert_eq!(again["messages"][0]["id"], id.as_str());
+    let after = call(&bus.control, json!({"op": "inbox", "after": id})).await;
+    assert_eq!(after["messages"], json!([]));
+    let r = call(&bus.control, json!({"op": "ack", "upto": id})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    let r = call(&bus.control, json!({"op": "ack", "upto": id})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    let gone = call(&bus.control, json!({"op": "inbox"})).await;
+    assert_eq!(gone["messages"], json!([]));
 
     // The VM waits; the human answers, by the VM's id.
     let vm = bus.vm.clone();
@@ -278,9 +286,44 @@ async fn a_waiter_that_leaves_loses_nothing() {
     let got = call(&bus.vm, json!({"op": "inbox"})).await;
     assert_eq!(got["messages"][0]["body"]["text"], "Merge them.");
 
-    // A timeout returns nothing.
+    // A wait returns it again, and with `after` it doesn't.
+    let id = got["messages"][0]["id"].as_str().unwrap().to_string();
     let got = call(&bus.vm, json!({"op": "wait", "timeout_s": 1})).await;
+    assert_eq!(got["messages"][0]["id"], id.as_str());
+    let got = call(&bus.vm, json!({"op": "wait", "after": id, "timeout_s": 1})).await;
     assert_eq!(got, json!({"ok": true, "messages": []}));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn acks_remove_up_to_the_id_and_a_vm_cannot_ack() {
+    let bus = bus("ack").await;
+    let mut ids = vec![];
+    for t in ["one", "two", "three"] {
+        let r = call(
+            &bus.control,
+            json!({"op": "send", "type": "answer", "to": format!("worker:{VM}"),
+            "body": {"text": t}}),
+        )
+        .await;
+        ids.push(r["id"].as_str().unwrap().to_string());
+    }
+    // A VM can't acknowledge, and looking leaves the messages.
+    let r = call(&bus.vm, json!({"op": "ack", "upto": ids[2]})).await;
+    assert_eq!(r["ok"], false, "{r}");
+    let r = call(&bus.vm, json!({"op": "inbox"})).await;
+    assert_eq!(r["messages"].as_array().unwrap().len(), 3);
+    let r = call(&bus.vm, json!({"op": "inbox"})).await;
+    assert_eq!(r["messages"].as_array().unwrap().len(), 3);
+    // Control acks up to the second, no further.
+    let r = call(
+        &bus.control,
+        json!({"op": "ack", "for": VM, "upto": ids[1]}),
+    )
+    .await;
+    assert_eq!(r["ok"], true, "{r}");
+    let r = call(&bus.vm, json!({"op": "inbox"})).await;
+    assert_eq!(r["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(r["messages"][0]["id"], ids[2].as_str());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -447,7 +490,7 @@ async fn the_viewer_reads_and_sends_answers_and_notes_only() {
         ),
         "{seen}"
     );
-    let got = call(&vm, json!({"op": "inbox"})).await;
+    let got = call(&vm, json!({"op": "inbox", "after": a["id"]})).await;
     assert_eq!(got["messages"][0]["type"], "note");
     assert_eq!(got["messages"][0]["id"], n["id"]);
     // As anyone else it isn't: not as the system through the viewer, and
