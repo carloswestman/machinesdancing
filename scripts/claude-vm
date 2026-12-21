@@ -316,6 +316,7 @@ for ((n = 1; ; n++)); do
   fi
   prompt=$(python3 "$tmp/bus.py" prompt "$tmp/last" <<<"$messages")
   seen=$(<"$tmp/last")
+  ssh "$host" "sudo mime ack --for $vm --upto $seen" </dev/null
   echo "claude-vm: turn $((n + 1)), with $(grep -c . <<<"$messages") message(s)" >&2
 done
 

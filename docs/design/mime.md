@@ -210,8 +210,8 @@ mime types                                  # what this VM may send, to whom; ea
 mime send question --to human --ref URL <<'EOF'
 {"text": "README has two install sections. Merge them, or keep both?"}
 EOF
-mime inbox                                  # messages waiting; marks them read
-mime wait --timeout 600                     # blocks until a message arrives, then prints it
+mime inbox                                  # messages waiting; takes nothing
+mime wait --timeout 600                     # blocks until a message arrives, then prints it; takes nothing
 ```
 
 `send` prints the message's id, or the reason it was refused (the channel, the schema error and
@@ -225,8 +225,9 @@ sudo mime attach ID --as worker < channels.json    # at boot: listen for the VM
 sudo mime detach ID                                # at removal; messages stay recorded
 sudo mime ls                                       # the attached VMs
 sudo mime send answer --to ID <<<'{"text": "Merge them."}'    # the human
-sudo mime inbox                                    # the human's; --for ID reads a VM's
-sudo mime wait --for ID                            # the runner, waiting on an agent's inbox
+sudo mime inbox                                    # the human's; --for ID reads a VM's; --after ID skips up to it
+sudo mime wait --for ID --after MSG                # the runner, waiting on an agent's inbox past what it has saved
+sudo mime ack --for ID --upto MSG                  # removes the messages up to MSG: the reader has saved them
 sudo mime log --follow --from ID                   # the record, as it happens
 ```
 
@@ -288,7 +289,7 @@ the instance.
 | | Where | What |
 |---|---|---|
 | Record | `/var/lib/mime/record/<date>.jsonl` | Every message, accepted or rejected (with the reason), in order. Append-only. The bus's log is the record of conversation (principle 9). |
-| Inboxes | `/var/lib/mime/inbox/<endpoint>/` | Accepted messages not yet read, one file each, removed when read. Read means `mime inbox` returned it, or the runner delivered it. |
+| Inboxes | `/var/lib/mime/inbox/<endpoint>/` | Accepted messages not yet acknowledged, one file each. `inbox` and `wait` only look (from `after`, if given); `mime ack` on the host removes them, once the reader has saved them. A VM can look, never acknowledge. |
 | Attachments | `/run/mime/vms/<id>.json`, and systemd's file descriptor store | Each attached VM's role and channels, and its listening socket, kept in the service's file descriptor store so a restarted `mime serve` has it again. Gone at reboot, like the VMs. |
 
 ## The viewer socket

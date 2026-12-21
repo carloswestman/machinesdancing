@@ -3,20 +3,22 @@
 //! `mime` and `jete exec` from files.
 
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use regisseur::harness::Harness;
 use regisseur::host::Host;
 use regisseur::instance::{BUILTIN, Budget};
-use regisseur::runner::{Report, Runner};
+use regisseur::runner::{Control, Report, Runner};
 use regisseur::state::{Agent, Status};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
 
 const VM: &str = "aaaa0000";
 
-/// The fake host's script. `mime wait` hands over one file of `inbox/` at a
-/// time; a turn (`jete exec ... claude`) writes its prompt to `prompts/N`,
+/// The fake host's script. `mime wait` prints the files of `inbox/` after
+/// `--after` (all without it) and leaves them; `mime ack` removes those up to
+/// `--upto`; a turn (`jete exec ... claude`) writes its prompt to `prompts/N`,
 /// waits while `hold` exists, and prints a result; asking for HEAD answers
 /// with the file `head`, and a turn changes it if `push` exists.
 const SCRIPT: &str = r#"#!/bin/bash
@@ -27,12 +29,23 @@ case "$cmd" in
     case "$1" in
       log) exit 0 ;;
       wait)
+        after=""
+        while [ $# -gt 0 ]; do [ "$1" = "--after" ] && after="$2"; shift; done
         for i in $(seq 1 30); do
-          f=$(ls "$d/inbox" 2>/dev/null | sort | head -n 1)
-          if [ -n "$f" ]; then cat "$d/inbox/$f"; rm "$d/inbox/$f"; exit 0; fi
+          out=""
+          for f in $(ls "$d/inbox" 2>/dev/null | sort); do
+            if [ -z "$after" ] || [[ "$f" > "$after" ]]; then out="$out$(cat "$d/inbox/$f")"$'\n'; fi
+          done
+          if [ -n "$out" ]; then printf '%s' "$out"; exit 0; fi
           sleep 0.1
         done
         echo "no message within the time" >&2; exit 1 ;;
+      ack)
+        while [ $# -gt 0 ]; do [ "$1" = "--upto" ] && upto="$2"; shift; done
+        for f in $(ls "$d/inbox" 2>/dev/null | sort); do
+          if [ "$f" = "$upto" ] || [[ "$f" < "$upto" ]]; then rm -f "$d/inbox/$f"; fi
+        done
+        exit 0 ;;
     esac ;;
   */jete)
     case " $* " in
@@ -77,7 +90,7 @@ impl Fake {
     /// Puts a message in the agent's inbox.
     fn deliver(&self, id: &str, from: &str, ty: &str, body: Value) {
         let m = json!({"id": id, "from": from, "type": ty, "body": body});
-        std::fs::write(self.dir.join("inbox").join(id), format!("{m}\n")).unwrap();
+        std::fs::write(self.dir.join("inbox").join(id), format!("{m}")).unwrap();
     }
 
     fn prompt(&self, n: usize) -> Option<String> {
@@ -141,10 +154,44 @@ fn agent() -> Agent {
 struct Running {
     reports: mpsc::UnboundedReceiver<Report>,
     stop: watch::Sender<bool>,
+    ctl: mpsc::UnboundedSender<Control>,
+    /// The agent as regisseur last saved it.
+    saved: Arc<Mutex<Agent>>,
 }
 
 fn run(fake: &Fake, agent: Agent) -> Running {
-    let (tx, reports) = mpsc::unbounded_channel();
+    run_with(fake, agent, false, true)
+}
+
+/// Starts a runner; `save` is whether regisseur, here, saves what the runner
+/// reports (if not, it never answers that it has).
+fn run_with(fake: &Fake, agent: Agent, parked: bool, save: bool) -> Running {
+    let (tx, mut raw) = mpsc::unbounded_channel();
+    let (fwd, reports) = mpsc::unbounded_channel();
+    let saved = Arc::new(Mutex::new(agent.clone()));
+    let keep = saved.clone();
+    tokio::spawn(async move {
+        while let Some(r) = raw.recv().await {
+            let r = match r {
+                Report::Received { agent, saved } => {
+                    if save {
+                        *keep.lock().unwrap() = (*agent).clone();
+                        let _ = saved.send(());
+                    }
+                    Report::Progress(agent)
+                }
+                Report::Progress(a) => {
+                    if save {
+                        *keep.lock().unwrap() = (*a).clone();
+                    }
+                    Report::Progress(a)
+                }
+                r => r,
+            };
+            let _ = fwd.send(r);
+        }
+    });
+    let (ctl, ctl_rx) = mpsc::unbounded_channel();
     let (stop, stop_rx) = watch::channel(false);
     let runner = Runner {
         host: fake.host(),
@@ -156,12 +203,17 @@ fn run(fake: &Fake, agent: Agent) -> Running {
         wait_after: vec!["question".into()],
         reports: tx,
         stop: stop_rx,
-        ctl: mpsc::unbounded_channel().1,
-        parked: false,
+        ctl: ctl_rx,
+        parked,
         hold: Default::default(),
     };
     tokio::spawn(runner.run());
-    Running { reports, stop }
+    Running {
+        reports,
+        stop,
+        ctl,
+        saved,
+    }
 }
 
 impl Running {
@@ -198,13 +250,13 @@ impl Running {
 async fn a_note_to_an_agent_mid_turn_is_its_next_prompt() {
     let fake = Fake::new("mid-turn");
     std::fs::write(fake.dir.join("hold"), "").unwrap();
-    fake.deliver("01T", "system", "task", json!({"ticket": "t"}));
+    fake.deliver("01A", "system", "task", json!({"ticket": "t"}));
     let mut run = run(&fake, agent());
 
     // The first turn is running; the note arrives meanwhile and interrupts
     // nothing.
     let first = fake.prompt_after_wait(1).await;
-    assert!(first.contains("task 01T"), "{first}");
+    assert!(first.contains("task 01A"), "{first}");
     fake.deliver(
         "01N00000000000000000000001",
         "human",
@@ -318,7 +370,7 @@ async fn a_proposed_wakes_nobody_and_rides_with_the_next_message() {
 
     // The agent waits, as in review: the answer to its proposal starts no turn.
     fake.deliver(
-        "01P1",
+        "01A1",
         "system",
         "proposed",
         json!({"ticket": "x", "outcome": "draft"}),
@@ -330,7 +382,7 @@ async fn a_proposed_wakes_nobody_and_rides_with_the_next_message() {
     fake.deliver("01N1", "human", "note", json!({"text": "Hello"}));
     let p = fake.prompt_after_wait(1).await;
     assert!(
-        p.contains("proposed 01P1") && p.contains("note 01N1"),
+        p.contains("proposed 01A1") && p.contains("note 01N1"),
         "{p}"
     );
     run.turn().await;
@@ -384,7 +436,7 @@ fn a_proposal_is_what_an_author_writes() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_turn_says_the_types_of_the_messages_it_started_on() {
     let fake = Fake::new("for");
-    fake.deliver("01T", "system", "task", json!({"ticket": "t"}));
+    fake.deliver("01A", "system", "task", json!({"ticket": "t"}));
     let mut run = run(&fake, agent());
     assert_eq!(run.started_for().await, ["task"]);
     run.turn().await;
@@ -424,4 +476,86 @@ fn the_schema_of_a_proposed_review() {
             &json!({"pull_request": pr, "verdict": "approve", "text": "x", "head": "abc"})
         )
     );
+}
+
+fn inbox_files(fake: &Fake) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(fake.dir.join("inbox"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    v.sort();
+    v
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_read_but_not_saved_before_a_restart_is_in_the_next_turn() {
+    let fake = Fake::new("unsaved");
+    fake.deliver("01N1", "human", "note", json!({"text": "Hello"}));
+    // Regisseur never saves what the runner reports, and stops it.
+    let first = run_with(&fake, agent(), true, false);
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    first.stop.send(true).unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(inbox_files(&fake), ["01N1"], "it was acknowledged unsaved");
+    assert!(fake.prompt(1).is_none());
+
+    // The restart, from the state saved before: the message is read again.
+    let again = run(&fake, first.saved.lock().unwrap().clone());
+    let p = fake.prompt_after_wait(1).await;
+    assert!(p.contains("note 01N1"), "{p}");
+    again.stop.send(true).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_saved_and_acknowledged_is_not_in_a_turn_twice() {
+    let fake = Fake::new("twice");
+    fake.deliver("01N1", "human", "note", json!({"text": "Hello"}));
+    let mut first = run(&fake, agent());
+    fake.prompt_after_wait(1).await;
+    first.turn().await;
+    assert!(inbox_files(&fake).is_empty(), "{:?}", inbox_files(&fake));
+    first.stop.send(true).unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let saved = first.saved.lock().unwrap().clone();
+    let again = run(&fake, saved.clone());
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    assert!(fake.prompt(2).is_none(), "{:?}", fake.prompt(2));
+    // Saved but not acknowledged (it died between): skipped by its place, and
+    // removed by the next acknowledgement.
+    fake.deliver("01N1", "human", "note", json!({"text": "Hello"}));
+    again.stop.send(true).unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut again = run(&fake, saved);
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    assert!(fake.prompt(2).is_none(), "{:?}", fake.prompt(2));
+    fake.deliver("01N2", "human", "note", json!({"text": "More"}));
+    let p = fake.prompt_after_wait(2).await;
+    assert!(p.contains("note 01N2") && !p.contains("01N1"), "{p}");
+    again.turn().await;
+    assert!(inbox_files(&fake).is_empty(), "{:?}", inbox_files(&fake));
+    again.stop.send(true).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wait_dropped_at_go_then_a_message_reaches_the_next_turn() {
+    let fake = Fake::new("go");
+    let mut a = agent();
+    a.session = Some("s-1".into());
+    // Parked, with a wait running; a message wakes it, and `Go` drops the wait.
+    let mut run = run_with(&fake, a, true, true);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    fake.deliver("01N1", "human", "note", json!({"text": "First"}));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(fake.prompt(1).is_none(), "a parked agent started a turn");
+    run.ctl.send(Control::Go).unwrap();
+    let p = fake.prompt_after_wait(1).await;
+    assert!(p.contains("note 01N1"), "{p}");
+    run.turn().await;
+    // A few seconds after, the second one starts a turn.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    fake.deliver("01N2", "human", "note", json!({"text": "Second"}));
+    let p = fake.prompt_after_wait(2).await;
+    assert!(p.contains("note 01N2") && !p.contains("01N1"), "{p}");
+    run.stop.send(true).unwrap();
 }

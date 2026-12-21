@@ -16,6 +16,41 @@ pub const MIME: &str = "/usr/local/bin/mime";
 pub const GITHUB_TOKEN: &str = "/usr/local/sbin/github-token";
 pub const AGENT_CREDENTIALS: &str = "/usr/local/sbin/agent-credentials";
 
+async fn read_all<R: tokio::io::AsyncRead + Unpin>(r: Option<R>) -> Vec<u8> {
+    use tokio::io::AsyncReadExt;
+    let mut buf = Vec::new();
+    if let Some(mut r) = r {
+        let _ = r.read_to_end(&mut buf).await;
+    }
+    buf
+}
+
+/// A command still running when its future is dropped: it's sent SIGTERM,
+/// which sudo passes on (SIGKILL it can't: the command would run on,
+/// orphaned), and given a few seconds to end before `kill_on_drop` has its
+/// way.
+struct Ending(Option<tokio::process::Child>);
+
+impl Drop for Ending {
+    fn drop(&mut self) {
+        let Some(mut child) = self.0.take() else {
+            return;
+        };
+        let Some(pid) = child
+            .id()
+            .and_then(|p| rustix::process::Pid::from_raw(p as i32))
+        else {
+            return;
+        };
+        let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
+        if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            rt.spawn(async move {
+                let _ = tokio::time::timeout(std::time::Duration::from_secs(5), child.wait()).await;
+            });
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Host {
     /// What each command runs under: sudo, non-interactive.
@@ -100,14 +135,19 @@ impl Host {
                 .await
                 .map_err(|e| format!("{}: {e}", argv[0]))?;
         }
-        let out = child
-            .wait_with_output()
-            .await
-            .map_err(|e| format!("{}: {e}", argv[0]))?;
+        let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+        let mut guard = Ending(Some(child));
+        let (status, out, err) = tokio::join!(
+            guard.0.as_mut().unwrap().wait(),
+            read_all(stdout),
+            read_all(stderr)
+        );
+        guard.0 = None;
+        let status = status.map_err(|e| format!("{}: {e}", argv[0]))?;
         Ok(Output {
-            code: out.status.code(),
-            stdout: out.stdout,
-            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+            code: status.code(),
+            stdout: out,
+            stderr: String::from_utf8_lossy(&err).into_owned(),
         })
     }
 
@@ -233,23 +273,34 @@ impl Host {
         Ok(String::from_utf8_lossy(&out).trim().to_string())
     }
 
-    /// The messages waiting for `endpoint`; they're then read.
-    pub async fn inbox(&self, endpoint: &str) -> Result<Vec<Value>, String> {
-        Ok(lines(
-            &self.run(&[MIME, "inbox", "--for", endpoint], None).await?,
-        ))
+    /// Removes the messages in `endpoint`'s inbox up to and including `upto`:
+    /// to say they're saved.
+    pub async fn ack(&self, endpoint: &str, upto: &str) -> Result<(), String> {
+        self.run(&[MIME, "ack", "--for", endpoint, "--upto", upto], None)
+            .await
+            .map(drop)
     }
 
-    /// Like inbox, but waits up to `timeout` seconds for a message.
-    pub async fn wait(&self, endpoint: &str, timeout: u64) -> Result<Vec<Value>, String> {
+    /// Waits up to `timeout` seconds for messages in `endpoint`'s inbox after
+    /// `after` (any, without it). They stay there until acknowledged.
+    pub async fn wait(
+        &self,
+        endpoint: &str,
+        after: Option<&str>,
+        timeout: u64,
+    ) -> Result<Vec<Value>, String> {
         let t = timeout.to_string();
-        let argv = [MIME, "wait", "--for", endpoint, "--timeout", &t];
-        let out = self.raw(&argv, None).await?;
+        let mut argv = vec![MIME, "wait", "--for", endpoint, "--timeout", &t];
+        if let Some(a) = after {
+            argv.extend(["--after", a]);
+        }
+        let argv = &argv[..];
+        let out = self.raw(argv, None).await?;
         match out.code {
             Some(0) => Ok(lines(&out.stdout)),
             // Nothing came in time.
             Some(1) if out.stderr.contains("no message within") => Ok(Vec::new()),
-            _ => Err(failed(&argv, &out)),
+            _ => Err(failed(argv, &out)),
         }
     }
 

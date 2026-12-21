@@ -45,6 +45,12 @@ pub enum Report {
     /// before the `Progress` that says it's in a turn, which regisseur can't
     /// tell from the saved state, already in a turn.
     Redo { vm: String },
+    /// Like `Progress`, for messages just taken from the inbox: `saved` is
+    /// answered once the state is saved, so the runner can acknowledge them.
+    Received {
+        agent: Box<Agent>,
+        saved: tokio::sync::oneshot::Sender<()>,
+    },
     /// A turn ended.
     Turn {
         vm: String,
@@ -92,8 +98,8 @@ type Waiting =
 /// The runner's own bookkeeping.
 #[derive(Default)]
 pub struct Hold {
-    /// A wait on the inbox that's running. It's kept until it ends, never
-    /// dropped: a message it took must reach `pending`.
+    /// A wait on the inbox that's running. Dropping it loses nothing: mime
+    /// keeps what it returned until it's acknowledged.
     waiting: Option<Waiting>,
     /// `WakeNeeded` was sent for what's pending.
     wake_sent: bool,
@@ -455,12 +461,39 @@ impl Runner {
         !self.stopped()
     }
 
-    fn took(&mut self, r: Result<Vec<Value>, String>) -> bool {
+    /// Where it has got to in its inbox: the last message it has saved.
+    fn place(&self) -> Option<String> {
+        self.agent
+            .pending
+            .last()
+            .and_then(|m| m["id"].as_str())
+            .map(String::from)
+            .or_else(|| self.agent.seen.clone())
+    }
+
+    /// Adds what arrived to `pending`, has it saved, then acknowledges it.
+    async fn took(&mut self, r: Result<Vec<Value>, String>) -> bool {
         match r {
             Ok(m) if m.is_empty() => true,
             Ok(m) => {
+                let last = m.last().and_then(|m| m["id"].as_str()).map(String::from);
                 self.agent.pending.extend(m);
-                self.progress();
+                let (saved, done) = tokio::sync::oneshot::channel();
+                let sent = self.reports.send(Report::Received {
+                    agent: Box::new(self.agent.clone()),
+                    saved,
+                });
+                // Unsaved, it isn't acknowledged: it's read again.
+                if sent.is_ok()
+                    && tokio::time::timeout(Duration::from_secs(60), done)
+                        .await
+                        .is_ok_and(|r| r.is_ok())
+                    && let Some(id) = last
+                    && let Err(e) = self.host.ack(&self.agent.vm, &id).await
+                {
+                    // Skipped by `after` meanwhile; the next ack removes it.
+                    eprintln!("regisseur: {}: acknowledging {id}: {e}", self.agent.vm);
+                }
                 true
             }
             Err(e) => {
@@ -492,14 +525,16 @@ impl Runner {
                 let _ = self.reports.send(Report::WakeNeeded { vm: vm.clone() });
             }
             if self.hold.waiting.is_none() {
-                let (host, v) = (self.host.clone(), vm.clone());
-                self.hold.waiting = Some(Box::pin(async move { host.wait(&v, WAIT).await }));
+                let (host, v, after) = (self.host.clone(), vm.clone(), self.place());
+                self.hold.waiting = Some(Box::pin(async move {
+                    host.wait(&v, after.as_deref(), WAIT).await
+                }));
             }
             let waiting = self.hold.waiting.as_mut().unwrap();
             tokio::select! {
                 r = waiting => {
                     self.hold.waiting = None;
-                    if !self.took(r) {
+                    if !self.took(r).await {
                         let _ = tokio::time::timeout(
                             Duration::from_secs(WAIT_ERROR),
                             stopping(&mut stop),
@@ -517,13 +552,8 @@ impl Runner {
                 _ = stopping(&mut stop) => {}
             }
         }
-        // A wait still running isn't dropped with what it may have taken: it
-        // gets a moment to hand it over.
-        if let Some(mut w) = self.hold.waiting.take()
-            && let Ok(r) = tokio::time::timeout(Duration::from_millis(100), &mut w).await
-        {
-            self.took(r);
-        }
+        // A wait still running is dropped: it loses nothing.
+        self.hold.waiting = None;
         let n = batch(&self.agent.pending);
         let messages: Vec<Value> = self.agent.pending.drain(..n).collect();
         if let Some(id) = messages.last().and_then(|m| m["id"].as_str()) {

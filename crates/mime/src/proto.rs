@@ -32,18 +32,30 @@ pub enum Request {
         #[serde(default, rename = "as", skip_serializing_if = "Option::is_none")]
         as_: Option<String>,
     },
-    /// The messages waiting for the caller, which are then read.
+    /// The messages waiting for the caller, after `after` if given, oldest
+    /// first. They stay until acknowledged.
     Inbox {
         /// On the control socket: whose (default: human).
         #[serde(default, rename = "for", skip_serializing_if = "Option::is_none")]
         for_: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<String>,
     },
     /// Like `Inbox`, but waits until there is at least one.
     Wait {
         #[serde(default, rename = "for", skip_serializing_if = "Option::is_none")]
         for_: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         timeout_s: Option<u64>,
+    },
+    /// Control only: removes the messages in an inbox up to and including
+    /// `upto`.
+    Ack {
+        #[serde(default, rename = "for", skip_serializing_if = "Option::is_none")]
+        for_: Option<String>,
+        upto: String,
     },
     /// Control only, with the VM's listening socket passed alongside.
     Attach { vm: String, config: Config },

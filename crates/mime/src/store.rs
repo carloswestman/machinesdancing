@@ -1,6 +1,6 @@
 //! Messages on disk: the record, every message accepted or refused, in
 //! order, one JSON line each, a file per day; and an inbox per endpoint,
-//! a file per message not yet read.
+//! a file per message not yet acknowledged.
 
 use std::fs;
 use std::io::{self, Write};
@@ -137,29 +137,57 @@ impl Store {
         fs::rename(tmp, dir.join(format!("{}.json", m.id)))
     }
 
-    /// Takes every message in `endpoint`'s inbox, oldest first. They're no
-    /// longer in it; [`Store::deliver`] them again if they can't be handed on.
-    pub fn take(&self, endpoint: &str) -> io::Result<Vec<Message>> {
+    fn names(&self, endpoint: &str) -> io::Result<(PathBuf, Vec<String>)> {
         let dir = self.inbox(endpoint);
         let mut names: Vec<String> = match fs::read_dir(&dir) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((dir, Vec::new())),
             r => r?
                 .filter_map(|e| e.ok()?.file_name().into_string().ok())
                 .filter(|n| n.ends_with(".json") && !n.starts_with('.'))
                 .collect(),
         };
         names.sort();
+        Ok((dir, names))
+    }
+
+    /// The messages in `endpoint`'s inbox with an id greater than `after`
+    /// (all, without it), oldest first. They stay until [`Store::ack`].
+    pub fn list(&self, endpoint: &str, after: Option<&str>) -> io::Result<Vec<Message>> {
+        let (dir, names) = self.names(endpoint)?;
         let mut out = Vec::new();
         for name in names {
+            let id = name.trim_end_matches(".json");
+            if after.is_some_and(|a| id <= a) {
+                continue;
+            }
             let path = dir.join(&name);
-            let bytes = fs::read(&path)?;
-            fs::remove_file(&path)?;
+            let bytes = match fs::read(&path) {
+                Ok(b) => b,
+                // Acknowledged between the listing and the read.
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e),
+            };
             match serde_json::from_slice(&bytes) {
                 Ok(m) => out.push(m),
-                Err(e) => eprintln!("mime: dropped unreadable {}: {e}", path.display()),
+                Err(e) => eprintln!("mime: skipped unreadable {}: {e}", path.display()),
             }
         }
         Ok(out)
+    }
+
+    /// Removes the messages in `endpoint`'s inbox up to and including
+    /// `upto`. Those already gone are no matter.
+    pub fn ack(&self, endpoint: &str, upto: &str) -> io::Result<()> {
+        let (dir, names) = self.names(endpoint)?;
+        for name in names {
+            if name.trim_end_matches(".json") <= upto {
+                match fs::remove_file(dir.join(&name)) {
+                    Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -227,15 +255,23 @@ mod tests {
     }
 
     #[test]
-    fn inboxes_hand_messages_on_once_in_order() {
+    fn inboxes_keep_messages_until_acknowledged() {
         let d = dir("inbox");
         let s = Store::open(&d).unwrap();
         let (a, b) = (message(&s, "one"), message(&s, "two"));
         s.deliver("human", &b).unwrap();
         s.deliver("human", &a).unwrap();
-        assert_eq!(s.take("human").unwrap(), vec![a, b]);
-        assert!(s.take("human").unwrap().is_empty());
-        assert!(s.take("nobody").unwrap().is_empty());
+        assert_eq!(s.list("human", None).unwrap(), vec![a.clone(), b.clone()]);
+        assert_eq!(s.list("human", None).unwrap().len(), 2);
+        assert_eq!(s.list("human", Some(&a.id)).unwrap(), vec![b.clone()]);
+        assert!(s.list("human", Some(&b.id)).unwrap().is_empty());
+        s.ack("human", &a.id).unwrap();
+        s.ack("human", &a.id).unwrap();
+        assert_eq!(s.list("human", None).unwrap(), vec![b.clone()]);
+        s.ack("human", &b.id).unwrap();
+        assert!(s.list("human", None).unwrap().is_empty());
+        assert!(s.list("nobody", None).unwrap().is_empty());
+        s.ack("nobody", &b.id).unwrap();
         fs::remove_dir_all(d).unwrap();
     }
 
