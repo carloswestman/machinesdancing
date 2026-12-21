@@ -76,7 +76,8 @@ jobs:
           [[ $tag == *-* ]] && echo "prerelease=--prerelease" >> "$GITHUB_OUTPUT" || true
           # Binaries say the tag's version (--version): the workspace's, set here.
           sed -i "0,/^version = .*/s//version = \"${tag#v}\"/" Cargo.toml
-          cargo update --workspace --offline
+          # cargo build (not --locked) then records the new version in Cargo.lock
+          # for the workspace's own crates; dependencies stay as locked.
       - name: The web app's front end
         working-directory: web
         run: npm ci --ignore-scripts && npm run build
