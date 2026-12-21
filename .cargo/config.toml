@@ -8,8 +8,8 @@ target = "x86_64-unknown-linux-musl"
 # rust-lld ships with Rust, so Rust needs no cross toolchain on the Mac. C that
 # crates build (ring, for barre's TLS) is compiled by zig, below.
 linker = "rust-lld"
-# `cargo test` and `cargo run` execute the binary on hemlock, which has KVM.
-runner = "scripts/hemlock-run"
+# `cargo test` and `cargo run` execute the binary on the host (`MD_HOST`), which has KVM.
+runner = "scripts/host-run"
 
 # The C compiler and archiver for the target, for crates that build C. zig
 # cross-compiles to musl from the Mac (brew install zig).

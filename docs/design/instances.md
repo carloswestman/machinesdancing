@@ -303,7 +303,7 @@ With one instance on a host, nothing changes but where `total` is set.
 
 The instance names credentials; the host holds their values.
 
-- **Where:** files on hemlock under `/etc/machinesdancing/credentials/<name>/`, readable only by
+- **Where:** files on the host under `/etc/machinesdancing/credentials/<name>/`, readable only by
   root. What the host mints from them goes to barre (`/run/barre/credentials`), never to the VM.
 - **Who puts them there:** the human, from outside both repos. Neither this repo nor the instance
   holds a secret. The `credentials` Ansible role makes the directory; for a GitHub App,
@@ -314,7 +314,7 @@ The instance names credentials; the host holds their values.
 ## Open questions
 
 1. **Getting values onto the host.** By hand, or Ansible with a vault kept in the instance repo.
-   hemlock is configured only through Ansible, which favours the vault.
+   the host is configured only through Ansible, which favours the vault.
 2. **The instance on the host.** When regisseur reads the instance on the host, how its checkout is
    kept current: pulled on merge, or deployed like the rest of the host's configuration.
 3. **Moving an instance.** Taking one to a host of its own: its credentials, its regisseur state

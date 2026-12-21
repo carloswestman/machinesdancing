@@ -9,7 +9,7 @@ rust-version = "1.99"
 publish = false
 license = "Apache-2.0"
 
-# Debug builds are copied to hemlock on every run: keep line numbers for
+# Debug builds are copied to the host on every run: keep line numbers for
 # backtraces, drop the rest of the debug info.
 [profile.dev]
 debug = "line-tables-only"

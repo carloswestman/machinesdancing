@@ -78,7 +78,7 @@ flowchart LR
         agent[Agent program] -- runs --> cli[mime CLI]
         ja[jete-agent]
     end
-    subgraph host[hemlock]
+    subgraph host[the host]
         bus[mime serve<br/>channels, schemas, inboxes, record]
         setup[claude-vm, later regisseur<br/>sets the VM up]
         runner[runner<br/>for regisseur; claude-vm today]
@@ -104,7 +104,7 @@ VM's user, and passes the listening socket to `mime serve` over its Unix socket.
 needs access to jete's jails. Any process in the VM can use it: identity is the
 VM, not the process, as with barre.
 
-Checked on hemlock, with Python stand-ins for both sides, in a VM booted by `barre-vm run`:
+Checked on the host, with Python stand-ins for both sides, in a VM booted by `barre-vm run`:
 
 - **Guest to host works through the jailer.** A connection to CID 2, port 1025, from the
   unprivileged `agent` user, arrives at `<jail>/root/v.sock_1025`. Each guest connection is its own
@@ -241,7 +241,7 @@ message must be allowed by both.
 
 mime holds a message until its recipient reads it. How it reaches an agent program depends on the
 program, so it's the runner's job, configured per program. Two ways, checked with Claude Code in a
-VM on hemlock:
+VM on the host:
 
 1. **Between turns, for every program.** Each turn is a run of the program that exits; the next
    continues the same session with a new prompt (`claude -p --resume ID`, `opencode run
@@ -328,7 +328,7 @@ The guest image has the `mime` binary, the same one, and its skill, in `agent`'s
 
 | | Goal | Done when |
 |---|---|---|
-| B1 | Ask the human | On a real ticket, Claude Code in a VM asks the human a question with `mime send`, and ends its turn. The human answers on hemlock with `mime send`. `claude-vm` continues the session with the answer, and the agent finishes the ticket and sends `ready-for-review`. A message of an undeclared type, to an undeclared recipient, or breaking its schema is refused with a reason the agent acts on. Every message is in the record. |
+| B1 | Ask the human | On a real ticket, Claude Code in a VM asks the human a question with `mime send`, and ends its turn. The human answers on the host with `mime send`. `claude-vm` continues the session with the answer, and the agent finishes the ticket and sends `ready-for-review`. A message of an undeclared type, to an undeclared recipient, or breaking its schema is refused with a reason the agent acts on. Every message is in the record. |
 | B2 | Agent to agent | Two VMs in different roles exchange messages over a declared channel, and a channel that isn't declared is refused. |
 
 B1 is done. On a ticket to mention mime in the README, the agent asked whether to list it with
@@ -336,7 +336,7 @@ the tools that exist or with what's coming, and ended its turn. The human answer
 `mime send answer`. `claude-vm` gave the answer to the agent as its next prompt, and the agent
 opened #43 and sent `ready-for-review` linking it. The record holds all three messages. Nothing
 was refused on that ticket. Refusals and their reasons were checked in the bus tests and from a VM
-on hemlock: an undeclared type or recipient, a body breaking its schema, and a VM sending as
+on the host: an undeclared type or recipient, a body breaking its schema, and a VM sending as
 someone else. How it's run: [claude-code.md](../guides/claude-code.md#talking-to-it-mime).
 
 ## Open questions

@@ -26,7 +26,7 @@ syncing clones) are done by the system, not by agents told to remember them.
 ```mermaid
 flowchart LR
     human([Human])
-    subgraph outside[Outside hemlock]
+    subgraph outside[Outside the host]
         direction TB
         internet[(Internet<br/>model API, registries)]
         product[(Product repos<br/>the code agents work on)]
@@ -34,7 +34,7 @@ flowchart LR
         ext[(GitHub, Jira<br/>code host, tracker)]
     end
 
-    subgraph host[Host: hemlock]
+    subgraph host[Host]
         view[Web app<br/>the human's view: agents, messages, connections]
         cp[regisseur<br/>control plane: workflows, roles, connectors]
         runner[Runner, part of regisseur<br/>runs agent programs, through harness adapters]
@@ -295,7 +295,7 @@ each tool through its interface, and nothing depends on it, so the system runs w
 - **Acts, narrowly:** answer an agent's question, sent as `human` through mime like any message,
   checked and recorded the same way; ask regisseur to stop an agent. Nothing else. Merges and
   approvals stay where they are, on GitHub (principle 8).
-- **Reached** only on one configured address, the tailnet's on hemlock, as the human, with no login
+- **Reached** only on one configured address, the tailnet's on the host, as the human, with no login
   for now. Anyone who reaches it acts as the human, so access to it is as sensitive as the
   human's GitHub account; no µVM can reach it, and every request is checked for its `Host` and
   `Origin`, and every write for a CSRF token.
@@ -351,20 +351,20 @@ checks it.
 Questions 1, 3, 4, 7, 8 and 10 are answered and built: [regisseur.md](design/regisseur.md) says
 how. They stay here, struck through, with the answer, so the reasoning isn't lost.
 
-1. ~~**Events on hemlock.**~~ Answered: regisseur polls GitHub and the work repo every minute,
+1. ~~**Events on the host.**~~ Answered: regisseur polls GitHub and the work repo every minute,
    and correctness rests on its reconcile loop, not on events
    ([regisseur.md](design/regisseur.md#why-a-reconcile-loop)). Webhooks could be added later as a
    signal to run the loop sooner.
 2. **Model access.** For now, Claude Code with a Claude subscription, through a token from
    `claude setup-token`, which barre sets on the VM's requests (G2), so the VM holds none
    (`scripts/claude-vm`). Check the subscription's terms before VMs run work for anyone else.
-3. ~~**Where the control plane runs.**~~ Answered: regisseur is its own service on hemlock
+3. ~~**Where the control plane runs.**~~ Answered: regisseur is its own service on the host
    ([regisseur.md](design/regisseur.md#scope)).
 4. ~~**Ticket format.**~~ Answered: a Markdown file with front matter in the work repo, checked
    against `ticket.json`, each change of state a commit
    ([regisseur.md](design/regisseur.md#tickets)).
 5. **One host or many.** Designed in [pool.md](design/pool.md): one owner's machines are a pool,
-   with slots per host, and instances run on it. Not built: everything runs on hemlock.
+   with slots per host, and instances run on it. Not built: everything runs on the host.
 6. **The web app's stack.** Settled in [web-app.md](design/web-app.md): a Rust binary on hyper,
    a React front end embedded in it, and a viewer socket in each tool for live updates.
 7. ~~**regisseur's workflow engine.**~~ Answered: our own, a reconcile loop with rules as
@@ -373,7 +373,7 @@ how. They stay here, struck through, with the answer, so the reasoning isn't los
    long-running workflows (restarts, retries, timers, waiting on people), which the work lifecycle
    needs. Against it: rules are configuration here and Temporal workflows are code, so regisseur
    would interpret the rules; ticket state must stay in the work repo, with Temporal holding only
-   where each workflow has got to; it's a server and a database to run on hemlock; and its Rust
+   where each workflow has got to; it's a server and a database to run on the host; and its Rust
    support needs checking. *Before* rules stay in mime either way: they sit on the message's path.
    To try at step 7 of the build order, with the four example rules above.
 8. ~~**Budgets.**~~ Answered: each role has a budget of turns, tokens and minutes per turn, and a
@@ -387,7 +387,7 @@ how. They stay here, struck through, with the answer, so the reasoning isn't los
    between turns, so no snapshot is needed.
 10. ~~**How many agents at once.**~~ Answered: `max_agents` in the instance, counting every agent,
     the lead included, and a queue for tickets waiting for a slot
-    ([regisseur.md](design/regisseur.md#budgets)). The question was: hemlock's memory and CPUs set
+    ([regisseur.md](design/regisseur.md#budgets)). The question was: the host's memory and CPUs set
     a limit, and 512 MiB per VM is
     already tight for Claude Code. regisseur needs a concurrency limit, and a queue for tickets
     waiting for a slot.

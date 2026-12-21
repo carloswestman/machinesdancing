@@ -68,7 +68,7 @@ In the first instance the agent works on the code that contains it. That is safe
 the agent does takes effect before the human acts:
 
 - **The agent can't merge** ([repo-access.md](design/repo-access.md#trust-model)).
-- **New code runs only when the human installs it.** hemlock changes only through Ansible, which
+- **New code runs only when the human installs it.** The host changes only through Ansible, which
   the human applies. A µVM runs the binaries already installed, never the ones it just wrote.
 - **No CI runs the agent's code with secrets.** The repo has no CI today, and without the
   `workflows` permission the agent can't add any.

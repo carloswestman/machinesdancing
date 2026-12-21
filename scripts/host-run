@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# hemlock-run: cargo runner that executes a Linux binary on the KVM host.
+# host-run: cargo runner that executes a Linux binary on the KVM host.
 #
 # Cargo calls this with the path of a freshly built binary (a test, or a
 # `cargo run` target) followed by its arguments, because .cargo/config.toml
@@ -13,28 +13,41 @@
 # Uploads are compressed: debug binaries shrink about four times.
 #
 # Environment:
-#   JETE_HOST       SSH host to run on (default: hemlock)
+#   MD_HOST         SSH host to run on (no default). JETE_HOST still works as
+#                   an alias, with a deprecation note.
 #   JETE_RUN_SUDO   set to 1 to run the binary under sudo on the host
 #   RUST_BACKTRACE, RUST_LOG, RUST_TEST_THREADS are forwarded if set.
 #
-# On Linux without JETE_HOST, as in an agent's VM, the binary runs in place:
+# On Linux without MD_HOST, as in an agent's VM, the binary runs in place:
 # it's already on a Linux machine, and the VM can't reach the host.
 
 set -euo pipefail
 
 if [[ $# -lt 1 ]]; then
-  echo "usage: hemlock-run <binary> [args...]" >&2
+  echo "usage: host-run <binary> [args...]" >&2
   exit 2
 fi
 
-if [[ $(uname -s) == Linux && -z ${JETE_HOST:-} ]]; then
+if [[ -z ${MD_HOST:-} && -n ${JETE_HOST:-} ]]; then
+  echo "host-run: JETE_HOST is deprecated; set MD_HOST instead." >&2
+  MD_HOST=$JETE_HOST
+fi
+
+if [[ $(uname -s) == Linux && -z ${MD_HOST:-} ]]; then
   if [[ ${JETE_RUN_SUDO:-0} == 1 ]]; then
     exec sudo "$@"
   fi
   exec "$@"
 fi
 
-host=${JETE_HOST:-hemlock}
+if [[ -z ${MD_HOST:-} ]]; then
+  echo "host-run: MD_HOST is not set. Set it to the SSH host that runs the tests" >&2
+  echo "(export MD_HOST=host.example.net), or run the tests on a Linux machine" >&2
+  echo "with KVM, where they run in place." >&2
+  exit 1
+fi
+
+host=$MD_HOST
 binary=$1
 shift
 hash=$(shasum -a 256 "$binary" | cut -c1-16)

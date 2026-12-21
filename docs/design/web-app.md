@@ -45,9 +45,9 @@ the human's, asked and answered over mime; each says so below.
 |---|---|---|
 | Server | One Rust binary, `webapp`, on **hyper directly** (as barre and regisseur use it), with a small router of our own. See [axum?](#why-hyper-and-not-axum). | The routes are few; hyper is already in the tree. |
 | Browser side | React and TypeScript, built with Vite. Tailwind and Radix primitives (the shadcn/ui way: components copied into the repo, not a dependency). Motion for transitions. Recharts for charts. React Flow for the live graph. three.js only later, as a showcase view. The human's choice (option B). | A UI the human runs the system from every day: the graph, charts and timelines need a real front end. |
-| Build | Node only on the build machine. `npm ci --ignore-scripts` from a lock file, Vite builds static assets, and they are embedded in the Rust binary. hemlock gets one static binary, installed by Ansible like the others, and never runs Node or npm. | Same install story as every tool; npm's supply chain stays off the host that holds credentials. |
+| Build | Node only on the build machine. `npm ci --ignore-scripts` from a lock file, Vite builds static assets, and they are embedded in the Rust binary. The host gets one static binary, installed by Ansible like the others, and never runs Node or npm. | Same install story as every tool; npm's supply chain stays off the host that holds credentials. |
 | Origin | The binary serves the app and a JSON and SSE API on **one origin**. No third-party CDN, font or script: everything is in the binary. | Nothing to fetch from outside, nothing to allow; a strict CSP is possible. |
-| Where it listens | On **one configured address**, in the host's configuration (the file Ansible writes), not the instance: on hemlock, its tailnet address. Never on localhost, the LAN or the µVM network, and it refuses to start if the address is one of those. The human's choice. | Reachability is the boundary. It works on any private network, and it doesn't depend on Tailscale. |
+| Where it listens | On **one configured address**, in the host's configuration (the file Ansible writes), not the instance: on the host, its tailnet address. Never on localhost, the LAN or the µVM network, and it refuses to start if the address is one of those. The human's choice. | Reachability is the boundary. It works on any private network, and it doesn't depend on Tailscale. |
 | Who is the human | Whoever reaches it. **No login.** There is one human for now. The human's choice. An identity layer comes with more people or with approvals ([later](#later)). | Honest about the threat: it is the same as access to the tailnet. The checks below cover the browser, which is inside the network when a website isn't. |
 | Where it runs | A systemd service under its own user, `webapp`, sandboxed, with no network but its listening address and the Unix sockets. | A web app serving a browser is the most exposed thing on the host; it must hold nothing. |
 | Access to the tools | A **viewer socket** in each of regisseur, mime and barre: beside its control socket, the same protocol, a short list of operations, group access for `webapp`. The human's choice. | Each tool narrows what its client can do; the web app holds no root and no broader access ([below](#what-each-tool-adds)). |
@@ -152,7 +152,7 @@ app ([Reach](#who-can-reach-it)).
 ```mermaid
 flowchart LR
     human([Human: browser on the tailnet])
-    subgraph host[hemlock]
+    subgraph host[the host]
         subgraph web[webapp, user webapp, sandboxed]
             srv[webapp<br/>hyper: API, SSE, embedded SPA]
         end
@@ -281,7 +281,7 @@ Where the numbers come from:
 ## W3: what each dashboard number is made of
 
 Written before W3, from the code at the time (regisseur's `events.rs` and `serve.rs`, mime's
-`store.rs` and `serve.rs`), not from a real record: nothing here has been measured on hemlock.
+`store.rs` and `serve.rs`), not from a real record: nothing here has been measured on the host.
 **The default range is the last 7 days** (the human's decision), changeable in the page. Names
 below are the events' `event` field (regisseur) and the record lines' `type`, `outcome` and
 `from` (mime). A ticket's events are found by their `ticket` field; mime's lines have no ticket
@@ -354,7 +354,7 @@ from the day of the starting id, every line parsed as JSON, those after `after` 
 between calls: no filter, so a client that wants one type reads them all. regisseur's `spent()`
 reads *all* the days from the first (it is used by `ls` for the finished tickets), which grows
 without bound. Sizes below are estimates from the shapes above, not measurements; check them
-on the hemlock record before relying on them:
+on the host record before relying on them:
 
 - an event is about 250 bytes (`message`, `ticket.state`) to 600 (`turn.ended` with `usage`);
   a mime line is about 300 bytes plus the body, up to the body limit.
@@ -443,16 +443,16 @@ Against that:
 ### Who can reach it
 
 - It listens on **one configured address** (`listen = "100.x.y.z:8080"`, in the host's configuration file that Ansible writes, not in the instance), the
-  tailnet's on hemlock. Not on `0.0.0.0`, not on localhost, not on the LAN. At start it refuses
+  tailnet's on the host. Not on `0.0.0.0`, not on localhost, not on the LAN. At start it refuses
   an address that is loopback, unspecified, in jete's µVM range (`10.200.0.0/16`) or not
-  assigned to the host. It works the same on any private network; Tailscale is how hemlock
+  assigned to the host. It works the same on any private network; Tailscale is how the host
   happens to provide one, and the app reads no Tailscale header.
 - **No µVM can reach it.** Every µVM's traffic is handed to barre's port on its own `.1` by jete's
   firewall (an `nftables` redirect), where barre decides by *name*; the host's input chain lets
   in only that port, and nothing is forwarded to the host's other addresses
   ([jete.md](jete.md), M2). A µVM that connects to the tailnet address is redirected to barre,
   which has no rule for it and refuses it. A µVM given `--host-port` or `--allow` rules by hand
-  reaches only what they name, and none names the web app. A test on hemlock checks it from a
+  reaches only what they name, and none names the web app. A test on the host checks it from a
   µVM: a connection to the listening address and port fails, with barre's refusal in its log. It
   stays true as long as no instance allows that address: regisseur and barre don't, and the
   design of any role that did would have to say so.
@@ -510,7 +510,7 @@ boundary, and why identity is the first thing [later](#later).
 ## Running it
 
 Like the others: a static binary built on the Mac (the front end through Node there), installed
-on hemlock by Ansible (`scripts/install-webapp`), and `webapp serve` as a systemd service under
+on the host by Ansible (`scripts/install-webapp`), and `webapp serve` as a systemd service under
 its own user.
 
 - The user `webapp` is in the group that owns each viewer socket, and nothing else. The service
@@ -539,7 +539,7 @@ its own user.
 | | Goal | Done when |
 |---|---|---|
 | W0 | The tools can be watched | regisseur's event record and viewer socket, mime's viewer socket (with `follow` and `send` of `answer` as `human` only) and barre's viewer socket exist, each tested with a plain client as `webapp`: an allowed operation works, anything else is refused, and an answer arrives in the agent's inbox, recorded with `via: "viewer"` and from `human` whatever the request says. regisseur's record holds a real ticket's turns, tokens and state changes. |
-| W1 (done) | Read-only, live | `webapp` on hemlock, reached from the human's laptop over the tailnet, shows the tickets, a ticket's conversation and the live stream while a real ticket runs. A request with a wrong `Host` or `Origin` is refused. Run from a µVM, a connection to its address fails, with barre's refusal in the log. The libraries are checked: versions and licenses listed in the repo. |
+| W1 (done) | Read-only, live | `webapp` on the host, reached from the human's laptop over the tailnet, shows the tickets, a ticket's conversation and the live stream while a real ticket runs. A request with a wrong `Host` or `Origin` is refused. Run from a µVM, a connection to its address fails, with barre's refusal in the log. The libraries are checked: versions and licenses listed in the repo. |
 | W2 (done) | Answer and stop | On a real ticket the agent asks a question; the human sees it first on the dashboard, answers it in the ticket view, and the agent continues. The human stops another ticket from the app. A `POST` without the CSRF token, or from another origin, is refused. Both are in the records: the answer from `human` with `via: "viewer"`, the stop as a commit by regisseur's App saying "stopped by the human". |
 | W3 (done) | The dashboard | The dashboard shows the KPIs and time charts of [The views](#the-views), computed from the records, including the split of cycle time into the agent's and the human's, and they agree with `regisseur ls` and mime's log on a day of real tickets. |
 | W4 (done) | The graph and the timeline | The live graph is the home page and shows a real ticket's messages travelling as they happen, a refusal included, stopping where it was refused; a question waiting, a blocked ticket and a refusal are each unmistakable at a glance, in that order of weight; each ticket has its timeline. It holds its frame budget on a laptop with a day's traffic replayed, reads with `prefers-reduced-motion` on, and the style guide is in the repo. |
@@ -719,7 +719,7 @@ old code.
   waiting, the ticket's side panel): `@xyflow/react` is not shipped, and stays a build-only dev
   dependency for the spike. The libraries are listed in `web/LICENSES.md`.
 
-W3 is done: the human checked its done-when on hemlock. It was built in two pull requests: the events in regisseur
+W3 is done: the human checked its done-when on the host. It was built in two pull requests: the events in regisseur
 (#84), then the dashboard. What was built: `GET /api/metrics` ([The API](#the-api)), the dashboard's
 **Now** (agents and slots, the queue, tickets in review, blocked tickets with their reasons, from
 `ls`) and **Over time** (throughput; cycle time per ticket split into agent time, waiting for the
@@ -768,7 +768,7 @@ marked stale; the aggregates drop what is 35 days old. Recharts 3.11.3 (MIT) bri
 (ISC, BSD-3-Clause) and a Redux toolkit, all listed in `web/LICENSES.md`; the bundle is about
 235 kB gzipped larger.
 
-W2 is done: the human checked each part of its done-when on hemlock. The agent of ticket
+W2 is done: the human checked each part of its done-when on the host. The agent of ticket
 guide-web-app asked where its guide goes; the question was first on the dashboard; the human
 answered it in the ticket view and the agent went on to its pull request (#79). The answer is in
 mime's record from `human` with `via: "viewer"`, and the question in its refs. The human stopped
@@ -797,7 +797,7 @@ the agent's earlier questions). The stop's confirmation says the ticket becomes 
 goes, and a turn in progress is lost (open question 8: a `review` ticket isn't made harder to
 stop). The request body is read only for a `POST`, up to the limit.
 
-W1 is done: the human checked each part of its done-when on hemlock. `webapp` at the host's tailnet
+W1 is done: the human checked each part of its done-when on the host. `webapp` at the host's tailnet
 address on port 8080, from the laptop, showed the tickets (the finished ones too), a ticket's
 conversation and the live stream, and a reload showed the last hour. A request with a wrong `Host`
 or `Origin` was refused with 403. From a µVM, the connection was refused by barre ("no rule for

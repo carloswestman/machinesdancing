@@ -222,7 +222,7 @@ TLS is rustls, with `ring` for cryptography. `ring` compiles C, and the Mac buil
 `x86_64-unknown-linux-musl` with `rust-lld` alone, so the build gains a C cross compiler: zig
 (`brew install zig`), which `.cargo/config.toml` gives the C-building crates through
 `scripts/zig-cc` and `scripts/zig-ar`. Every cargo command stays as it was; binaries stay static,
-built on the Mac, run on hemlock. A pure-Rust provider (RustCrypto's) was the alternative;
+built on the Mac, run on the host. A pure-Rust provider (RustCrypto's) was the alternative;
 `ring` is the better tested.
 
 ### In the VM
@@ -244,7 +244,7 @@ the way out. `/run/agent/github-token` is gone.
 ## The viewer socket
 
 For a viewer of the log, the web app first ([web-app.md](web-app.md)), `barre serve --viewer
-PATH --viewer-group GROUP` also listens on `PATH` (`/run/barre/viewer/viewer.sock` on hemlock),
+PATH --viewer-group GROUP` also listens on `PATH` (`/run/barre/viewer/viewer.sock` on the host),
 mode 0660, for that group. Read only:
 
 | Op | What |
@@ -264,7 +264,7 @@ lines barre already logs.
 | G1 ✓ | By name | A VM with `--egress-proxy` reaches allowed names, on allowed ports, and nothing else; every query and connection is logged; revoking a policy cuts the VM off. |
 | G2 ✓ | Credentials | A VM runs Claude Code on a ticket, through to a pull request, with no secret in the VM: the Claude and GitHub tokens are set by barre. Searching the VM's memory-backed files and environment for either token finds nothing. Every request to those names is logged. |
 
-**G1 is done when**, on hemlock:
+**G1 is done when**, on the host:
 
 ```bash
 id=$(sudo barre-vm run example.com github.com:22)
@@ -287,7 +287,7 @@ later.
 Done: `crates/barre/tests/vm.rs` checks the above with real VMs and barre running in the test, plus
 an allowed address, a mismatched TLS server name, a name that resolves to a private address, an
 address barre never gave out, one VM using another's synthetic address, and a new VM given a
-removed VM's address. Every case is logged with its reason. The service also ran once on hemlock
+removed VM's address. Every case is logged with its reason. The service also ran once on the host
 under its systemd sandbox, behind the installed jete.
 
 **G2 is done:** a ticket, written as for a person, ran in a VM through `claude-vm` and the
@@ -303,14 +303,14 @@ credential refused (502) rather than sent bare.
 
 ## Tests
 
-- **jete, on hemlock, with a stand-in listener instead of barre:** with `--egress-proxy`, TCP to
+- **jete, on the host, with a stand-in listener instead of barre:** with `--egress-proxy`, TCP to
   any address and port, and UDP to port 53, arrive at the listener with their original
   destination; other UDP and ICMP don't arrive; nothing is forwarded; the host's other ports and
   other VMs aren't reachable; `--egress-proxy` with `--allow` is refused.
 - **barre, unit:** SNI parsing (whole, split across reads, malformed, missing, oversized), DNS
   answers per record type, rule parsing and matching, synthetic address allocation, policy files,
   refusal of non-public addresses.
-- **barre, on hemlock, with VMs:**
+- **barre, on the host, with VMs:**
   - allowed names work on their ports (HTTPS, HTTP when allowed, another TCP port);
   - names not allowed neither resolve nor connect; a real address connects only with an address
     rule; a mismatched SNI is refused;
@@ -321,7 +321,7 @@ credential refused (502) rather than sent bare.
 
 ## Open questions
 
-None open for G2. Both checked in a VM on hemlock:
+None open for G2. Both checked in a VM on the host:
 
 1. **Claude Code and `NODE_EXTRA_CA_CERTS`.** It works: Claude Code (2.1.323) trusts barre's
    certificate for `api.anthropic.com` with the variable pointing at the system bundle.

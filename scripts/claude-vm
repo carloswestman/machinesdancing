@@ -32,18 +32,18 @@
 # the last messages it was given, claude-vm waits for the answer, which the
 # human sends on the host:
 #
-#   ssh hemlock sudo mime send answer --to ID <<<'{"text": "..."}'
+#   ssh "$MD_HOST" sudo mime send answer --to ID <<<'{"text": "..."}'
 #
 # Claude Code runs as the unprivileged user `agent`, without permission
 # prompts: the VM and barre are what contain it. The VM is left running;
-# prints its id at the end. Remove it with `ssh hemlock sudo barre-vm rm ID`.
+# prints its id at the end. Remove it with `ssh "$MD_HOST" sudo barre-vm rm ID`.
 #
 # The OAuth token (from `claude setup-token`, on your subscription) is read
 # from CLAUDE_TOKEN_FILE and sent over ssh's stdin to barre's credentials on
 # the host (/run, memory only): never on a command line, never in the VM.
 #
 # Environment:
-#   JETE_HOST          SSH host (default: hemlock)
+#   MD_HOST          SSH host (required)
 #   CLAUDE_TOKEN_FILE  default: ~/.config/machinesdancing/claude-token
 #   CLAUDE_VM_ALLOW    more barre rules, space-separated, e.g.
 #                      "github.com:22,443 *.githubusercontent.com"
@@ -52,7 +52,7 @@
 
 set -euo pipefail
 
-host=${JETE_HOST:-hemlock}
+host=${MD_HOST:?set MD_HOST to the SSH name of the host (export MD_HOST=host.example.net)}
 token=${CLAUDE_TOKEN_FILE:-$HOME/.config/machinesdancing/claude-token}
 refresh=3000  # seconds between GitHub tokens; each lasts 3600
 max_turns=${CLAUDE_VM_TURNS:-20}

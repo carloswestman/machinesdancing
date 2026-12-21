@@ -12,7 +12,7 @@ and replaces the "two instances on one host" part of instances.md.
 | Topic | Decision | Why |
 |---|---|---|
 | One owner | A pool belongs to one owner, and only that owner's instances run on it. | A host holds the credentials of every agent it runs, while it runs it. Within one owner that's fine; an instance with another owner (a client, a company) gets a pool of its own. |
-| Hosts | Any Linux machine with KVM that the owner adds: Ubuntu Server, configured by the same Ansible roles, in the `vm_hosts` group. | Nothing about a host is special; hemlock is the first. |
+| Hosts | Any Linux machine with KVM that the owner adds: Ubuntu Server, configured by the same Ansible roles, in the `vm_hosts` group. | Nothing about a host is special; the host is the first. |
 | Shared hosts | A host may run other things too. It gives the pool a **memory budget** for agents, and slots come from that budget. | The second machine also serves a local model (llama.cpp on a Radeon MI50): agents get what it doesn't use. |
 | Slots | Per host: its budget divided by the VM size (`barre_vm_mem_mib`). The pool's capacity is the sum. An instance may cap what it uses (`max_agents`). | Memory is what limits a host. |
 | Placement | regisseur places a new agent on the host with the most free slots. An agent stays on its host: parked, it wakes there, since its disk is there. | Simple, and parking keeps disks local. |
@@ -72,7 +72,7 @@ Two things are needed, neither of them now:
 
 | | Goal | Done when |
 |---|---|---|
-| P1 | A second host | The second machine is in the pool with its budget. A ticket queued while hemlock's slots are full runs on it: its VM is there (`jete ls` there), its messages reach the human and `system` through its host's relay, a relay speaking for a VM it doesn't host is refused, its pull request is reviewed and merged as any other, and the web app shows it with the rest. Parking and waking work on it. |
+| P1 | A second host | The second machine is in the pool with its budget. A ticket queued while the host's slots are full runs on it: its VM is there (`jete ls` there), its messages reach the human and `system` through its host's relay, a relay speaking for a VM it doesn't host is refused, its pull request is reviewed and merged as any other, and the web app shows it with the rest. Parking and waking work on it. |
 | P2 | Two instances on the pool | Two instances, each with its regisseur, place agents on both hosts; the web app's picker shows each; neither sees the other's tickets, messages or credentials. |
 
 ## Open questions

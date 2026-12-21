@@ -39,12 +39,12 @@ This is a starting design, for review before any code.
 
 | Topic | Decision |
 |---|---|
-| Packaging | Its own crate and binary, `regisseur`, run as a systemd service on hemlock. Not part of jete: jete has no daemon, and jete must never depend on it. |
+| Packaging | Its own crate and binary, `regisseur`, run as a systemd service on the host. Not part of jete: jete has no daemon, and jete must never depend on it. |
 | Privilege | Its own user. A sudoers file (from Ansible) lets it run exactly the commands it needs as root, and nothing else. See [Running it](#running-it). |
 | Workflow engine | Our own, small, as a reconcile loop. Not Temporal or another engine. See [Why not a workflow engine](#why-not-a-workflow-engine). |
 | Lifecycle | A workflow: stages, each a role doing something, with a condition for when it's finished. Step 7 has one workflow, built in, the [lifecycle](#the-lifecycle) below. Workflows the instance declares come with the second role ([Later](#later-and-how-it-fits)). |
 | Rules | The instance's rules are only the reactions beyond the lifecycle. Each one binds an event to a built-in action. |
-| Events | GitHub and the work repo are polled every minute, GitHub with conditional requests. The bus is pushed: `mime wait --for system` returns as a message arrives. No webhooks, since hemlock isn't reachable from outside. Correctness rests on the loop, not on events. See [Why a reconcile loop](#why-a-reconcile-loop). |
+| Events | GitHub and the work repo are polled every minute, GitHub with conditional requests. The bus is pushed: `mime wait --for system` returns as a message arrives. No webhooks, since the host isn't reachable from outside. Correctness rests on the loop, not on events. See [Why a reconcile loop](#why-a-reconcile-loop). |
 | Tickets | One Markdown file per ticket in the work repo, with YAML front matter. regisseur commits each state change itself. |
 | Agents per ticket | Any number, one per role. Step 7 spawns one, the worker, but nothing assumes there's only one: a reviewer joins the same ticket later. |
 | What a role delivers | Each role says how its work is finished: `delivers = "pull-request"` for a worker. It's the only kind at step 7, and the lifecycle's pull request rows apply to it alone. Others come with their roles ([Later](#later-and-how-it-fits)). |
@@ -68,7 +68,7 @@ anyway.
 
 So events are only a way to run the loop sooner. Polling misses nothing: a merge seen a minute
 late is still seen, and a pass after a restart catches up on everything. Webhooks alone would
-need this anyway, since GitHub doesn't guarantee their delivery and hemlock isn't always up. If a
+need this anyway, since GitHub doesn't guarantee their delivery and the host isn't always up. If a
 minute ever matters, webhooks can be added as a signal to run the loop now, with polling kept as
 the safety net, the way Kubernetes controllers watch and resync.
 
@@ -502,7 +502,7 @@ tokens = 5_000_000      # as the harness counts them: for Claude Code, input, ou
 When a limit is reached, the runner stops the agent and the ticket is `blocked`, with the reason.
 barre's log counts requests to `api.anthropic.com` per VM, which checks the count independently.
 
-How many agents run at once is the instance's `regisseur.max_agents`: 2 to start, for hemlock's
+How many agents run at once is the instance's `regisseur.max_agents`: 2 to start, for the host's
 memory. It counts every agent with a VM, blocked ones too, since they keep theirs. Queued tickets
 wait for a slot, oldest first (architecture open question 10). With several instances on a host,
 the slots are the host's, shared between them; see [Several instances](instances.md#several-instances).
@@ -585,7 +585,7 @@ instance on the host gets a regisseur of its own ([instances.md](instances.md#tw
 | R1 | Ticket to merge, unattended | The human commits a queued ticket to the work repo and does nothing else but answer a question, if asked. regisseur spawns a worker, which gets its `task` over mime, opens a pull request, and sends `ready-for-review`. The ticket moves to `review`. The human merges, and the ticket moves to `done`, with the VM, its credentials and its mime attachment gone. A `ready-for-review` without a pull request gets `not-ready`. An agent over its turn budget ends `blocked`. Every state change is a commit in the work repo, and every message is in mime's record. `regisseur ls` and `follow` show it all as it happens. |
 | R2 | Review and main | A review requesting changes reaches the agent as a `review`, and it pushes a fix and sends `ready-for-review` again. A merge into `main` updates the branches of tickets in review, and a conflict reaches the agent as a `conflict`. |
 
-R1 is done: on hemlock, on 29 November 2026. The ticket `readme-regisseur` was committed queued by
+R1 is done: on the host, on 29 November 2026. The ticket `readme-regisseur` was committed queued by
 the human; regisseur spawned a worker in a µVM and sent it its task; the agent asked the human a
 question over mime and got the answer; it opened pull request #53 and sent `ready-for-review`,
 which regisseur checked against GitHub before moving the ticket to `review`. The human merged #53,
@@ -597,7 +597,7 @@ turns is spent"; the human then cancelled it, which removed the µVM. Every stat
 tickets is a commit in the work repo, by regisseur's App or the human, and every message is in
 mime's record.
 
-R2 is done: on hemlock, on 29 November 2026, on the ticket `guide-blocked` (pull request #57). A
+R2 is done: on the host, on 29 November 2026, on the ticket `guide-blocked` (pull request #57). A
 merge into `main` of another file (#58) was merged into the ticket's branch by regisseur, in the
 agent's clone, as the agent's commit ("Merge main into ticket/guide-blocked"), and pushed; the
 ticket stayed in `review`. A merge into `main` that conflicts with the branch (#59, a bullet where
@@ -676,7 +676,7 @@ that would have to be undone.
 ## Open questions
 
 1. **Waiting VMs.** Answered: parking ([parking.md](parking.md)), built (K1). The original note: An agent keeps its VM running while it waits for an answer or a review,
-   which could be days. That's fine for a few agents: hemlock has 14 GiB, and a VM takes 4 GiB
+   which could be days. That's fine for a few agents: The host has 14 GiB, and a VM takes 4 GiB
    (`barre_vm_mem_mib`), enough to build Rust.
    The path beyond that, when it's needed: park the VM while it waits. Everything that must
    survive between turns is on its disk: the clone, uncommitted work, and the agent's session,

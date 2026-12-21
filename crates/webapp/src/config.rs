@@ -10,7 +10,7 @@ use serde::Deserialize;
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
-    /// The one address it listens on: the tailnet's, on hemlock.
+    /// The one address it listens on: the tailnet's, on the host.
     pub listen: SocketAddr,
     /// Host names the app answers to besides the listening address.
     #[serde(default)]
@@ -105,7 +105,7 @@ mod tests {
             assert!(config(bad, &[]).check().is_err(), "{bad}");
         }
         assert!(
-            config("100.64.1.2:8443", &["hemlock.tail.ts.net"])
+            config("100.64.1.2:8443", &["host.example.ts.net"])
                 .check()
                 .is_ok()
         );

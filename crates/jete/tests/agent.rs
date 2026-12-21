@@ -1,5 +1,5 @@
 //! The host client against the real agent session, in one process, over an
-//! in-memory stream. Runs on hemlock (as the admin user, not root), so the
+//! in-memory stream. Runs on the host (as the admin user, not root), so the
 //! processes are real Linux processes; only vsock is left out.
 
 use std::time::Duration;
