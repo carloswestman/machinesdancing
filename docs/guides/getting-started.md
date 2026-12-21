@@ -1,0 +1,386 @@
+# Getting started
+
+From a bare Ubuntu machine to a ticket done by an agent. This guide is for someone who has never
+seen the project. Every command is meant to be pasted; `OWNER`, `HOST` and the like are the only
+things you replace.
+
+What you'll end up with: a Linux machine that runs agents, each in its own Firecracker µVM behind
+an egress gateway that lets it reach only the sites you name; and a web app where you queue a
+ticket, watch an agent work on it, and review its pull request. [The README](../../README.md) and
+[the architecture](../architecture.md) say what each tool is; you don't need them to follow this.
+
+The steps:
+
+1. [Requirements](#requirements)
+2. [How we run it](#how-we-run-it)
+3. [Install the host](#install-the-host)
+4. [Smoke test](#smoke-test)
+5. [Reaching the web app](#reaching-the-web-app)
+6. [Your first instance and ticket](#your-first-instance-and-ticket)
+7. [Upgrading and going further](#upgrading-and-going-further)
+
+## Requirements
+
+What we measured on the host the project runs on, with three agents at once:
+
+| | Required | Notes |
+|---|---|---|
+| CPU | x86_64 with hardware virtualization, `/dev/kvm` present | arm64 isn't supported. A 6-core desktop CPU runs three agents. |
+| OS | Ubuntu Server 26.04 | The one tested. Others may work; the roles assume `apt` and systemd. |
+| Memory | 3 GiB per agent at once, plus what the host's own services use | About 3.5 GiB for the host's services: 16 GB runs three agents. Parked agents take none. |
+| Disk | XFS with reflinks for VM storage: an existing mount, a volume group to make one in, or a file | A guest image takes about 2 GB on disk (a 12 GiB sparse file); each agent's disk grows with its builds. 40 GB to try, 80 GB to work. Old images are kept until removed. |
+| Access | `sudo` on the machine, SSH to it from where you run Ansible | |
+| Network | Outbound HTTPS to GitHub and Anthropic, and to package registries for agents' builds | Nothing needs to be reachable from the internet. |
+| Accounts | A GitHub account or organization for the Apps (one per role), a Claude subscription or API key | Not needed for the smoke test. |
+| Control machine | Ansible 2.x, from Linux or macOS | |
+
+Optional: Tailscale, to reach the web app and SSH from anywhere; a Mac with zig, for the developer
+loop that builds there and runs tests on the host ([development.md](development.md)).
+
+**Check virtualization before anything else.** The BIOS must have it on (Intel VT-x, AMD SVM).
+On the machine:
+
+```bash
+ls /dev/kvm
+dmesg | grep -i kvm
+```
+
+`/dev/kvm` must exist. If it doesn't, and `dmesg` says KVM is "disabled by BIOS", turn
+virtualization on in the BIOS setup (the option is called VT-x, Intel Virtualization Technology,
+SVM or AMD-V) and reboot. On a cloud VM, you need one that allows nested virtualization or a
+bare-metal instance.
+
+## How we run it
+
+What the project's own host looks like, as one way to do it, not a requirement:
+
+- **A machine given over to agents,** or shared with a memory budget for them. It's managed
+  entirely from a private inventory repo: nothing is changed on it by hand, so it can be rebuilt
+  from scratch.
+- **Its access is narrow:** key-only SSH for one admin user, whose keys are the only ones allowed;
+  passwordless sudo for that user; unattended security upgrades; a capped journal.
+- **On a tailnet:** SSH and the web app listen only on the tailnet address. Nothing is exposed to
+  the internet or the LAN.
+- **VM storage on its own LVM volume,** formatted XFS with reflinks.
+- **Each team's setup in a private instance repo,** and its tickets in a work repo next to it. One
+  GitHub App per role, installed only on the repos that role works on. Branch protection: only a
+  human merges. A tag ruleset on `v*`: only a human releases.
+- **Parking on** for workers, so waiting agents give back their memory.
+- **After every merge, `scripts/deploy`;** after a change to the image, a rebuild.
+
+The inventory template has optional roles for the first three (`access`, `base`, `tailscale`), all
+off. Turn them on for a machine given over to the project; leave them off for one you manage some
+other way.
+
+## Install the host
+
+**1. On the control machine** (the one you run Ansible from; Linux or macOS), install Ansible and
+`gh`, and sign in to GitHub. On Ubuntu:
+
+```bash
+sudo apt install -y ansible git gh
+gh auth login
+```
+
+On a Mac: `brew install ansible gh git`. Check that you can SSH to the host and `sudo` there:
+
+```bash
+ssh HOST sudo true
+```
+
+`HOST` is how you reach the machine, as in `ssh`: `user@192.0.2.10`, or a name from your SSH config.
+The scripts below read it from `MD_HOST`, so set it once per shell:
+
+```bash
+export MD_HOST=HOST
+```
+
+**2. Clone machinesdancing at the release,** next to where your inventory will go. The guest image
+is built from the checkout's `images/rootfs/`, so the checkout must be the release you install,
+not `main`:
+
+```bash
+mkdir -p ~/work && cd ~/work
+version=$(gh release list -R carloswestman/machinesdancing --limit 1 --json tagName --jq '.[0].tagName')
+echo "$version"
+git clone --branch "$version" https://github.com/carloswestman/machinesdancing
+```
+
+(The first releases are pre-releases such as `v0.1.0-rc.2`; `gh release list` shows the newest
+either way. Git warns that you're in a detached HEAD: that's right, it's a tag.)
+
+**3. Make your inventory,** a repo of your own, next to the checkout:
+
+```bash
+machinesdancing/scripts/new-inventory my-inventory
+cd my-inventory
+```
+
+It's yours, and private: it names your hosts. Fill in:
+
+- **`inventory.yml`**: the host. Rename `example`, set `ansible_host` (an address or a DNS name)
+  and `ansible_user` (the user that can `sudo`). Ubuntu 26.04 uses sudo-rs, whose password prompt
+  Ansible doesn't recognize, so keep `ansible_become_exe: sudo.ws` there; remove it on a machine
+  with plain sudo.
+- **`host_vars/<host>.yml`**: copy `host_vars/example.yml` to a file named for your host, and set
+  VM storage, the one setting that matters. Pick one: `vm_storage_mount_existing: /path` for a
+  mount that is already XFS with reflinks; `vm_storage_vg: NAME` for an LVM volume group to make
+  a volume in; or neither, for a file-backed XFS image on any disk (slower, but enough to try;
+  set `vm_storage_size` to fit the disk, for instance `40g`).
+- **`group_vars/all.yml`**: set `machinesdancing_version` to the release you cloned (the value of
+  `$version` above). Leave `machinesdancing_components` as it is for now; you'll add two to it in
+  [your first instance](#your-first-instance-and-ticket).
+
+Then commit it (`git add . && git commit -m "My inventory"`), and push it to a **private** repo if
+you want it kept: `gh repo create my-inventory --private --source . --push`.
+
+**4. Point machinesdancing at it,** so its scripts find the inventory:
+
+```bash
+mkdir -p ~/.config/machinesdancing
+echo ~/work/my-inventory > ~/.config/machinesdancing/inventory
+```
+
+(`MD_INVENTORY=~/work/my-inventory/inventory.yml` in the environment does the same, for one shell.)
+
+**5. Install the Ansible collections and run the playbook,** from the inventory:
+
+```bash
+ansible-galaxy collection install -r ../machinesdancing/ansible/requirements.yml
+ansible-playbook host.yml --check --diff
+ansible-playbook host.yml
+```
+
+The first, `--check --diff`, is a dry run: it shows what would change. Some steps can't be shown
+before an earlier one has run, so it can't predict everything. The second applies it.
+
+`host.yml` runs the optional roles you turned on (none, so far), then machinesdancing's
+`site.yml`. That sets up the VMs' routing and firewall rules, VM storage, Firecracker and the
+jailer, and the credentials directory; downloads the release's binaries (jete, barre, mime), checks
+them against the release's `SHA256SUMS`, installs them as services; downloads the guest kernel; and
+**builds the guest image on the host, which takes about 10–15 minutes** the first time. The
+playbook is safe to run again: it changes only what's different.
+
+## Smoke test
+
+A check that the host works, before any GitHub or Claude is involved. From the machinesdancing
+checkout:
+
+```bash
+cd ~/work/machinesdancing
+scripts/md-ansible smoke.yml
+```
+
+`md-ansible` finds your inventory and runs the playbook from `ansible/` against it. It runs on the
+host, boots a µVM, runs four checks, removes the VM, and prints one line per check. A healthy
+host prints:
+
+```
+ok      1. a µVM boots and runs a command (Linux guest 6.18.56+ ... x86_64 GNU/Linux)
+ok      2. barre lets through example.com:443 (HTTP 200)
+ok      3. barre refuses example.org and logs the refusal
+ok      4. mime delivers a message each way
+```
+
+What each line means:
+
+1. **A µVM boots and runs a command.** jete started a Firecracker VM from the guest image behind
+   barre, and ran `uname` in it. The text in brackets is the guest's answer.
+2. **barre lets through a name it was given.** From the VM, a request to the one allowed site
+   (`example.com`) got an HTTP answer. This line is what tells a refusal apart from a broken
+   network: if it passes, line 3's refusal is barre's doing and not the network being down.
+3. **barre refuses a name it wasn't given.** From the VM, a request to `example.org` failed, and
+   barre's log records the refusal. barre is what keeps an agent to the sites you name, so this
+   line is the point of the system.
+4. **mime delivers a message each way.** The VM sent a message that the host read in mime's
+   record, and the host sent one that the VM read.
+
+The run ends with every line `ok`. A failing line starts with `FAILED` instead of `ok`, then the
+check's name, then what it found, which ends with what to look at, and the playbook fails.
+
+### When a line fails
+
+Read the `FAILED` line first. Then, on the host:
+
+| Failing | Look at |
+|---|---|
+| 1, the µVM doesn't boot | `ls /dev/kvm` (see [requirements](#requirements)); `sudo systemctl status barre` and `sudo journalctl -u barre -n 50`; `df -h /var/lib/vms` for room on VM storage; that the guest image exists (below). jete isn't a service, so it has no journal: the task's error message carries its output. While a VM is still there (`sudo jete ls`), its console log and jete's record of it are in `/var/lib/vms/state/<id>/`. The smoke test removes its VM when it ends. |
+| 1, the guest image is missing | The 10–15 minute build in `host.yml` didn't finish. Run `ansible-playbook host.yml` again from the inventory; add `-e guest_image_rebuild=true` to rebuild it. |
+| 2, barre doesn't let the name through | The network is the likelier cause: the host can't reach the site (`ssh "$MD_HOST" curl -sI https://example.com`), or DNS is down. Then `sudo barre ls` and `sudo journalctl -u barre -n 50`. |
+| 3, barre doesn't refuse | If 2 passed too, barre is allowing what it shouldn't: `sudo barre ls`, `sudo journalctl -u barre -n 50`, and open an issue. |
+| 4, mime doesn't deliver | `sudo systemctl status mime`, `sudo journalctl -u mime -n 50`; `sudo mime ls` lists the attached VMs. |
+| Any, after an upgrade | `cat /var/lib/machinesdancing/version` on the host is what `host.yml` last installed; it must be the tag your checkout is on (`git -C ~/work/machinesdancing describe --tags`). |
+
+If a VM is left over (the last line says so), remove it with the command that line gives. If it
+still fails, [open an issue](https://github.com/carloswestman/machinesdancing/issues) with the
+`FAILED` line and the journal's last lines.
+
+## Reaching the web app
+
+The web app is where you watch agents and answer them. It has **no login**: whoever can reach its
+address acts as you. So you choose its one address, `webapp_listen_address`, and with it who can
+reach it. Set it in `host_vars/<host>.yml` in your inventory. There are two ways today:
+
+| Way | `webapp_listen_address` | Who can reach it |
+|---|---|---|
+| **A tailnet address** (the default) | Leave it out: the role uses the host's `tailscale ip -4`. Needs Tailscale on the host: set `manage_tailscale: true` (see the inventory's README), or install it yourself. | Only machines on your tailnet. Nothing on the LAN or the internet. The recommended way. |
+| **A LAN address** | The host's address on your network, say `192.168.1.20`. Also set `webapp_client_ranges` to the LAN's range (`["192.168.1.0/24"]`): by default only tailnet addresses (`100.64.0.0/10`) may connect. | Everything on that network. Anyone who can plug in or join the Wi-Fi acts as you: use it only on a network you trust. |
+
+Reaching it through an SSH tunnel on `127.0.0.1`, so that nothing on the network can reach it, is planned.
+
+Whatever you pick, `webapp_port` (default 8080) and `webapp_allowed_hosts` (names the app answers
+to besides the address, such as the host's MagicDNS name) go in the same file. Then open
+`http://ADDRESS:8080/` in a browser. [The web app guide](web-app.md#opening-it) covers the rest.
+
+The web app is installed only once you add it to the components, in the next section.
+
+## Your first instance and ticket
+
+The host works; now give it a team to work for. An **instance** is one team's setup: the roles
+agents play, what each may reach, and how you want the work done. Its tickets live in a **work
+repo**. The agents act on GitHub as **GitHub Apps**, one per role, so that each has only the
+access it needs.
+
+You need a GitHub account (or organization) to own all of this. Below, `OWNER` is its name, and
+`CODE` is a repo the agents will work on (create a small one, or use an existing one you don't
+mind them changing: they open pull requests, they never merge).
+
+**1. Make the instance and the work repo.** From the machinesdancing checkout:
+
+```bash
+cd ~/work/machinesdancing
+scripts/new-instance ../my-instance --owner OWNER --repo CODE --work OWNER-work
+cd ../my-instance
+gh repo create OWNER/my-instance --private --source . --push
+gh repo create OWNER/OWNER-work --private --add-readme
+```
+
+`new-instance` copies the template, fills in your owner and repos and makes a git repo of it. The
+instance is private because it decides what an agent may do: change it like code. Edit
+`roles/worker.md` and `roles/lead.md` to say how your team works when you're ready; the template's
+text works to start. If `CODE` doesn't exist yet, create it:
+`gh repo create OWNER/CODE --private --add-readme`.
+
+**2. Create the GitHub Apps,** one per role: the worker, the lead and regisseur (the control
+plane). Each opens a GitHub page in your browser: check the App, click **Create**, then it opens
+the page to install it. Install each **only on the repos it works on**: the worker and lead on
+`CODE`; regisseur on the work repo and the instance repo (and `CODE`, if you want it to see pull
+requests).
+
+```bash
+cd ~/work/machinesdancing
+scripts/create-github-app OWNER-worker
+scripts/create-github-app OWNER-lead --permissions contents=read,pull_requests=read
+scripts/create-github-app OWNER-regisseur --permissions contents=write,pull_requests=read
+```
+
+For an organization's repos, add `--org OWNER`. The script needs a browser on the machine you
+run it on (the page returns the App's key to it); a machine with no desktop can't. GitHub App
+names are unique across GitHub, so if `OWNER-worker` is taken, pick another and use it in
+`instance.toml` too.
+
+**3. Put the Apps' keys on the host.** The keys are saved on this machine, under
+`~/.config/machinesdancing/github-apps/`; these copy them to the host's credentials directory,
+readable by root only:
+
+```bash
+scripts/install-github-app OWNER-worker
+scripts/install-github-app OWNER-lead
+scripts/install-github-app OWNER-regisseur
+ssh "$MD_HOST" 'sudo github-token OWNER-worker OWNER/CODE >/dev/null && echo ok'
+```
+
+The last command checks that the host can get a token for the worker on `CODE`.
+
+**4. Give the host the Claude token.** The agents run Claude Code on your Claude subscription (or
+an API key; see [claude-code.md](claude-code.md)). With the `claude` CLI installed on this machine:
+
+```bash
+mkdir -p ~/.config/machinesdancing
+claude setup-token
+```
+
+Save the token it prints in `~/.config/machinesdancing/claude-token`, then copy it to the host:
+
+```bash
+chmod 600 ~/.config/machinesdancing/claude-token
+scripts/install-claude-token
+```
+
+**5. Protect the code repo with rulesets,** so that merging and releasing stay yours. On GitHub,
+in `CODE`'s **Settings → Rules → Rulesets**, as [claude-code.md](claude-code.md#working-on-a-repo)
+describes:
+
+- a branch ruleset on `main`: restrict updates (only Repository admin may bypass), and require a
+  pull request with a code owner's review, you the only code owner. **Restricting updates is what
+  keeps merging yours**: the Apps' permissions would let them approve and merge otherwise
+  ([why](../design/repo-access.md#why-restricting-updates-not-only-reviews)).
+- a tag ruleset on `v*`: restrict creations, updates and deletions, only Repository admin may
+  bypass. A `v*` tag starts a release, so only you can release.
+
+**6. Check the instance and install regisseur and the web app.** In your inventory, add the two
+components and the instance's settings, in `group_vars/all.yml` (or the host's file), and the web
+app's address from [the section above](#reaching-the-web-app) in `host_vars/<host>.yml`:
+
+```yaml
+machinesdancing_components: [jete, barre, mime, regisseur, webapp]
+regisseur_instance: https://github.com/OWNER/my-instance
+regisseur_github_app: OWNER-regisseur
+```
+
+Then run the host playbook again:
+
+```bash
+cd ~/work/my-inventory
+ansible-playbook host.yml
+```
+
+regisseur reads the instance from GitHub as `OWNER-regisseur`, so the instance must be pushed
+(step 1) before this. Check that both run:
+
+```bash
+ssh "$MD_HOST" systemctl is-active regisseur webapp
+```
+
+**7. Queue the sample ticket.** Open the web app at the address you chose, go to **Tickets**,
+and use **New ticket**: write a title, a short description with its "Done when", pick the role
+`worker`, and queue it. The template's own sample is in
+[its README](../../templates/instance/README.md#a-first-ticket) (it asks the agent to add a short "Testing" section to
+`CODE`'s README); you can also commit it as `tickets/hello.md` in the work repo.
+
+Within a minute regisseur starts a worker on it: a µVM boots, the agent clones `CODE`, works on a
+branch, and opens a pull request. The ticket card moves from **queued** to **in-flight**, and
+when the pull request is open, to **review**; the card links to it. Open it on GitHub, read it, and
+merge it yourself. If the agent asks a question, the card says so: answer it in the web app. If
+something goes wrong, [regisseur.md](regisseur.md#when-somethings-wrong) says how to read it.
+
+## Upgrading and going further
+
+**Upgrading:** change `machinesdancing_version` in `group_vars/all.yml` to the new release, check
+out the same tag in the checkout (the guest image's recipe and the roles come from it), read the
+release's notes for what changed in settings, and run `ansible-playbook host.yml` again:
+
+```bash
+cd ~/work/machinesdancing
+git fetch --tags && git checkout NEWVERSION
+cd ~/work/my-inventory
+ansible-playbook host.yml
+```
+
+It stops regisseur, replaces the tools and starts the services again; **agents mid-turn have the
+turn cut short and redone**. It builds a new guest image for the new version.
+
+Going further:
+
+- [The inventory's README](../../templates/inventory/README.md): the optional roles that manage the
+  machine itself (SSH keys, upgrades, Tailscale, wired network), Ansible settings, secrets.
+- [web-app.md](web-app.md): the web app day to day.
+- [regisseur.md](regisseur.md): running regisseur: tickets, budgets, parking, what to do when
+  something's wrong.
+- [claude-code.md](claude-code.md): running Claude Code in a µVM behind barre, and letting it reach
+  more sites.
+- [development.md](development.md): building from source and contributing.
+- The designs, starting from [the architecture](../architecture.md) and [PRINCIPLES.md](../../PRINCIPLES.md):
+  [open-source.md](../design/open-source.md) for how this project is meant to be used by others,
+  [instances.md](../design/instances.md) and [pool.md](../design/pool.md) for the setup and the
+  pool of hosts.

@@ -28,6 +28,7 @@ import http.server
 import json
 import os
 import secrets
+import shutil
 import subprocess
 import sys
 import urllib.error
@@ -110,7 +111,7 @@ def wait_for_code(name, org, permissions):
     start = f"http://127.0.0.1:{server.server_port}/"
 
     print(f"Opening {start}: check the App on GitHub's page and click Create.", file=sys.stderr)
-    subprocess.run(["open", start], check=False)
+    open_page(start)
     timed_out = []
     server.handle_timeout = lambda: timed_out.append(True)
     while "code" not in result and not timed_out:
@@ -119,6 +120,16 @@ def wait_for_code(name, org, permissions):
     if "code" not in result:
         sys.exit("create-github-app: timed out waiting for GitHub")
     return result["code"]
+
+
+def open_page(url):
+    """Opens url in a browser: `open` on a Mac, `xdg-open` on Linux. With neither (a machine with no
+    desktop), says to open it; for the first page that must be a browser on this machine."""
+    for opener in ("open", "xdg-open"):
+        if shutil.which(opener):
+            subprocess.run([opener, url], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return
+    print(f"No browser to open it with; open {url} yourself.", file=sys.stderr)
 
 
 def convert(code):
@@ -173,7 +184,7 @@ def main():
     install = f"https://github.com/apps/{app['slug']}/installations/new"
     print(f"Created {app['slug']} (id {app['id']}). Key: {key}", file=sys.stderr)
     print(f"Opening {install}: install it on the repos its role works on, and only those.", file=sys.stderr)
-    subprocess.run(["open", install], check=False)
+    open_page(install)
 
 
 if __name__ == "__main__":
