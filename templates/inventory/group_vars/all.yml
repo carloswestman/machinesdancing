@@ -7,3 +7,25 @@ admin_user: ubuntu
 # `access` keeps exactly these and removes any other key. Put them in keys/.
 admin_ssh_keys: []
 #  - keys/laptop.pub
+
+# Which machinesdancing to install on the hosts: a release tag, or `source`.
+#
+#   vX.Y.Z   `ansible-playbook host.yml` downloads that release's binaries, checks
+#            them against its SHA256SUMS and installs them, builds the guest image on
+#            the host, and starts the services. To upgrade, change this, check out
+#            the same tag in ../machinesdancing, and run host.yml again.
+#   source   Nothing is downloaded: you build on your own machine and install with
+#            machinesdancing's scripts/install-* and scripts/deploy (for development).
+#
+# The newest release; the getting-started guide says which (this is a placeholder
+# until there is one that isn't a pre-release).
+machinesdancing_version: v0.1.0-rc.2
+
+# Which of the tools a release install puts on the host (the default, if you
+# leave this out, is all five). regisseur needs regisseur_instance and
+# regisseur_github_app (below); the web app needs `tailscale ip -4` or
+# webapp_listen_address. Add them once you have an instance.
+machinesdancing_components: [jete, barre, mime]
+# machinesdancing_components: [jete, barre, mime, regisseur, webapp]
+# regisseur_instance: https://github.com/OWNER/REPO
+# regisseur_github_app: my-regisseur

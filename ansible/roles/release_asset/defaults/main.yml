@@ -1,0 +1,12 @@
+# Which machinesdancing to install: a release tag (v0.1.0, v0.1.0-rc.1), whose
+# binaries the roles download and check, or `source`: the binaries built from
+# this checkout, which scripts/install-* and scripts/deploy build and install
+# through the same roles. Set it in the inventory's group_vars.
+machinesdancing_version: source
+
+# Where releases are published: a fork's, say. A release's assets are at
+# <this>/<version>/<name>, with SHA256SUMS among them.
+machinesdancing_release_url: https://github.com/carloswestman/machinesdancing/releases/download
+
+# Where the host keeps what it downloaded, a directory per version.
+machinesdancing_release_cache: /var/cache/machinesdancing/releases

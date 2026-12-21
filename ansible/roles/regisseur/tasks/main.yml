@@ -1,22 +1,17 @@
-# Installs regisseur, the control plane, from a build on the Mac, and runs it
-# as a service. Not part of site.yml, so configuring a host never depends on
-# a local build; see regisseur.yml.
+# Installs regisseur, the control plane, from the release or from a build on the Mac, and runs it
+# as a service. site.yml installs it for a
+# release; a build on the Mac goes through regisseur.yml (scripts/install-regisseur).
 - name: Require the instance and its App
   ansible.builtin.fail:
     msg: "regisseur_instance and regisseur_github_app aren't set. Run scripts/install-regisseur, which reads them from MD_INSTANCE."
   when: regisseur_instance is not defined or regisseur_github_app is not defined
 
-- name: Check that regisseur is built
-  ansible.builtin.stat:
-    path: "{{ regisseur_binary }}"
-  delegate_to: localhost
-  become: false
-  register: regisseur_build
-
-- name: Require a regisseur build
-  ansible.builtin.fail:
-    msg: "No regisseur build at {{ regisseur_binary }}. Run scripts/install-regisseur, which builds it first."
-  when: not regisseur_build.stat.exists
+- name: Get regisseur, from the release or the build
+  ansible.builtin.include_role:
+    name: release_asset
+  vars:
+    release_asset_name: regisseur
+    release_asset_built: "{{ regisseur_binary }}"
 
 - name: Install git, for its clones
   ansible.builtin.apt:
@@ -38,11 +33,13 @@
 
 - name: Install regisseur
   ansible.builtin.copy:
-    src: "{{ regisseur_binary }}"
+    src: "{{ release_asset_path }}"
+    remote_src: "{{ release_asset_remote }}"
     dest: /usr/local/bin/regisseur
     owner: root
     group: root
     mode: "0755"
+  when: release_asset_ready
   notify: Restart regisseur
 
 - name: Create its configuration directory

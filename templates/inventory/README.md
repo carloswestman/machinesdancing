@@ -44,7 +44,19 @@ roles for them if you want them (below).
    ansible-playbook host.yml
    ```
 
-   Then install the components with machinesdancing's `scripts/install-*` (or `scripts/deploy`).
+   With `machinesdancing_version` set to a release (`group_vars/all.yml`), this installs it: the
+   tools, their services and the guest image (built on the host, which takes minutes the
+   first time). With `source`, install the tools with machinesdancing's `scripts/install-*` (or
+   `scripts/deploy`).
+
+## Upgrading
+
+Change `machinesdancing_version` to the new release, check out the same tag in `../machinesdancing`
+(the guest image's recipe and the roles come from it), read the release's notes for what changed in
+settings, and run `ansible-playbook host.yml`. It stops regisseur, replaces the tools, restarts the
+services and starts regisseur again; **agents mid-turn have the turn cut short and redone**. It builds
+a new guest image for the new version; add `-e guest_image_rebuild=true` to rebuild the image for the
+version already installed (after changing `images/` or its settings).
 
 ## Optional roles: the machine itself
 

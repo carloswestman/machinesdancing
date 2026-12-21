@@ -41,3 +41,145 @@
     dest: "{{ guest_kernels_dir }}/vmlinux"
     state: link
   when: not guest_images_pending
+
+# --- The guest image, built here -----------------------------------------------
+- name: Look for the image, the version's record of it and barre's CA
+  ansible.builtin.stat:
+    path: "{{ item.path }}"
+  loop:
+    - { name: link, path: "{{ guest_rootfs_dir }}/{{ guest_image_link }}" }
+    - { name: built, path: "{{ guest_rootfs_dir }}/.built-{{ guest_images_version }}" }
+    - { name: ca, path: /etc/barre/ca.crt }
+  loop_control:
+    label: "{{ item.name }}"
+  register: guest_images_found
+
+- name: Look for the builds of jete-agent and mime here
+  ansible.builtin.stat:
+    path: "{{ guest_images_checkout }}/target/x86_64-unknown-linux-musl/release/{{ item }}"
+  loop: [jete-agent, mime]
+  delegate_to: localhost
+  become: false
+  register: guest_images_local
+
+- name: Decide whether to build the image
+  ansible.builtin.set_fact:
+    guest_images_build: >-
+      {{ guest_image_rebuild | bool
+         or (guest_images_version != 'source' and not guest_images_found.results[1].stat.exists)
+         or (guest_images_version == 'source' and not guest_images_found.results[0].stat.exists
+             and guest_images_local.results | map(attribute='stat.exists') | list | min) }}
+
+- name: Say what happens to the image
+  ansible.builtin.debug:
+    msg: >-
+      {{ 'building the guest image on the host (takes minutes)' if guest_images_build | bool
+         else 'the guest image for ' + guest_images_version + ' is there'
+              if guest_images_found.results[0].stat.exists
+              else 'no guest image yet: build it with scripts/build-rootfs, or build jete-agent and mime and run this again' }}
+
+- name: Build the guest image
+  when: guest_images_build | bool and not ansible_check_mode
+  block:
+    - name: Require barre's certificate authority
+      ansible.builtin.fail:
+        msg: "No /etc/barre/ca.crt: the image trusts barre's CA, so install barre first (a release installs it before this; for source, scripts/install-barre)."
+      when: not guest_images_found.results[2].stat.exists
+
+    - name: Find which version the checkout is
+      ansible.builtin.command: git -C {{ guest_images_checkout }} describe --tags --exact-match
+      delegate_to: localhost
+      become: false
+      register: guest_images_checkout_tag
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: guest_images_version != 'source'
+
+    - name: Warn if the checkout isn't that version
+      ansible.builtin.debug:
+        msg: "Warning: images/rootfs comes from a checkout that is {{ guest_images_checkout_tag.stdout | default('not at a tag') or 'not at a tag' }}, not {{ guest_images_version }}. Check out {{ guest_images_version }} for the image's recipe to match."
+      when:
+        - guest_images_version != 'source'
+        - guest_images_checkout_tag.stdout != guest_images_version
+
+    - name: Get jete-agent
+      ansible.builtin.include_role:
+        name: release_asset
+      vars:
+        release_asset_name: jete-agent
+        release_asset_built: "{{ guest_images_checkout }}/target/x86_64-unknown-linux-musl/release/jete-agent"
+
+    - name: Keep jete-agent's place
+      ansible.builtin.set_fact:
+        guest_images_agent: { path: "{{ release_asset_path }}", remote: "{{ release_asset_remote }}" }
+
+    - name: Get mime
+      ansible.builtin.include_role:
+        name: release_asset
+      vars:
+        release_asset_name: mime
+        release_asset_built: "{{ guest_images_checkout }}/target/x86_64-unknown-linux-musl/release/mime"
+
+    - name: Keep mime's place
+      ansible.builtin.set_fact:
+        guest_images_mime: { path: "{{ release_asset_path }}", remote: "{{ release_asset_remote }}" }
+
+    - name: Start the build directory afresh
+      ansible.builtin.file:
+        path: "{{ guest_images_build_dir }}"
+        state: "{{ item }}"
+        mode: "0700"
+      loop: [absent, directory]
+
+    - name: Copy images/rootfs from the checkout
+      ansible.builtin.copy:
+        src: "{{ guest_images_checkout }}/images/rootfs/"
+        dest: "{{ guest_images_build_dir }}/rootfs/"
+        mode: preserve
+
+    - name: Put the build script and the binaries where it looks
+      ansible.builtin.copy:
+        src: "{{ item.path }}"
+        remote_src: "{{ item.remote }}"
+        dest: "{{ guest_images_build_dir }}/rootfs/{{ item.name }}"
+        mode: "0755"
+      loop:
+        - { name: jete-agent, path: "{{ guest_images_agent.path }}", remote: "{{ guest_images_agent.remote }}" }
+        - { name: mime, path: "{{ guest_images_mime.path }}", remote: "{{ guest_images_mime.remote }}" }
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Make the build script runnable
+      ansible.builtin.file:
+        path: "{{ guest_images_build_dir }}/rootfs/build"
+        mode: "0755"
+
+    # As scripts/build-rootfs does: the build runs as root on the host.
+    - name: Build the image
+      ansible.builtin.command: "{{ guest_images_build_dir }}/rootfs/build"
+      environment: "{{ {'RUST_VERSION': guest_images_rust} | combine(guest_image_env) }}"
+      vars:
+        guest_images_rust: "{{ lookup('file', guest_images_checkout + '/rust-toolchain.toml') | regex_search('channel = \"([^\"]+)\"', '\\1') | first }}"
+      async: 7200
+      poll: 20
+      changed_when: true
+      register: guest_images_built
+
+    - name: Say which image it is
+      ansible.builtin.debug:
+        msg: "built {{ guest_images_built.stdout_lines | last }}"
+
+    - name: Record that this version has its image
+      ansible.builtin.copy:
+        content: "{{ guest_images_built.stdout_lines | last }}\n"
+        dest: "{{ guest_rootfs_dir }}/.built-{{ guest_images_version }}"
+        owner: root
+        group: root
+        mode: "0644"
+
+  always:
+    - name: Remove the build directory
+      ansible.builtin.file:
+        path: "{{ guest_images_build_dir }}"
+        state: absent

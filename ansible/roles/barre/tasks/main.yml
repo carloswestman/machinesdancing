@@ -1,17 +1,12 @@
-# Installs barre, the egress gateway, from a build on the Mac, and runs it as
-# a service. Not part of site.yml, so configuring a host never depends on a
-# local build; see barre.yml.
-- name: Check that barre is built
-  ansible.builtin.stat:
-    path: "{{ barre_binary }}"
-  delegate_to: localhost
-  become: false
-  register: barre_build
-
-- name: Require a barre build
-  ansible.builtin.fail:
-    msg: "No barre build at {{ barre_binary }}. Run scripts/install-barre, which builds it first."
-  when: not barre_build.stat.exists
+# Installs barre, the egress gateway, from the release or from a build on the Mac, and runs it as
+# a service. site.yml installs it for a release; a build on the Mac
+# is installed through barre.yml (scripts/install-*), so site.yml never needs one.
+- name: Get barre, from the release or the build
+  ansible.builtin.include_role:
+    name: release_asset
+  vars:
+    release_asset_name: barre
+    release_asset_built: "{{ barre_binary }}"
 
 - name: Create the viewers' group
   ansible.builtin.group:
@@ -27,11 +22,13 @@
 
 - name: Install barre
   ansible.builtin.copy:
-    src: "{{ barre_binary }}"
+    src: "{{ release_asset_path }}"
+    remote_src: "{{ release_asset_remote }}"
     dest: /usr/local/bin/barre
     owner: root
     group: root
     mode: "0755"
+  when: release_asset_ready
   notify: Restart barre
 
 # Starts a VM behind barre and removes it, until the control plane does.

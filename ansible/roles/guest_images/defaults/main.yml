@@ -8,3 +8,31 @@ guest_kernel_sha256: a00c1f68304e83ae4e0b5afe88972ad23fda52ed1a40335611aa18faa95
 
 guest_kernels_dir: /var/lib/vms/images/kernels
 guest_rootfs_dir: /var/lib/vms/images/rootfs
+
+# The guest image (images/rootfs/build) is built on the host, never
+# downloaded: images are not released. It is built from the machinesdancing
+# checkout the roles come from (beside the inventory), with jete-agent and mime
+# from the release machinesdancing_version names, or the builds on this
+# machine for `source`.
+guest_images_checkout: "{{ role_path }}/../../.."
+
+# It takes minutes, so it is built only when this version has no image yet, or
+# when asked: ansible-playbook ... -e guest_image_rebuild=true. Do that after
+# changing images/ or the settings below, with the version unchanged.
+# For `source`, "no image yet" means there is none at all, and it is built then
+# only if jete-agent and mime are built here (scripts/build-rootfs builds the
+# image from the Mac without this).
+guest_image_rebuild: false
+
+# Settings for images/rootfs/build (ROOTFS_SIZE, CLAUDE_CODE_VERSION,
+# GH_VERSION, NODE_VERSION, CHROMIUM_VERSION, CHROMIUM_SHA256, ZIG_VERSION,
+# BARRE_CA, ROOTFS_MIRROR, ROOTFS_OUT); see the script. RUST_VERSION is
+# rust-toolchain.toml's channel, as scripts/build-rootfs sets it.
+guest_image_env: {}
+
+# The image's symlink, as the build names it, and where the build runs.
+guest_image_link: ubuntu-26.04.ext4
+guest_images_build_dir: /var/tmp/machinesdancing-rootfs
+
+# What is installed: a release tag or `source` (see release_asset).
+guest_images_version: "{{ machinesdancing_version | default('source') }}"

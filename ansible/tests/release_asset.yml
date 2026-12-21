@@ -1,0 +1,124 @@
+# Which way the shared release_asset role takes a binary, per version. Needs no
+# host and no root: run it with
+#   ansible-playbook -i localhost, ansible/tests/release_asset.yml
+# (scripts/test-ansible does). A release is a directory of files with a
+# SHA256SUMS, fetched through file:// instead of GitHub.
+- name: release_asset picks the release or the build
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    work: "{{ lookup('env', 'TMPDIR') | default('/tmp', true) }}/release-asset-test"
+  tasks:
+    - name: Make a release and a build
+      ansible.builtin.shell: |
+        set -eu
+        rm -rf "{{ work }}"
+        mkdir -p "{{ work }}/releases/v9.9.9" "{{ work }}/built"
+        echo release > "{{ work }}/releases/v9.9.9/mime"
+        echo built > "{{ work }}/built/mime"
+        (cd "{{ work }}/releases/v9.9.9" && sha256sum mime > SHA256SUMS)
+        mkdir -p "{{ work }}/releases/v9.9.8"
+        echo tampered > "{{ work }}/releases/v9.9.8/mime"
+        echo "0000000000000000000000000000000000000000000000000000000000000000  mime" > "{{ work }}/releases/v9.9.8/SHA256SUMS"
+      changed_when: true
+
+    - name: A release is downloaded and checked
+      ansible.builtin.include_role:
+        name: release_asset
+      vars:
+        machinesdancing_version: v9.9.9
+        machinesdancing_release_url: "file://{{ work }}/releases"
+        machinesdancing_release_cache: "{{ work }}/cache"
+        release_asset_name: mime
+        release_asset_built: "{{ work }}/built/mime"
+
+    - name: It took the release's file, on the host
+      ansible.builtin.assert:
+        that:
+          - release_asset_ready
+          - release_asset_remote
+          - release_asset_path == work ~ '/cache/v9.9.9/mime'
+          - lookup('file', release_asset_path) == 'release'
+
+    - name: A dry run of a new version makes no download and says it isn't ready
+      ansible.builtin.include_role:
+        name: release_asset
+        apply:
+          check_mode: true
+      vars:
+        machinesdancing_version: v9.9.9
+        machinesdancing_release_url: "file://{{ work }}/releases"
+        machinesdancing_release_cache: "{{ work }}/dry-cache"
+        release_asset_name: mime
+        release_asset_built: "{{ work }}/built/mime"
+
+    - name: It isn't ready, and nothing was downloaded
+      ansible.builtin.assert:
+        that:
+          - not release_asset_ready
+          - not lookup('ansible.builtin.fileglob', work ~ '/dry-cache/v9.9.9/mime')
+
+    - name: source takes the build, from here
+      ansible.builtin.include_role:
+        name: release_asset
+      vars:
+        machinesdancing_version: source
+        release_asset_name: mime
+        release_asset_built: "{{ work }}/built/mime"
+
+    - name: It took the build
+      ansible.builtin.assert:
+        that:
+          - release_asset_ready
+          - not release_asset_remote
+          - release_asset_path == work ~ '/built/mime'
+
+    - name: A file that doesn't match SHA256SUMS fails
+      block:
+        - ansible.builtin.include_role:
+            name: release_asset
+          vars:
+            machinesdancing_version: v9.9.8
+            machinesdancing_release_url: "file://{{ work }}/releases"
+            machinesdancing_release_cache: "{{ work }}/cache"
+            release_asset_name: mime
+            release_asset_built: "{{ work }}/built/mime"
+        - ansible.builtin.fail:
+            msg: a bad checksum was accepted
+      rescue:
+        - ansible.builtin.assert:
+            that: "'a bad checksum was accepted' not in ansible_failed_result.msg | default('')"
+
+    - name: source with nothing built fails
+      block:
+        - ansible.builtin.include_role:
+            name: release_asset
+          vars:
+            machinesdancing_version: source
+            release_asset_name: mime
+            release_asset_built: "{{ work }}/nothing/mime"
+        - ansible.builtin.fail:
+            msg: a missing build was accepted
+      rescue:
+        - ansible.builtin.assert:
+            that: "'a missing build was accepted' not in ansible_failed_result.msg | default('')"
+
+    - name: A version that is neither fails
+      block:
+        - ansible.builtin.include_role:
+            name: release_asset
+          vars:
+            machinesdancing_version: main
+            release_asset_name: mime
+            release_asset_built: "{{ work }}/built/mime"
+        - ansible.builtin.fail:
+            msg: a bad version was accepted
+      rescue:
+        - ansible.builtin.assert:
+            that: "'a bad version was accepted' not in ansible_failed_result.msg | default('')"
+
+    - name: Clean up
+      ansible.builtin.file:
+        path: "{{ work }}"
+        state: absent
