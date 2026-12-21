@@ -171,53 +171,66 @@ cd ~/work/machinesdancing
 scripts/md-ansible smoke.yml
 ```
 
-`md-ansible` finds your inventory and runs the playbook from `ansible/` against it. The playbook
-runs on the host and prints one line per check; each is a step that must work for an agent to run:
+`md-ansible` finds your inventory and runs the playbook from `ansible/` against it. It runs on the
+host, boots a µVM, runs four checks, removes the VM, and prints one line per check. A healthy
+host prints:
 
-- **a µVM boots and runs a command**: jete started a Firecracker VM from the guest image and ran
-  a command in it. If it fails, the guest image or `/dev/kvm` is the usual cause: see
-  [the checks below](#when-a-line-fails).
-- **barre refuses a name it wasn't given**: from the µVM, a site nobody allowed was refused. barre
-  is what keeps an agent to the sites you name, so this line is the point of the system.
-- **mime delivers a message**: a message sent between the µVM and the host arrived, through the
-  channel and schema rules.
+```
+ok      1. a µVM boots and runs a command (Linux guest 6.18.56+ ... x86_64 GNU/Linux)
+ok      2. barre lets through example.com:443 (HTTP 200)
+ok      3. barre refuses example.org and logs the refusal
+ok      4. mime delivers a message each way
+```
 
-Every line should pass. The VM it boots is removed afterwards.
+What each line means:
+
+1. **A µVM boots and runs a command.** jete started a Firecracker VM from the guest image behind
+   barre, and ran `uname` in it. The text in brackets is the guest's answer.
+2. **barre lets through a name it was given.** From the VM, a request to the one allowed site
+   (`example.com`) got an HTTP answer. This line is what tells a refusal apart from a broken
+   network: if it passes, line 3's refusal is barre's doing and not the network being down.
+3. **barre refuses a name it wasn't given.** From the VM, a request to `example.org` failed, and
+   barre's log records the refusal. barre is what keeps an agent to the sites you name, so this
+   line is the point of the system.
+4. **mime delivers a message each way.** The VM sent a message that the host read in mime's
+   record, and the host sent one that the VM read.
+
+The run ends with every line `ok`. A failing line starts with `FAILED` instead of `ok`, then the
+check's name, then what it found, which ends with what to look at, and the playbook fails.
 
 ### When a line fails
 
-Read the failing task's message first; the checks say what they were doing. Then, on the host:
+Read the `FAILED` line first. Then, on the host:
 
-| Symptom | Look at |
+| Failing | Look at |
 |---|---|
-| The µVM doesn't boot | `ls /dev/kvm` (see [requirements](#requirements)); `sudo journalctl -u jete -n 50`; `df -h /var/lib/vms` for room on VM storage. |
-| Guest image missing | The 10–15 minute build in `host.yml` didn't finish. Run `ansible-playbook host.yml` again from the inventory; add `-e guest_image_rebuild=true` to rebuild it. |
-| barre allows what it shouldn't, or refuses what it should allow | `sudo systemctl status barre`, `sudo barre ls`, `sudo journalctl -u barre -n 50`. |
-| mime doesn't deliver | `sudo systemctl status mime`, `sudo journalctl -u mime -n 50`. |
-| A version mismatch | `cat /var/lib/machinesdancing/version` on the host is what `host.yml` last installed; it must be the tag your checkout is on (`git -C ~/work/machinesdancing describe --tags`). |
+| 1, the µVM doesn't boot | `ls /dev/kvm` (see [requirements](#requirements)); `sudo systemctl status barre` and `sudo journalctl -u barre -n 50`; `df -h /var/lib/vms` for room on VM storage; that the guest image exists (below). jete isn't a service, so it has no journal: the task's error message carries its output. While a VM is still there (`sudo jete ls`), its console log and jete's record of it are in `/var/lib/vms/state/<id>/`. The smoke test removes its VM when it ends. |
+| 1, the guest image is missing | The 10–15 minute build in `host.yml` didn't finish. Run `ansible-playbook host.yml` again from the inventory; add `-e guest_image_rebuild=true` to rebuild it. |
+| 2, barre doesn't let the name through | The network is the likelier cause: the host can't reach the site (`ssh "$MD_HOST" curl -sI https://example.com`), or DNS is down. Then `sudo barre ls` and `sudo journalctl -u barre -n 50`. |
+| 3, barre doesn't refuse | If 2 passed too, barre is allowing what it shouldn't: `sudo barre ls`, `sudo journalctl -u barre -n 50`, and open an issue. |
+| 4, mime doesn't deliver | `sudo systemctl status mime`, `sudo journalctl -u mime -n 50`; `sudo mime ls` lists the attached VMs. |
+| Any, after an upgrade | `cat /var/lib/machinesdancing/version` on the host is what `host.yml` last installed; it must be the tag your checkout is on (`git -C ~/work/machinesdancing describe --tags`). |
 
-If it still fails, [open an issue](https://github.com/carloswestman/machinesdancing/issues) with the
-failing line and the journal's last lines.
+If a VM is left over (the last line says so), remove it with the command that line gives. If it
+still fails, [open an issue](https://github.com/carloswestman/machinesdancing/issues) with the
+`FAILED` line and the journal's last lines.
 
 ## Reaching the web app
 
 The web app is where you watch agents and answer them. It has **no login**: whoever can reach its
 address acts as you. So you choose its one address, `webapp_listen_address`, and with it who can
-reach it. Set it in `host_vars/<host>.yml` in your inventory. There are three ways:
+reach it. Set it in `host_vars/<host>.yml` in your inventory. There are two ways today:
 
 | Way | `webapp_listen_address` | Who can reach it |
 |---|---|---|
 | **A tailnet address** (the default) | Leave it out: the role uses the host's `tailscale ip -4`. Needs Tailscale on the host: set `manage_tailscale: true` (see the inventory's README), or install it yourself. | Only machines on your tailnet. Nothing on the LAN or the internet. The recommended way. |
 | **A LAN address** | The host's address on your network, say `192.168.1.20`. Also set `webapp_client_ranges` to the LAN's range (`["192.168.1.0/24"]`): by default only tailnet addresses (`100.64.0.0/10`) may connect. | Everything on that network. Anyone who can plug in or join the Wi-Fi acts as you: use it only on a network you trust. |
-| **`127.0.0.1`, behind an SSH tunnel** | `127.0.0.1` | Only people who can SSH to the host: `ssh -L 8080:127.0.0.1:8080 HOST`, then open `http://localhost:8080/`. Add `webapp_allowed_hosts: ["localhost"]`: the app answers only to names it's given. Nothing on the network. **Not working yet**, see below. |
+
+Reaching it through an SSH tunnel on `127.0.0.1`, so that nothing on the network can reach it, is planned.
 
 Whatever you pick, `webapp_port` (default 8080) and `webapp_allowed_hosts` (names the app answers
 to besides the address, such as the host's MagicDNS name) go in the same file. Then open
 `http://ADDRESS:8080/` in a browser. [The web app guide](web-app.md#opening-it) covers the rest.
-
-> **Not working yet:** the web app refuses to start on a loopback address (it listens on one
-> address that belongs to the host, never `127.0.0.1` or `0.0.0.0`), so the third way is designed
-> but not built. Use a tailnet or a LAN address for now.
 
 The web app is installed only once you add it to the components, in the next section.
 
