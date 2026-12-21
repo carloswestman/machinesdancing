@@ -1,0 +1,15 @@
+# Instant per-VM disks depend on this, so fail loudly if it is ever missing.
+# Applies to every mode.
+- name: Read filesystem features
+  ansible.builtin.command: xfs_info {{ vm_storage_mount }}
+  register: vm_storage_xfs_info
+  changed_when: false
+  check_mode: false
+  when: not (vm_storage_pending | default(false))
+
+- name: Require reflink support
+  ansible.builtin.assert:
+    that: "'reflink=1' in vm_storage_xfs_info.stdout"
+    fail_msg: "{{ vm_storage_mount }} does not support reflinks; per-VM disks would be full copies."
+    quiet: true
+  when: not (vm_storage_pending | default(false))

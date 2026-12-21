@@ -1,11 +1,11 @@
 # Development setup
 
-Code is written and compiled on the Mac and runs on hemlock. Hosts are configured from `ansible/`.
+Code is written and compiled on the Mac and runs on hemlock. machinesdancing is installed on hosts from `ansible/`, using an inventory kept outside this repo (below).
 
 | Machine | Role |
 |---|---|
 | **Mac** (Apple Silicon) | Editing, compiling, linting, running Ansible. Not managed by Ansible; set up by hand with the steps below. |
-| **hemlock** (x86_64, Ubuntu Server) | Runs VMs and the tests that need them. Configured entirely by `ansible/`. Has no compilers. |
+| **hemlock** (x86_64, Ubuntu Server) | Runs VMs and the tests that need them. What machinesdancing needs on it is installed by `ansible/`; the machine itself is yours. Has no compilers. |
 
 ## Mac setup
 
@@ -40,7 +40,7 @@ works without a password; see [`ansible/README.md`](../../ansible/README.md)).
 4. **Install the Ansible collections**, once:
 
    ```bash
-   cd ansible && ansible-galaxy collection install -r requirements.yml
+   ansible-galaxy collection install -r ansible/requirements.yml
    ```
 
 ## How building and testing works
@@ -527,16 +527,31 @@ Ansible copies files to hemlock piped through ssh (`transfer_method` in `ansible
 not over sftp: some uploads over the tailnet stall for good on their exact bytes, and piped ones
 go through.
 
-Changing hemlock itself:
+### The inventory
+
+The hosts are in **your inventory**, outside this repo: make one with `scripts/new-inventory DIR`
+(it copies `templates/inventory` and says what to fill in), then point the scripts at it, either by
+`MD_INVENTORY` (a path to an inventory file or directory) or by writing its path in
+`~/.config/machinesdancing/inventory`:
 
 ```bash
-cd ansible
-ansible-playbook site.yml --check --diff   # dry run
-ansible-playbook site.yml                  # apply
+export MD_INVENTORY=~/work/my-inventory/inventory.yml
+echo ~/work/my-inventory > ~/.config/machinesdancing/inventory     # or, once
+```
+
+`scripts/install-*`, `scripts/deploy` and `scripts/md-ansible` find it that way, and stop and say so
+when there is none. Managing the machine itself (users and keys, hostname, updates, Tailscale,
+network cards) is the owner's; the template has optional roles for it, off by default.
+
+Installing what machinesdancing needs on a host:
+
+```bash
+scripts/md-ansible site.yml --check --diff   # dry run
+scripts/md-ansible site.yml                  # apply
 ```
 
 ## Conventions
 
 - Work on a branch and open a pull request. Nothing goes to `main` directly.
-- Hosts change only through `ansible/`. Never edit configuration on hemlock by hand.
+- What machinesdancing installs on a host changes only through `ansible/`; the rest of the machine through your inventory. Never edit configuration on the host by hand.
 - Secrets never live in the repo. See *Environment variables* in [`ansible/README.md`](../../ansible/README.md).

@@ -1,0 +1,4 @@
+# Private keys never belong here; public keys (.pub) do.
+*.key
+*.pem
+.vault-pass

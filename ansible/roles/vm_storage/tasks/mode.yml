@@ -1,0 +1,8 @@
+# Which of the three ways applies, in order of preference. Pure: it changes
+# nothing, so tests run it on their own (tests/vm_storage.yml).
+- name: Pick the VM storage mode
+  ansible.builtin.set_fact:
+    vm_storage_mode: >-
+      {{ 'existing' if vm_storage_mount_existing | default('', true) | length > 0
+         else 'lvm' if vm_storage_vg | default('', true) | length > 0
+         else 'file' }}

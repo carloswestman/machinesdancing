@@ -1,10 +1,12 @@
+# What machinesdancing needs on a host. The machine itself (users, keys,
+# hostname, updates, Tailscale, network cards) is the owner's: see the
+# optional roles in templates/inventory.
+- import_playbook: preflight.yml
+
 - name: Configure VM hosts
   hosts: vm_hosts
   become: true
   roles:
-    - access
-    - base
-    - tailscale
     - network
     - vm_storage
     - firecracker

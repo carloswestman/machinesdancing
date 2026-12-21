@@ -1,87 +1,92 @@
 # ansible
 
-Configures the hosts that run machinesdancing. All software and configuration on those hosts
-comes from here.
+Installs machinesdancing's software and configuration on the hosts that run VMs: Firecracker, VM
+storage, guest images, the VMs' routing, credentials' directories, and the components.
 
-## Hosts
+## Your machine, your inventory
 
-| Host | Group | Hardware |
-|---|---|---|
-| hemlock | `vm_hosts` | HP EliteDesk 800, i5-10500T (6 cores, 12 threads), 16 GB RAM, 238 GB NVMe |
+machinesdancing installs onto a Linux machine you already run, beside what is there, and does not
+manage the machine. Who may log in, hostname, updates, Tailscale and the network cards are yours;
+there are optional roles for them in the inventory template (`templates/inventory/roles`), off by
+default.
 
-## Taking over a new host
+Nothing about your hosts lives in this repo. The **inventory** is yours, kept outside it, with
+group `vm_hosts`. Make one with `scripts/new-inventory DIR`, which copies
+[`templates/inventory`](../templates/inventory) (read its README) and says what to fill in.
 
-Ansible takes over once it can log in with a key and use `sudo`. The manual steps are:
+Point everything at it, either way:
 
-1. Install Ubuntu Server LTS with OpenSSH and an admin user. Use LVM and keep the root volume
-   small (about 100 GB), leaving the rest of the volume group free.
-2. From the Mac: `ssh-copy-id <admin_user>@<host>`.
-3. Add the host to `inventory.yml`.
+```bash
+export MD_INVENTORY=~/work/my-inventory/inventory.yml    # a file or a directory
+# or, once:
+echo ~/work/my-inventory > ~/.config/machinesdancing/inventory
+```
 
-From then on, the `access` role owns SSH access: it authorizes exactly the keys listed in
-`group_vars/all.yml` and turns off password login.
+The scripts (`scripts/install-*`, `scripts/deploy`, `scripts/md-ansible`) use `MD_INVENTORY`, else
+that file. Run directly, `ansible-playbook` needs `MD_INVENTORY` itself (`ansible.cfg` reads it).
+With none, every playbook stops at `preflight.yml` and says how to set one.
+
+## What a host needs
+
+A Linux machine (Ubuntu Server LTS, x86_64, with KVM: `/dev/kvm`), an SSH login that can `sudo`,
+and a place for VM storage (below). Put it in `vm_hosts` in your inventory.
 
 ## Running
 
-From this directory:
+Through `scripts/md-ansible`, which finds your inventory and runs from `ansible/`:
 
 ```bash
-ansible-galaxy collection install -r requirements.yml   # once
-ansible-playbook site.yml --check --diff                # dry run: show what would change
-ansible-playbook site.yml                               # apply
-ansible-playbook upgrade.yml                            # upgrade all packages, report if a reboot is needed
-../scripts/install-jete                                 # build jete on the Mac, install it (jete.yml)
-../scripts/install-barre                                # build barre on the Mac, install and run it (barre.yml)
-../scripts/install-github-app SLUG                      # copy a GitHub App's key to the host, after site.yml
+ansible-galaxy collection install -r ansible/requirements.yml   # once
+scripts/md-ansible site.yml --check --diff    # dry run: show what would change
+scripts/md-ansible site.yml                   # apply
+scripts/md-ansible upgrade.yml                # upgrade all packages, report if a reboot is needed
+scripts/install-jete                       # build jete on the Mac, install it (jete.yml)
+scripts/install-barre                      # build barre on the Mac, install and run it (barre.yml)
+scripts/install-github-app SLUG            # copy a GitHub App's key to the host, after site.yml
+scripts/test-ansible                       # syntax checks, vm_storage tests, ansible-lint if installed
 ```
 
-`site.yml` only applies configuration. It never upgrades packages; `upgrade.yml` does that, on
-demand. Nor does it install jete or barre: `jete.yml` and `barre.yml` copy a build from the Mac, so they
-run through `scripts/install-jete` and `scripts/install-barre`, which build a release first. Security updates also install automatically
-every day (unattended-upgrades).
+`site.yml` only applies what machinesdancing needs: `network` (VMs' routing and nftables),
+`vm_storage`, `firecracker`, `guest_images`, `credentials`. It never upgrades packages;
+`upgrade.yml` does that, on demand. Nor does it install jete or barre: `jete.yml` and `barre.yml`
+copy a build from the Mac, so they run through `scripts/install-jete` and `scripts/install-barre`,
+which build a release first.
 
-The `access` role gives the admin user passwordless `sudo`, so runs need no password. On a new
-host, until the first run has applied it, add `-K` to be prompted for the `sudo` password.
+The machine itself is applied from your inventory's `host.yml`, which runs the optional roles you
+turned on and then this repo's `site.yml`. Runs need `sudo` without a password, or `-K`.
+
+## VM storage
+
+Per-VM disks are instant copies, so VM storage must be XFS with reflinks, mounted at
+`/var/lib/vms`. `vm_storage` takes one of three, the first that is set (in the host's
+`host_vars`), and checks reflinks in every case:
+
+| Set | Does |
+|---|---|
+| `vm_storage_mount_existing` | A mount point that is already XFS with reflinks: checked and left as it is. If it is not `/var/lib/vms`, it is bind-mounted there. |
+| `vm_storage_vg` | Creates a logical volume `vm_storage_lv` of `vm_storage_size` in that volume group, formats it XFS with reflinks, mounts it at `/var/lib/vms`. |
+| neither | A sparse image file `vm_storage_file` of `vm_storage_size`, formatted XFS with reflinks, mounted through a loop device at `/var/lib/vms` (in fstab, so it returns after a reboot). Slower; enough to try. |
+
+`scripts/test-ansible` checks which way each input takes (`tests/vm_storage.yml`).
 
 ## Environment variables
 
-Secrets never live in this repo. Pass them through the environment for the run that needs them.
+Secrets never live in this repo or your inventory. Pass them through the environment for the run
+that needs them.
 
 | Variable | Used by | Needed when |
 |---|---|---|
-| `TAILSCALE_AUTHKEY` | `tailscale` role | Only the first run on a host that is not on the tailnet yet. Without it, that run stops with an error explaining how to provide it. Later runs ignore it. |
-
-### Joining a host to the tailnet
-
-1. **Create an auth key** in the Tailscale admin console (Settings → Keys → Generate auth key):
-   - **Not ephemeral.** Ephemeral nodes are removed when they go offline, so the host would
-     vanish after a reboot.
-   - **Pre-approved**, if the tailnet requires device approval.
-   - **Not reusable.** It is used once.
-2. **Run the playbook with the key**, reading it silently so it stays out of shell history:
-
-   ```bash
-   read -s TAILSCALE_AUTHKEY && export TAILSCALE_AUTHKEY   # paste the key, press Enter
-   ansible-playbook site.yml -K
-   unset TAILSCALE_AUTHKEY
-   ```
-
-3. **Disable key expiry** for the host in the admin console (Machines → the host → Disable key
-   expiry). Otherwise it drops off the tailnet when its node key expires, after 180 days by
-   default.
-
-The host joins under its inventory name. Tailscale SSH is not enabled: SSH access stays with the
-`access` role.
+| `MD_INVENTORY` | the scripts, `ansible.cfg` | Always, unless `~/.config/machinesdancing/inventory` names it. |
+| `TAILSCALE_AUTHKEY` | the optional `tailscale` role | Only the first run on a host that is not on the tailnet yet. Later runs ignore it. See the template's README. |
 
 ## Roles
 
+The optional roles `access`, `base`, `tailscale` and `network_wired` are in `templates/inventory/roles`.
+
 | Role | Does |
 |---|---|
-| `access` | Authorizes the admin SSH keys (exclusively), turns off password and root login, gives the admin user passwordless `sudo` (`access_passwordless_sudo`). |
-| `base` | Hostname, timezone (UTC), base packages, chrony time sync, daily unattended security upgrades (no automatic reboot by default), journal capped at 2 GB. |
-| `tailscale` | Installs Tailscale from its official apt repository and joins the host to the tailnet under its inventory name. |
-| `network` | Brings up the wired ports listed in `network_wired_interfaces` (in `host_vars/`) with DHCP, preferred over Wi-Fi, which stays as the installer set it up. Turns on IPv4 forwarding for VMs' networks, and installs nftables with its boot-time service kept off. |
-| `vm_storage` | An 80 GB logical volume formatted XFS with reflinks, mounted at `/var/lib/vms`, for VM images, per-VM disks and snapshots. Fails if reflinks are unavailable. |
+| `network` | Turns on IPv4 forwarding for VMs' networks, and installs nftables with its boot-time service kept off. The host's wired ports are the owner's: the optional `network_wired` role in the inventory template. |
+| `vm_storage` | XFS with reflinks mounted at `/var/lib/vms`, from a given mount point, a new logical volume or a file-backed image (see VM storage). Fails if reflinks are unavailable. |
 | `firecracker` | Requires KVM, installs the pinned Firecracker release (checksum-verified) under `/opt/firecracker/<version>`, links `firecracker` and `jailer` into `/usr/local/bin`, creates `/var/lib/vms/images` and `/var/lib/vms/jailer`. |
 | `guest_images` | Installs the pinned guest kernel (checksum-verified) as `/var/lib/vms/images/kernels/vmlinux`, installs `mmdebstrap` for building root filesystems, creates `/var/lib/vms/images/rootfs`. |
 | `jete` | Installs the `jete` CLI from a release build on the Mac as `/usr/local/bin/jete`. Applied by `jete.yml`, not `site.yml`. |

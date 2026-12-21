@@ -6,6 +6,7 @@
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
+. "$repo/scripts/md-inventory.sh"
 
 cargo build --release --package barre --manifest-path "$repo/Cargo.toml"
 cd "$repo/ansible"

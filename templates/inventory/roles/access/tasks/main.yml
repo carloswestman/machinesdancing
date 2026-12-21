@@ -1,3 +1,14 @@
+- name: Require the admin user and their keys
+  ansible.builtin.assert:
+    that:
+      - admin_user is defined and admin_user | length > 0
+      - admin_ssh_keys is defined and admin_ssh_keys | length > 0
+    fail_msg: >-
+      The access role needs admin_user (the login that keeps access) and admin_ssh_keys (a list of
+      public key files, relative to host.yml) set in group_vars/all.yml or the host's host_vars.
+      It removes every other key, so it will not run without them.
+    quiet: true
+
 # Keys first: password login is only turned off once key login is guaranteed.
 - name: Authorize exactly the admin SSH keys from the repo
   ansible.posix.authorized_key:
@@ -24,7 +35,7 @@
   check_mode: false
 
 # The host has two sudo implementations: `sudo` is sudo-rs, while Ansible
-# becomes root through sudo.ws (see inventory.yml). Both read this file, so
+# becomes root through sudo.ws (see ansible_become_exe in the inventory). Both read this file, so
 # both must accept it before it is installed; a file either one rejects
 # would lock that one out.
 - name: Install passwordless sudo for the admin user

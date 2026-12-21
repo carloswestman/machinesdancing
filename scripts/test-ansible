@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# test-ansible: checks the Ansible side without a host: --syntax-check of
+# every playbook against the inventory template (MD_INVENTORY), the
+# vm_storage tests, and ansible-lint when it is installed.
+
+set -euo pipefail
+
+repo=$(cd "$(dirname "$0")/.." && pwd)
+export MD_INVENTORY=$repo/templates/inventory/inventory.yml
+cd "$repo/ansible"
+for p in *.yml; do
+  [[ $p == requirements.yml ]] && continue
+  echo "== syntax-check $p"
+  ansible-playbook --syntax-check "$p"
+done
+# host.yml is meant for an inventory directory beside a machinesdancing
+# checkout: build that layout.
+echo "== syntax-check host.yml (inventory beside a checkout)"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+cp -a "$repo/templates/inventory" "$tmp/my-inventory"
+ln -s "$repo" "$tmp/machinesdancing"
+(cd "$tmp/my-inventory" && ansible-playbook --syntax-check host.yml)
+echo "== vm_storage"
+ansible-playbook -i localhost, tests/vm_storage.yml
+if command -v ansible-lint >/dev/null; then
+  echo "== ansible-lint"
+  # Reported, not fatal: the roles were written before it was run.
+  ansible-lint --offline --exclude "$repo/ansible/tests" "$repo/ansible"/*.yml "$repo/ansible/roles" \
+    "$repo/templates/inventory/roles" "$repo/templates/inventory/host.yml" || echo "ansible-lint reported problems"
+else
+  echo "== ansible-lint not installed: skipped"
+fi

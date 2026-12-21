@@ -18,11 +18,14 @@
 # has passed: a failed deploy is simply run again. With no record (a first
 # deploy), or hosts that disagree, it installs everything.
 #
+# The inventory is MD_INVENTORY, or else the path in
+# ~/.config/machinesdancing/inventory, the same way.
+#
 # The instance regisseur runs is MD_INSTANCE, or else the path in
 # ~/.config/machinesdancing/instance. Nothing about it is written here.
 #
 # Not done here, only pointed out: rebuilding the guest image
-# (scripts/build-rootfs) and configuring hosts (ansible/site.yml).
+# (scripts/build-rootfs) and configuring hosts (scripts/md-ansible site.yml).
 
 set -euo pipefail
 
@@ -73,6 +76,10 @@ cd "$repo"
 git pull --ff-only --quiet || die "git pull failed"
 head=$(git rev-parse HEAD)
 
+# --- The inventory ----------------------------------------------------------
+# MD_INVENTORY, or else the path in ~/.config/machinesdancing/inventory.
+. "$repo/scripts/md-inventory.sh"
+
 # --- The instance -----------------------------------------------------------
 if [[ -z ${MD_INSTANCE:-} && -f ~/.config/machinesdancing/instance ]]; then
   MD_INSTANCE=$(sed -e 's/[[:space:]]*$//' -e "s|^~|$HOME|" ~/.config/machinesdancing/instance)
@@ -104,7 +111,7 @@ else
     add() { for c in "$@"; do [[ " ${want[*]-} " == *" $c "* ]] || want+=("$c"); done; }
     while read -r f; do
       case $f in
-        Cargo.lock|Cargo.toml|.cargo/*|ansible/group_vars/*|ansible/host_vars/*|ansible/inventory.yml|ansible/ansible.cfg)
+        Cargo.lock|Cargo.toml|.cargo/*|ansible/group_vars/*|ansible/ansible.cfg|ansible/preflight.yml)
           add "${order[@]}" ;;
         crates/jete/*|crates/jete-cli/*|crates/jete-protocol/*|ansible/jete.yml|ansible/roles/jete/*|scripts/install-jete)
           add jete barre mime ;;   # barre and mime are built with the jete crate
@@ -125,8 +132,8 @@ for c in "${order[@]}"; do [[ " ${want[*]-} " == *" $c "* ]] && plan+=("$c"); do
 if [[ -n $since ]]; then
   grep -qE '^(images/|crates/jete-agent/)' <<<"$changed" &&
     say "the guest image changed (images/ or jete-agent): rebuild it with scripts/build-rootfs"
-  grep -qE '^(ansible/site\.yml|ansible/roles/(access|base|tailscale|network|vm_storage|firecracker|guest_images|credentials)/)' <<<"$changed" &&
-    say "host setup changed: run ansible-playbook site.yml in ansible/"
+  grep -qE '^(ansible/site\.yml|ansible/roles/(network|vm_storage|firecracker|guest_images|credentials)/)' <<<"$changed" &&
+    say "host setup changed: run scripts/md-ansible site.yml"
 fi
 
 if [[ ${#plan[@]} -eq 0 ]]; then

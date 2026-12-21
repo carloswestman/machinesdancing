@@ -1,0 +1,30 @@
+# Sets up your hosts: the optional roles you turn on (the machine itself),
+# then what machinesdancing needs. Run it from this directory:
+#
+#   ansible-playbook host.yml --check --diff      # dry run
+#   ansible-playbook host.yml                     # apply
+#
+# Turn an optional role on by setting its variable below, for all hosts in
+# group_vars/all.yml, or for one in host_vars/<host>.yml. All are off.
+#
+#   manage_access: true          who may log in, with which keys
+#   manage_base: true            hostname, time zone, upgrades, journal size
+#   manage_tailscale: true       joins the tailnet
+#   manage_network_wired: true   wired ports with DHCP
+
+- name: Manage the machine (optional)
+  hosts: vm_hosts
+  become: true
+  roles:
+    - role: access
+      when: manage_access | default(false) | bool
+    - role: base
+      when: manage_base | default(false) | bool
+    - role: tailscale
+      when: manage_tailscale | default(false) | bool
+    - role: network_wired
+      when: manage_network_wired | default(false) | bool
+
+# What machinesdancing needs: the VMs' routing, VM storage, Firecracker, guest
+# images, credentials. It comes from the checkout next to this directory.
+- import_playbook: ../machinesdancing/ansible/site.yml

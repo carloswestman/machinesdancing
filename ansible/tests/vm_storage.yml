@@ -1,0 +1,36 @@
+# Which way vm_storage takes, per input, and which task files each way runs.
+# Needs no host and no root: run it with
+#   ansible-playbook -i localhost, ansible/tests/vm_storage.yml
+# (scripts/test-ansible does, with the syntax checks). The mode is picked by
+# roles/vm_storage/tasks/mode.yml, which main.yml turns into the task file
+# to run (existing.yml, lvm.yml or file.yml) and then always runs check.yml.
+# The tasks inside each file need a host; try them with --check there.
+- name: vm_storage picks one of three ways
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    cases:
+      - name: a mount point wins over everything
+        vars: {vm_storage_mount_existing: /data/vms, vm_storage_vg: vg0}
+        expect: existing
+      - name: a volume group, without a mount point
+        vars: {vm_storage_mount_existing: "", vm_storage_vg: vg0}
+        expect: lvm
+      - name: a volume group, mount point unset
+        vars: {vm_storage_vg: vg0}
+        expect: lvm
+      - name: neither is a file-backed image
+        vars: {vm_storage_mount_existing: "", vm_storage_vg: ""}
+        expect: file
+      - name: the defaults are a file-backed image
+        vars: {}
+        expect: file
+  tasks:
+    - name: Pick the mode for each case
+      ansible.builtin.include_tasks: vm_storage_case.yml
+      vars:
+        case: "{{ item }}"
+      loop: "{{ cases }}"
+      loop_control:
+        label: "{{ item.name }}"

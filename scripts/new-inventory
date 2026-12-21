@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# new-inventory: copies the inventory template (templates/inventory) into DIR,
+# starts a git repo there, and says what to fill in.
+#
+#   scripts/new-inventory DIR
+
+set -euo pipefail
+
+[[ $# -eq 1 && $1 != -* ]] || { sed -n '2,/^$/s/^# \{0,1\}//p' "$0"; exit 2; }
+repo=$(cd "$(dirname "$0")/.." && pwd)
+dir=$1
+
+if [[ -e $dir ]] && [[ -n $(ls -A "$dir") ]]; then
+  echo "new-inventory: $dir exists and is not empty" >&2
+  exit 1
+fi
+mkdir -p "$dir"
+cp -a "$repo/templates/inventory/." "$dir/"
+git -C "$dir" init --quiet
+dir=$(cd "$dir" && pwd)
+
+cat <<MSG
+Inventory made in $dir (git repo, nothing committed yet). Fill in:
+
+  1. inventory.yml            your host(s): ansible_host, ansible_user
+  2. host_vars/example.yml    copy to host_vars/<host>.yml; set VM storage
+  3. group_vars/all.yml       admin_user and admin_ssh_keys, if you turn on the access role
+  4. README.md                the rest: optional roles for the machine itself, off by default
+
+Then point machinesdancing at it:
+
+  export MD_INVENTORY=$dir/inventory.yml
+  # or: echo $dir > ~/.config/machinesdancing/inventory
+
+and keep a machinesdancing checkout at $(dirname "$dir")/machinesdancing (its roles are found there).
+MSG

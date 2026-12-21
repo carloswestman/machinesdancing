@@ -11,6 +11,7 @@
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
+. "$repo/scripts/md-inventory.sh"
 
 [[ -n ${MD_INSTANCE:-} && -f $MD_INSTANCE/instance.toml ]] ||
   { echo "install-regisseur: set MD_INSTANCE to an instance's checkout" >&2; exit 1; }

@@ -1,0 +1,53 @@
+# Everything one host may set. Copy this file to host_vars/<host name>.yml
+# and keep only what differs from the defaults. Defaults are in
+# machinesdancing/ansible/roles/*/defaults/main.yml.
+
+# --- VM storage (machinesdancing's vm_storage role) -------------------------
+# VM images and per-VM disks need XFS with reflinks. The first of these that
+# is set is used; with none, a file-backed image is made.
+#
+# 1. A mount point that is already XFS with reflinks: checked, left as it is.
+#    If it is not /var/lib/vms, it is bind-mounted there.
+# vm_storage_mount_existing: /data/vms
+#
+# 2. An LVM volume group to create a volume in (named by vm_storage_lv).
+# vm_storage_vg: ubuntu-vg
+# vm_storage_lv: vms
+#
+# 3. Neither: an XFS image in a file, mounted through a loop device and back
+#    after a reboot. Slower, but works on any disk.
+# vm_storage_file: /var/lib/machinesdancing/vm-storage.img
+#
+# Size of the volume or the image file. Raising it grows an LVM volume;
+# nothing shrinks.
+# vm_storage_size: 80g
+
+# --- VMs -----------------------------------------------------------------
+# Each agent VM's memory, in MiB.
+# barre_vm_mem_mib: 3072
+
+# --- Optional roles (turn them on in host.yml; see README.md) ----------------
+# access: the login that keeps access, passwordless sudo.
+# admin_user: ubuntu
+# admin_ssh_keys:
+#   - keys/laptop.pub
+# access_passwordless_sudo: true
+
+# base: hostname, timezone, packages, unattended upgrades, journal size.
+# base_timezone: Etc/UTC
+# base_auto_reboot: false
+# base_auto_reboot_time: "04:00"
+# base_journal_max_use: 2G
+
+# tailscale: joins the tailnet. The auth key comes from the environment
+# (TAILSCALE_AUTHKEY), only for the first run; never write it here.
+# tailscale_hostname: "{{ inventory_hostname }}"
+
+# network_wired: wired ports brought up with DHCP, preferred over Wi-Fi.
+# network_wired_interfaces:
+#   - eno1
+
+# --- Installed components (webapp.yml) ---------------------------------------
+# webapp_listen_address: ""          # empty: the host's tailnet address
+# webapp_port: 8080
+# webapp_allowed_hosts: []           # e.g. ["host.example.ts.net"]
