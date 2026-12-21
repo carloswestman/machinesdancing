@@ -52,7 +52,7 @@ mount point you give that's already XFS with reflinks; an LVM volume group to ma
 way); or, with neither, a file-backed XFS image on any disk, slower but enough to try.
 
 The roles move out as they are, into the inventory template as optional roles (see
-[the getting-started guide](#the-getting-started-guide)).
+[the getting-started guide](../guides/getting-started.md)).
 
 ## Three repos for a user
 

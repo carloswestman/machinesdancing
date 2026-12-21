@@ -11,10 +11,10 @@ tools.
 
 ## What you need
 
-A Linux machine with KVM (x86_64, tested on Ubuntu Server 26.04) with `sudo` and SSH, and a
-machine to build on. The full requirements (CPU, memory, disk, network, accounts) are in the
-[design's requirements](docs/design/open-source.md#the-getting-started-guide); the
-getting-started guide will carry them once written.
+A Linux machine with KVM (x86_64, tested on Ubuntu Server 26.04, 16 GB of memory runs three
+agents) with `sudo` and SSH, and a machine to run Ansible from. The full table (CPU, memory, disk,
+network, accounts) is in the
+[getting-started guide](docs/guides/getting-started.md#requirements).
 
 | Start here | |
 |---|---|
@@ -35,54 +35,11 @@ getting-started guide will carry them once written.
 
 ## Try it
 
-From a fresh clone, on the Mac. The commands below take the host from `MD_HOST`, the SSH name of
-the Linux host (`export MD_HOST=host.example.net`).
-
-1. **Set up the Mac and the host.** Install the tools as in
-   [development setup](docs/guides/development.md#mac-setup). The host is a Linux machine you run,
-   reachable over SSH with `sudo`. Make an inventory for it (yours, outside this repo), point the
-   scripts at it, and install what machinesdancing needs:
-
-   ```bash
-   scripts/new-inventory ~/work/my-inventory      # then fill in what it says
-   export MD_INVENTORY=~/work/my-inventory/inventory.yml
-   ansible-galaxy collection install -r ansible/requirements.yml
-   scripts/md-ansible site.yml
-   ```
-
-   See [ansible/README.md](ansible/README.md#your-machine-your-inventory). machinesdancing doesn't
-   manage the machine itself (users, keys, updates, Tailscale); the inventory has optional roles
-   for that.
-
-2. **Build the guest image and install jete.** The image is built on the host; jete is built on
-   the Mac and copied over:
-
-   ```bash
-   scripts/build-rootfs
-   scripts/install-jete
-   ```
-
-3. **Boot a µVM and run a command in it:**
-
-   ```bash
-   id=$(ssh "$MD_HOST" sudo jete run)
-   ssh "$MD_HOST" sudo jete exec $id -- uname -a
-   ssh "$MD_HOST" sudo jete rm $id
-   ```
-
-   More in [running jete](docs/guides/development.md#running-jete).
-
-4. **Run Claude Code in a µVM behind barre.** Install barre, save a token for your Claude
-   subscription on the Mac (`claude setup-token`, then
-   `~/.config/machinesdancing/claude-token`), and run a prompt:
-
-   ```bash
-   scripts/install-barre
-   scripts/claude-vm "what is in your home directory?"
-   ```
-
-   The µVM may reach `api.anthropic.com` and nothing else. The token steps, letting it reach
-   more, and cleaning up are in [claude-code.md](docs/guides/claude-code.md).
+[The getting-started guide](docs/guides/getting-started.md) takes you from a bare Ubuntu machine
+to a ticket done by an agent: install the host from a release, run the smoke test, make an
+instance and queue a ticket. To build and change the tools yourself, see
+[development.md](docs/guides/development.md); running Claude Code in a µVM behind barre, with
+nothing else, is in [claude-code.md](docs/guides/claude-code.md).
 
 ## Security
 

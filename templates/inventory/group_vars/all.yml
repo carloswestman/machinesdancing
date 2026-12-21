@@ -17,8 +17,8 @@ admin_ssh_keys: []
 #   source   Nothing is downloaded: you build on your own machine and install with
 #            machinesdancing's scripts/install-* and scripts/deploy (for development).
 #
-# The newest release; the getting-started guide says which (this is a placeholder
-# until there is one that isn't a pre-release).
+# The release you cloned machinesdancing at (`git describe --tags` there); the
+# getting-started guide says how to find the newest.
 machinesdancing_version: v0.1.0-rc.2
 
 # Which of the tools a release install puts on the host (the default, if you
