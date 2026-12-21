@@ -1,0 +1,112 @@
+# A version tag (v*) checks, builds and publishes a release: the binaries,
+# with the web app embedded, and SHA256SUMS, with GitHub's build provenance
+# attestation for each file. A tag with a suffix (v0.1.0-rc.1) publishes a
+# pre-release. Only repository admins can push v* tags (a tag ruleset), so
+# only they release; see docs/design/repo-access.md and the "Releases" section
+# of docs/guides/development.md.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # The C compiler for the musl target (scripts/zig-cc), as on the Mac.
+  ZIG_VERSION: 0.17.1
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &zig
+        name: Install zig
+        run: |
+          set -euo pipefail
+          read -r url sum < <(curl -fsS https://ziglang.org/download/index.json |
+            jq -r --arg v "$ZIG_VERSION" '.[$v]["x86_64-linux"] | "\(.tarball) \(.shasum)"')
+          curl -fsSL "$url" -o /tmp/zig.tar.xz
+          echo "$sum  /tmp/zig.tar.xz" | sha256sum -c -
+          mkdir -p "$HOME/zig" && tar -C "$HOME/zig" --strip-components=1 -xf /tmp/zig.tar.xz
+          echo "$HOME/zig" >> "$GITHUB_PATH"
+      - &rust
+        name: Install the pinned Rust (rust-toolchain.toml)
+        run: rustup toolchain install
+      - &node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # On Linux without MD_HOST, scripts/host-run runs tests in place; the
+      # tests that need KVM are #[ignore]d (GitHub's runners have /dev/kvm,
+      # which jete's smoke test checks for).
+      - run: cargo test --workspace --locked --no-fail-fast
+      - name: The web app's tests
+        working-directory: web
+        run: npm ci --ignore-scripts && npm test
+
+  build:
+    needs: check
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - *zig
+      - *rust
+      - *node
+      - name: The version, from the tag
+        id: version
+        run: |
+          set -euo pipefail
+          tag=$GITHUB_REF_NAME
+          [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "not a version tag: $tag" >&2; exit 1; }
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          [[ $tag == *-* ]] && echo "prerelease=--prerelease" >> "$GITHUB_OUTPUT" || true
+          # Binaries say the tag's version (--version): the workspace's, set here.
+          sed -i "0,/^version = .*/s//version = \"${tag#v}\"/" Cargo.toml
+          cargo update --workspace --offline
+      - name: The web app's front end
+        working-directory: web
+        run: npm ci --ignore-scripts && npm run build
+      - name: The binaries
+        run: |
+          set -euo pipefail
+          cargo build --release --bins
+          mkdir dist
+          for b in jete jete-agent barre mime regisseur webapp; do
+            cp "target/x86_64-unknown-linux-musl/release/$b" dist/
+          done
+          (cd dist && sha256sum * > SHA256SUMS)
+          cat dist/SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          kernel=$(sed -n 's/^guest_kernel_\(version\|sha256\): //p' ansible/roles/guest_images/defaults/main.yml | paste -sd' ')
+          {
+            echo "Static x86_64 Linux (musl) binaries, built from $GITHUB_SHA."
+            echo
+            echo "Verify a download: \`sha256sum -c SHA256SUMS --ignore-missing\`, and"
+            echo "\`gh attestation verify FILE --repo $GITHUB_REPOSITORY\`."
+            echo
+            echo "Guest kernel (downloaded by Ansible from Firecracker's CI, not part of this release): $kernel."
+          } > notes.md
+          gh release create "$TAG" dist/* --verify-tag --title "$TAG" --notes-file notes.md $PRERELEASE

@@ -551,6 +551,41 @@ scripts/md-ansible site.yml --check --diff   # dry run
 scripts/md-ansible site.yml                  # apply
 ```
 
+## Releases
+
+A release is a version tag, and only a repository admin can push one: a tag ruleset on `v*`
+restricts creating, moving and deleting those tags to admins
+([repo-access.md](../design/repo-access.md)). Agents never release.
+
+Pushing the tag starts [`.github/workflows/release.yml`](../../.github/workflows/release.yml) on
+GitHub's runners:
+
+1. **Checks:** `cargo fmt --check`, clippy, `cargo test` (the tests that need KVM are ignored), and the
+   web app's tests. A failure stops the release.
+2. **Build:** the binaries (`jete`, `jete-agent`, `barre`, `mime`, `regisseur`, `webapp` with the
+   front end embedded), static for `x86_64-unknown-linux-musl`, with the same pinned Rust and zig as
+   here. Each says the tag's version (`--version`).
+3. **Publish:** a GitHub release with the binaries, `SHA256SUMS` and a build provenance attestation
+   for each file. A tag with a suffix (`v0.2.0-rc.1`) publishes a pre-release.
+
+To cut one, from an up-to-date `main`:
+
+```bash
+git tag v0.2.0-rc.1 && git push origin v0.2.0-rc.1   # a pre-release, to try it
+git tag v0.2.0 && git push origin v0.2.0             # the release
+```
+
+Versions are `v0.x.y` while there's no compatibility promise. The release's notes say what changed
+for a host or an instance (a new setting, a removed one).
+
+To verify a download:
+
+```bash
+gh release download v0.2.0 --repo OWNER/machinesdancing --dir rel && cd rel
+sha256sum -c SHA256SUMS
+gh attestation verify regisseur --repo OWNER/machinesdancing
+```
+
 ## Conventions
 
 - Work on a branch and open a pull request. Nothing goes to `main` directly.
