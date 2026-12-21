@@ -103,12 +103,15 @@ async fn parks_after_the_duration_not_before_and_only_for_roles_with_a_policy() 
     let mut rx = lab.r.events.subscribe();
     let vm = lab.worker("w-1").await;
     lab.until_turn().await;
-    // Its turn just ended: not idle for a second yet.
+    // Not idle for a second yet. The clock is ours: idle_since is a minute
+    // ahead, so a second boundary between here and the pass can't matter.
+    lab.r.agents.get_mut(&vm).unwrap().idle_since = Some(crate::epoch() + 60);
     lab.r.pass().await;
     assert!(lab.r.asking.is_empty());
     assert_eq!(lab.status(&vm), Status::Active);
 
-    tokio::time::sleep(Duration::from_millis(1100)).await;
+    // Idle for longer than the second: due.
+    lab.r.agents.get_mut(&vm).unwrap().idle_since = Some(crate::epoch() - 2);
     lab.r.pass().await;
     assert_eq!(lab.r.asking.get(&vm).map(String::as_str), Some("in-flight"));
     lab.until(|r| matches!(r, Report::ParkReady { .. })).await;
