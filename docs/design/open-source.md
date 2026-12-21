@@ -145,7 +145,7 @@ developer loop that builds there and runs tests on the host.
 - **VM storage on its own LVM volume,** formatted XFS with reflinks.
 - **Each team's setup in a private instance repo,** and its tickets in a work repo next to it. One
   GitHub App per role, installed only on the repos that role works on. Branch protection: only a
-  human merges.
+  human merges. A tag ruleset on `v*`: only a human releases.
 - **Parking on** for workers, so waiting agents give back their memory.
 - **After every merge, `scripts/deploy`;** after a change to the image, a rebuild.
 

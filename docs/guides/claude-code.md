@@ -81,6 +81,9 @@ With an instance ([instances.md](../design/instances.md)), the agent works on on
    allowed to bypass, for pull requests; changes only by pull request, with a code owner's review;
    you the only code owner. Restricting updates is what keeps merging yours: the App's permissions
    let it approve and merge ([why](../design/repo-access.md#why-restricting-updates-not-only-reviews)).
+   Protect release tags with a tag ruleset on `v*`: restrict creations, updates and deletions,
+   with only Repository admin allowed to bypass. A `v*` tag starts a release, so only you can
+   release.
 4. Make the instance: a directory, best a private repo of its own, outside this one, with an
    `instance.toml`:
 
