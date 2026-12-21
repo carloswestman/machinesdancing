@@ -31,6 +31,7 @@ guardrail is the merge into `main`. An agent is trusted like a developer on the 
 | Which repos | The GitHub App is installed on the instance's repos only. The host narrows each token further, to the one repo the task is on. |
 | What it may do there | The App's permissions: contents and pull requests, read and write. No administration and no `workflows`, so GitHub refuses a push that changes `.github/workflows/`, and the agent can't add CI that runs with the repo's secrets. |
 | No merging into `main` | A ruleset on `main` that restricts updates to its bypass list, which is the human alone (as repository admin, for pull requests): nobody else can push to `main` or merge into it, whatever a pull request's approvals. Also: changes arrive only by pull request, with a code owner's approval, and the human is the only code owner. |
+| No releases | A tag ruleset on `v*` that restricts creating, moving and deleting those tags to the human alone (as repository admin). A pushed `v*` tag is what starts the release workflow, so an agent can't release, or move a release to other commits. The workflow's own token can publish, but it exists only inside a run your tag started. |
 | Where it can reach | barre: the role's `allow` rules in the instance include `github.com` and `api.github.com`. |
 | Who pushed | The token. The host mints it for the µVM's role; the agent doesn't choose it and holds no other. |
 | Which µVM wrote a commit | The commit author, set by the host (see [Identity](#identity)). |
