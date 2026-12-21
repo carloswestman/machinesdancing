@@ -184,7 +184,7 @@ test("the timeline merges a turn's start and end, drops ticket seen, and says wr
     { event: "turn.started", turn: 3, vm: "v" },
     { event: "ticket.state", from: "in-flight", to: "review", by: "regisseur", why: "ready for review" },
     { event: "review", review: "https://github.com/o/r/pull/130#pullrequestreview-9", state: "commented" },
-    { event: "ticket.state", from: "review", to: "in-flight", by: "regisseur", why: "carloswestman reviewed it: https://github.com/o/r/pull/130#x" },
+    { event: "ticket.state", from: "review", to: "in-flight", by: "regisseur", why: "reviewer reviewed it: https://github.com/o/r/pull/130#x" },
   ]);
   assert.deepEqual(rows.map((r) => r.title), ["written", "turn 1 · the task · 4m 1s · 86.7k tokens", "turn 2 failed · a review · 3s · 10 tokens", "turn 3 · running", "in-flight → review", "review on #130 · commented", "back to work: a review"]);
   assert.equal(rows[0].detail, "by you, from the web app");
@@ -208,10 +208,10 @@ test("feed rows: a turn is one row, a mime message says its text, regisseur's me
   // Shapes from the live instance.
   assert.equal(feedItem("regisseur", "r1", { event: "turn.ended", ticket: "gui-calm-2", vm: "7a9559d4", turn: 1, seconds: 1260, tokens: 142100 }).text, "gui-calm-2 took a turn · 21m 0s · 142.1k tokens");
   assert.equal(feedItemOrNone("regisseur", "r2", { event: "ticket.seen", ticket: "gui-calm-2", state: "draft" }), undefined);
-  const rv = feedItem("regisseur", "r3", { event: "review", ticket: "gui-calm-1", review: "https://github.com/carloswestman/machinesdancing/pull/130#pullrequestreview-6311755756", state: "commented" });
+  const rv = feedItem("regisseur", "r3", { event: "review", ticket: "gui-calm-1", review: "https://github.com/o/r/pull/130#pullrequestreview-6311755756", state: "commented" });
   assert.equal(rv.text, "gui-calm-1: review on #130 · commented");
-  assert.equal(rv.url, "https://github.com/carloswestman/machinesdancing/pull/130#pullrequestreview-6311755756");
-  const rfr = feedItem("mime", "m1", { from: "worker:7a9559d4", to: "system", type: "ready-for-review", body: { head: "f26b4a1", pull_request: "https://github.com/carloswestman/machinesdancing/pull/131", summary: "x" } });
+  assert.equal(rv.url, "https://github.com/o/r/pull/130#pullrequestreview-6311755756");
+  const rfr = feedItem("mime", "m1", { from: "worker:7a9559d4", to: "system", type: "ready-for-review", body: { head: "f26b4a1", pull_request: "https://github.com/o/r/pull/131", summary: "x" } });
   assert.equal(rfr.text, "worker → system: ready-for-review · PR #131");
   assert.equal(feedItem("mime", "m2", { from: "system", to: "worker:7a9559d4", type: "task", body: { text: "**GUI** clean-up\n# part 2" } }).text, "system → worker: task · GUI clean-up part 2");
   assert.equal(feedItem("mime", "m3", { from: "system", to: "w", type: "review", body: { by: "c", pull_request: "https://github.com/o/r/pull/130", review: "https://github.com/o/r/pull/130#r", state: "changes_requested" } }).text, "system → w: review on #130 · changes requested");

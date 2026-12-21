@@ -437,10 +437,10 @@ mod tests {
             state: state.into(),
         };
         let all = [
-            r(1, "carlos", "CHANGES_REQUESTED"),
+            r(1, "reviewer", "CHANGES_REQUESTED"),
             r(2, "example-worker[bot]", "COMMENTED"),
-            r(3, "carlos", "APPROVED"),
-            r(4, "carlos", "COMMENTED"),
+            r(3, "reviewer", "APPROVED"),
+            r(4, "reviewer", "COMMENTED"),
         ];
         let ids = |seen| {
             new_reviews(&all, seen, "example-worker[bot]")

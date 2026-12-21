@@ -31,7 +31,7 @@ getting-started guide will carry them once written.
 | [docs/guides/claude-code.md](docs/guides/claude-code.md) | Running Claude Code in a VM behind barre, on your Claude subscription. |
 | [docs/guides/regisseur.md](docs/guides/regisseur.md) | Running regisseur. |
 | [docs/guides/web-app.md](docs/guides/web-app.md) | Using the web app day to day. |
-| [ansible/](ansible/) | Configuration of the hosts that run everything (currently the host). |
+| [ansible/](ansible/) | Installs machinesdancing on a host you run, from an inventory kept outside this repo. |
 
 ## Try it
 
