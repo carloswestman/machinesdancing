@@ -70,7 +70,7 @@ impl Parking {
     /// seconds before `now` (both in epoch seconds), counted from when its
     /// last turn ended.
     pub fn due(&self, ticket: State, a: &Agent, now: u64) -> Option<&'static str> {
-        if a.status != Status::Active || a.in_turn || a.ready.is_some() {
+        if a.status != Status::Active || a.in_turn || a.ready_counts() {
             return None;
         }
         let idle = now.saturating_sub(a.idle_since?);
@@ -100,7 +100,7 @@ pub fn to_make_room<'a>(candidates: &[Candidate<'a>], now: u64) -> Option<&'a Ag
         .iter()
         .filter(|c| c.has_policy)
         .map(|c| c.agent)
-        .filter(|a| a.status == Status::Active && !a.in_turn && a.ready.is_none())
+        .filter(|a| a.status == Status::Active && !a.in_turn && !a.ready_counts())
         .filter(|a| {
             a.woken_at
                 .is_none_or(|w| now.saturating_sub(w) >= NO_EARLY_SECONDS)
@@ -139,6 +139,36 @@ mod tests {
             "status": "active", "started": "",
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn only_a_ready_that_counts_holds_an_agent() {
+        let p: Parking = toml::from_str("review = \"10m\"").unwrap();
+        let mut a = agent();
+        a.idle_since = Some(0);
+        a.ready = Some(crate::state::Ready {
+            id: "01A".into(),
+            pull_request: "u".into(),
+            head: "h".into(),
+        });
+        // Unchecked and newer than any review: it's to be checked first.
+        assert_eq!(p.due(State::Review, &a, 700), None);
+        // Overtaken by a review, or checked: it holds nothing.
+        a.review_sent = Some("01B".into());
+        assert_eq!(p.due(State::Review, &a, 700), Some("review"));
+        assert!(
+            to_make_room(
+                &[Candidate {
+                    agent: &a,
+                    has_policy: true
+                }],
+                10_000
+            )
+            .is_some()
+        );
+        a.review_sent = None;
+        a.checked = Some("01A".into());
+        assert_eq!(p.due(State::Review, &a, 700), Some("review"));
     }
 
     #[test]

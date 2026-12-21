@@ -102,6 +102,10 @@ pub struct Agent {
     /// The last ready-for-review checked, by id: each is checked once.
     #[serde(default)]
     pub checked: Option<String>,
+    /// The last review sent to it, by message id: a ready-for-review older
+    /// than this was overtaken. None for an agent saved before, or none sent.
+    #[serde(default)]
+    pub review_sent: Option<String>,
     /// The newest review of its pull request passed to it, by GitHub's id.
     #[serde(default)]
     pub reviews_seen: u64,
@@ -234,6 +238,17 @@ impl Store {
 
     pub fn save_known(&self, k: &BTreeMap<String, Known>) -> io::Result<()> {
         write(&self.dir.join("tickets.json"), k)
+    }
+}
+
+impl Agent {
+    /// Whether its ready-for-review counts: see `lifecycle::ready_counts`.
+    pub fn ready_counts(&self) -> bool {
+        crate::lifecycle::ready_counts(
+            self.ready.as_ref().map(|r| r.id.as_str()),
+            self.checked.as_deref(),
+            self.review_sent.as_deref(),
+        )
     }
 }
 

@@ -151,7 +151,7 @@ types = ["question"]
 [[mime.channels]]
 from = "system"
 to = "worker"
-types = ["task", "not-ready"]
+types = ["task", "not-ready", "review"]
 
 [[mime.channels]]
 from = "worker"

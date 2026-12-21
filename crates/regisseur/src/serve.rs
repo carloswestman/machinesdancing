@@ -651,7 +651,7 @@ impl Regisseur {
                 // taking the message and saving what it said.
                 if let Some(m) = &ready
                     && let Some(r) = ready_of(m)
-                    && a.ready.is_none()
+                    && !a.ready_counts()
                     && a.checked.as_deref() != Some(r.id.as_str())
                     && state == Some(State::InFlight)
                 {
@@ -659,7 +659,7 @@ impl Regisseur {
                 }
                 let nudge = asked.is_none()
                     && ready.is_none()
-                    && a.ready.is_none()
+                    && !a.ready_counts()
                     && crate::runner::only_proposed(&a.pending)
                     && a.status == Status::Active
                     && !a.delivers_messages()
@@ -1857,9 +1857,14 @@ impl Regisseur {
                 };
                 let body =
                     json!({"pull_request": p.url, "review": r.url, "state": state, "by": r.author});
-                self.host
+                let id = self
+                    .host
                     .send("review", &a.vm, std::slice::from_ref(&p.url), &body)
                     .await?;
+                if let Some(ag) = self.agents.get_mut(&a.vm) {
+                    ag.review_sent = Some(id);
+                }
+                self.save(&a.vm);
                 self.event(json!({"event": "review", "ticket": t.id, "vm": a.vm, "review": r.url, "state": state}));
             }
             if let Some(ag) = self.agents.get_mut(&a.vm) {
@@ -2098,8 +2103,10 @@ impl Regisseur {
                     Ok(url) => {
                         self.pulls
                             .insert(t.id.clone(), pulls.into_iter().find(|p| p.url == url));
-                        self.set(t, State::Review, Some(url), None, "ready for review")
-                            .await?;
+                        if t.state != State::Review {
+                            self.set(t, State::Review, Some(url), None, "ready for review")
+                                .await?;
+                        }
                         self.wait_start(&a.vm, ready.id.clone(), "ready-for-review");
                         Ok(())
                     }
@@ -2374,6 +2381,7 @@ impl Regisseur {
             waiting: None,
             ready: None,
             checked: None,
+            review_sent: None,
             reviews_seen: 0,
             main: None,
             note_turn: false,
@@ -2721,6 +2729,7 @@ mod tests {
             waiting: None,
             ready: None,
             checked: None,
+            review_sent: None,
             reviews_seen: 0,
             main: None,
             note_turn: false,
@@ -2869,6 +2878,7 @@ mod tests {
             waiting: None,
             ready: None,
             checked: None,
+            review_sent: None,
             reviews_seen: 0,
             main: None,
             note_turn: false,
