@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "answer",
+  "x-headline": "text",
+  "description": "From the human to an agent: the answer to its question.",
+  "type": "object",
+  "required": ["text"],
+  "additionalProperties": false,
+  "properties": {
+    "text": {"description": "The answer.", "type": "string", "minLength": 1}
+  }
+}

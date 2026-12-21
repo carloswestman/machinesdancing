@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "progress",
+  "x-headline": "text",
+  "description": "What became of a ticket: regisseur tells the lead about the tickets it proposed, and the lead may pass it on to the human.",
+  "type": "object",
+  "required": ["text"],
+  "additionalProperties": false,
+  "properties": {
+    "text": {"description": "What happened, in a sentence: the ticket and its new state.", "type": "string", "minLength": 1}
+  }
+}

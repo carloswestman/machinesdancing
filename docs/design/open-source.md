@@ -6,7 +6,7 @@ This stage makes it something a stranger can **read, try, install and contribute
 own Linux machine, without our hardware or our habits. It comes before the pool's second host
 ([pool.md](pool.md)) and before several instances ([instances.md](instances.md#several-instances)):
 both of those add machines and setups, and each should be added the way a stranger would add it.
-Not built.
+Partly built: the instance template and `scripts/new-instance` exist (`templates/instance/`); the inventory template and the rest do not.
 
 ## Why now
 
