@@ -57,9 +57,14 @@ pub fn in_vm_network(ip: IpAddr) -> bool {
     matches!(ip, IpAddr::V4(v4) if v4.octets()[..2] == [10, 200])
 }
 
-/// Never loopback, unspecified or jete's µVM range (10.200.0.0/16). That
-/// the address belongs to the host is checked by binding it.
+/// Never unspecified or jete's µVM range (10.200.0.0/16), and loopback only
+/// as exactly 127.0.0.1, for reaching the app through an SSH tunnel (no µVM
+/// can reach the host's loopback: barre refuses it). That the address
+/// belongs to the host is checked by binding it.
 fn check_listen(ip: IpAddr) -> Result<(), String> {
+    if ip == IpAddr::V4(std::net::Ipv4Addr::LOCALHOST) {
+        return Ok(());
+    }
     let ip = match ip {
         IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(IpAddr::V6(v6), IpAddr::V4),
         v4 => v4,
@@ -95,7 +100,8 @@ mod tests {
     #[test]
     fn refuses_addresses_it_must_not_listen_on() {
         for bad in [
-            "127.0.0.1:8443",
+            "127.0.0.2:8443",
+            "[::ffff:127.0.0.1]:8443",
             "0.0.0.0:8443",
             "[::1]:8443",
             "[::]:8443",
@@ -104,6 +110,7 @@ mod tests {
         ] {
             assert!(config(bad, &[]).check().is_err(), "{bad}");
         }
+        assert!(config("127.0.0.1:8443", &[]).check().is_ok());
         assert!(
             config("100.64.1.2:8443", &["host.example.ts.net"])
                 .check()

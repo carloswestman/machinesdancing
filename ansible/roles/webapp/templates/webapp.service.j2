@@ -22,6 +22,8 @@ IPAddressDeny=any
 # The µVM network is never let in, but not by a deny here: an allow wins over
 # a deny. The role refuses a client range that reaches it, and webapp drops a
 # connection from it itself.
+# With 127.0.0.1 this also lets in an SSH tunnel's connections, which arrive
+# from the host's own loopback.
 IPAddressAllow={{ webapp_listen }}
 {% for range in webapp_client_ranges %}
 IPAddressAllow={{ range }}

@@ -219,14 +219,14 @@ still fails, [open an issue](https://github.com/carloswestman/machinesdancing/is
 
 The web app is where you watch agents and answer them. It has **no login**: whoever can reach its
 address acts as you. So you choose its one address, `webapp_listen_address`, and with it who can
-reach it. Set it in `host_vars/<host>.yml` in your inventory. There are two ways today:
+reach it. Set it in `host_vars/<host>.yml` in your inventory. There are three ways:
 
 | Way | `webapp_listen_address` | Who can reach it |
 |---|---|---|
 | **A tailnet address** (the default) | Leave it out: the role uses the host's `tailscale ip -4`. Needs Tailscale on the host: set `manage_tailscale: true` (see the inventory's README), or install it yourself. | Only machines on your tailnet. Nothing on the LAN or the internet. The recommended way. |
+| **An SSH tunnel** | `127.0.0.1`. No Tailscale needed. From your computer run `ssh -L 8080:127.0.0.1:8080 HOST`, then open `http://localhost:8080/`. (`localhost` is allowed as a host name for you.) | Only people who can SSH to the host. Nothing on the network can reach it: the most closed way. |
 | **A LAN address** | The host's address on your network, say `192.168.1.20`. Also set `webapp_client_ranges` to the LAN's range (`["192.168.1.0/24"]`): by default only tailnet addresses (`100.64.0.0/10`) may connect. | Everything on that network. Anyone who can plug in or join the Wi-Fi acts as you: use it only on a network you trust. |
 
-Reaching it through an SSH tunnel on `127.0.0.1`, so that nothing on the network can reach it, is planned.
 
 Whatever you pick, `webapp_port` (default 8080) and `webapp_allowed_hosts` (names the app answers
 to besides the address, such as the host's MagicDNS name) go in the same file. Then open

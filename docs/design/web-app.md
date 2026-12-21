@@ -443,8 +443,10 @@ Against that:
 ### Who can reach it
 
 - It listens on **one configured address** (`listen = "100.x.y.z:8080"`, in the host's configuration file that Ansible writes, not in the instance), the
-  tailnet's on the host. Not on `0.0.0.0`, not on localhost, not on the LAN. At start it refuses
-  an address that is loopback, unspecified, in jete's µVM range (`10.200.0.0/16`) or not
+  tailnet's on the host. Not on `0.0.0.0`, not on the LAN. It may be `127.0.0.1`, for reaching it only through an
+  SSH tunnel (`ssh -L 8080:127.0.0.1:8080 HOST`); no µVM can reach the host's loopback, since barre
+  refuses a name that resolves there. At start it refuses
+  an address that is other loopback (`::1`, the rest of `127.0.0.0/8`), unspecified, in jete's µVM range (`10.200.0.0/16`) or not
   assigned to the host. It works the same on any private network; Tailscale is how the host
   happens to provide one, and the app reads no Tailscale header.
 - **No µVM can reach it.** Every µVM's traffic is handed to barre's port on its own `.1` by jete's
