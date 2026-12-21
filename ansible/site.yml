@@ -1,14 +1,75 @@
 # What machinesdancing needs on a host. The machine itself (users, keys,
 # hostname, updates, Tailscale, network cards) is the owner's: see the
 # optional roles in templates/inventory.
+#
+# machinesdancing_version (the inventory's group_vars) says what to install:
+#   a release tag   the tools too: jete, barre, mime, regisseur and the web
+#                   app (machinesdancing_components says which), downloaded
+#                   and checked, then the guest image, built on the host.
+#                   Change the tag and run this again to upgrade.
+#   source          only what is below; the tools come from a build on the
+#                   Mac, through scripts/install-* and scripts/deploy.
 - import_playbook: preflight.yml
 
 - name: Configure VM hosts
   hosts: vm_hosts
   become: true
+  vars:
+    md_version: "{{ machinesdancing_version | default('source') }}"
+    md_components: "{{ machinesdancing_components | default(['jete', 'barre', 'mime', 'regisseur', 'webapp']) }}"
+    md_version_record: /var/lib/machinesdancing/version
+  pre_tasks:
+    - name: Read the version this host last installed
+      ansible.builtin.slurp:
+        src: "{{ md_version_record }}"
+      register: md_installed
+      failed_when: false
+      check_mode: false
+
+    - name: Say what is installed and what comes
+      ansible.builtin.debug:
+        msg: "installed: {{ (md_installed.content | b64decode | trim) if md_installed.content is defined else 'unknown' }}, installing: {{ md_version }}"
+
+    # An old regisseur against a new mime lost messages (lost-message): it is
+    # stopped before mime is replaced, and the regisseur role starts it again
+    # after. Running agents' turns are cut short and redone.
+    - name: Stop regisseur before the tools are replaced
+      ansible.builtin.systemd_service:
+        name: regisseur
+        state: stopped
+      failed_when: false
+      when:
+        - md_version != 'source'
+        - "'regisseur' in md_components"
+        - md_installed.content is not defined or (md_installed.content | b64decode | trim) != md_version
+
   roles:
     - network
     - vm_storage
     - firecracker
+    - { role: jete, when: "md_version != 'source' and 'jete' in md_components" }
+    - { role: barre, when: "md_version != 'source' and 'barre' in md_components" }
+    - { role: mime, when: "md_version != 'source' and 'mime' in md_components" }
+    - { role: regisseur, when: "md_version != 'source' and 'regisseur' in md_components" }
+    - { role: webapp, when: "md_version != 'source' and 'webapp' in md_components" }
+    # After barre: the image trusts barre's certificate authority.
     - guest_images
     - credentials
+
+  post_tasks:
+    - name: Create the record's directory
+      ansible.builtin.file:
+        path: /var/lib/machinesdancing
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Record the version installed
+      ansible.builtin.copy:
+        content: "{{ md_version }}\n"
+        dest: "{{ md_version_record }}"
+        owner: root
+        group: root
+        mode: "0644"
+      when: md_version != 'source' or md_installed.content is defined

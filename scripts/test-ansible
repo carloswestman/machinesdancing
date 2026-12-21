@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # test-ansible: checks the Ansible side without a host: --syntax-check of
 # every playbook against the inventory template (MD_INVENTORY), the
-# vm_storage tests, and ansible-lint when it is installed.
+# vm_storage and release_asset tests, the roles' syntax in both modes, and ansible-lint when it is installed.
 
 set -euo pipefail
 
@@ -23,6 +23,15 @@ ln -s "$repo" "$tmp/machinesdancing"
 (cd "$tmp/my-inventory" && ansible-playbook --syntax-check host.yml)
 echo "== vm_storage"
 ansible-playbook -i localhost, tests/vm_storage.yml
+echo "== release_asset"
+ansible-playbook -i localhost, tests/release_asset.yml
+# The roles in both modes: a release, and the build on this machine.
+for v in source v0.0.0; do
+  echo "== syntax-check with machinesdancing_version=$v"
+  for p in site.yml jete.yml barre.yml mime.yml regisseur.yml webapp.yml; do
+    ansible-playbook --syntax-check -e machinesdancing_version=$v "$p"
+  done
+done
 if command -v ansible-lint >/dev/null; then
   echo "== ansible-lint"
   # Reported, not fatal: the roles were written before it was run.

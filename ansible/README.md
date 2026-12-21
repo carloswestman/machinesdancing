@@ -48,12 +48,39 @@ scripts/test-ansible                       # syntax checks, vm_storage tests, an
 
 `site.yml` only applies what machinesdancing needs: `network` (VMs' routing and nftables),
 `vm_storage`, `firecracker`, `guest_images`, `credentials`. It never upgrades packages;
-`upgrade.yml` does that, on demand. Nor does it install jete or barre: `jete.yml` and `barre.yml`
+`upgrade.yml` does that, on demand. With `machinesdancing_version: source` it doesn't install jete or barre: `jete.yml` and `barre.yml`
 copy a build from the Mac, so they run through `scripts/install-jete` and `scripts/install-barre`,
 which build a release first.
 
 The machine itself is applied from your inventory's `host.yml`, which runs the optional roles you
 turned on and then this repo's `site.yml`. Runs need `sudo` without a password, or `-K`.
+
+## Installing and upgrading a release
+
+`machinesdancing_version` in the inventory's `group_vars` says what the host runs:
+
+| Value | Does |
+|---|---|
+| `vX.Y.Z` (`v0.1.0-rc.1`) | `site.yml` downloads that release's `jete`, `barre`, `mime`, `regisseur` and `webapp` (`machinesdancing_components` picks fewer), checks each against the release's `SHA256SUMS`, installs them where the source path does, and starts the services. Nothing is built or copied from your machine. |
+| `source` (default) | As before: `site.yml` leaves the tools alone; `scripts/install-*` and `scripts/deploy` build on the Mac and install through the same roles. |
+
+Every role that installs a binary takes it from the `release_asset` role, which downloads and checks
+it in release mode and uses the build in `target/` in source mode. A release's assets are cached on
+the host, in `/var/cache/machinesdancing/releases/<version>`.
+
+**Upgrading** is changing `machinesdancing_version` (and checking out the same tag beside the
+inventory) and running the host playbook. regisseur is stopped before mime is replaced and started
+after, as `scripts/deploy` does, so an old regisseur never talks to a new mime. Agents mid-turn have the
+turn cut short; regisseur redoes it. The version a host runs is in `/var/lib/machinesdancing/version`.
+
+**The guest image** is never released: `guest_images` builds it on the host, from `images/rootfs/` in
+the checkout the roles come from, with the release's `jete-agent` and `mime` (the built ones for
+`source`), trusting the host's barre CA. It builds when there is no image for the version yet, or with
+`-e guest_image_rebuild=true`. Its manifest lists the sha256 of `jete-agent` and `mime`. `scripts/build-rootfs`
+still builds it from the Mac.
+
+`scripts/test-ansible` checks that `release_asset` picks the release or the build (`tests/release_asset.yml`)
+and runs `--syntax-check` on the roles in both modes.
 
 ## VM storage
 

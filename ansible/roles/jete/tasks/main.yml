@@ -1,21 +1,18 @@
-# Installs the jete CLI from a build on the Mac. Not part of site.yml, so
-# configuring a host never depends on a local build; see jete.yml.
-- name: Check that jete is built
-  ansible.builtin.stat:
-    path: "{{ jete_binary }}"
-  delegate_to: localhost
-  become: false
-  register: jete_build
-
-- name: Require a jete build
-  ansible.builtin.fail:
-    msg: "No jete build at {{ jete_binary }}. Run scripts/install-jete, which builds it first."
-  when: not jete_build.stat.exists
+# Installs the jete CLI from the release or from a build on the Mac. site.yml installs it for a
+# release; a build on the Mac goes through jete.yml (scripts/install-jete).
+- name: Get jete, from the release or the build
+  ansible.builtin.include_role:
+    name: release_asset
+  vars:
+    release_asset_name: jete
+    release_asset_built: "{{ jete_binary }}"
 
 - name: Install jete
   ansible.builtin.copy:
-    src: "{{ jete_binary }}"
+    src: "{{ release_asset_path }}"
+    remote_src: "{{ release_asset_remote }}"
     dest: /usr/local/bin/jete
     owner: root
     group: root
     mode: "0755"
+  when: release_asset_ready

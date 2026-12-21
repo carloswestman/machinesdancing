@@ -586,6 +586,35 @@ sha256sum -c SHA256SUMS
 gh attestation verify regisseur --repo OWNER/machinesdancing
 ```
 
+### Installing and upgrading a release
+
+An inventory installs a release instead of building from source. In its `group_vars/all.yml`:
+
+```yaml
+machinesdancing_version: v0.1.0-rc.1    # a release tag, or `source` (the default)
+```
+
+With a tag, the host playbook (`ansible-playbook host.yml` in the inventory, or
+`scripts/md-ansible site.yml`) downloads that release's binaries, checks each against its
+`SHA256SUMS`, installs jete, barre, mime, regisseur and the web app (`machinesdancing_components`
+picks fewer) and starts their services. Check out the same tag beside the inventory: the roles and
+the guest image's recipe come from there.
+
+**Upgrading** is changing the version and running the playbook again. regisseur is stopped before
+mime is replaced and started after, so an old regisseur never meets a new mime. **Agents mid-turn have
+the turn cut short; regisseur redoes it.** Nothing a turn had committed is lost, but run it when a
+restart is cheap.
+
+**The guest image** is never released: the roles build it on the host (minutes), with the release's
+`jete-agent` and `mime`, trusting barre's CA. It is built when there's no image for the version yet;
+force it with `-e guest_image_rebuild=true`. Its `.manifest` records the sha256 of `jete-agent`, which
+matches the release's `SHA256SUMS`.
+
+**`source`** is how this guide works otherwise: `scripts/install-*` and `scripts/deploy` build on the
+Mac and install through the same roles, and `scripts/build-rootfs` builds the image from the Mac.
+`scripts/deploy` is for `source`; with a release, the version is the deploy. See
+[ansible/README.md](../../ansible/README.md#installing-and-upgrading-a-release).
+
 ## Conventions
 
 - Work on a branch and open a pull request. Nothing goes to `main` directly.

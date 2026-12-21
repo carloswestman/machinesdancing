@@ -1,17 +1,12 @@
-# Installs webapp, the web app's server, from a build on the Mac, and runs it
-# as a service. Not part of site.yml, so configuring a host never depends on a
-# local build; see webapp.yml.
-- name: Check that webapp is built
-  ansible.builtin.stat:
-    path: "{{ webapp_binary }}"
-  delegate_to: localhost
-  become: false
-  register: webapp_build
-
-- name: Require a webapp build
-  ansible.builtin.fail:
-    msg: "No webapp build at {{ webapp_binary }}. Run scripts/install-webapp, which builds it first."
-  when: not webapp_build.stat.exists
+# Installs webapp, the web app's server, from the release or from a build on the Mac, and runs it
+# as a service. site.yml installs it for a release; a build on the Mac
+# is installed through webapp.yml (scripts/install-*), so site.yml never needs one.
+- name: Get webapp, from the release or the build
+  ansible.builtin.include_role:
+    name: release_asset
+  vars:
+    release_asset_name: webapp
+    release_asset_built: "{{ webapp_binary }}"
 
 - name: Find the tailnet address
   ansible.builtin.command: tailscale ip -4
@@ -61,11 +56,13 @@
 
 - name: Install webapp
   ansible.builtin.copy:
-    src: "{{ webapp_binary }}"
+    src: "{{ release_asset_path }}"
+    remote_src: "{{ release_asset_remote }}"
     dest: /usr/local/bin/webapp
     owner: root
     group: root
     mode: "0755"
+  when: release_asset_ready
   notify: Restart webapp
 
 - name: Create webapp's configuration directory

@@ -1,0 +1,78 @@
+# The one place a role gets a binary from. Every role that installs one
+# includes this, given:
+#
+#   release_asset_name    the asset's name: jete, jete-agent, barre, mime,
+#                         regisseur or webapp
+#
+# It sets release_asset_ready, release_asset_path and release_asset_remote,
+# which the role passes to ansible.builtin.copy (src, remote_src) and skips
+# the copy when release_asset_ready is false:
+#
+#   a release   downloads the asset to the host's cache, checked against the
+#               release's SHA256SUMS (get_url's checksum); the path is on the
+#               host (remote_src true). Not ready only in a dry run that
+#               hasn't downloaded it yet.
+#   source      the build on this machine, target/x86_64-unknown-linux-musl/
+#               release/<name> (remote_src false). It fails, saying so, when
+#               nothing is built.
+- name: Check the version
+  ansible.builtin.assert:
+    that: machinesdancing_version == 'source' or machinesdancing_version is match('^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$')
+    fail_msg: "machinesdancing_version is {{ machinesdancing_version }}: it is `source` or a release tag like v0.1.0"
+    quiet: true
+
+- name: Use the build on this machine
+  when: machinesdancing_version == 'source'
+  block:
+    - name: Check that {{ release_asset_name }} is built
+      ansible.builtin.stat:
+        path: "{{ release_asset_built }}"
+      delegate_to: localhost
+      become: false
+      register: release_asset_build
+
+    - name: Require a {{ release_asset_name }} build
+      ansible.builtin.fail:
+        msg: "No {{ release_asset_name }} build at {{ release_asset_built }}. Run scripts/install-{{ release_asset_name }}, which builds it first (or set machinesdancing_version to a release)."
+      when: not release_asset_build.stat.exists
+
+    - name: Take the build
+      ansible.builtin.set_fact:
+        release_asset_ready: true
+        release_asset_path: "{{ release_asset_built }}"
+        release_asset_remote: false
+
+- name: Download the release's {{ release_asset_name }}
+  when: machinesdancing_version != 'source'
+  vars:
+    release_asset_dir: "{{ machinesdancing_release_cache }}/{{ machinesdancing_version }}"
+    release_asset_base: "{{ machinesdancing_release_url }}/{{ machinesdancing_version }}"
+  block:
+    - name: Create the cache directory
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0755"
+      loop:
+        - "{{ machinesdancing_release_cache }}"
+        - "{{ release_asset_dir }}"
+
+    # The checksum is the release's own SHA256SUMS, which get_url fetches and
+    # looks the file up in; a download that doesn't match is removed and fails.
+    - name: Download {{ release_asset_name }}, checked against SHA256SUMS
+      ansible.builtin.get_url:
+        url: "{{ release_asset_base }}/{{ release_asset_name }}"
+        dest: "{{ release_asset_dir }}/{{ release_asset_name }}"
+        checksum: "sha256:{{ release_asset_base }}/SHA256SUMS"
+        mode: "0755"
+
+    - name: Check whether it is there
+      ansible.builtin.stat:
+        path: "{{ release_asset_dir }}/{{ release_asset_name }}"
+      register: release_asset_cached
+
+    - name: Take the release's file
+      ansible.builtin.set_fact:
+        release_asset_ready: "{{ release_asset_cached.stat.exists }}"
+        release_asset_path: "{{ release_asset_dir }}/{{ release_asset_name }}"
+        release_asset_remote: true
