@@ -19,6 +19,11 @@
   ansible.builtin.set_fact:
     webapp_listen: "{{ webapp_listen_address if webapp_listen_address | length > 0 else webapp_tailscale_ip.stdout_lines[0] | default('') }}"
 
+# A tunnel's browser sends `Host: localhost:PORT`.
+- name: Decide the host names
+  ansible.builtin.set_fact:
+    webapp_hosts: "{{ webapp_allowed_hosts + (['localhost'] if webapp_listen == '127.0.0.1' and 'localhost' not in webapp_allowed_hosts else []) }}"
+
 - name: Require an address
   ansible.builtin.fail:
     msg: "No address to listen on: `tailscale ip -4` gave none. Set webapp_listen_address."

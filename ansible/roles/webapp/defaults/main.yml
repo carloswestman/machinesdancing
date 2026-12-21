@@ -8,8 +8,9 @@ webapp_binary: "{{ playbook_dir }}/../target/x86_64-unknown-linux-musl/release/w
 webapp_group: webapp
 
 # The one address it listens on, and its port. Empty: the host's tailnet
-# IPv4 address, from `tailscale ip -4` (the service is IPv4 only). Never loopback, 0.0.0.0 or the µVM
-# range; webapp refuses to start on those.
+# IPv4 address, from `tailscale ip -4` (the service is IPv4 only). 127.0.0.1 is for use behind an SSH tunnel
+# (`ssh -L 8080:127.0.0.1:8080 HOST`); "localhost" is then an allowed host too.
+# Never ::1, other loopback, 0.0.0.0 or the µVM range; webapp refuses those.
 webapp_listen_address: ""
 webapp_port: 8080
 
