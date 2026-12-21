@@ -73,3 +73,12 @@
         group: root
         mode: "0644"
       when: md_version != 'source' or md_installed.content is defined
+
+    # scripts/deploy's record of the commit it deployed says what is installed
+    # from source; after a release it would be wrong, and the next source
+    # deploy must install everything.
+    - name: Forget scripts/deploy's record
+      ansible.builtin.file:
+        path: /var/lib/machinesdancing/deployed
+        state: absent
+      when: md_version != 'source'

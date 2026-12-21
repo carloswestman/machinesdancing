@@ -71,7 +71,7 @@ the host, in `/var/cache/machinesdancing/releases/<version>`.
 **Upgrading** is changing `machinesdancing_version` (and checking out the same tag beside the
 inventory) and running the host playbook. regisseur is stopped before mime is replaced and started
 after, as `scripts/deploy` does, so an old regisseur never talks to a new mime. Agents mid-turn have the
-turn cut short; regisseur redoes it. The version a host runs is in `/var/lib/machinesdancing/version`.
+turn cut short; regisseur redoes it. The version a host runs is in `/var/lib/machinesdancing/version`. A release install also removes `scripts/deploy`'s record (`deployed`), and `scripts/deploy` writes `source` to `version`, so going back to `source` with `scripts/deploy --all` installs everything.
 
 **The guest image** is never released: `guest_images` builds it on the host, from `images/rootfs/` in
 the checkout the roles come from, with the release's `jete-agent` and `mime` (the built ones for

@@ -612,7 +612,9 @@ matches the release's `SHA256SUMS`.
 
 **`source`** is how this guide works otherwise: `scripts/install-*` and `scripts/deploy` build on the
 Mac and install through the same roles, and `scripts/build-rootfs` builds the image from the Mac.
-`scripts/deploy` is for `source`; with a release, the version is the deploy. See
+`scripts/deploy` is for `source`; with a release, the version is the deploy.
+
+**Switching back to `source`:** set `machinesdancing_version: source` and run `scripts/deploy --all`. Installing a release removes deploy's record (`/var/lib/machinesdancing/deployed`), so a deploy installs everything, not only what changed; deploy writes `source` to `/var/lib/machinesdancing/version`, so the two records agree. See
 [ansible/README.md](../../ansible/README.md#installing-and-upgrading-a-release).
 
 ## Conventions

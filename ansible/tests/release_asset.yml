@@ -41,6 +41,24 @@
           - release_asset_path == work ~ '/cache/v9.9.9/mime'
           - lookup('file', release_asset_path) == 'release'
 
+    - name: A dry run of a new version makes no download and says it isn't ready
+      ansible.builtin.include_role:
+        name: release_asset
+        apply:
+          check_mode: true
+      vars:
+        machinesdancing_version: v9.9.9
+        machinesdancing_release_url: "file://{{ work }}/releases"
+        machinesdancing_release_cache: "{{ work }}/dry-cache"
+        release_asset_name: mime
+        release_asset_built: "{{ work }}/built/mime"
+
+    - name: It isn't ready, and nothing was downloaded
+      ansible.builtin.assert:
+        that:
+          - not release_asset_ready
+          - not lookup('ansible.builtin.fileglob', work ~ '/dry-cache/v9.9.9/mime')
+
     - name: source takes the build, from here
       ansible.builtin.include_role:
         name: release_asset

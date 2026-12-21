@@ -48,11 +48,14 @@
     release_asset_dir: "{{ machinesdancing_release_cache }}/{{ machinesdancing_version }}"
     release_asset_base: "{{ machinesdancing_release_url }}/{{ machinesdancing_version }}"
   block:
+    # Made in a dry run too, so get_url has somewhere to look: it only
+    # creates an empty cache directory.
     - name: Create the cache directory
       ansible.builtin.file:
         path: "{{ item }}"
         state: directory
         mode: "0755"
+      check_mode: false
       loop:
         - "{{ machinesdancing_release_cache }}"
         - "{{ release_asset_dir }}"

@@ -1,6 +1,6 @@
 # Installs regisseur, the control plane, from the release or from a build on the Mac, and runs it
-# as a service. Not part of site.yml, so configuring a host never depends on
-# a local build; see regisseur.yml.
+# as a service. site.yml installs it for a
+# release; a build on the Mac goes through regisseur.yml (scripts/install-regisseur).
 - name: Require the instance and its App
   ansible.builtin.fail:
     msg: "regisseur_instance and regisseur_github_app aren't set. Run scripts/install-regisseur, which reads them from MD_INSTANCE."
