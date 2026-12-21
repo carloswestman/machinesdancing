@@ -84,7 +84,7 @@ Every binary is already a static musl build with no runtime dependencies, and th
 its front end. That makes releases simple:
 
 - **A GitHub Actions workflow on a version tag** builds jete, jete-agent, barre, mime, regisseur
-  and the web app (with `web/dist` embedded), builds the guest image, and publishes them as a
+  and the web app (with `web/dist` embedded), and publishes them as a
   GitHub release with a `SHA256SUMS` file. The guest kernel is already a pinned download; the
   release names its version and checksum.
 - **Ansible installs a release.** The inventory repo says `machinesdancing_version: v0.1.0`; the roles
@@ -172,7 +172,7 @@ Three, in this order: binaries, configuration templates, and a script to try it.
 | | Milestone | Done when |
 |---|---|---|
 | O1 | **Nothing personal, and templates** | `ansible/` has no inventory, host vars, keys or user of anyone's; guides and designs say "the host" (hemlock is only the example name; the talks stay as given); `templates/inventory/` and `templates/instance/` exist; the author's hemlock and instance run from their own pool and instance repos, unchanged; `host-run` takes its host from `MD_HOST`. |
-| O2 | **Releases** | A version tag publishes the binaries, the guest image and `SHA256SUMS`; the pool template installs a release; an existing host is upgraded to one through its inventory repo. |
+| O2 | **Releases** | A version tag publishes the binaries and `SHA256SUMS`; the pool template installs a release; an existing host is upgraded to one through its inventory repo. |
 | O3 | **Try it** | `scripts/new-inventory`, one playbook run and a smoke test (boot a µVM, see barre refuse a name, see mime deliver a message), then `scripts/new-instance` and a sample ticket, with the getting-started guide. Followed on a clean machine by someone who only reads the guide: the pool's second host is that run. |
 
 O3 then leads into the pool: the second host is installed the stranger's way, and joins the pool
@@ -203,5 +203,8 @@ Useful for contributors and readers, but not needed to try the project:
    proves it was built by this repo's workflow from a given commit. `SHA256SUMS` stays for a quick
    check.
 2. **Templates:** in this repo, copied into separate repos by a script (above).
-3. **The guest image ships in releases,** compressed, for adoption: building it needs root and
-   takes minutes. Its recipe stays here for whoever wants to build their own.
+3. **Guest images are built on each host, never released.** An image is the owner's, not part of
+   the product: it trusts that host's barre certificate authority, it includes software we may not
+   redistribute (Claude Code, chrome-headless-shell), and an owner may want more than one image
+   (a toolchain per kind of work). The recipe (`images/rootfs/`) is in this repo; installing a host
+   builds its image there, with the release's `jete-agent` and `mime`, in about ten minutes.
