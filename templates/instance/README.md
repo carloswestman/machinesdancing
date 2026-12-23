@@ -39,11 +39,13 @@ what an agent is told, so don't repeat them.
 - **The work repo** (`[regisseur] work`) is a separate private repo holding the tickets, one file
   each in `tickets/`. regisseur reads and commits there; you write tickets there (or in the web
   app). It lives beside this repo, under the same owner.
-- **The GitHub Apps** are the agents' identities. Each name in `instance.toml` (`OWNER-lead`,
-  `OWNER-worker`, `OWNER-regisseur`) is an App that you create with `scripts/create-github-app`
+- **The GitHub Apps** are the agents' identities. Each name in `instance.toml` (`NAME-lead`,
+  `NAME-worker`, `NAME-regisseur`) is an App that you create with `scripts/create-github-app`
   and install on the repos it needs: the lead's read-only, the worker's with write, regisseur's on
-  the work repo and this one. The App's key goes on the host, never in a repo.
-- **The host** reads this repo from GitHub, so push it. Install regisseur with
+  the work repo, this one and the repos the roles work on (it reads their pull requests). The
+  App's key goes on the host, never in a repo.
+- **The host** reads this repo from GitHub, so push it. regisseur is installed by your
+  inventory's `host.yml` (machinesdancing's getting-started guide), or, building from source, with
   `MD_INSTANCE=/path/to/this/checkout scripts/install-regisseur`.
 
 Check after every change: `regisseur check .` (add `--work PATH` to check a checkout of the work

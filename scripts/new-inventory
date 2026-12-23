@@ -24,7 +24,8 @@ Inventory made in $dir (git repo, nothing committed yet). Fill in:
 
   1. inventory.yml            your host(s): ansible_host, ansible_user
   2. host_vars/example.yml    copy to host_vars/<host>.yml; set VM storage
-  3. group_vars/all.yml       admin_user and admin_ssh_keys, if you turn on the access role
+  3. group_vars/all.yml       machinesdancing_version: the release you cloned machinesdancing at;
+                              admin_user and admin_ssh_keys, if you turn on the access role
   4. README.md                the rest: optional roles for the machine itself, off by default
 
 Then point machinesdancing at it:

@@ -103,7 +103,7 @@ pub fn decide(s: &Seen) -> Vec<Do> {
                     Do::Set {
                         state: Done,
                         pull_request: Some(p.url.clone()),
-                        reason: None,
+                        reason: Some("its pull request was merged".into()),
                     },
                     Do::Remove(a.vm.clone()),
                 ];

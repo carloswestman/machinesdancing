@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """new-instance: starts an instance repo from templates/instance/.
 
-  scripts/new-instance DIR [--owner OWNER] [--repo REPO]... [--work REPO]
+  scripts/new-instance DIR [--owner OWNER] [--repo REPO]... [--work REPO] [--name NAME]
 
 Copies the template into DIR (which must be empty or not exist yet), fills in
-the GitHub owner, the repos the roles work on and the work repo, and runs
+the GitHub owner, the repos the roles work on, the work repo and the
+instance's name (the GitHub Apps are named after it: NAME-worker, ...), and runs
 `git init` with a first commit. What isn't given as an argument is asked for.
 --repo may be repeated or comma-separated. Then it prints the next steps.
 The result is what `regisseur check` accepts; see templates/instance/README.md.
@@ -45,6 +46,7 @@ def main():
     p.add_argument("--owner", help="the GitHub user or organization that owns the repos")
     p.add_argument("--repo", action="append", help="a repo the roles work on (repeatable)")
     p.add_argument("--work", help="the work repo, for tickets")
+    p.add_argument("--name", help="the instance's name, and the prefix of its GitHub Apps' names (default: the owner)")
     a = p.parse_args()
 
     if a.dir.exists() and any(a.dir.iterdir()):
@@ -57,7 +59,9 @@ def main():
     work = ask("Work repo", a.work, f"{owner}-work" if owner else None)
     check_names("owner", [owner])
     check_names("repo", repos)
+    name = a.name or owner
     check_names("work repo", [work])
+    check_names("name", [name])
 
     shutil.copytree(TEMPLATE, a.dir, dirs_exist_ok=True)
     toml = a.dir / "instance.toml"
@@ -70,14 +74,16 @@ def main():
     if n != 1:
         sys.exit("new-instance: the template has lost its repos markers")
     text = re.sub(r"(?m)^# OWNER, CODE-REPO and WORK-REPO are placeholders.*\n", "", text)
+    for role in ("lead", "worker", "regisseur"):
+        text = text.replace(f'"OWNER-{role}"', f'"{name}-{role}"')
     text = text.replace("WORK-REPO", work).replace("OWNER", owner)
-    text = text.replace('name = "example"', f'name = "{owner}"', 1)
+    text = text.replace('name = "example"', f'name = "{name}"', 1)
     toml.write_text(text)
 
     for f in a.dir.rglob("*.md"):
         t = f.read_text()
-        if "OWNER" in t:
-            f.write_text(t.replace("WORK-REPO", work).replace("OWNER", owner))
+        if "OWNER" in t or "NAME-" in t:
+            f.write_text(t.replace("WORK-REPO", work).replace("NAME-", f"{name}-").replace("OWNER", owner))
 
     git = ["git", "-C", str(a.dir)]
     subprocess.run(git + ["init", "-q"], check=True)
@@ -88,21 +94,29 @@ def main():
         check=True,
     )
 
+    code = ", ".join(repos)
     print(f"""
-Created {a.dir}: an instance for {owner}, working on {", ".join(repos)}, with {work} for tickets.
+Created {a.dir}: the instance {name}, for {owner}, working on {code}, with {work} for tickets.
 
-Next:
-  1. Create the work repo {owner}/{work} (private), with a tickets/ directory, and the instance's own repo.
-  2. Create the GitHub Apps, one per name in instance.toml, and install each on its repos:
-       scripts/create-github-app {owner}-regisseur --permissions contents=write,pull_requests=read
-       scripts/create-github-app {owner}-lead --permissions contents=read,pull_requests=read
-       scripts/create-github-app {owner}-worker
-       scripts/install-github-app NAME      (for each, as docs/guides/regisseur.md says)
-  3. Edit roles/lead.md and roles/worker.md: say how your team wants the work done.
-  4. regisseur check {a.dir}
-  5. Push {a.dir} to GitHub: regisseur reads it from there.
-  6. Install regisseur:  MD_INSTANCE={a.dir.resolve()} scripts/install-regisseur
-  7. Queue a first ticket: see {a.dir}/README.md.
+Next, as docs/guides/getting-started.md says from "Your first instance" on:
+  1. Push it to a private repo, and create the work repo:
+       gh repo create {owner}/{a.dir.name} --private --source {a.dir} --push
+       gh repo create {owner}/{work} --private --add-readme
+  2. Create the GitHub Apps and install each on its repos:
+       scripts/create-github-app {name}-worker                 install on: {code}
+       scripts/create-github-app {name}-lead --permissions contents=read,pull_requests=read
+                                                         install on: {code}
+       scripts/create-github-app {name}-regisseur --permissions contents=write,pull_requests=read
+                                                         install on: {work}, {a.dir.name} and {code}
+     regisseur needs {code} too: it reads the pull requests there.
+  3. Put their keys and the Claude token on the host: scripts/install-github-app NAME, for each;
+     scripts/install-claude-token.
+  4. In your inventory, add regisseur and webapp to machinesdancing_components, set
+     regisseur_instance: https://github.com/{owner}/{a.dir.name} and
+     regisseur_github_app: {name}-regisseur, and run ansible-playbook host.yml.
+  5. Queue a first ticket in the web app: see {a.dir}/README.md.
+
+Edit roles/lead.md and roles/worker.md to say how your team works, whenever you're ready.
 """)
 
 
