@@ -152,7 +152,9 @@ Agents run [Claude Code](docs/guides/claude-code.md) on your Claude subscription
 
 ## Known limits
 
-A prototype, not hardened and not audited.
+A prototype, not hardened and not audited. [The security model](docs/security-model.md) has the
+whole picture: the attacker, each boundary and where it is in the code, how each claim was tested,
+and everything below in detail.
 
 - **Shared hosting.** Where barre doesn't decrypt, it checks the name in the TLS handshake and
   passes the bytes: a client can name an allowed site and ask the same CDN for another (domain
