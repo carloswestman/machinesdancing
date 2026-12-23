@@ -99,7 +99,8 @@ impl Fake {
 
     async fn prompt_after_wait(&self, n: usize) -> String {
         for _ in 0..200 {
-            if let Some(p) = self.prompt(n) {
+            // The file exists before its content does.
+            if let Some(p) = self.prompt(n).filter(|p| !p.is_empty()) {
                 return p;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
