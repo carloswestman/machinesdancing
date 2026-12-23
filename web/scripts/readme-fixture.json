@@ -1,0 +1,302 @@
+{
+ "/api/tickets": {
+  "tickets": [
+   {
+    "ticket": "csv-export",
+    "title": "Export orders as CSV",
+    "state": "in-flight",
+    "repo": "acme/storefront",
+    "role": "worker",
+    "agents": [
+     {
+      "role": "worker",
+      "vm": "4c1e9a07",
+      "status": "active",
+      "turns": 3,
+      "tokens": 412000,
+      "in_turn": true,
+      "budget": {
+       "turns": 30,
+       "tokens": 5000000,
+       "turn_minutes": 60
+      }
+     }
+    ]
+   },
+   {
+    "ticket": "dark-mode",
+    "title": "Dark mode for the admin dashboard",
+    "state": "in-flight",
+    "repo": "acme/storefront",
+    "role": "worker",
+    "agents": [
+     {
+      "role": "worker",
+      "vm": "9b20d5e3",
+      "status": "active",
+      "turns": 2,
+      "tokens": 268000,
+      "in_turn": false,
+      "budget": {
+       "turns": 30,
+       "tokens": 5000000,
+       "turn_minutes": 60
+      },
+      "waiting_for_human": {
+       "message": "01MAK3Q7ZT0000000000000001",
+       "type": "question"
+      }
+     }
+    ]
+   },
+   {
+    "ticket": "fix-tax-rounding",
+    "title": "Tax is rounded per line, not per order",
+    "state": "review",
+    "repo": "acme/storefront",
+    "role": "worker",
+    "pull_request": "https://github.com/acme/storefront/pull/214",
+    "agents": [
+     {
+      "role": "worker",
+      "vm": "e71f0c42",
+      "status": "active",
+      "turns": 5,
+      "tokens": 733000,
+      "in_turn": false,
+      "budget": {
+       "turns": 30,
+       "tokens": 5000000,
+       "turn_minutes": 60
+      },
+      "waiting_for_human": {
+       "message": "01MAK3Q7ZT0000000000000009",
+       "type": "ready-for-review"
+      }
+     }
+    ]
+   },
+   {
+    "ticket": "search-typos",
+    "title": "Product search tolerates typos",
+    "state": "in-flight",
+    "repo": "acme/storefront",
+    "role": "worker",
+    "agents": [
+     {
+      "role": "worker",
+      "vm": "2d8a6b19",
+      "status": "parked",
+      "turns": 1,
+      "tokens": 96000,
+      "in_turn": false,
+      "budget": {
+       "turns": 30,
+       "tokens": 5000000,
+       "turn_minutes": 60
+      },
+      "parked_since": "2026-01-15T13:40:00Z",
+      "parked_reason": "question"
+     }
+    ]
+   },
+   {
+    "ticket": "rate-limit-login",
+    "title": "Rate-limit the login endpoint",
+    "state": "queued",
+    "repo": "acme/storefront",
+    "role": "worker"
+   },
+   {
+    "ticket": "node-24",
+    "title": "Move CI and the Dockerfile to Node 24",
+    "state": "queued",
+    "repo": "acme/storefront",
+    "role": "worker"
+   },
+   {
+    "ticket": "flaky-checkout-test",
+    "title": "checkout.spec fails one run in twenty",
+    "state": "draft",
+    "repo": "acme/storefront",
+    "role": "worker",
+    "origin": "worker:e71f0c42",
+    "origin_ticket": "fix-tax-rounding",
+    "text": "Found while fixing tax rounding."
+   },
+   {
+    "ticket": "image-cdn",
+    "title": "Serve product images from the CDN",
+    "state": "blocked",
+    "repo": "acme/storefront",
+    "role": "worker",
+    "reason": "its token budget ran out (5.0M)"
+   },
+   {
+    "ticket": "order-emails",
+    "title": "Order confirmation emails use the new template",
+    "state": "done",
+    "repo": "acme/storefront",
+    "role": "worker",
+    "pull_request": "https://github.com/acme/storefront/pull/211",
+    "finished": "2026-01-15T11:52:00Z",
+    "turns": 4,
+    "tokens": 521000
+   },
+   {
+    "ticket": "cart-badge",
+    "title": "Cart badge shows the item count",
+    "state": "done",
+    "repo": "acme/storefront",
+    "role": "worker",
+    "pull_request": "https://github.com/acme/storefront/pull/209",
+    "finished": "2026-01-15T10:14:00Z",
+    "turns": 2,
+    "tokens": 188000
+   },
+   {
+    "ticket": "sitemap",
+    "title": "Generate sitemap.xml at build",
+    "state": "done",
+    "repo": "acme/storefront",
+    "role": "worker",
+    "pull_request": "https://github.com/acme/storefront/pull/207",
+    "finished": "2026-01-14T17:30:00Z",
+    "turns": 3,
+    "tokens": 302000
+   }
+  ],
+  "slots": {
+   "max": 3,
+   "used": 3,
+   "parked": 1
+  },
+  "queue": [
+   "rate-limit-login",
+   "node-24"
+  ],
+  "choices": {
+   "roles": [
+    {
+     "role": "worker",
+     "repos": [
+      "acme/storefront"
+     ],
+     "delivers": "pull-request"
+    }
+   ]
+  }
+ },
+ "/api/tickets/dark-mode": {
+  "ticket": {
+   "ticket": "dark-mode",
+   "title": "Dark mode for the admin dashboard",
+   "state": "in-flight",
+   "repo": "acme/storefront",
+   "role": "worker",
+   "agents": [
+    {
+     "role": "worker",
+     "vm": "9b20d5e3",
+     "status": "active",
+     "turns": 2,
+     "tokens": 268000,
+     "in_turn": false,
+     "budget": {
+      "turns": 30,
+      "tokens": 5000000,
+      "turn_minutes": 60
+     },
+     "waiting_for_human": {
+      "message": "01MAK3Q7ZT0000000000000001",
+      "type": "question"
+     }
+    }
+   ]
+  }
+ },
+ "/api/tickets/dark-mode/messages": {
+  "messages": [
+   {
+    "id": "01MAK3Q7ZT0000000000000000",
+    "at": "2026-01-15T13:02:11Z",
+    "from": "system",
+    "to": "worker:9b20d5e3",
+    "type": "task",
+    "body": {
+     "ticket": "dark-mode",
+     "title": "Dark mode for the admin dashboard",
+     "repo": "acme/storefront",
+     "branch": "ticket/dark-mode",
+     "text": "The admin dashboard follows the system's light or dark setting.\n\nDone when: every admin page reads well in both, and the choice is remembered."
+    }
+   },
+   {
+    "id": "01MAK3Q7ZT0000000000000001",
+    "at": "2026-01-15T13:21:40Z",
+    "from": "worker:9b20d5e3",
+    "to": "human",
+    "type": "question",
+    "body": {
+     "text": "The charts on the sales page use a fixed palette from the brand guide, which has no dark variant. Should I (a) derive dark-mode colours from it, keeping the hues, or (b) leave the charts on a light card in dark mode? (a) changes how the brand colours look; (b) is a two-line change."
+    }
+   }
+  ],
+  "complete": true
+ },
+ "/api/tickets/dark-mode/events": {
+  "events": [
+   {
+    "at": "2026-01-15T13:01:58Z",
+    "event": "ticket.state",
+    "to": "queued",
+    "by": "human"
+   },
+   {
+    "at": "2026-01-15T13:02:09Z",
+    "event": "agent.spawned",
+    "vm": "9b20d5e3",
+    "role": "worker"
+   },
+   {
+    "at": "2026-01-15T13:02:11Z",
+    "event": "ticket.state",
+    "from": "queued",
+    "to": "in-flight",
+    "why": "worker in \u00b5VM 9b20d5e3"
+   },
+   {
+    "at": "2026-01-15T13:02:12Z",
+    "event": "turn.started",
+    "vm": "9b20d5e3",
+    "turn": 1
+   },
+   {
+    "at": "2026-01-15T13:14:30Z",
+    "event": "turn.ended",
+    "vm": "9b20d5e3",
+    "turn": 1,
+    "seconds": 738,
+    "tokens": 142000
+   },
+   {
+    "at": "2026-01-15T13:14:31Z",
+    "event": "turn.started",
+    "vm": "9b20d5e3",
+    "turn": 2
+   },
+   {
+    "at": "2026-01-15T13:21:44Z",
+    "event": "turn.ended",
+    "vm": "9b20d5e3",
+    "turn": 2,
+    "seconds": 433,
+    "tokens": 126000,
+    "asked": "01MAK3Q7ZT0000000000000001"
+   }
+  ]
+ },
+ "/api/types": {
+  "types": {}
+ }
+}
