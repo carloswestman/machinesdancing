@@ -85,7 +85,7 @@ Each tool does one job, is usable on its own and knows nothing about the layers 
 | Tool | Job | Knows nothing about | On the bus | Status |
 |---|---|---|---|---|
 | **jete** | Runs VMs: images, isolation, disks (including extra read-only ones), a vsock channel per VM, and a network link that reaches only the addresses it's given. | Agents, messages, roles, workflows, GitHub. | Not an endpoint: it sends and receives no messages. | M1 and M2 done, with the egress proxy: [jete.md](design/jete.md). |
-| **Egress gateway** (barre) | Every connection a VM makes to the outside world: checks the destination's name and port against the VM's allowlist, adds credentials to approved requests, logs every request. | VMs' internals, agents, messages. It sees connections and a policy per source. | Not an endpoint. | G1 (by name) done: [barre.md](design/barre.md). |
+| **Egress gateway** (barre) | Every connection a VM makes to the outside world: checks the destination's name and port against the VM's allowlist, adds credentials to approved requests, logs every request. | VMs' internals, agents, messages. It sees connections and a policy per source. | Not an endpoint. | G1 (by name) and G2 (credentials) done: [barre.md](design/barre.md). |
 | **Agent message bus** (mime) | Every message between agents, and between agents and the system: delivers it only over a declared channel, checks it against its schema and rules, rejects it with a reason, records it. | VMs, networking, workflows. It sees authenticated senders and typed messages. | It is the bus. | Built: [mime.md](design/mime.md). |
 | **Runner** | Runs an agent program in a VM, through the program's harness adapter: starts its session with its first message, continues it with the next, stops it. See [Harnesses](#harnesses-plug-and-play). | Tickets, roles, workflows. It's told which VM, which harness and when. | Not an endpoint: the agent it runs is. | `claude-vm` does it by hand, for Claude Code. Designed as part of regisseur, with the same boundary: [regisseur.md](design/regisseur.md#the-runner). |
 | **Control plane** (regisseur) | Composes the others: roles, the work lifecycle, the workflow engine (events, rules, actions), connectors to external systems, spawning and destroying agents. See [How a ticket becomes an agent](#how-a-ticket-becomes-an-agent). | How VMs, connections or messages are implemented: it uses each tool through its interface. | Endpoint `system`. | Built, R1 and R2 done: [regisseur.md](design/regisseur.md). |
@@ -292,8 +292,8 @@ each tool through its interface, and nothing depends on it, so the system runs w
 - **Acts, narrowly:** answer an agent's question, sent as `human` through mime like any message,
   checked and recorded the same way; ask regisseur to stop an agent. Nothing else. Merges and
   approvals stay where they are, on GitHub (principle 8).
-- **Reached** only on one configured address, the tailnet's on the host, as the human, with no login
-  for now. Anyone who reaches it acts as the human, so access to it is as sensitive as the
+- **Reached** only on one configured address (the host's tailnet address by default, or exactly
+  `127.0.0.1` behind an SSH tunnel), as the human, with no login for now. Anyone who reaches it acts as the human, so access to it is as sensitive as the
   human's GitHub account; no µVM can reach it, and every request is checked for its `Host` and
   `Origin`, and every write for a CSRF token.
 - **Built** as one Rust binary with a React front end embedded in it, and given each tool's
@@ -341,7 +341,8 @@ dancers use to talk to each other on stage, where a gesture outside it means not
 | The code host and tracker, for the record and the human's approvals. | Skills and investigations until the human has reviewed them. |
 
 The hypervisor is the boundary (principle 3). Every path out of a VM ends at a host tool that
-checks it.
+checks it. [security-model.md](security-model.md) has the threat model: the attacker, each
+boundary, what was tested and what doesn't hold.
 
 ## Open questions
 
