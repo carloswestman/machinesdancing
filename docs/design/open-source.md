@@ -124,7 +124,7 @@ with two short sections, and the README's "What you need" becomes a summary that
 | CPU | x86_64 with hardware virtualization, `/dev/kvm` present | arm64 isn't supported. A 6-core desktop CPU runs three agents. |
 | OS | Ubuntu Server 26.04 | The one tested. Others may work; the roles assume `apt` and systemd. |
 | Memory | 3 GiB per agent at once, plus what the host's own services use | About 3.5 GiB for the host's services: 16 GB runs three agents. Parked agents take none. |
-| Disk | XFS with reflinks for VM storage: an existing mount, a volume group to make one in, or a file | A guest image takes about 2 GB on disk (a 12 GiB sparse file); each agent's disk grows with its builds. 40 GB to try, 80 GB to work. Old images are kept until removed. |
+| Disk | XFS with reflinks for VM storage: an existing mount, a volume group to make one in, or a file | A guest image takes about 2 GB on disk (a 12 GiB sparse file); each agent's disk grows with its builds. 40 GB to try, 80 GB to work. Each build keeps the old image: after one, `jete images prune` leaves the current image, two to roll back to, and any a VM was made from (`--keep N`, the `guest_images_keep` setting). |
 | Access | `sudo` on the machine, SSH to it from where you run Ansible | |
 | Network | Outbound HTTPS to GitHub and Anthropic, and to package registries for agents' builds | Nothing needs to be reachable from the internet. |
 | Accounts | A GitHub account or organization for the Apps (one per role), a Claude subscription or API key | Not needed for the smoke test. |

@@ -34,5 +34,10 @@ guest_image_env: {}
 guest_image_link: ubuntu-26.04.ext4
 guest_images_build_dir: /var/tmp/machinesdancing-rootfs
 
+# After a build, `jete images prune` removes the older images (and their
+# manifests), keeping the current one, this many more to roll back to, and
+# every image a VM was made from.
+guest_images_keep: 2
+
 # What is installed: a release tag or `source` (see release_asset).
 guest_images_version: "{{ machinesdancing_version | default('source') }}"
