@@ -11,6 +11,9 @@ tickets and PRs as the record, procedures as shared knowledge. Today that practi
 together by prose and convention, rules agents are asked to follow. machinesdancing moves those
 rules into the system. We trust agents' judgment, not their compliance.
 
+It runs on hardware its owner controls. The agents, their secrets, the rules and the record stay
+there; the goal is that nothing an agent needs has to leave it, the model included.
+
 ## Principles
 
 1. **Enforced, not requested.** A rule an agent can break by misreading it is only a suggestion.
@@ -80,3 +83,9 @@ rules into the system. We trust agents' judgment, not their compliance.
 
 16. **Observable.** Every message, decision and lifecycle event, including agent-to-agent
     traffic, is recorded and visible to the human.
+
+17. **Owned, not rented.** Everything an agent needs is meant to run on hardware its owner
+    controls: the VMs, the gateway, the bus, the control plane, the record, and in the end the
+    model itself. What still depends on an outside service (today the model's API and the code
+    host) is named as such, reached by agents only through barre with credentials they never
+    hold, and kept replaceable: no design may make it impossible to bring it in-house.
