@@ -7,9 +7,11 @@ who decides what ships.
 
 ![The live view: agents taking turns, the egress gateway refusing a site, and what needs you](docs/images/graph.png)
 
-> **Status: experimental.** Built in the open, and run every day on the project's own host, where
-> agents build machinesdancing itself. Not for production yet. What works and what's next:
-> [docs/build-order.md](docs/build-order.md).
+> **An open experiment in AI security.** Can the rules of an AI team be enforced by
+> infrastructure, instead of written in a prompt and hoped for? This is our answer so far: run
+> every day on the project's own host, where agents build machinesdancing itself, with its
+> [known limits](#known-limits) stated. Not hardened and not audited yet: review, criticism and
+> attacks on the design are welcome ([SECURITY.md](SECURITY.md)).
 
 ## The problem
 
@@ -20,6 +22,42 @@ permission prompt is a human watching panes.
 
 **Here, the prompt holds the task; the system holds the rules.** What an agent may reach, say and
 change is enforced around it, by a hypervisor, a gateway and a message bus, not asked of it.
+
+## What's different
+
+There are many ways to run coding agents. Most fall into four kinds, and each leaves something out:
+
+| | What it leaves out |
+|---|---|
+| **Agent CLIs on your laptop** | They run as you, with the rules in a prompt. One agent, no team. |
+| **Cloud coding agents** | Your code and keys run on someone else's infrastructure, under their policy. |
+| **Sandboxes** | They contain one agent's code. No team, no channels, no lifecycle, no human authority. |
+| **Multi-agent frameworks** | The team's shape is code in the same process as the agents: its rules hold only as long as the agents and the framework keep them. |
+
+machinesdancing is the combination: **the shape of a team, declared as configuration, and
+enforced by infrastructure the agents can't reach.** An org chart for AI agents, enforced like a
+firewall.
+
+You design the team. The template has two roles, a lead you talk with and workers that deliver
+pull requests, but roles are yours to name and shape. Each part of their shape is held by a
+different tool:
+
+| You decide | Enforced by |
+|---|---|
+| **Who is on the team:** the roles, each agent in its own µVM with its own budget of turns and tokens | jete, the VM manager, and regisseur, the control plane |
+| **What each role may reach:** the sites, by name, and the credentials added on the way | barre, the egress gateway |
+| **Who may say what to whom:** the channels between roles and you, each message type a JSON Schema | mime, the message bus |
+| **What each role may change:** the repos, through a GitHub App per role with only the permissions it needs | GitHub, through the Apps and the repos' rules |
+| **What only you decide:** queuing work, merging, releasing | regisseur (agents only propose drafts), and the repos' rules |
+
+## Who it's for
+
+People and companies that want AI agents as **infrastructure**: running unattended on servers they
+own, several at once, under a policy they can read, review and audit. Think of running your own CI
+runners, but for agents.
+
+It isn't a laptop tool. Setting it up takes a Linux server with KVM, an hour, and a GitHub App per
+role. For one agent at your desk, an agent CLI is the simpler choice.
 
 ## Your agents, on your hardware, under your rules
 
@@ -86,6 +124,17 @@ Widening it is a commit you review, not a sentence the agent reads.
 
 Of the **170 pull requests** merged into this repo so far, **84 were opened by worker agents**,
 each from its own µVM, and reviewed and merged by a human (December 2026).
+
+## Where it's going
+
+- **A pool of hosts.** Several machines as one capacity for agents, so a team isn't limited to one
+  server.
+- **Several teams on one platform.** Instances side by side, each with its own roles, repos and
+  boundary.
+- **More agent programs.** OpenCode next to Claude Code, by a small adapter.
+- **Models on your own hardware.** Roles that think with a model served by one of your hosts.
+
+The detail, step by step, is in [docs/build-order.md](docs/build-order.md).
 
 ## How it fits together
 
