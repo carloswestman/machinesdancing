@@ -1,0 +1,20 @@
+# Images
+
+The README's screenshots, of the web app with made-up data only: never take them from a real
+instance, whose tickets and repos are private.
+
+| Image | Data |
+|---|---|
+| `graph.png` | The generated day's replay (`web/scripts/generate-day.ts`), at 14:00 |
+| `tickets.png`, `question.png` | `web/scripts/readme-fixture.json`, a made-up team |
+
+To take them again, from `web/`, after `npm run build`, with `CHROMIUM` set to a headless
+Chromium (`playwright-core` drives it; it downloads nothing):
+
+```bash
+node scripts/shoot.mjs "/?replay=generated&from=14&speed=60&tickets=12" --widths 1440 --wait 6000 --viewport-only --out ../docs/images/new
+node scripts/shoot.mjs /tickets --widths 1440 --fixture scripts/readme-fixture.json --wait 2500 --viewport-only --out ../docs/images/new
+node scripts/shoot.mjs /tickets/dark-mode --widths 1440 --fixture scripts/readme-fixture.json --wait 2500 --viewport-only --out ../docs/images/new
+```
+
+Look at each before replacing the old ones.

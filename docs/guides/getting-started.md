@@ -9,6 +9,15 @@ an egress gateway that lets it reach only the sites you name; and a web app wher
 ticket, watch an agent work on it, and review its pull request. [The README](../../README.md) and
 [the architecture](../architecture.md) say what each tool is; you don't need them to follow this.
 
+**The path, in about an hour** (most of it the first build, which runs on its own):
+
+| | You do | You get |
+|---|---|---|
+| Host | Fill in an inventory: the machine and where VMs are stored. Run one playbook. | The tools installed from a release, and the guest image built. |
+| Smoke test | One command. | Four `ok` lines: the host works, before GitHub or Claude are involved. |
+| Instance | Make your team's setup from the template; create three GitHub Apps in the browser; copy their keys and a Claude token to the host. | regisseur and the web app running. |
+| Ticket | Write one in the web app, and review the pull request it comes back with. | Your first change made by an agent. |
+
 The steps:
 
 1. [Requirements](#requirements)
