@@ -461,17 +461,33 @@ Building the guest root filesystem, with fresh release builds of `jete-agent` an
 scripts/build-rootfs
 ```
 
+**Pins.** The image is a function of the release, not of the day. `images/rootfs/versions` pins
+Claude Code, `gh`, Node, zig, chrome-headless-shell (with its sha256) and the Ubuntu archive as a
+snapshot (`https://snapshot.ubuntu.com/ubuntu/<UTC timestamp>`, so the packages are those of a
+fixed moment); Rust is `rust-toolchain.toml`'s. `build` takes its defaults from that file, and the
+environment variable of the same name overrides one for one build (`CLAUDE_CODE_VERSION=latest
+scripts/build-rootfs`; `latest`, `stable` and `lts` still work there), so a newer version can be
+tried without editing the file. Checksums are checked as before. The image's `.manifest` records
+the versions installed and the mirror used (`ubuntu-mirror`), so two images can be compared. A
+release's image is defined by its tag: building the same tag on two hosts gives the same versions.
+
+To move the pins on purpose, run `images/rootfs/bump` (prints what would change: Claude Code
+stable, `gh` latest, Node LTS, and now as the snapshot, each checked to exist), then
+`images/rootfs/bump --write`, build, run the smoke test, and commit `versions` like any other change
+to the image. Zig and Chromium are not moved by it (zig follows the Mac's; Chromium's sha256 is
+checked by hand).
+
 The image has what agents need to build and test the workspace: Rust at `rust-toolchain.toml`'s
-version with the musl target, zig (`ZIG_VERSION`, 0.17.1 by default) for `scripts/zig-cc`, gcc for
+version with the musl target, zig (`ZIG_VERSION`) for `scripts/zig-cc`, gcc for
 build scripts, and Node.js LTS with npm for the web app's front end, each checked against its
 release's checksum and listed in the image's `.manifest`. It also has a headless browser, so an
 agent can look at the web app: Chrome for Testing's `chrome-headless-shell` (linux64, no display;
 Ubuntu's `chromium` is a snap and snaps don't run in the image) in `/opt/chromium`, readable by
 `agent`, with the libraries it needs from the archive (Playwright's list for 26.04) and
 `fonts-liberation`. `CHROMIUM_VERSION` sets its version (the one `playwright-core` in
-`web/package.json` drives, 159.0.8154.6); the publisher gives no checksums, so the build script
-pins the sha256 of the default version, and a different version needs `CHROMIUM_SHA256` too (the
-comment by `chromium_default_sha256` says how to get it from a download you trust). The manifest
+`web/package.json` drives); the publisher gives no checksums, so `images/rootfs/versions` pins the
+sha256 of that version, and a different version needs `CHROMIUM_SHA256` too (the comment there
+says how to get it from a download you trust). The manifest
 records the version and sha256, `CHROMIUM` in the agent's environment
 (`harnesses/claude-code.toml`) is the binary's path, and the `seeing-a-page` skill tells an agent
 to `npm run build` and `node scripts/shoot.mjs /tickets` in `web/` (PNGs at 1280 and 390 wide).

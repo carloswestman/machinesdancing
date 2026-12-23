@@ -6,6 +6,9 @@
 # script. From the Mac, use scripts/build-rootfs, which builds them, copies
 # them and this directory to the host, and runs this there.
 #
+# What it installs is pinned (see Versions below), so a release builds the same
+# image on any host.
+#
 # The result is <out>/ubuntu-<version>-<UTC timestamp>.ext4, its package
 # manifest next to it (.manifest), and the symlink ubuntu-<version>.ext4
 # pointing at the newest build. Images are never modified after they are
@@ -15,24 +18,30 @@
 #   ROOTFS_OUT     output directory (default: /var/lib/vms/images/rootfs)
 #   ROOTFS_SIZE    image size, sparse (default: 12G: a toolchain and a
 #                  workspace's builds)
-#   ROOTFS_MIRROR  Ubuntu archive (default: http://archive.ubuntu.com/ubuntu)
-#   CLAUDE_CODE_VERSION  Claude Code release to include: stable, latest or
-#                  a version number (default: stable)
-#   GH_VERSION     GitHub CLI release to include: latest or a version number
-#                  (default: latest)
+#   ROOTFS_MIRROR  Ubuntu archive (default: Ubuntu's snapshot of the moment
+#                  versions pins: https://snapshot.ubuntu.com/ubuntu/<UBUNTU_SNAPSHOT>;
+#                  a mirror here is recorded in the manifest as is)
 #   RUST_VERSION   Rust release to include, with the musl target (the build
 #                  stops without it; scripts/build-rootfs passes
 #                  rust-toolchain.toml's)
-#   NODE_VERSION   Node.js release to include, with npm: lts or a version
-#                  number (default: lts)
-#   CHROMIUM_VERSION  Chrome for Testing version of chrome-headless-shell to
-#                  include (default: the one pinned below, with its sha256;
-#                  another version needs CHROMIUM_SHA256 too: the publisher
-#                  gives no checksum, so you take it from a download you trust,
-#                  as scripts/build-rootfs's comment says; it forwards both)
-#   ZIG_VERSION    Zig release to include, as the C compiler for the musl
-#                  target (default: 0.17.1, the version the Mac uses;
-#                  scripts/build-rootfs forwards it)
+#
+# Versions: everything else the image installs is pinned in the file
+# `versions` next to this script, which defines the image of the release it is
+# in (a release's image is its tag's). The variables below override one pin for
+# one build, so a newer version can be tried without editing the file; the
+# manifest records what was installed. To move the pins on purpose, run `bump`.
+#   CLAUDE_CODE_VERSION  Claude Code release: a version number, or `stable`
+#                  for the newest stable
+#   GH_VERSION     GitHub CLI release: a version number, or `latest`
+#   NODE_VERSION   Node.js release, with npm: a version number, or `lts`
+#   UBUNTU_SNAPSHOT  UTC timestamp (YYYYMMDDTHHMMSSZ) of the Ubuntu archive
+#   CHROMIUM_VERSION  Chrome for Testing version of chrome-headless-shell;
+#                  another version than the pinned one needs CHROMIUM_SHA256
+#                  too: the publisher gives no checksum, so you take it from a
+#                  download you trust, as `versions` says; build-rootfs
+#                  forwards both
+#   ZIG_VERSION    Zig release, as the C compiler for the musl target
+#                  (build-rootfs forwards it)
 #   BARRE_CA       barre's certificate authority, for the guest to trust
 #                  (default: /etc/barre/ca.crt; the build stops without it)
 
@@ -42,29 +51,34 @@ version=26.04
 suite=resolute
 out=${ROOTFS_OUT:-/var/lib/vms/images/rootfs}
 size=${ROOTFS_SIZE:-12G}
-mirror=${ROOTFS_MIRROR:-http://archive.ubuntu.com/ubuntu}
-claude_version=${CLAUDE_CODE_VERSION:-stable}
+# The pins, read without the environment's overrides, which win below.
+pins=$(env -i bash -c '. "$1" && printf "%s\n" "$CLAUDE_CODE_VERSION" "$GH_VERSION" "$NODE_VERSION" "$ZIG_VERSION" "$CHROMIUM_VERSION" "$CHROMIUM_SHA256" "$UBUNTU_SNAPSHOT"' _ "$(dirname "$0")/versions") ||
+  { echo "build: cannot read the pins in $(dirname "$0")/versions" >&2; exit 1; }
+{ read -r pin_claude; read -r pin_gh; read -r pin_node; read -r pin_zig
+  read -r pin_chromium; read -r pin_chromium_sha256; read -r pin_snapshot; } <<<"$pins"
+snapshot=${UBUNTU_SNAPSHOT:-$pin_snapshot}
+if [[ ! $snapshot =~ ^[0-9]{8}T[0-9]{6}Z$ ]]; then
+  echo "build: UBUNTU_SNAPSHOT must be a UTC timestamp like 20261223T000000Z, not '$snapshot'" >&2
+  exit 1
+fi
+mirror=${ROOTFS_MIRROR:-https://snapshot.ubuntu.com/ubuntu/$snapshot}
+claude_version=${CLAUDE_CODE_VERSION:-$pin_claude}
 claude_releases=https://downloads.claude.ai/claude-code-releases
-gh_version=${GH_VERSION:-latest}
+gh_version=${GH_VERSION:-$pin_gh}
 gh_releases=https://github.com/cli/cli/releases
 rust_version=${RUST_VERSION:-}
 rust_dist=https://static.rust-lang.org/dist
-node_version=${NODE_VERSION:-lts}
+node_version=${NODE_VERSION:-$pin_node}
 node_dist=https://nodejs.org/dist
-# chrome-headless-shell, Chrome for Testing's headless build (no display, no
-# snap), at the version playwright-core in web/package.json drives. The
-# publisher lists no checksums, so the version's sha256 is pinned here, from a
-# download checked by hand: curl -fsSL "$chromium_dist/<version>/linux64/chrome-headless-shell-linux64.zip" | sha256sum
-chromium_default_version=159.0.8154.6
-# 159.0.8154.6's zip was downloaded twice, on a Mac and on the VM host, on 2026-12-04, and the two agreed.
-chromium_default_sha256=77a6442fd3c8acd3bef9e1067fc26f5ef464277d22f0e8cb58dc3e4077a3e458
-chromium_version=${CHROMIUM_VERSION:-$chromium_default_version}
+# chrome-headless-shell: the sha256 pinned in `versions` goes with its
+# version; another version needs CHROMIUM_SHA256 as well.
+chromium_version=${CHROMIUM_VERSION:-$pin_chromium}
 chromium_sha256=${CHROMIUM_SHA256:-}
-if [[ -z $chromium_sha256 && $chromium_version == "$chromium_default_version" ]]; then
-  chromium_sha256=$chromium_default_sha256
+if [[ -z $chromium_sha256 && $chromium_version == "$pin_chromium" ]]; then
+  chromium_sha256=$pin_chromium_sha256
 fi
 chromium_dist=https://storage.googleapis.com/chrome-for-testing-public
-zig_version=${ZIG_VERSION:-0.17.1}
+zig_version=${ZIG_VERSION:-$pin_zig}
 zig_index=https://ziglang.org/download/index.json
 barre_ca=${BARRE_CA:-/etc/barre/ca.crt}
 
@@ -93,7 +107,7 @@ if [[ ! $rust_version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   exit 1
 fi
 if [[ ! $chromium_version =~ ^[0-9]+(\.[0-9]+){3}$ || ! $chromium_sha256 =~ ^[0-9a-f]{64}$ ]]; then
-  echo "build: CHROMIUM_VERSION must be a four-part version and its sha256 known (CHROMIUM_SHA256, or the pin in this script); see the comment by chromium_default_sha256" >&2
+  echo "build: CHROMIUM_VERSION must be a four-part version and its sha256 known (CHROMIUM_SHA256, or the pin in versions); see the comment there" >&2
   exit 1
 fi
 if [[ ! -r $barre_ca ]]; then
@@ -256,6 +270,7 @@ cat "$work/rust.manifest" >> "$work/$name.manifest"
 echo "node $node_version sha256:$node_sum" >> "$work/$name.manifest"
 echo "chrome-headless-shell $chromium_version sha256:$chromium_sha256" >> "$work/$name.manifest"
 echo "zig $zig_version sha256:$zig_sum" >> "$work/$name.manifest"
+echo "ubuntu-mirror $mirror" >> "$work/$name.manifest"
 echo "barre-ca sha256:$(sha256sum "$barre_ca" | cut -d' ' -f1)" >> "$work/$name.manifest"
 
 # The guest kernel configures the network from jete's boot line (ip=...) and
