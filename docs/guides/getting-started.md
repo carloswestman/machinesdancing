@@ -17,7 +17,8 @@ The steps:
 4. [Smoke test](#smoke-test)
 5. [Reaching the web app](#reaching-the-web-app)
 6. [Your first instance and ticket](#your-first-instance-and-ticket)
-7. [Upgrading and going further](#upgrading-and-going-further)
+7. [Removing it](#removing-it)
+8. [Upgrading and going further](#upgrading-and-going-further)
 
 ## Requirements
 
@@ -158,7 +159,7 @@ before an earlier one has run, so it can't predict everything. The second applie
 `site.yml`. That sets up the VMs' routing and firewall rules, VM storage, Firecracker and the
 jailer, and the credentials directory; downloads the release's binaries (jete, barre, mime), checks
 them against the release's `SHA256SUMS`, installs them as services; downloads the guest kernel; and
-**builds the guest image on the host, which takes about 10–15 minutes** the first time. The
+**builds the guest image on the host, which takes about 20 minutes** the first time. The
 playbook is safe to run again: it changes only what's different.
 
 ## Smoke test
@@ -205,7 +206,7 @@ Read the `FAILED` line first. Then, on the host:
 | Failing | Look at |
 |---|---|
 | 1, the µVM doesn't boot | `ls /dev/kvm` (see [requirements](#requirements)); `sudo systemctl status barre` and `sudo journalctl -u barre -n 50`; `df -h /var/lib/vms` for room on VM storage; that the guest image exists (below). jete isn't a service, so it has no journal: the task's error message carries its output. While a VM is still there (`sudo jete ls`), its console log and jete's record of it are in `/var/lib/vms/state/<id>/`. The smoke test removes its VM when it ends. |
-| 1, the guest image is missing | The 10–15 minute build in `host.yml` didn't finish. Run `ansible-playbook host.yml` again from the inventory; add `-e guest_image_rebuild=true` to rebuild it. |
+| 1, the guest image is missing | The 20-minute build in `host.yml` didn't finish. Run `ansible-playbook host.yml` again from the inventory; add `-e guest_image_rebuild=true` to rebuild it. |
 | 2, barre doesn't let the name through | The network is the likelier cause: the host can't reach the site (`ssh "$MD_HOST" curl -sI https://example.com`), or DNS is down. Then `sudo barre ls` and `sudo journalctl -u barre -n 50`. |
 | 3, barre doesn't refuse | If 2 passed too, barre is allowing what it shouldn't: `sudo barre ls`, `sudo journalctl -u barre -n 50`, and open an issue. |
 | 4, mime doesn't deliver | `sudo systemctl status mime`, `sudo journalctl -u mime -n 50`; `sudo mime ls` lists the attached VMs. |
@@ -229,8 +230,11 @@ reach it. Set it in `host_vars/<host>.yml` in your inventory. There are three wa
 
 
 Whatever you pick, `webapp_port` (default 8080) and `webapp_allowed_hosts` (names the app answers
-to besides the address, such as the host's MagicDNS name) go in the same file. Then open
-`http://ADDRESS:8080/` in a browser. [The web app guide](web-app.md#opening-it) covers the rest.
+to besides the address, such as the host's MagicDNS name) go in the same file. **Check that the
+port is free** on the host first (`ssh "$MD_HOST" sudo ss -ltnp | grep :8080`): if something else
+listens there, on that address or on all of them, set `webapp_port` to another. Then open
+`http://ADDRESS:8080/` (or your port) in a browser; by a name not in `webapp_allowed_hosts` it
+answers 403. [The web app guide](web-app.md#opening-it) covers the rest.
 
 The web app is installed only once you add it to the components, in the next section.
 
@@ -249,13 +253,16 @@ mind them changing: they open pull requests, they never merge).
 
 ```bash
 cd ~/work/machinesdancing
-scripts/new-instance ../my-instance --owner OWNER --repo CODE --work OWNER-work
+scripts/new-instance ../my-instance --owner OWNER --repo CODE --work my-work --name TEAM
 cd ../my-instance
 gh repo create OWNER/my-instance --private --source . --push
-gh repo create OWNER/OWNER-work --private --add-readme
+gh repo create OWNER/my-work --private --add-readme
 ```
 
-`new-instance` copies the template, fills in your owner and repos and makes a git repo of it. The
+`new-instance` copies the template, fills in your owner, repos and the instance's name, and makes a
+git repo of it. `TEAM` names the instance and its GitHub Apps (`TEAM-worker`, `TEAM-lead`,
+`TEAM-regisseur`); left out, it's `OWNER`. App names are unique across all of GitHub, so pick one
+that's unlikely to be taken. The
 instance is private because it decides what an agent may do: change it like code. Edit
 `roles/worker.md` and `roles/lead.md` to say how your team works when you're ready; the template's
 text works to start. If `CODE` doesn't exist yet, create it:
@@ -264,33 +271,40 @@ text works to start. If `CODE` doesn't exist yet, create it:
 **2. Create the GitHub Apps,** one per role: the worker, the lead and regisseur (the control
 plane). Each opens a GitHub page in your browser: check the App, click **Create**, then it opens
 the page to install it. Install each **only on the repos it works on**: the worker and lead on
-`CODE`; regisseur on the work repo and the instance repo (and `CODE`, if you want it to see pull
-requests).
+`CODE`; regisseur on the work repo, the instance repo **and `CODE`**. regisseur reads the worker's
+pull request on `CODE` to check it's ready for review: without `CODE`, no ticket ever reaches
+review. (If you forget, add it later in GitHub's **Settings → Applications → TEAM-regisseur →
+Configure**; regisseur picks the check up again by itself.)
 
 ```bash
 cd ~/work/machinesdancing
-scripts/create-github-app OWNER-worker
-scripts/create-github-app OWNER-lead --permissions contents=read,pull_requests=read
-scripts/create-github-app OWNER-regisseur --permissions contents=write,pull_requests=read
+scripts/create-github-app TEAM-worker
+scripts/create-github-app TEAM-lead --permissions contents=read,pull_requests=read
+scripts/create-github-app TEAM-regisseur --permissions contents=write,pull_requests=read
 ```
 
 For an organization's repos, add `--org OWNER`. The script needs a browser on the machine you
-run it on (the page returns the App's key to it); a machine with no desktop can't. GitHub App
-names are unique across GitHub, so if `OWNER-worker` is taken, pick another and use it in
-`instance.toml` too.
+run it on (the page returns the App's key to it); a machine with no desktop can't. If a name is
+taken, pick another and use it in `instance.toml` too.
 
 **3. Put the Apps' keys on the host.** The keys are saved on this machine, under
 `~/.config/machinesdancing/github-apps/`; these copy them to the host's credentials directory,
 readable by root only:
 
 ```bash
-scripts/install-github-app OWNER-worker
-scripts/install-github-app OWNER-lead
-scripts/install-github-app OWNER-regisseur
-ssh "$MD_HOST" 'sudo github-token OWNER-worker OWNER/CODE >/dev/null && echo ok'
+scripts/install-github-app TEAM-worker
+scripts/install-github-app TEAM-lead
+scripts/install-github-app TEAM-regisseur
+ssh "$MD_HOST" 'sudo github-token TEAM-worker OWNER/CODE >/dev/null && echo worker ok'
+ssh "$MD_HOST" 'sudo github-token --read TEAM-lead OWNER/CODE >/dev/null && echo lead ok'
+ssh "$MD_HOST" 'sudo github-token --contents TEAM-regisseur OWNER/my-work OWNER/my-instance >/dev/null && echo regisseur ok'
+ssh "$MD_HOST" 'sudo github-token --read TEAM-regisseur OWNER/CODE >/dev/null && echo regisseur on CODE ok'
 ```
 
-The last command checks that the host can get a token for the worker on `CODE`.
+These check that the host can get each App's token on its repos. `--read` and `--contents` ask
+for less than the default (write to contents and pull requests), as much as that App was given: a
+422, "permissions requested are not granted", means the flag is missing; "isn't installed on"
+means the App's install doesn't include that repo.
 
 **4. Give the host the Claude token.** The agents run Claude Code on your Claude subscription (or
 an API key; see [claude-code.md](claude-code.md)). With the `claude` CLI installed on this machine:
@@ -307,9 +321,12 @@ chmod 600 ~/.config/machinesdancing/claude-token
 scripts/install-claude-token
 ```
 
-**5. Protect the code repo with rulesets,** so that merging and releasing stay yours. On GitHub,
-in `CODE`'s **Settings → Rules → Rulesets**, as [claude-code.md](claude-code.md#working-on-a-repo)
-describes:
+**5. Protect the code repo with rulesets,** so that merging and releasing stay yours. Rulesets on
+a **private** repo need a paid GitHub plan (Pro, Team or Enterprise); on the free plan they work
+only on public repos. Without them, nothing but the worker's instructions keeps it from merging its
+own pull request: fine for a throwaway repo you're trying it on, not for code that matters. On
+GitHub, in `CODE`'s **Settings → Rules → Rulesets**, as
+[claude-code.md](claude-code.md#working-on-a-repo) describes:
 
 - a branch ruleset on `main`: restrict updates (only Repository admin may bypass), and require a
   pull request with a code owner's review, you the only code owner. **Restricting updates is what
@@ -318,6 +335,9 @@ describes:
 - a tag ruleset on `v*`: restrict creations, updates and deletions, only Repository admin may
   bypass. A `v*` tag starts a release, so only you can release.
 
+A code owner's review needs a code owner: commit a `.github/CODEOWNERS` file to `CODE` with the
+line `* @YOUR-GITHUB-LOGIN`. Without it, that requirement does nothing.
+
 **6. Check the instance and install regisseur and the web app.** In your inventory, add the two
 components and the instance's settings, in `group_vars/all.yml` (or the host's file), and the web
 app's address from [the section above](#reaching-the-web-app) in `host_vars/<host>.yml`:
@@ -325,7 +345,7 @@ app's address from [the section above](#reaching-the-web-app) in `host_vars/<hos
 ```yaml
 machinesdancing_components: [jete, barre, mime, regisseur, webapp]
 regisseur_instance: https://github.com/OWNER/my-instance
-regisseur_github_app: OWNER-regisseur
+regisseur_github_app: TEAM-regisseur
 ```
 
 Then run the host playbook again:
@@ -335,7 +355,7 @@ cd ~/work/my-inventory
 ansible-playbook host.yml
 ```
 
-regisseur reads the instance from GitHub as `OWNER-regisseur`, so the instance must be pushed
+regisseur reads the instance from GitHub as `TEAM-regisseur`, so the instance must be pushed
 (step 1) before this. Check that both run:
 
 ```bash
@@ -351,8 +371,23 @@ and use **New ticket**: write a title, a short description with its "Done when",
 Within a minute regisseur starts a worker on it: a µVM boots, the agent clones `CODE`, works on a
 branch, and opens a pull request. The ticket card moves from **queued** to **in-flight**, and
 when the pull request is open, to **review**; the card links to it. Open it on GitHub, read it, and
-merge it yourself. If the agent asks a question, the card says so: answer it in the web app. If
+merge it yourself. Within a minute or two the card moves to **done** and the agent's µVM is
+removed. If the agent asks a question, the card says so: answer it in the web app. If
 something goes wrong, [regisseur.md](regisseur.md#when-somethings-wrong) says how to read it.
+
+## Removing it
+
+To take a trial setup away again, or one instance:
+
+1. **The Apps:** on GitHub, **Settings → Developer settings → GitHub Apps**, for each App:
+   **Advanced → Delete GitHub App**. That uninstalls it from every repo and revokes its key and
+   tokens.
+2. **The keys:** on the host, `sudo rm /etc/machinesdancing/credentials/TEAM-*`; on this machine,
+   `rm -r ~/.config/machinesdancing/github-apps/TEAM-*`.
+3. **The repos** you made for it, if they were only for trying: `gh repo delete OWNER/REPO` (it
+   asks you to confirm; `gh auth refresh -s delete_repo` first if it says it can't).
+4. **The host:** take `regisseur` and `webapp` out of `machinesdancing_components` and run
+   `ansible-playbook host.yml`, then on the host `sudo systemctl disable --now regisseur webapp`.
 
 ## Upgrading and going further
 
