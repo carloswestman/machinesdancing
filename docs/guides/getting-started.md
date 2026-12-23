@@ -382,8 +382,10 @@ To take a trial setup away again, or one instance:
 1. **The Apps:** on GitHub, **Settings → Developer settings → GitHub Apps**, for each App:
    **Advanced → Delete GitHub App**. That uninstalls it from every repo and revokes its key and
    tokens.
-2. **The keys:** on the host, `sudo rm /etc/machinesdancing/credentials/TEAM-*`; on this machine,
-   `rm -r ~/.config/machinesdancing/github-apps/TEAM-*`.
+2. **The keys:** on the host, `sudo sh -c 'rm -r /etc/machinesdancing/credentials/TEAM-*'` (the
+   directory is root's, so the `*` must be expanded as root), and
+   `sudo rm -r /etc/machinesdancing/credentials/claude` if no instance is left on it; on this
+   machine, `rm -r ~/.config/machinesdancing/github-apps/TEAM-*`.
 3. **The repos** you made for it, if they were only for trying: `gh repo delete OWNER/REPO` (it
    asks you to confirm; `gh auth refresh -s delete_repo` first if it says it can't).
 4. **The host:** take `regisseur` and `webapp` out of `machinesdancing_components` and run
