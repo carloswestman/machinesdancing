@@ -3,6 +3,14 @@
 What we build, in what order, and where each step stands. [architecture.md](architecture.md) says
 what the pieces are; this says when they come.
 
+**In short:** everything for one team on one host is built and in daily use: agents in their own
+µVMs, egress by name with credentials added outside the VM, the message bus, the control plane
+taking tickets to merged pull requests, the web app, a lead that proposes tickets, parking, and
+releases a stranger can install. Next: the control plane's loop made simpler and sturdier, then a
+pool of hosts and several teams on one platform; after that, more agent programs and models on
+your own hardware. The table below is the detailed record: each step, and the milestone that
+showed it working.
+
 The aim is a thin end-to-end slice early (one worker, one ticket, one pull request), then widening.
 The first real work is on this repo: machinesdancing is built with machinesdancing, as soon as it
 can do a task end to end. Which repos an agent works on is configuration, not code, so the same

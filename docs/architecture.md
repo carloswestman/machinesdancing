@@ -5,17 +5,14 @@ where things are stored. [PRINCIPLES.md](../PRINCIPLES.md) says what must hold; 
 pieces fit together to make it hold. Each tool gets its own design doc when we build it, like
 [jete.md](design/jete.md) and [barre.md](design/barre.md).
 
-jete and barre exist, and Claude Code runs in a VM behind them, working on a repo as a GitHub App
-and delivering pull requests that the human merges, with barre setting its credentials so the VM
-holds none (steps 1 to 5 of the [build order](build-order.md), which says what comes next). mime,
-the message bus, is built (step 6), and the agent can ask the human a question through it.
-regisseur, the control plane, is built (step 7), and has taken a ticket to merge unattended,
-keeping its branch current and passing it a review on the way ([regisseur.md](design/regisseur.md)).
+All the tools here are built and run together; what is designed but not built yet (the pool of
+hosts, several instances on one platform, more agent programs, local models) is listed in the
+[build order](build-order.md#designed-not-built).
 
 ## What we are building
 
 A team of AI agents that works as a governed system. A human sets direction and holds final
-authority. A planner agent turns direction into tickets. Worker agents each take a ticket, do the
+authority. A lead agent, which the human works with, turns direction into tickets. Worker agents each take a ticket, do the
 work in their own VM and deliver it as a pull request. The rules of that practice (who may talk to
 whom, what an agent may reach, what needs a human's approval) are enforced by the tools around the
 agents, not by asking the agents to follow them. Routine steps (updating branches, moving tickets,
@@ -213,7 +210,7 @@ jete refusing a stopped VM is right; the gate makes sure it isn't asked.
 ## How a ticket becomes an agent
 
 regisseur does the orchestration; each step is an action on a tool, through its interface
-(principle 13). Spawning isn't a message: no agent can start another. A planner can *propose* a
+(principle 13). Spawning isn't a message: no agent can start another. A lead can *propose* a
 ticket with a message to `system`, and a rule decides what becomes of it (principle 7).
 
 The work itself is a message. regisseur sends the new agent a `task` from `system`, pointing at the
@@ -243,7 +240,7 @@ sequenceDiagram
 
 | Step | Who | Through |
 |---|---|---|
-| A ticket is queued | the human, or a planner's proposal accepted by a rule | the work repo |
+| A ticket is queued | the human, or a lead's proposal the human queues | the work repo |
 | The role and repo are chosen | regisseur's rules | the instance |
 | The VM boots, its egress set, its credentials minted | regisseur | jete, barre (today `claude-vm` and `barre-vm`) |
 | Its channels are set; the task is sent | regisseur | mime: `attach`, then a `task` message |

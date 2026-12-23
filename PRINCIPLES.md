@@ -3,10 +3,10 @@
 ## Vision
 
 machinesdancing is a harness for running a team of AI agents as a governed system. A human sets
-direction and holds final authority. A planner turns direction into work. Workers execute that
+direction and holds final authority. A lead, an agent the human works with, turns direction into work. Workers execute that
 work and deliver it as pull requests.
 
-It formalizes a working practice that already exists: per-agent clones, a planner as the hub,
+It formalizes a working practice that already exists: per-agent clones, a lead as the hub,
 tickets and PRs as the record, procedures as shared knowledge. Today that practice is held
 together by prose and convention, rules agents are asked to follow. machinesdancing moves those
 rules into the system. We trust agents' judgment, not their compliance.
@@ -34,7 +34,7 @@ there; the goal is that nothing an agent needs has to leave it, the model includ
 
 5. **Strict channels.** Agents communicate only through declared channels. The topology is
    configuration: who may talk to whom, and which message types they may exchange (for example,
-   decisions route through the planner while factual questions may go direct). There are no side
+   decisions route through the lead while factual questions may go direct). There are no side
    channels.
 
 6. **Control before delivery.** Every message and every external action passes through a control
