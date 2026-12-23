@@ -207,6 +207,7 @@ fn run_with(fake: &Fake, agent: Agent, parked: bool, save: bool) -> Running {
         ctl: ctl_rx,
         parked,
         hold: Default::default(),
+        clock: regisseur::clock::Clock::real(),
     };
     tokio::spawn(runner.run());
     Running {
