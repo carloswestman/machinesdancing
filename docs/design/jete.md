@@ -52,8 +52,8 @@ for VMs, which sets how many can run at once.
 Three layers. Each is usable on its own:
 
 1. **Library crate.** The core: images, VMs, disks, networking, snapshots.
-2. **Daemon.** A host service that owns VM state and serves an API over a local Unix socket
-   (remote access to be decided).
+2. **Daemon.** A host service that owns VM state and serves an API over a local Unix socket;
+   other hosts reach that socket through SSH ([M3, second part](#m3-second-part-the-daemon)).
 3. **CLI.** A thin client of the daemon, with machine-readable output (`--json`) so other tools
    can script it.
 
@@ -91,6 +91,47 @@ Checked: `cargo build`, `cargo test -p jete --lib` and clippy pass in a VM witho
 `sync`; a VM as a reboot leaves it; `rm` of a stopped VM) and `crates/barre/tests/barre_vm.rs` are written
 but **not yet run on the host**; the reviewer's run on the host fills in time-to-ready for `start` against `run`,
 how long `stop` takes, and whether the clean shutdown or the fallback was used.
+
+## M3, second part: the daemon
+
+For [the pool](pool.md): regisseur, on one host, runs VMs on every host. Today it runs
+`sudo jete …` as a process per call, on its own host only. This part makes jete a service that
+owns its VMs, and lets another host reach it.
+
+**Why a daemon, and not only SSH to the CLI.** `ssh host sudo jete exec …` would reach another
+host with nothing new, but two things go wrong at a distance. First, cancellation: regisseur ends a
+turn by dropping its `jete exec`. Locally a guard sends SIGTERM; through SSH without a terminal,
+nothing reliably reaches the remote process, and an orphaned exec keeps a turn running nobody
+reads (the bug class of the orphaned `mime wait`, fixed in #159). A session that is a connection
+ends when the connection does. Second, one writer: today each `jete` process takes a file lock
+to allocate ids, users and addresses, and reads state back from files. A daemon holds that state
+and serializes it, and can say when a VM exits instead of being asked.
+
+| Concern | Decision |
+|---|---|
+| The service | `jete serve`, the same binary, as a systemd service (`jete.service`) running as root, since the jailer starts as root. It owns `/var/lib/vms/state` and the allocations (ids, user ids, network slots) in memory, written to the same `vm.json` records as now, so a restart rebuilds it from them. |
+| VMs outlive it | As now: a VM's Firecracker process doesn't depend on jete's. Restarting the daemon (an upgrade) leaves running VMs running and stopped VMs stopped; on start it finds them from their records and pidfds, as `jete ls` does today. What a restart does end: exec sessions in progress, as a regisseur restart does now. |
+| The socket | A Unix socket, `/run/jete/jete.sock`, mode 0660, group `jete`. Being in the group is the same power as `sudo jete` today (run, exec as root in any VM, remove), so only regisseur's user and the admin are in it. regisseur's sudoers loses its `jete` lines. |
+| The protocol | The guest agent's, extended: `jete-protocol`'s length-prefixed frames, JSON for control, raw bytes for data, an exact version match, unknown fields refused, frames capped at 1 MiB. One connection is one session: a request (`run`, `ls`, `inspect`, `exec`, `shell`, `stop`, `start`, `rm`, `events`), then its frames, then a result. No HTTP, no new parser. |
+| Sessions end with their connection | An `exec` or `shell` runs in the guest's own process group (as now through jete-agent). If the client's connection closes, the daemon closes the agent session and jete-agent kills the group. Tested: a client that disconnects mid-exec leaves no process in the guest. |
+| Events | `events` streams one line per change: a VM started, stopped, exited unexpectedly, removed. regisseur can react to a VM that died instead of finding it on its next pass. A pass still checks (`ls`), so a missed event costs nothing but time (the [reconcile](reconcile.md) rule: events only wake the loop). |
+| The CLI | A client of the socket, with the same commands and output (`--json` included), so scripts and `barre-vm` keep working. With no daemon running it says so and exits; it no longer boots VMs itself. Tests that boot VMs keep using the library directly. |
+| Another host | **Through SSH, to the socket.** regisseur's user reaches another host's socket with OpenSSH's forwarding of Unix sockets (`ssh -o StreamLocalForward…`, or `ssh host jete --stdio`, a mode that pipes one session over stdin and stdout), with a key allowed only that (`restrict`, a forced command). The daemon never listens on a network. This answers [open question 1](#open-questions): no new network API, no new authentication; SSH is already how the pool's hosts are managed, and the tailnet already limits who can reach SSH. |
+| What it isn't | Not barre's or mime's control: on another host, regisseur also tells that host's barre the VM's rules and credentials, and its mime relay attaches the VM. Those follow the same pattern (a Unix socket, reached through SSH) in their own designs ([pool.md](pool.md)). Not snapshots or a warm pool: that's M4. |
+
+**Done when**, on the host and with a second host:
+
+- `jete` with the daemon running does everything it does now, with the same output; time-to-ready
+  is unchanged.
+- Restarting `jete.service` with a running and a stopped VM leaves both, listed as before, and the
+  running one still answers `exec`.
+- A client killed mid-`exec` leaves no process in the guest (checked with `ps` in the guest).
+- Two `jete run` at once get different ids, users and addresses, with no file lock.
+- From another host, through SSH as an unprivileged user with the restricted key: `run`, `exec`
+  (streaming both ways), `stop`, `start` and `rm` of a VM on the first host; the same key can't
+  open a shell on that host or run anything else.
+- regisseur, on its own host, uses the socket instead of `sudo jete`, and a ticket runs to review as
+  before.
 
 ## M1 plan
 
@@ -171,4 +212,6 @@ refused.
 
 ## Open questions
 
-1. Remote access to the daemon: over SSH or Tailscale only, or a network API with authentication?
+1. ~~Remote access to the daemon: over SSH or Tailscale only, or a network API with authentication?~~
+   Answered: the daemon listens only on a Unix socket, and other hosts reach it through SSH
+   ([M3, second part](#m3-second-part-the-daemon)).
