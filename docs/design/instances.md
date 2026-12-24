@@ -394,7 +394,7 @@ instance made by the guide, then the second instance is removed again by its ste
 
 | Date | Host | Result |
 |---|---|---|
-| (not yet run on a host) | | |
+| 2026-12-24 | a live host, two instances, one agent running in each, no `--sample` (reviewer's run of the first version) | ok: units, separation, tokens (the two share one token, which the check says), restarts. slots not run (no samples). isolation and web failed for reasons in the drill, fixed since: its own refused message counted as a leak, and the web app's address was wrong. A run with samples is still to come. |
 
 *Tokens.* barre's request lines don't name a credential, and barre doesn't know instances, so the drill
 doesn't read them. It compares, on the host, barre's credential file for each running agent's VM with

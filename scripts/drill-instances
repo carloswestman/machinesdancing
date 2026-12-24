@@ -7,7 +7,7 @@
 Runs against the host MD_HOST (an ssh name; the user needs sudo there) that
 runs two instances, A and B (--instances, or else the two with a
 /etc/regisseur/NAME.toml). Each check prints `ok` or `FAIL` with why, and the
-exit code is 1 if any failed, 0 if all passed, 2 for a mistake in the command.
+exit code is 1 if any failed, 0 if none did (a `skip` isn't a failure), 2 for a mistake in the command.
 
 The checks (docs/design/instances.md, "Done when"):
   units       regisseur@ and mime@ of each are active
@@ -21,18 +21,21 @@ The checks (docs/design/instances.md, "Done when"):
               each holds only its own VMs
   restarts    restarting regisseur@A leaves B's agents running, their turns uncut
 
-Read-only, except for the tickets it queues: only with --sample NAME=REPO
+Read-only, except for three things: a refused message `separation` leaves in
+B's record; `restarts` restarts regisseur@A (it skips when one of A's agents is
+in a turn, which the restart would cut short); and the tickets it queues: only
+with --sample NAME=REPO
 (REPO: the URL of a repo of that instance's, a scratch one: see "A second
 instance on the host" in docs/guides/getting-started.md), as tickets named
 drill-*, and it stops them at the end. Without --sample the checks use the
-agents already running, and `slots` can't run.
+agents already running, and `slots` is skipped.
 
   --role ROLE     the role of the tickets it queues (default: worker)
   --wait SECONDS  how long a ticket may take to start or end (default: 600)
   --poll SECONDS  how often it looks (default: 5)
 
 Environment: MD_HOST (required); MD_WEB, the web app's address as the host
-sees it (default http://localhost:8080).
+sees it (default: the `listen` address in /etc/webapp/config.toml on the host).
 
 The credentials check compares barre's credential file for a VM with the
 instance's token on the host, on the host, and prints neither: it needs the
@@ -136,11 +139,18 @@ class Failed(Exception):
     pass
 
 
+class Skipped(Exception):
+    """A check that can't run here, and says why: not a failure."""
+
+
 def check(name, fn):
     try:
         msg = fn()
         print(f"ok    {name}: {msg}")
         results.append(True)
+    except Skipped as e:
+        print(f"skip  {name}: {e}")
+        results.append(None)
     except Failed as e:
         print(f"FAIL  {name}: {e}")
         results.append(False)
@@ -148,6 +158,13 @@ def check(name, fn):
         print(f"FAIL  {name}: unexpected answer from the host ({type(e).__name__}: {e})")
         results.append(False)
     sys.stdout.flush()
+
+
+def refused(line):
+    try:
+        return json.loads(line).get("outcome") == "refused"
+    except (json.JSONDecodeError, AttributeError):
+        return False
 
 
 def mentions(text, ids):
@@ -176,7 +193,7 @@ def slots(d, names, samples):
     if not n:
         raise Failed("the host has no max_vms: set pool_memory_mib, so jete keeps the slots")
     if a not in samples or b not in samples:
-        raise Failed(f"needs --sample {a}=REPO --sample {b}=REPO, scratch repos to queue its tickets in")
+        raise Skipped(f"needs --sample {a}=REPO --sample {b}=REPO, scratch repos to queue its tickets in")
     fill = n - jl["running"]
     if fill < 1:
         raise Failed(f"all {n} slots are taken by tickets that aren't the drill's: free one and run it again")
@@ -257,7 +274,10 @@ def isolation(d, names):
         seen = mentions(ls, foreign)
         if seen:
             raise Failed(f"regisseur ls of {me} shows {other}'s {', '.join(seen)}")
-        seen = mentions(log, foreign)
+        # What was delivered: a refused message stays in the record, naming its recipient
+        # (the drill's own, from `separation`, is one), and leaks nothing.
+        delivered = "".join(l + "\n" for l in log.splitlines() if not refused(l))
+        seen = mentions(delivered, foreign)
         if seen:
             raise Failed(f"mime log of {me} shows {other}'s {', '.join(seen)}")
     return "neither's regisseur ls or mime log shows the other's tickets or VMs"
@@ -286,6 +306,9 @@ def restarts(d, names):
     bag = d.agents(b)
     if not bag:
         raise Failed(f"needs a running agent in {b}")
+    busy = [ag["vm"] for t, ag in d.agents(a) if ag.get("in_turn")]
+    if busy:
+        raise Skipped(f"{a}'s agent {', '.join(busy)} is in a turn, which a restart would cut short: run it again when it isn't")
     before = {ag["vm"]: ag.get("turns", 0) for t, ag in bag}
     rc, inv = d.run(f"systemctl show -p InvocationID --value regisseur@{b}")
     rc, _ = d.run(f"sudo systemctl restart regisseur@{a}")
@@ -330,7 +353,7 @@ def main():
             print(f"drill-instances: --sample takes NAME=REPO, not {s!r}", file=sys.stderr)
             return 2
         samples[k] = v
-    d = Drill(host, os.environ.get("MD_WEB", "http://localhost:8080"), a.role, a.wait, a.poll)
+    d = Drill(host, os.environ.get("MD_WEB", ""), a.role, a.wait, a.poll)
     if a.instances:
         names = a.instances.split(",")
     else:
@@ -343,6 +366,10 @@ def main():
     if any(k not in names for k in samples):
         print(f"drill-instances: --sample names an instance that isn't {names[0]} or {names[1]}", file=sys.stderr)
         return 2
+    if not d.web:
+        # The app listens on one address only, its `listen` (the host's tailnet address).
+        rc, out = d.run("sudo sed -n 's/^listen = \"\\(.*\\)\"/\\1/p' /etc/webapp/config.toml")
+        d.web = "http://" + out.strip() if rc == 0 and out.strip() else "http://localhost:8080"
     try:
         check("units", lambda: units(d, names))
         check("slots", lambda: slots(d, names, samples))
@@ -354,7 +381,9 @@ def main():
     finally:
         d.clean_up()
     failed = results.count(False)
-    print(f"{len(results) - failed} of {len(results)} checks passed")
+    skipped = results.count(None)
+    print(f"{results.count(True)} of {len(results)} checks passed"
+          + (f", {skipped} skipped" if skipped else "") + (f", {failed} failed" if failed else ""))
     return 1 if failed else 0
 
 
