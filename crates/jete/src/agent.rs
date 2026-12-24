@@ -58,7 +58,7 @@ pub async fn ping<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S) -> io::Resul
     proto::write_frame(&mut stream, &Frame::Request(Request::new(Op::Ping))).await?;
     match proto::read_frame(&mut stream).await? {
         Some(Frame::Ready(ready)) => Ok(ready),
-        other => Err(unexpected(other)),
+        other => Err(unexpected(other, "agent")),
     }
 }
 
@@ -68,9 +68,9 @@ pub async fn ping<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S) -> io::Resul
 pub async fn exec<S, I, O, E>(
     stream: S,
     exec: Exec,
-    mut stdin: I,
-    mut stdout: O,
-    mut stderr: E,
+    stdin: I,
+    stdout: O,
+    stderr: E,
     resizes: Option<mpsc::Receiver<WindowSize>>,
 ) -> io::Result<ExitStatus>
 where
@@ -79,8 +79,31 @@ where
     O: AsyncWrite + Unpin,
     E: AsyncWrite + Unpin,
 {
+    let first = Frame::Request(Request::new(Op::Exec(exec)));
+    session(stream, first, stdin, stdout, stderr, resizes, "agent").await
+}
+
+/// [`exec`] with any opening frame: what follows is the same for the agent
+/// (a [`Frame::Request`]) and for the daemon (a [`Frame::Call`] for `exec` or
+/// `shell`); `peer` names who answers in error messages. The session ends when the process does, or when the stream is
+/// dropped, which ends the process.
+pub async fn session<S, I, O, E>(
+    stream: S,
+    first: Frame,
+    mut stdin: I,
+    mut stdout: O,
+    mut stderr: E,
+    resizes: Option<mpsc::Receiver<WindowSize>>,
+    peer: &str,
+) -> io::Result<ExitStatus>
+where
+    S: AsyncRead + AsyncWrite + Send + 'static,
+    I: AsyncRead + Unpin + Send + 'static,
+    O: AsyncWrite + Unpin,
+    E: AsyncWrite + Unpin,
+{
     let (mut reader, mut writer) = tokio::io::split(stream);
-    proto::write_frame(&mut writer, &Frame::Request(Request::new(Op::Exec(exec)))).await?;
+    proto::write_frame(&mut writer, &first).await?;
 
     // Input and resizes run on their own tasks, so a process that does not
     // read its input never stalls its output. One task owns the write half.
@@ -137,7 +160,7 @@ where
                     stderr.flush().await?;
                     return Ok(status);
                 }
-                other => return Err(unexpected(other)),
+                other => return Err(unexpected(other, peer)),
             }
         }
     }
@@ -150,10 +173,16 @@ fn invalid(msg: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, msg.into())
 }
 
-fn unexpected(frame: Option<Frame>) -> io::Error {
+/// An error for a frame that ends a session wrongly. `peer` names who sent
+/// it ("agent", or "daemon" or nothing).
+pub(crate) fn unexpected(frame: Option<Frame>, peer: &str) -> io::Error {
     match frame {
-        Some(Frame::Error(msg)) => io::Error::other(format!("agent: {msg}")),
-        Some(frame) => invalid(format!("unexpected frame from agent: {frame:?}")),
-        None => io::Error::new(io::ErrorKind::UnexpectedEof, "agent closed the connection"),
+        Some(Frame::Error(msg)) if peer == "agent" => io::Error::other(format!("agent: {msg}")),
+        Some(Frame::Error(msg)) => io::Error::other(msg),
+        Some(frame) => invalid(format!("unexpected frame from {peer}: {frame:?}")),
+        None => io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            format!("{peer} closed the connection"),
+        ),
     }
 }

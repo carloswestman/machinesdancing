@@ -1,0 +1,8 @@
+# A dry run of a first install has no unit to restart. Restarting jete leaves
+# the VMs running; it ends the sessions in progress.
+- name: Restart jete
+  when: not (ansible_check_mode and jete_unit is changed)
+  ansible.builtin.systemd_service:
+    name: jete
+    state: restarted
+    daemon_reload: true

@@ -717,6 +717,7 @@ dependencies = [
  "jete",
  "jete-protocol",
  "rustix",
+ "serde",
  "serde_json",
  "tokio",
 ]

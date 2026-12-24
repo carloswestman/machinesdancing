@@ -24,12 +24,14 @@
 //! [`Vm::restart`] boots it again from that disk. A host reboot leaves every
 //! VM in the same state: the record and the jail are on disk, the rest is gone.
 
+use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -76,6 +78,81 @@ impl Default for Host {
             state_root: "/var/lib/vms/state".into(),
         }
     }
+}
+
+/// The ids, user ids and network slots in use, held in memory by the daemon,
+/// which is the only one allocating, so a lock on a file is not needed.
+/// [`Allocations::from_records`] rebuilds it from the VMs' records.
+#[derive(Debug, Default)]
+pub struct Allocations {
+    taken: Mutex<Taken>,
+}
+
+#[derive(Debug, Default, Clone)]
+struct Taken {
+    uids: HashSet<u32>,
+    slots: HashSet<u32>,
+    ids: HashSet<String>,
+}
+
+impl Taken {
+    fn merge(&mut self, other: Taken) {
+        self.uids.extend(other.uids);
+        self.slots.extend(other.slots);
+        self.ids.extend(other.ids);
+    }
+
+    fn of(vms: &[Vm]) -> Taken {
+        Taken {
+            uids: vms.iter().map(|vm| vm.uid).collect(),
+            slots: vms
+                .iter()
+                .filter_map(|vm| Some(vm.network.as_ref()?.slot))
+                .collect(),
+            ids: vms.iter().map(|vm| vm.id.clone()).collect(),
+        }
+    }
+}
+
+impl Allocations {
+    pub fn from_records(vms: &[Vm]) -> Allocations {
+        Allocations {
+            taken: Mutex::new(Taken::of(vms)),
+        }
+    }
+
+    /// Gives back what a removed VM held.
+    pub fn release(&self, vm: &Vm) {
+        let mut taken = self.taken.lock().unwrap();
+        taken.uids.remove(&vm.uid);
+        if let Some(network) = &vm.network {
+            taken.slots.remove(&network.slot);
+        }
+        taken.ids.remove(&vm.id);
+    }
+
+    /// Serializes creating a network, which may create the base table.
+    fn lock(&self) -> MutexGuard<'_, Taken> {
+        self.taken.lock().unwrap()
+    }
+}
+
+/// Serializes allocation: the daemon's memory, or, for the library used
+/// directly (tests), a lock on the state directory.
+enum Guard<'a> {
+    #[allow(dead_code)]
+    File(File),
+    Memory(MutexGuard<'a, Taken>),
+}
+
+fn lock<'a>(host: &Host, alloc: Option<&'a Allocations>) -> io::Result<Guard<'a>> {
+    if let Some(alloc) = alloc {
+        return Ok(Guard::Memory(alloc.lock()));
+    }
+    fs::create_dir_all(&host.state_root)?;
+    let file = File::open(&host.state_root)?;
+    rustix::fs::flock(&file, rustix::fs::FlockOperation::LockExclusive)?;
+    Ok(Guard::File(file))
 }
 
 /// What to boot.
@@ -174,8 +251,14 @@ pub struct Vm {
 impl Vm {
     /// Boots a new VM and waits until its agent answers.
     pub async fn start(host: &Host, spec: &Spec) -> io::Result<Vm> {
+        Vm::start_in(host, spec, None).await
+    }
+
+    /// [`Vm::start`], allocating from the daemon's memory when given it, and
+    /// under a lock on the state directory when not.
+    pub async fn start_in(host: &Host, spec: &Spec, alloc: Option<&Allocations>) -> io::Result<Vm> {
         let started = Instant::now();
-        let mut vm = Vm::prepare(host, spec)?;
+        let mut vm = Vm::prepare(host, spec, alloc)?;
         let booted = async {
             vm.launch(host)?;
             vm.wait_ready(started).await
@@ -190,6 +273,9 @@ impl Vm {
             Err(e) => {
                 let console = vm.console_tail();
                 let _ = vm.remove();
+                if let Some(alloc) = alloc {
+                    alloc.release(&vm);
+                }
                 Err(io::Error::new(
                     e.kind(),
                     format!("{e}\nlast console output:\n{console}"),
@@ -431,6 +517,12 @@ impl Vm {
     /// address, vCPUs and memory, and waits until its agent answers. Fails if
     /// it runs. A VM that fails to boot is left stopped, with its disk.
     pub async fn restart(&mut self, host: &Host) -> io::Result<()> {
+        self.restart_in(host, None).await
+    }
+
+    /// [`Vm::restart`], serializing network creation on the daemon's memory
+    /// when given it, and on a lock on the state directory when not.
+    pub async fn restart_in(&mut self, host: &Host, alloc: Option<&Allocations>) -> io::Result<()> {
         if self.is_running() {
             return Err(io::Error::other(format!(
                 "VM {} is already running",
@@ -446,9 +538,7 @@ impl Vm {
             if let Some(network) = &self.network {
                 // Creating the network may create the base table: take the
                 // allocation lock, as `prepare` does.
-                fs::create_dir_all(&host.state_root)?;
-                let lock = File::open(&host.state_root)?;
-                rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive)?;
+                let _guard = lock(host, alloc)?;
                 network.create(self.uid)?;
             }
             self.fill_jail()?;
@@ -542,7 +632,7 @@ impl Vm {
 
     /// Creates the id, state directory, network and jail, without starting
     /// anything.
-    fn prepare(host: &Host, spec: &Spec) -> io::Result<Vm> {
+    fn prepare(host: &Host, spec: &Spec, alloc: Option<&Allocations>) -> io::Result<Vm> {
         if let Some(network) = &spec.network {
             network
                 .check()
@@ -558,34 +648,32 @@ impl Vm {
             .file_name()
             .expect("a canonical file path has a name");
 
-        fs::create_dir_all(&host.state_root)?;
         // Ids, user ids and network slots are allocated under a lock, so
-        // concurrent starts never share any.
-        let lock = File::open(&host.state_root)?;
-        rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive)?;
-        let existing = list(host)?;
-        let uid = free_uid(&existing)?;
-        let (id, state_dir) = loop {
-            let id = random_id()?;
-            let dir = host.state_root.join(&id);
-            match fs::create_dir(&dir) {
-                Ok(()) => break (id, dir),
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(e) => return Err(e),
+        // concurrent starts never share any: the daemon's own, in memory, or
+        // a file lock when the library is used directly.
+        let mut guard = lock(host, alloc)?;
+        let taken = match &guard {
+            // What the daemon holds, and also what the records say: tests
+            // and tools that use the library directly make VMs beside it.
+            Guard::Memory(held) => {
+                let mut taken = (**held).clone();
+                taken.merge(Taken::of(&list(host)?));
+                taken
             }
+            Guard::File(_) => Taken::of(&list(host)?),
         };
+        let picked = Vm::pick(host, spec, &taken);
+        if let Ok((uid, id, _, network)) = &picked
+            && let Guard::Memory(held) = &mut guard
+        {
+            held.uids.insert(*uid);
+            held.ids.insert(id.clone());
+            if let Some(network) = network {
+                held.slots.insert(network.slot);
+            }
+        }
+        let (uid, id, state_dir, network) = picked?;
         let jail_dir = host.jailer_root.join(exec_name).join(&id);
-        let network = match &spec.network {
-            Some(spec) => {
-                let slot = net::free_slot(
-                    existing
-                        .iter()
-                        .filter_map(|vm| Some(vm.network.as_ref()?.slot)),
-                )?;
-                Some(Network::new(&id, slot, spec))
-            }
-            None => None,
-        };
         let mut vm = Vm {
             uid,
             pid: None,
@@ -605,22 +693,55 @@ impl Vm {
             state_dir,
             jail_dir,
         };
-        vm.save()?;
-        // The record names the network before it exists, so removing the VM
-        // cleans up whatever part of it was created.
-        if let Some(network) = &vm.network
-            && let Err(e) = network.create(uid)
-        {
+        let made = (|| {
+            vm.save()?;
+            // The record names the network before it exists, so removing the
+            // VM cleans up whatever part of it was created.
+            if let Some(network) = &vm.network {
+                network.create(uid)?;
+            }
+            Ok(())
+        })();
+        drop(guard);
+        let made = made.and_then(|()| vm.fill_jail());
+        if let Err(e) = made {
             let _ = vm.remove();
-            return Err(e);
-        }
-        drop(lock);
-
-        if let Err(e) = vm.fill_jail() {
-            let _ = vm.remove();
+            if let Some(alloc) = alloc {
+                alloc.release(&vm);
+            }
             return Err(e);
         }
         Ok(vm)
+    }
+
+    /// Picks the id (and makes its state directory), user id and network
+    /// slot that `taken` doesn't hold.
+    fn pick(
+        host: &Host,
+        spec: &Spec,
+        taken: &Taken,
+    ) -> io::Result<(u32, String, PathBuf, Option<Network>)> {
+        let uid = free_uid(&taken.uids)?;
+        let (id, state_dir) = loop {
+            let id = random_id()?;
+            if taken.ids.contains(&id) {
+                continue;
+            }
+            let dir = host.state_root.join(&id);
+            match fs::create_dir(&dir) {
+                Ok(()) => break (id, dir),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+            }
+        };
+        let network = match &spec.network {
+            Some(spec) => {
+                let slot = net::free_slot(taken.slots.iter().copied())?;
+                Some(Network::new(&id, slot, spec))
+            }
+            None => None,
+        };
+        Ok((uid, id, state_dir, network))
     }
 
     /// Puts the kernel, disk and Firecracker config into the jail.
@@ -796,8 +917,7 @@ pub fn list(host: &Host) -> io::Result<Vec<Vm>> {
 }
 
 /// The lowest user id no existing VM holds.
-fn free_uid(existing: &[Vm]) -> io::Result<u32> {
-    let taken: std::collections::HashSet<u32> = existing.iter().map(|vm| vm.uid).collect();
+fn free_uid(taken: &HashSet<u32>) -> io::Result<u32> {
     (UID_BASE..UID_BASE + UID_COUNT)
         .find(|uid| !taken.contains(uid))
         .ok_or_else(|| io::Error::other("no free VM user ids"))
@@ -925,6 +1045,48 @@ mod tests {
             jail_dir: PathBuf::new(),
         };
         assert_eq!(vm.state(), State::Stopped);
+    }
+
+    fn record(id: &str, uid: u32, slot: Option<u32>) -> Vm {
+        let mut vm = Vm {
+            id: id.into(),
+            uid,
+            pid: None,
+            chroot: "/nonexistent/j/root".into(),
+            vsock: PathBuf::new(),
+            cgroup: "/nonexistent/cg".into(),
+            kernel: PathBuf::new(),
+            rootfs: PathBuf::new(),
+            vcpus: 1,
+            mem_mib: 128,
+            created_unix_ms: 0,
+            network: None,
+            ready_ms: None,
+            state: State::Stopped,
+            stopped_unix_ms: None,
+            state_dir: PathBuf::new(),
+            jail_dir: PathBuf::new(),
+        };
+        vm.network = slot.map(|slot| Network::new(id, slot, &NetSpec::default()));
+        vm
+    }
+
+    #[test]
+    fn allocations_are_rebuilt_from_records_and_given_back() {
+        let a = record("0000000a", UID_BASE, Some(0));
+        let b = record("0000000b", UID_BASE + 1, None);
+        let alloc = Allocations::from_records(&[a.clone(), b]);
+        {
+            let taken = alloc.lock();
+            assert_eq!(free_uid(&taken.uids).unwrap(), UID_BASE + 2);
+            assert_eq!(net::free_slot(taken.slots.iter().copied()).unwrap(), 1);
+            assert!(taken.ids.contains("0000000a") && taken.ids.contains("0000000b"));
+        }
+        alloc.release(&a);
+        let taken = alloc.lock();
+        assert_eq!(free_uid(&taken.uids).unwrap(), UID_BASE);
+        assert_eq!(net::free_slot(taken.slots.iter().copied()).unwrap(), 0);
+        assert!(!taken.ids.contains("0000000a"));
     }
 
     #[test]

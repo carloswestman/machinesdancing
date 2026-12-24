@@ -4,6 +4,8 @@
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub mod agent;
+pub mod client;
+pub mod daemon;
 pub mod images;
 pub mod net;
 pub mod vm;
