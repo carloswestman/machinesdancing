@@ -14,10 +14,10 @@ and replaces the "two instances on one host" part of instances.md.
 | One owner | A pool belongs to one owner, and only that owner's instances run on it. | A host holds the credentials of every agent it runs, while it runs it. Within one owner that's fine; an instance with another owner (a client, a company) gets a pool of its own. |
 | Hosts | Any Linux machine with KVM that the owner adds: Ubuntu Server, configured by the same Ansible roles, in the `vm_hosts` group. | Nothing about a host is special; the host is the first. |
 | Shared hosts | A host may run other things too. It gives the pool a **memory budget** for agents, and slots come from that budget. | The second machine also serves a local model (llama.cpp on a Radeon MI50): agents get what it doesn't use. |
-| Slots | Per host: its budget divided by the VM size (`barre_vm_mem_mib`). The pool's capacity is the sum. An instance may cap what it uses (`max_agents`). | Memory is what limits a host. |
+| Slots | Per host: its budget divided by the VM size (`barre_vm_mem_mib`), kept by the host's jete (`max_vms`), which refuses a VM past it. The pool's capacity is the sum. An instance may cap what it uses (`max_agents`). | Memory is what limits a host. |
 | Placement | regisseur places a new agent on the host with the most free slots. An agent stays on its host: parked, it wakes there, since its disk is there. | Simple, and parking keeps disks local. |
 | Instances | One regisseur per instance (`regisseur@<instance>`, as instances.md designs), each placing its agents on the pool. | An instance's bug, crash or reload leaves the others alone. |
-| The bus | **One mime for the pool**, next to regisseur, and a **relay** on every host. Agents reach their host's relay over vsock, as they reach mime today; the relay forwards to mime over the tailnet. | Messages are few (a handful a turn), so a hop costs nothing. One bus keeps one record and one order of the conversation (principle 9), one inbox per agent wherever its VM runs, and one `human` and `system`. |
+| The bus | **One mime per instance**, next to its regisseur, and a **relay** on every host. Agents reach their host's relay over vsock, as they reach mime today; the relay forwards each VM's messages over the tailnet to the mime of the instance that placed it. | Messages are few (a handful a turn), so a hop costs nothing. One bus per instance keeps one record and one order of its conversation (principle 9), one inbox per agent wherever its VM runs, and its own `human` and `system`; instances share no process that holds their messages ([instances.md](instances.md#two-instances-on-one-host)). |
 | Egress | **One barre per host.** Its rules come from regisseur; its log is merged by the web app, and later kept in one durable record. | barre is on the path of every request and sits on each VM's own link; a central one would tunnel every VM's traffic across the tailnet and stop all hosts' egress if it failed. |
 | The web app | One app, on one host, that reads every host's tools and shows the pool as one: one Graph, one Activity, the slots of every host. With several instances, an instance picker. | The human watches one place. |
 
@@ -27,7 +27,7 @@ and replaces the "two instances on one host" part of instances.md.
 |---|---|---|
 | jete | ✓, with a daemon on a Unix socket, reached from regisseur's host through SSH (jete's M3, [jete.md](jete.md#m3-second-part-the-daemon)) | |
 | barre | ✓, with the policies and credentials of the VMs on that host | |
-| mime | the relay: the host's VMs' vsock listeners, forwarding to mime | the bus: channels, schemas, inboxes, the record, the viewer socket |
+| mime | the relay: the host's VMs' vsock listeners, forwarding to each VM's instance's mime | one per instance: channels, schemas, inboxes, the record, the viewer socket |
 | regisseur | | one per instance, on any host |
 | web app | | one |
 | Instance and work repos | | on GitHub, as now |
@@ -40,7 +40,7 @@ VMs it starts there, as it does on one host now. When the VM is removed they go 
 relay only for the VMs regisseur placed on that host: a relay naming a VM of another host is refused,
 and recorded. Relays reach mime over the tailnet with the host's identity, and nothing else may.
 
-**The record**: mime's record is the pool's, in one order, as on one host now. barre's logs are per
+**The record**: each instance's mime record is that instance's, in one order, wherever its agents run. barre's logs are per
 host: the web app merges them with mime's and regisseur's by time, and a durable record of every
 host's egress is the next step for barre ([build-order.md](../build-order.md#known-gaps)).
 
