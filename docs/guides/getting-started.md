@@ -26,8 +26,9 @@ The steps:
 4. [Smoke test](#smoke-test)
 5. [Reaching the web app](#reaching-the-web-app)
 6. [Your first instance and ticket](#your-first-instance-and-ticket)
-7. [Removing it](#removing-it)
-8. [Upgrading and going further](#upgrading-and-going-further)
+7. [A second instance on the host](#a-second-instance-on-the-host)
+8. [Removing it](#removing-it)
+9. [Upgrading and going further](#upgrading-and-going-further)
 
 ## Requirements
 
@@ -380,7 +381,8 @@ regisseur_github_app: TEAM-regisseur
 That starts `regisseur@TEAM` (and `mime@TEAM`), with its configuration in `/etc/regisseur/TEAM.toml` and its state
 in `/var/lib/regisseur/TEAM`. A host may run another instance beside it: instead of the two variables, list
 each in `md_instances` (`- { name: TEAM, repo: https://github.com/OWNER/my-instance, github_app: TEAM-regisseur }`),
-and install each one's Claude token with `--instance`. Its full setup is a guide to come.
+and install each one's Claude token with `--instance`. The steps are in
+[A second instance on the host](#a-second-instance-on-the-host).
 
 Then run the host playbook again:
 
@@ -408,6 +410,95 @@ when the pull request is open, to **review**; the card links to it. Open it on G
 merge it yourself. Within a minute or two the card moves to **done** and the agent's µVM is
 removed. If the agent asks a question, the card says so: answer it in the web app. If
 something goes wrong, [regisseur.md](regisseur.md#when-somethings-wrong) says how to read it.
+
+## A second instance on the host
+
+A host can run several instances, each with its own regisseur, mime, GitHub Apps, work repo and
+Claude token. Start another when the work needs different trust (another owner, other
+credentials), not for another repo of the same owner: that is a `[[repos]]` entry of the instance
+you have ([when](../design/instances.md#what-an-instance-is-for)).
+
+**What is shared and what isn't.**
+
+| Shared by the instances | Each instance's own |
+|---|---|
+| The tools, jete, barre and the web app (one, with an instance picker) | `regisseur@NAME` and `mime@NAME`: process, state, sockets |
+| The host's slots: `max_vms` counts the VMs of all of them (`max_agents` still caps each) | The instance repo, the work repo, the three GitHub Apps and their keys |
+| The `regisseur` user and its sudo rules | The Claude token, `credentials/NAME/claude/token` |
+
+What keeps them apart is credentials and egress: an agent of one gets no credential of the other,
+no barre rule to reach its repos, and can't message its VMs. **What does not:** both regisseurs
+run as the one `regisseur` user, so a bug in one could reach the other's VMs through
+`sudo jete exec`. That is accepted for two instances of one owner on one host, and it is why an
+instance of another owner doesn't belong beside yours ([security-model.md](../security-model.md#what-doesnt-hold)).
+
+**The steps,** in order. `NEW` is the second instance's name; your first one keeps working
+throughout.
+
+1. **Make it.** From the machinesdancing checkout, with `MD_INSTANCE` still the first instance's
+   (it is how the script knows the host has one) and the inventory at hand:
+
+   ```bash
+   scripts/new-instance ../second-instance --owner OWNER --repo CODE --work second-work --name NEW
+   ```
+
+   It refuses a name the inventory's `md_instances`, or the first instance, already use, and
+   ends by printing the commands below with your names, and the `md_instances` entries. Push the
+   repo and create the work repo as it says (`gh repo create ...`).
+2. **By hand, in the browser: the Apps.** `scripts/create-github-app NEW-worker`, `NEW-lead` and
+   `NEW-regisseur`, with the permissions it prints; each opens GitHub for you to click **Create**
+   and install it on its repos only, as in [step 2 above](#your-first-instance-and-ticket).
+3. **Their keys,** `scripts/install-github-app NEW-worker` (and `-lead`, `-regisseur`), and the
+   `ssh "$MD_HOST" 'sudo github-token ...'` checks of step 3 above.
+4. **By hand: the Claude token.** `claude setup-token` (log in as the account this instance should
+   use; it may be the same as the first's), save it in `~/.config/machinesdancing/claude-token`,
+   then `scripts/install-claude-token --instance NEW`.
+5. **Tell the host.** In the inventory, `md_instances` lists every instance, the first included
+   (it replaces `regisseur_instance` and `regisseur_github_app`, which you remove):
+
+   ```yaml
+   md_instances:
+     - { name: FIRST, repo: https://github.com/OWNER/first-instance, github_app: FIRST-regisseur }
+     - { name: NEW, repo: https://github.com/OWNER/second-instance, github_app: NEW-regisseur }
+   ```
+
+   Then `ansible-playbook host.yml` (or `scripts/deploy --only regisseur --only webapp`; with
+   `md_instances` set, `MD_INSTANCE` isn't needed). The first instance's regisseur restarts: turns
+   in progress are cut short and redone, as on any restart. The install warns if an instance has
+   no Claude token on the host.
+6. **Check:** `ssh "$MD_HOST" systemctl is-active regisseur@NEW mime@NEW`, and the web app's
+   picker lists both. Queue a ticket in each.
+
+**Try it without touching anything real.** `scripts/new-instance DIR --sample ...` makes the
+smallest instance that runs a ticket to review: one role (the worker) and one repo. Point it at
+a scratch repo (`gh repo create OWNER/scratch --private --add-readme`) and queue the ticket
+"add a line to README". The drill uses exactly that:
+
+```bash
+export MD_HOST=host.example.net
+scripts/drill-instances --instances FIRST,NEW \
+    --sample FIRST=https://github.com/OWNER/scratch-a --sample NEW=https://github.com/OWNER/scratch-b
+```
+
+It checks both instances' units, that the host's slots hold across both, that neither sees the
+other's tickets, messages or egress, that an agent of one can't message the other's, that each
+agent carries its own instance's token, and that restarting one regisseur leaves the other's
+agents running. Each check prints `ok` or `FAIL` and why; the exit code is 1 if any failed. The
+`--sample` repos need a scratch repo for each, whose instances list it in `[[repos]]` and have
+their worker App installed on it; the drill queues a few tickets there and stops them at the end.
+It writes nothing else.
+
+**Removing an instance again.** Stop its work first, so nothing is cut mid-turn:
+`sudo regisseur stop --instance NEW TICKET` for each ticket, as the web app's Stop does. Then:
+
+1. Take its entry out of `md_instances` and run `ansible-playbook host.yml`. The sudoers lines of
+   its Apps go, and the web app no longer lists it. The role doesn't stop what it no longer lists.
+2. On the host: `sudo systemctl disable --now regisseur@NEW mime@NEW`, then
+   `sudo rm -r /etc/regisseur/NEW.toml /var/lib/regisseur/NEW /var/lib/mime/NEW /etc/machinesdancing/credentials/NEW`.
+3. Its Apps' keys: `sudo sh -c 'rm -r /etc/machinesdancing/credentials/NEW-*'`; delete the Apps and
+   repos as in [Removing it](#removing-it).
+
+The first instance isn't touched by any of it.
 
 ## Removing it
 

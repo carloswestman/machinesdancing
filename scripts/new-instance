@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """new-instance: starts an instance repo from templates/instance/.
 
-  scripts/new-instance DIR [--owner OWNER] [--repo REPO]... [--work REPO] [--name NAME]
+  scripts/new-instance DIR [--owner OWNER] [--repo REPO]... [--work REPO] [--name NAME] [--sample]
 
 Copies the template into DIR (which must be empty or not exist yet), fills in
 the GitHub owner, the repos the roles work on, the work repo and the
@@ -9,13 +9,25 @@ instance's name (the GitHub Apps are named after it: NAME-worker, ...), and runs
 `git init` with a first commit. What isn't given as an argument is asked for.
 --repo may be repeated or comma-separated. Then it prints the next steps.
 The result is what `regisseur check` accepts; see templates/instance/README.md.
+
+--sample makes the smallest instance that runs a ticket to review: one role
+(worker) and one repo, for the drill (scripts/drill-instances) in a scratch repo.
+
+A host that has an instance already is found from MD_INSTANCE (or the path in
+~/.config/machinesdancing/instance) and the inventory (MD_INVENTORY, or the
+path in ~/.config/machinesdancing/inventory), when they are at hand: then the
+text at the end is for a second instance on the host, the md_instances entries
+of both, and a name used by an instance of the inventory's hosts is refused.
 """
 
 import argparse
+import json
+import os
 import re
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 TEMPLATE = Path(__file__).resolve().parent.parent / "templates" / "instance"
@@ -32,6 +44,48 @@ def ask(prompt, given, default=None):
     return answer or default or ""
 
 
+def config_path(env, file):
+    """A path from the environment, or else from the one in ~/.config/machinesdancing/FILE."""
+    value = os.environ.get(env, "")
+    if not value:
+        f = Path.home() / ".config" / "machinesdancing" / file
+        if f.is_file():
+            value = f.read_text().strip()
+    return Path(value.replace("~", str(Path.home()), 1)) if value else None
+
+
+def existing_instance():
+    """The entry of the instance MD_INSTANCE is a checkout of: name, repo, github_app; or None."""
+    d = config_path("MD_INSTANCE", "instance")
+    if not d or not (d / "instance.toml").is_file():
+        return None
+    try:
+        conf = tomllib.loads((d / "instance.toml").read_text())
+        origin = subprocess.run(["git", "-C", str(d), "remote", "get-url", "origin"],
+                                capture_output=True, text=True).stdout.strip()
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
+    if origin.startswith("git@github.com:"):
+        origin = "https://github.com/" + origin[len("git@github.com:"):]
+    origin = origin.removesuffix(".git")
+    return {"name": conf.get("name", ""), "repo": origin,
+            "github_app": conf.get("regisseur", {}).get("github_app", "")}
+
+
+def inventory_instances():
+    """(the md_instances of the inventory's hosts by host, or None, and why if it couldn't be read)."""
+    inv = config_path("MD_INVENTORY", "inventory")
+    if not inv or not inv.exists():
+        return None, None
+    try:
+        out = subprocess.run(["ansible-inventory", "-i", str(inv), "--list"],
+                             capture_output=True, text=True, check=True).stdout
+        hosts = json.loads(out).get("_meta", {}).get("hostvars", {})
+    except (OSError, subprocess.CalledProcessError, json.JSONDecodeError) as e:
+        return None, f"couldn't read the inventory {inv}: {e}"
+    return {h: v.get("md_instances") or [] for h, v in hosts.items()}, None
+
+
 def check_names(label, names):
     if not names:
         sys.exit(f"new-instance: no {label}")
@@ -40,12 +94,24 @@ def check_names(label, names):
             sys.exit(f"new-instance: {n!r} isn't a valid {label}")
 
 
+def sample(text):
+    """The template's text as the smallest instance: the worker alone."""
+    text = re.sub(r"(?s)# The lead talks with you.*?(?=# The worker takes)", "", text)
+    text = re.sub(r'roles = \["lead", "worker"\]', 'roles = ["worker"]', text)
+    text = re.sub(r"(?s)# You and the lead\.\n.*?(?=# You and the worker)", "", text)
+    text = re.sub(r"(?s)# regisseur \(\"system\"\) and the lead.*?(?=# regisseur and the worker)", "", text)
+    text = text.replace("max_agents = 2 ", "max_agents = 1 ")
+    return text.rstrip("\n") + "\n"
+
+
 def main():
     p = argparse.ArgumentParser(description="Start an instance repo from the template.")
     p.add_argument("dir", type=Path)
     p.add_argument("--owner", help="the GitHub user or organization that owns the repos")
     p.add_argument("--repo", action="append", help="a repo the roles work on (repeatable)")
     p.add_argument("--work", help="the work repo, for tickets")
+    p.add_argument("--sample", action="store_true",
+                   help="the smallest instance: one role (worker) and one repo, to try the host with")
     p.add_argument("--name", help="the instance's name, and the prefix of its GitHub Apps' names (default: the owner)")
     a = p.parse_args()
 
@@ -62,6 +128,18 @@ def main():
     name = a.name or owner
     check_names("work repo", [work])
     check_names("name", [name])
+    if a.sample:
+        repos = repos[:1]
+
+    existing = existing_instance()
+    by_host, why = inventory_instances()
+    if why:
+        print(f"new-instance: {why}; the name isn't checked against it", file=sys.stderr)
+    taken = {i.get("name") for l in (by_host or {}).values() for i in l}
+    if existing:
+        taken.add(existing["name"])
+    if name in taken:
+        sys.exit(f"new-instance: the name {name} is used by an instance on this host already; pick another with --name")
 
     shutil.copytree(TEMPLATE, a.dir, dirs_exist_ok=True)
     toml = a.dir / "instance.toml"
@@ -78,6 +156,9 @@ def main():
         text = text.replace(f'"OWNER-{role}"', f'"{name}-{role}"')
     text = text.replace("WORK-REPO", work).replace("OWNER", owner)
     text = text.replace('name = "example"', f'name = "{name}"', 1)
+    if a.sample:
+        text = sample(text)
+        (a.dir / "roles" / "lead.md").unlink()
     toml.write_text(text)
 
     for f in a.dir.rglob("*.md"):
@@ -94,33 +175,59 @@ def main():
         check=True,
     )
 
+    print(closing(a.dir, name, owner, repos, work, a.sample, existing, by_host))
+
+
+def closing(d, name, owner, repos, work, sample, existing, by_host):
+    """The text after the instance is made: the steps, in order, with the commands."""
     code = ", ".join(repos)
-    print(f"""
-Created {a.dir}: the instance {name}, for {owner}, working on {code}, with {work} for tickets.
+    repo_url = f"https://github.com/{owner}/{d.name}"
+    entry = f"- {{ name: {name}, repo: {repo_url}, github_app: {name}-regisseur }}"
+    apps = [f"scripts/create-github-app {name}-worker                 install on: {code}"]
+    keys = [f"scripts/install-github-app {name}-worker"]
+    if not sample:
+        apps += [f"scripts/create-github-app {name}-lead --permissions contents=read,pull_requests=read\n"
+                 f"                                                         install on: {code}"]
+        keys += [f"scripts/install-github-app {name}-lead"]
+    apps += [f"scripts/create-github-app {name}-regisseur --permissions contents=write,pull_requests=read\n"
+             f"                                                         install on: {work}, {d.name} and {code}"]
+    keys += [f"scripts/install-github-app {name}-regisseur"]
+    apps = "\n       ".join(apps)
+    keys = "\n       ".join(keys)
+    sec = " (the second of the host)" if existing or any((by_host or {}).values()) else ""
+    inv = ""
+    if by_host and any(by_host.values()):
+        inv = (f"  4. In the inventory's md_instances (already set for: "
+               f"{', '.join(sorted({i.get('name', '?') for l in by_host.values() for i in l}))}), add this entry\n"
+               f"     and keep the others; it starts regisseur@{name} and mime@{name}:\n       {entry}\n")
+    elif existing:
+        old = (f"- {{ name: {existing['name']}, repo: {existing['repo']}, "
+               f"github_app: {existing['github_app']} }}")
+        inv = (f"  4. In your inventory (group_vars/all.yml or the host's file) set md_instances to both\n"
+               f"     instances, and remove regisseur_instance and regisseur_github_app, which it\n"
+               f"     replaces. The existing instance's entry has to be written out as well:\n"
+               f"       md_instances:\n         {old}\n         {entry}\n")
+    else:
+        inv = (f"  4. In your inventory, add regisseur and webapp to machinesdancing_components, add this\n"
+               f"     entry to md_instances (it starts regisseur@{name} and mime@{name}):\n       {entry}\n")
+    return f"""
+Created {d}: the instance {name}{sec}, for {owner}, working on {code}, with {work} for tickets.
 
-Next, as docs/guides/getting-started.md says from "Your first instance" on:
+Next, as docs/guides/getting-started.md says (\"A second instance on the host\" for a host that has one):
   1. Push it to a private repo, and create the work repo:
-       gh repo create {owner}/{a.dir.name} --private --source {a.dir} --push
+       gh repo create {owner}/{d.name} --private --source {d} --push
        gh repo create {owner}/{work} --private --add-readme
-  2. Create the GitHub Apps and install each on its repos:
-       scripts/create-github-app {name}-worker                 install on: {code}
-       scripts/create-github-app {name}-lead --permissions contents=read,pull_requests=read
-                                                         install on: {code}
-       scripts/create-github-app {name}-regisseur --permissions contents=write,pull_requests=read
-                                                         install on: {work}, {a.dir.name} and {code}
+  2. Create the GitHub Apps and install each on its repos (each opens your browser):
+       {apps}
      regisseur needs {code} too: it reads the pull requests there.
-  3. Put their keys and the Claude token on the host: scripts/install-github-app NAME, for each;
-     scripts/install-claude-token --instance {name}.
-  4. In your inventory, add regisseur and webapp to machinesdancing_components, add this
-     entry to md_instances (it starts regisseur@{name} and mime@{name}), and run
-     ansible-playbook host.yml:
-       - name: {name}
-         repo: https://github.com/{owner}/{a.dir.name}
-         github_app: {name}-regisseur
-  5. Queue a first ticket in the web app: see {a.dir}/README.md.
+  3. Put their keys and the Claude token on the host (MD_HOST set):
+       {keys}
+       scripts/install-claude-token --instance {name}
+{inv}     Then run ansible-playbook host.yml in the inventory, or scripts/deploy --only regisseur.
+  5. Queue a first ticket in the web app: see {d}/README.md.
 
-Edit roles/lead.md and roles/worker.md to say how your team works, whenever you're ready.
-""")
+Edit the roles' .md files to say how your team works, whenever you're ready.
+"""
 
 
 main()

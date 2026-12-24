@@ -1,0 +1,362 @@
+#!/usr/bin/env python3
+"""drill-instances: checks that two instances on one host stay apart, from the Mac.
+
+  MD_HOST=host scripts/drill-instances [--instances A,B] [--sample NAME=REPO]...
+                                        [--role ROLE] [--wait SECONDS] [--poll SECONDS]
+
+Runs against the host MD_HOST (an ssh name; the user needs sudo there) that
+runs two instances, A and B (--instances, or else the two with a
+/etc/regisseur/NAME.toml). Each check prints `ok` or `FAIL` with why, and the
+exit code is 1 if any failed, 0 if all passed, 2 for a mistake in the command.
+
+The checks (docs/design/instances.md, "Done when"):
+  units       regisseur@ and mime@ of each are active
+  slots       with max_vms N and N agents running across both, a ticket queued in
+              either waits (ticket.waiting-for-host), and starts when one ends
+  separation  from a VM of A, `mime send` to a VM of B is refused
+  tokens      each running agent's Claude credential in barre is its own instance's token
+  isolation   `regisseur ls --instance` and `mime log --instance` of each show none
+              of the other's tickets or VMs
+  web         /api/i/A/tickets and /api/i/B/tickets are disjoint, and the egress of
+              each holds only its own VMs
+  restarts    restarting regisseur@A leaves B's agents running, their turns uncut
+
+Read-only, except for the tickets it queues: only with --sample NAME=REPO
+(REPO: the URL of a repo of that instance's, a scratch one: see "A second
+instance on the host" in docs/guides/getting-started.md), as tickets named
+drill-*, and it stops them at the end. Without --sample the checks use the
+agents already running, and `slots` can't run.
+
+  --role ROLE     the role of the tickets it queues (default: worker)
+  --wait SECONDS  how long a ticket may take to start or end (default: 600)
+  --poll SECONDS  how often it looks (default: 5)
+
+Environment: MD_HOST (required); MD_WEB, the web app's address as the host
+sees it (default http://localhost:8080).
+
+The credentials check compares barre's credential file for a VM with the
+instance's token on the host, on the host, and prints neither: it needs the
+two instances to use different tokens to tell them apart, and says so if not.
+"""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+results = []
+
+
+class Drill:
+    def __init__(self, host, web, role, wait, poll):
+        self.host, self.web, self.role, self.wait, self.poll = host, web, role, wait, poll
+        self.queued = {}  # ticket id -> instance, the tickets this run made
+
+    # ---- the host ----
+    def run(self, cmd, stdin=None):
+        """(exit code, standard output) of `cmd` on the host, through ssh."""
+        p = subprocess.run(["ssh", self.host, cmd], input=stdin, stdin=subprocess.DEVNULL if stdin is None else None, capture_output=True, text=True)
+        return p.returncode, p.stdout
+
+    def json(self, cmd, stdin=None):
+        rc, out = self.run(cmd, stdin)
+        if rc != 0:
+            raise Failed(f"`{cmd}` failed (exit {rc})")
+        try:
+            return json.loads(out)
+        except json.JSONDecodeError:
+            raise Failed(f"`{cmd}` didn't answer JSON")
+
+    def tickets(self, inst):
+        d = self.json(f"sudo regisseur ls --instance {inst} --finished 50 --json")
+        return d["tickets"] if isinstance(d, dict) else d
+
+    def jete(self):
+        return self.json("sudo jete ls --json")
+
+    def get(self, path):
+        return self.json(f"curl -sf {self.web}{path}")
+
+    def post(self, path, body):
+        tok = self.get("/api/session")["token"]
+        rc, out = self.run(
+            f"curl -sf -X POST -H 'Content-Type: application/json' -H 'X-CSRF-Token: {tok}' "
+            f"{self.web}{path} -d @-", json.dumps(body))
+        if rc != 0:
+            raise Failed(f"POST {path} was refused (exit {rc}): {out.strip()[:200]}")
+
+    # ---- what is running ----
+    def running_vms(self):
+        return {v["id"] for v in self.jete()["vms"] if v.get("state") == "running"}
+
+    def agents(self, inst):
+        """The instance's agents whose VMs run: (ticket, agent) pairs."""
+        up = self.running_vms()
+        return [(t, a) for t in self.tickets(inst) for a in t.get("agents", [])
+                if a.get("vm") in up and a.get("status", "active") == "active"]
+
+    def vms_of(self, inst):
+        return {a["vm"] for t in self.tickets(inst) for a in t.get("agents", []) if a.get("vm")}
+
+    def events(self, inst, ticket):
+        try:
+            return self.get(f"/api/i/{inst}/tickets/{ticket}/events")["events"]
+        except Failed:
+            return []
+
+    def until(self, what, seconds, test):
+        end = time.monotonic() + seconds
+        while True:
+            got = test()
+            if got:
+                return got
+            if time.monotonic() >= end:
+                raise Failed(f"{what}: not within {seconds}s")
+            time.sleep(self.poll)
+
+    def queue(self, inst, repo, tag):
+        tid = f"drill-{int(time.time())}-{inst}-{tag}"
+        self.post(f"/api/i/{inst}/tickets", {
+            "id": tid, "title": "Drill: add a line to the README",
+            "text": f"Add the line `drill {tid}` to the end of README.md, and open a pull request.\n\n"
+                    "Done when: the pull request is open. (This is the drill of docs/design/instances.md.)\n",
+            "repo": repo, "role": self.role, "state": "queued"})
+        self.queued[tid] = inst
+        return tid
+
+    def clean_up(self):
+        for tid, inst in self.queued.items():
+            self.run(f"sudo regisseur stop --instance {inst} {tid}")
+
+
+class Failed(Exception):
+    pass
+
+
+def check(name, fn):
+    try:
+        msg = fn()
+        print(f"ok    {name}: {msg}")
+        results.append(True)
+    except Failed as e:
+        print(f"FAIL  {name}: {e}")
+        results.append(False)
+    except (KeyError, TypeError, ValueError, IndexError) as e:
+        print(f"FAIL  {name}: unexpected answer from the host ({type(e).__name__}: {e})")
+        results.append(False)
+    sys.stdout.flush()
+
+
+def mentions(text, ids):
+    """The ids that appear in text as whole words."""
+    return sorted(i for i in ids if re.search(rf"(?<![\w.-]){re.escape(i)}(?![\w.-])", text))
+
+
+# ---- the checks ----
+
+def units(d, names):
+    bad = []
+    for n in names:
+        for u in (f"regisseur@{n}", f"mime@{n}"):
+            rc, out = d.run(f"systemctl is-active {u}")
+            if out.strip() != "active":
+                bad.append(f"{u} is {out.strip() or 'not active'}")
+    if bad:
+        raise Failed("; ".join(bad))
+    return ", ".join(f"regisseur@{n} and mime@{n}" for n in names) + " are active"
+
+
+def slots(d, names, samples):
+    a, b = names
+    jl = d.jete()
+    n = jl.get("max_vms")
+    if not n:
+        raise Failed("the host has no max_vms: set pool_memory_mib, so jete keeps the slots")
+    if a not in samples or b not in samples:
+        raise Failed(f"needs --sample {a}=REPO --sample {b}=REPO, scratch repos to queue its tickets in")
+    fill = n - jl["running"]
+    if fill < 1:
+        raise Failed(f"all {n} slots are taken by tickets that aren't the drill's: free one and run it again")
+    fillers = [(names[i % 2], d.queue(names[i % 2], samples[names[i % 2]], f"fill{i}")) for i in range(fill)]
+    d.until(f"{n} agents running", d.wait, lambda: d.jete()["running"] >= n)
+    extras = [(inst, d.queue(inst, samples[inst], "extra")) for inst in names]
+    for inst, tid in extras:
+        d.until(f"{tid} waiting for a slot", d.wait,
+                lambda: any(e.get("event") == "ticket.waiting-for-host" for e in d.events(inst, tid)))
+        if any(e.get("event") == "agent.spawned" for e in d.events(inst, tid)):
+            raise Failed(f"{tid} got an agent with all {n} slots taken")
+    running = d.jete()["running"]
+    if running > n:
+        raise Failed(f"{running} VMs run with max_vms {n}")
+    inst, tid = fillers[0]
+    d.run(f"sudo regisseur stop --instance {inst} {tid}")
+    d.queued.pop(tid, None)
+    started = d.until("a waiting ticket to start when one ends", d.wait,
+                      lambda: [t for i, t in extras
+                               if any(e.get("event") == "agent.spawned" for e in d.events(i, t))])
+    return f"max_vms {n}: {tid} ended, then {started[0]} started; both extras waited first"
+
+
+def separation(d, names):
+    a, b = names
+    ag, bg = d.agents(a), d.agents(b)
+    if not ag or not bg:
+        raise Failed(f"needs a running agent in each ({a}: {len(ag)}, {b}: {len(bg)}); queue tickets, or pass --sample")
+    va, vb = ag[0][1]["vm"], bg[0][1]["vm"]
+    rc, out = d.run(
+        f"sudo jete exec {va} -- runuser -u agent -- sh -c "
+        f"'echo \"{{\\\"text\\\": \\\"drill: should be refused\\\"}}\" | mime send question --to {vb} 2>&1'")
+    if re.search(r"no recipient|no such VM|isn't attached", out):
+        return f"from {va} ({a}) to {vb} ({b}): {out.strip().splitlines()[-1][:100]}"
+    raise Failed(f"from {va} ({a}) to {vb} ({b}) it wasn't refused for the recipient: {out.strip()[:200] or 'no output'}")
+
+
+def tokens(d, names):
+    rc, out = d.run("sudo barre ls")
+    addr = {}
+    for line in out.splitlines()[1:]:
+        f = line.split()
+        if len(f) >= 2:
+            addr[f[1]] = f[0]
+    checked, bad = [], []
+    for n in names:
+        for t, ag in d.agents(n):
+            vm = ag["vm"]
+            if vm not in addr:
+                bad.append(f"{vm} ({n}) has no policy in barre")
+                continue
+            rc, out = d.run(
+                f"sudo sh -c 'a=$(tr -d \"\\r\\n\" </run/barre/credentials/{addr[vm]}/claude); "
+                f"b=\"Authorization: Bearer $(head -n 1 /etc/machinesdancing/credentials/{n}/claude/token | tr -d \"\\r\\n\")\"; "
+                f"[ \"$a\" = \"$b\" ] && echo match || echo differ'")
+            (checked if out.strip() == "match" else bad).append(vm if out.strip() == "match" else f"{vm} ({n}) doesn't carry {n}'s token")
+    if bad:
+        raise Failed("; ".join(bad))
+    if not checked:
+        raise Failed("no agent is running to check")
+    a, b = names
+    rc, out = d.run(f"sudo cmp -s /etc/machinesdancing/credentials/{a}/claude/token "
+                    f"/etc/machinesdancing/credentials/{b}/claude/token && echo same || echo different")
+    note = "" if out.strip() == "different" else f" (the two share one token, so this can't tell them apart)"
+    return f"{len(checked)} agents carry their own instance's token{note}"
+
+
+def isolation(d, names):
+    for me, other in (names, names[::-1]):
+        mine, theirs = d.tickets(me), d.tickets(other)
+        mine_ids = {t["ticket"] for t in mine}
+        foreign = {t["ticket"] for t in theirs} - mine_ids
+        foreign |= d.vms_of(other) - d.vms_of(me)
+        rc, ls = d.run(f"sudo regisseur ls --instance {me} --finished 50 --json")
+        rc2, log = d.run(f"sudo mime log --instance {me} -n 5000")
+        if rc2 != 0:
+            raise Failed(f"`mime log --instance {me}` failed")
+        seen = mentions(ls, foreign)
+        if seen:
+            raise Failed(f"regisseur ls of {me} shows {other}'s {', '.join(seen)}")
+        seen = mentions(log, foreign)
+        if seen:
+            raise Failed(f"mime log of {me} shows {other}'s {', '.join(seen)}")
+    return "neither's regisseur ls or mime log shows the other's tickets or VMs"
+
+
+def web(d, names):
+    a, b = names
+    ids, vms = {}, {}
+    for n in names:
+        got = d.get(f"/api/i/{n}/tickets?finished=50")
+        ids[n] = {t["ticket"] for t in got.get("tickets", [])}
+        eg = d.get(f"/api/i/{n}/egress?n=5000")
+        vms[n] = {l.get("vm") for l in eg.get("lines", []) if l.get("vm")}
+    both = ids[a] & ids[b]
+    if both:
+        raise Failed(f"the same ticket in both lists: {', '.join(sorted(both))}")
+    for me, other in ((a, b), (b, a)):
+        leak = vms[me] & (d.vms_of(other) - d.vms_of(me))
+        if leak:
+            raise Failed(f"the egress of {me} holds {other}'s VMs: {', '.join(sorted(leak))}")
+    return f"{a}: {len(ids[a])} tickets, {b}: {len(ids[b])}, disjoint; egress of each holds only its own VMs"
+
+
+def restarts(d, names):
+    a, b = names
+    bag = d.agents(b)
+    if not bag:
+        raise Failed(f"needs a running agent in {b}")
+    before = {ag["vm"]: ag.get("turns", 0) for t, ag in bag}
+    rc, inv = d.run(f"systemctl show -p InvocationID --value regisseur@{b}")
+    rc, _ = d.run(f"sudo systemctl restart regisseur@{a}")
+    if rc != 0:
+        raise Failed(f"restarting regisseur@{a} failed")
+    d.until(f"regisseur@{a} active again", 120,
+            lambda: d.run(f"systemctl is-active regisseur@{a}")[1].strip() == "active")
+    rc, inv2 = d.run(f"systemctl show -p InvocationID --value regisseur@{b}")
+    if inv.strip() != inv2.strip():
+        raise Failed(f"regisseur@{b} was restarted too")
+    up = d.running_vms()
+    gone = sorted(v for v in before if v not in up)
+    if gone:
+        raise Failed(f"{b}'s VMs stopped: {', '.join(gone)}")
+    after = {ag["vm"]: ag.get("turns", 0) for t, ag in d.agents(b)}
+    cut = sorted(v for v in before if after.get(v, 0) < before[v])
+    if cut:
+        raise Failed(f"{b}'s agents lost turns: {', '.join(cut)}")
+    return f"regisseur@{a} restarted; {b}'s {len(before)} agents still run, regisseur@{b} untouched"
+
+
+def main():
+    p = argparse.ArgumentParser(description="Checks that two instances on one host stay apart.", add_help=False)
+    p.add_argument("-h", "--help", action="store_true")
+    p.add_argument("--instances")
+    p.add_argument("--sample", action="append", default=[])
+    p.add_argument("--role", default="worker")
+    p.add_argument("--wait", type=int, default=600)
+    p.add_argument("--poll", type=float, default=5)
+    a = p.parse_args()
+    if a.help:
+        print(__doc__.strip())
+        return 0
+    host = os.environ.get("MD_HOST")
+    if not host:
+        print("drill-instances: set MD_HOST to the SSH name of the host", file=sys.stderr)
+        return 2
+    samples = {}
+    for s in a.sample:
+        k, _, v = s.partition("=")
+        if not k or not v:
+            print(f"drill-instances: --sample takes NAME=REPO, not {s!r}", file=sys.stderr)
+            return 2
+        samples[k] = v
+    d = Drill(host, os.environ.get("MD_WEB", "http://localhost:8080"), a.role, a.wait, a.poll)
+    if a.instances:
+        names = a.instances.split(",")
+    else:
+        rc, out = d.run("ls /etc/regisseur/")
+        names = [f[:-5] for f in out.split() if f.endswith(".toml")]
+    if len(names) != 2 or not all(re.fullmatch(r"[a-z0-9][a-z0-9-]*", n) for n in names):
+        print(f"drill-instances: it needs two instances, and found {names or 'none'}: name them with --instances A,B",
+              file=sys.stderr)
+        return 2
+    if any(k not in names for k in samples):
+        print(f"drill-instances: --sample names an instance that isn't {names[0]} or {names[1]}", file=sys.stderr)
+        return 2
+    try:
+        check("units", lambda: units(d, names))
+        check("slots", lambda: slots(d, names, samples))
+        check("separation", lambda: separation(d, names))
+        check("tokens", lambda: tokens(d, names))
+        check("isolation", lambda: isolation(d, names))
+        check("web", lambda: web(d, names))
+        check("restarts", lambda: restarts(d, names))
+    finally:
+        d.clean_up()
+    failed = results.count(False)
+    print(f"{len(results) - failed} of {len(results)} checks passed")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

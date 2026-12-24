@@ -369,8 +369,11 @@ each instance's `viewer.sock`.
    ([web-app.md](web-app.md#the-api)). barre's lines show under an instance only for VMs that
    instance has had; a VM no instance has had (booted by hand) shows in none
    ([web-app.md](web-app.md#barres-lines-and-the-instances-vms)).
-5. **The drill.** A second instance on the host, from `scripts/new-instance`, with its own sample
-   repo and Apps.
+5. ~~**The drill.**~~ Done. A second instance on the host, from `scripts/new-instance` (the closing text
+   for a second instance, a refused duplicate name, `--sample`), `deploy` and `install-regisseur` looping
+   over `md_instances` (`scripts/md-instances`), `scripts/drill-instances`, and the guide
+   ([getting-started.md](../guides/getting-started.md#a-second-instance-on-the-host)). The drill's results:
+   [The record](#the-record).
 
 **Done when** (the drill):
 - Two instances run on one host, each with its regisseur and mime.
@@ -382,6 +385,21 @@ each instance's `viewer.sock`.
 - An agent of one can't message the other's agents (mime refuses: no such VM).
 - Each instance's agents use their own instance's Claude token.
 - Restarting one regisseur leaves the other's agents running.
+
+### The record
+
+The drill, `scripts/drill-instances`, is run by the reviewer on the host after deploy, against a second
+instance made by the guide, then the second instance is removed again by its steps. Its checks are the
+"Done when" above, one each. Its result goes here:
+
+| Date | Host | Result |
+|---|---|---|
+| (not yet run on a host) | | |
+
+*Tokens.* barre's request lines don't name a credential, and barre doesn't know instances, so the drill
+doesn't read them. It compares, on the host, barre's credential file for each running agent's VM with
+its instance's token file, and prints neither value: that is the credential the agent's requests carry. It
+says so when both instances share one token, since nothing then tells them apart.
 
 ## Credentials
 

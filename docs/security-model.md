@@ -147,6 +147,13 @@ The same split is in [architecture.md](architecture.md#trust).
 - **Not tested end to end:** that IPv6 and ICMP are dropped, that a spoofed source address is
   dropped (both are rules, checked by unit tests), that `jete-agent` refuses a connection from
   inside the guest, and that revoking a policy closes open connections.
+- **One `regisseur` user for all of a host's instances.** Where a second instance is added
+  ([getting started](guides/getting-started.md#a-second-instance-on-the-host)), both regisseurs run
+  as `regisseur`, with one sudoers file, so a bug in one could reach the other's VMs through
+  `sudo jete exec`, and use its mime and App lines. What keeps the instances apart is credentials
+  and egress per VM, and a mime and a process each; the user is not a boundary. Fine for one
+  owner's instances. Another owner needs a host or pool of its own
+  ([instances.md](design/instances.md#two-instances-on-one-host)).
 - **One host, one human.** The design has one `human` endpoint. More hosts and more humans are
   designed for, not built ([build-order.md](build-order.md#designed-not-built)).
 - **Not hardened, not audited.**

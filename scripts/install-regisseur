@@ -2,8 +2,12 @@
 # install-regisseur: builds regisseur (release) and installs it on the VM
 # hosts as a service, through ansible/regisseur.yml: regisseur@NAME for the
 # instance MD_INSTANCE is a checkout of, under its name (instance.toml's).
-# With md_instances in the inventory, it installs one for each entry. Arguments go to ansible-playbook, e.g.
-# --check --diff for a dry run, or --limit <host>.
+# With md_instances in the inventory, it installs one for each entry, from the
+# entries' own repo and App, and MD_INSTANCE isn't needed (one that is set
+# changes nothing); a host without md_instances needs MD_INSTANCE. Then it
+# checks that each instance's Claude token is on the hosts, and says which
+# isn't (scripts/install-claude-token --instance NAME). Arguments go to
+# ansible-playbook, e.g. --check --diff for a dry run, or --limit <host>.
 #
 # From the instance it reads its GitHub repo (the checkout's origin) and
 # regisseur's App ([regisseur] github_app). Nothing about the instance is
@@ -14,14 +18,17 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 . "$repo/scripts/md-inventory.sh"
 
-[[ -n ${MD_INSTANCE:-} && -f $MD_INSTANCE/instance.toml ]] ||
-  { echo "install-regisseur: set MD_INSTANCE to an instance's checkout" >&2; exit 1; }
-origin=$(git -C "$MD_INSTANCE" remote get-url origin)
-case $origin in
-  git@github.com:*) origin=https://github.com/${origin#git@github.com:} ;;
-esac
-origin=${origin%.git}
-app=$(python3 - "$MD_INSTANCE/instance.toml" <<'PY'
+names=$("$repo/scripts/md-instances") || exit 1
+extra=()
+if [[ -z $names ]]; then
+  [[ -n ${MD_INSTANCE:-} && -f $MD_INSTANCE/instance.toml ]] ||
+    { echo "install-regisseur: set MD_INSTANCE to an instance's checkout (or list the instances in md_instances)" >&2; exit 1; }
+  origin=$(git -C "$MD_INSTANCE" remote get-url origin)
+  case $origin in
+    git@github.com:*) origin=https://github.com/${origin#git@github.com:} ;;
+  esac
+  origin=${origin%.git}
+  app=$(python3 - "$MD_INSTANCE/instance.toml" <<'PY'
 import sys, tomllib
 with open(sys.argv[1], "rb") as f:
     app = tomllib.load(f).get("regisseur", {}).get("github_app", "")
@@ -30,7 +37,17 @@ if not app:
 print(app)
 PY
 )
+  extra=(-e "regisseur_instance=$origin" -e "regisseur_github_app=$app")
+  names=$(python3 -I "$repo/scripts/instance-name" "$MD_INSTANCE")
+fi
 
 cargo build --release --package regisseur --manifest-path "$repo/Cargo.toml"
 cd "$repo/ansible"
-ansible-playbook regisseur.yml -e "regisseur_instance=$origin" -e "regisseur_github_app=$app" "$@"
+ansible-playbook regisseur.yml ${extra[@]+"${extra[@]}"} "$@"
+
+# Each instance's Claude token: without it its agents can't start. A warning, not
+# a failure: the token may be installed after, and a dry run changes nothing.
+for n in $names; do
+  ansible vm_hosts --become -m ansible.builtin.command -a "test -s /etc/machinesdancing/credentials/$n/claude/token" >/dev/null 2>&1 ||
+    echo "install-regisseur: no Claude token for $n on a host: scripts/install-claude-token --instance $n" >&2
+done

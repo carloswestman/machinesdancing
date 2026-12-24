@@ -70,6 +70,8 @@ ansible-playbook -i localhost, tests/sudoers.yml
 ansible-playbook -i localhost, tests/webapp_config.yml
 echo "== vm_storage"
 ansible-playbook -i localhost, tests/vm_storage.yml
+echo "== the instance scripts (new-instance, md-instances, drill-instances)"
+"$repo/scripts/test-instances"
 echo "== release_asset"
 ansible-playbook -i localhost, tests/release_asset.yml
 # The roles in both modes: a release, and the build on this machine.
