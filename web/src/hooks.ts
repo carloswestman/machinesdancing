@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as api from "./api.ts";
 import { ApiError, LookupRefusals, addFeed, feedItem, mergeMessages, type FeedItem, type Message, type Source, type Ticket, type TicketEvent, type TicketList, type ToolState } from "./model.ts";
-import { follow, type StreamHandlers } from "./sse.ts";
+import { type StreamHandlers } from "./sse.ts";
+import { followShared } from "./shared.ts";
 import { load, parseReplay, playReplay, type ReplayConfig, type ReplayLine } from "./replay.ts";
 import { saveSpeed, readSpeed } from "./controls.ts";
 import { Travel, type Mark, type Speed, type TravelState, type View } from "./timebar.ts";
@@ -135,13 +136,8 @@ export function useLive(): Live {
     const done = () => clearTimeout(timer);
     if (replay === null) {
       const startLive = () => {
-        // barre's refusals come on a stream of their own; only the graph and the feed read it.
-        const stopEgress = follow("/api/egress/stream", { onConnection() {}, onEvent: (e) => handlers.onEvent({ ...e, event: "barre", data: e.data }) });
-        const stop = follow("/api/stream", handlers);
-        return () => {
-          stop();
-          stopEgress();
-        };
+        // One stream carries regisseur's, mime's and barre's lines, and the tabs of this browser share it.
+        return followShared("/api/stream", handlers);
       };
       const t = new Travel({
         speed: readSpeed(),

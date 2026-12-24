@@ -413,10 +413,10 @@ http://ADDR:8080/` must fail, with barre's refusal in `journalctl -u barre`.
 
 The routes, all `GET`: `/api/tickets`, `/api/tickets/ID` (regisseur's `ls` and `show`),
 `/api/tickets/ID/messages` (mime's record: lines to or from the ticket's agents' VMs, and lines
-whose `refs` name the ticket), `/api/stream` (SSE of regisseur's events and mime's records), and
+whose `refs` name the ticket), `/api/stream` (SSE of regisseur's events, mime's records and barre's lines), and
 `/api/egress?vm=ID&n=N` and `/api/egress/stream?vm=ID` (barre's `recent` and `follow`). An event of
-`/api/stream` is named by its source (`regisseur`, `mime`), carries `{"source", "id", "event"}` as
-data, and has as its `id` the cursor after it, `r=<regisseur id>;m=<mime id>`, which the browser
+`/api/stream` is named by its source (`regisseur`, `mime`, `barre`), carries `{"source", "id", "event"}` as
+data, and has as its `id` the cursor after it, `r=<regisseur id>;m=<mime id>;b=<barre id>`, which the browser
 sends back as `Last-Event-ID` to resume. A stream also says `event: status` when a tool's socket
 goes or comes back, and asks it again every two seconds. A route whose tool's socket is missing is
 a 503 saying which tool.
@@ -657,3 +657,13 @@ Mac and install through the same roles, and `scripts/build-rootfs` builds the im
 - Work on a branch and open a pull request. Nothing goes to `main` directly.
 - What machinesdancing installs on a host changes only through `ansible/`; the rest of the machine through your inventory. Never edit configuration on the host by hand.
 - Secrets never live in the repo. See *Environment variables* in [`ansible/README.md`](../../ansible/README.md).
+
+## The several-tabs test
+
+`web/scripts/one-stream.test.ts` (6 tabs of one browser share one stream) runs in `npm test` only
+when `CHROMIUM` is set; it builds the app into a temporary directory itself. After
+`npx playwright-core install chromium`:
+
+```sh
+CHROMIUM=$(node -e 'import("playwright-core").then(p=>console.log(p.chromium.executablePath()))') node --test scripts/one-stream.test.ts
+```
