@@ -1239,3 +1239,26 @@ async fn a_message_is_acknowledged_only_after_it_is_saved_and_read_twice_it_is_t
     let p = lab.fake("prompts/2");
     assert_eq!(p.matches(&format!("note {N1}")).count(), 1, "{p}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_that_failed_to_save_is_not_acknowledged() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut lab = Lab::with("inbox-nosave", 60, false, LONG, 3).await;
+    let vm = lab.worker("w-1").await;
+    lab.until_turn().await;
+    lab.park(&vm).await;
+    let agents = lab.dir.join("state/agents");
+    std::fs::set_permissions(&agents, std::fs::Permissions::from_mode(0o500)).unwrap();
+    if std::fs::write(agents.join("probe"), "").is_ok() {
+        // Permissions don't bind this user (root): nothing to test.
+        std::fs::set_permissions(&agents, std::fs::Permissions::from_mode(0o700)).unwrap();
+        return;
+    }
+    lab.deliver(&vm, N1);
+    lab.read(&vm).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    std::fs::set_permissions(&agents, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(!lab.fake("ack.log").contains(N1), "acknowledged unsaved");
+    // The next wait backs off (not tested here) and starts without an ack.
+    assert_eq!(pending_ids(&lab, &vm), [N1]);
+}

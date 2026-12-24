@@ -459,10 +459,18 @@ impl Regisseur {
     }
 
     fn save(&self, vm: &str) {
-        if let Some(a) = self.agents.get(vm)
-            && let Err(e) = self.store.save(a)
-        {
-            eprintln!("regisseur: saving {vm}: {e}");
+        self.try_save(vm);
+    }
+
+    /// Saves the agent; whether it was saved.
+    fn try_save(&self, vm: &str) -> bool {
+        match self.agents.get(vm).map(|a| self.store.save(a)) {
+            Some(Ok(())) => true,
+            Some(Err(e)) => {
+                eprintln!("regisseur: saving {vm}: {e}");
+                false
+            }
+            None => false,
         }
     }
 
@@ -769,11 +777,17 @@ impl Regisseur {
             Ok(m) => {
                 let last = m.last().and_then(|m| m["id"].as_str()).map(String::from);
                 let added = crate::inbox::merge(a, m);
+                let saved = added.is_empty() || self.try_save(&vm);
                 if !added.is_empty() {
-                    self.save(&vm);
                     self.tell(&vm, Control::Messages(added));
                 }
-                (last, 0)
+                // Unsaved isn't acknowledged: mime keeps it, and a later
+                // acknowledgement, after a save that works, covers it.
+                if saved {
+                    (last, 0)
+                } else {
+                    (None, crate::inbox::WAIT_ERROR)
+                }
             }
             Err(e) => {
                 eprintln!("regisseur: {vm}: waiting on its inbox: {e}");
