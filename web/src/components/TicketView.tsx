@@ -6,7 +6,7 @@ import * as write from "../write.ts";
 import type { Choices } from "../ticketForm.ts";
 import { AskUnder, StopButton } from "./Actions.tsx";
 import { Badge, Link, Notice } from "./ui.tsx";
-import { AgentLine, DraftActions, ProposedBy } from "./Tickets.tsx";
+import { AgentLine, DraftActions, ProposedBy, WaitReason } from "./Tickets.tsx";
 import { TicketForm, keptFields } from "./NewTicket.tsx";
 import { Markdown } from "../markdown.tsx";
 import { Chat } from "./Chat.tsx";
@@ -62,7 +62,7 @@ export function TicketAgents({ ticket }: { ticket?: Ticket }) {
   );
 }
 
-export function TicketView({ id, live, choices }: { id: string; live: Live; choices?: Choices }) {
+export function TicketView({ id, live, choices, cap }: { id: string; live: Live; choices?: Choices; cap?: number | null }) {
   const t = useTicket(id, live.ticks.regisseur);
   const timeline = useEvents(id, live.ticks.regisseur);
   const ticket = t.data?.ticket;
@@ -93,7 +93,10 @@ export function TicketView({ id, live, choices }: { id: string; live: Live; choi
               <span className="font-mono">{ticket.ticket}</span>
               {ticket.title && <span className="ml-3 font-normal">{ticket.title}</span>}
             </h2>
-            <span className="chip">{ticket.state}</span>
+            <span className="flex items-center gap-2">
+              <WaitReason t={ticket} cap={cap} />
+              <span className="chip">{ticket.state}</span>
+            </span>
           </div>
           {ticket.reason && <p className="mt-1 text-sm text-muted">{ticket.reason}</p>}
           <ProposedBy t={ticket} />

@@ -14,11 +14,13 @@ import { Feed } from "./components/Feed.tsx";
 import { Picker } from "./components/Picker.tsx";
 import { StopButton, Waiting } from "./components/Actions.tsx";
 import type { TicketEvent, Ticket, FeedItem, Message, TicketList, Waiting as W } from "./model.ts";
+import { setInstance } from "./instance.ts";
 import { ApiError } from "./model.ts";
 
 export function render(which: "tickets" | "down" | "chat" | "answerable" | "stop" | "actions" | "waiting" | "feed" | "now" | "charts" | "finished" | "timeline" | "markdown" | "review" | "agents" | "ticketspage" | "slots" | "agentrow" | "picker", data?: unknown): string {
   switch (which) {
     case "tickets":
+      if ((data as { instance?: string }).instance) setInstance((data as { instance: string }).instance);
       return renderToString(<Tickets state={{ data: data as TicketList, loading: false }} />);
     case "down":
       return renderToString(<Tickets state={{ error: new ApiError("socket missing", "regisseur", false), loading: false }} />);
@@ -54,8 +56,8 @@ export function render(which: "tickets" | "down" | "chat" | "answerable" | "stop
     case "slots":
       return renderToString(<Slots list={data as TicketList} />);
     case "picker": {
-      const d = data as { names: string[]; current: string };
-      return renderToString(<Picker names={d.names} current={d.current} choose={() => {}} />);
+      const d = data as { names: string[]; current: string; pending?: Record<string, number> };
+      return renderToString(<Picker names={d.names} current={d.current} pending={d.pending} choose={() => {}} />);
     }
     case "agentrow":
       return renderToString(<AgentRow row={data as RowData} onSelect={() => {}} />);

@@ -31,6 +31,8 @@ export const tickets = async (s?: AbortSignal) => {
   const list = await getJson<TicketList>(apiPath("/tickets?finished=20"), s);
   return { ...list, tickets: list.tickets.map((t) => ({ ...t, work: list.work })) };
 };
+/** Another instance's tickets, whichever instance is on screen: the picker only counts them. */
+export const ticketsOf = (name: string, s?: AbortSignal) => getJson<TicketList>(`/api/i/${encodeURIComponent(name)}/tickets`, s);
 export const ticket = async (id: string, s?: AbortSignal) => {
   const r = await getJson<{ ticket: Ticket; work?: string }>(apiPath(`/tickets/${encodeURIComponent(id)}`), s);
   return { ...r, ticket: { ...r.ticket, work: r.work } };
