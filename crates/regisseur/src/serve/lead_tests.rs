@@ -444,7 +444,7 @@ async fn a_lead_ticket_is_written_queued_and_started_with_read_only_clones_and_n
     let creds = lab.fake("creds.log");
     assert!(
         creds.contains(&format!(
-            "{vm} --claude --read --github example-lead o/r o/s o/work"
+            "{vm} --instance test --claude --read --github example-lead o/r o/s o/work"
         )),
         "{creds}"
     );

@@ -307,8 +307,9 @@ instance's name.
 
 **The commands on the host:**
 - `regisseur` and `mime` take `--instance NAME`, which picks the sockets above. With one instance on
-  the host it may be left out. *(Built for mime, in ticket 2: with several instances and no flag it
-  refuses and names them; `MIME_SOCKET` still wins, for tests. regisseur's is ticket 3.)*
+  the host it may be left out. *(Built: mime in ticket 2, regisseur in ticket 3. With several instances and no flag
+  they refuse and name them; `MIME_SOCKET` and `REGISSEUR_SOCKET` still win.)* For regisseur it's `ls`, `show`,
+  `stop` and `follow`.
 - Each sudoers line names its instance's socket, not an environment variable, which `sudo` drops.
 - `barre-vm rm` detaches the VM from the mime it was attached to.
 
@@ -332,10 +333,20 @@ with each VM's listening socket, went with it, so the new mime knows no VM. regi
 can't be attached, is woken the usual way and parked again once it is. `barre-vm rm` asks every
 `/run/mime/*/control.sock` to detach the VM; ids are unique, so one knows it.
 
-**Moving the existing instance.** The host's one instance today becomes `regisseur@<its name>`. A
-deploy stops regisseur and mime, moves `/var/lib/regisseur` and `/var/lib/mime` into the instance's
-directories, and starts both under the new names. Parked agents keep their records, VMs and inboxes,
-and wake as before.
+**Moving the existing instance** *(built, ticket 3)*. The host's one instance today becomes
+`regisseur@<its name>`. The regisseur role stops `regisseur.service`, moves the contents of
+`/var/lib/regisseur` into `/var/lib/regisseur/<name>/`, `/etc/regisseur/config.toml` to
+`/etc/regisseur/<name>.toml` and the Claude token to `credentials/<name>/claude/token` (the first
+instance's, if there are several), removes the unit and starts `regisseur@<name>`; a second run moves
+nothing. Running agents are cut short and redone, as on any restart; parked agents keep their
+records, VMs and inboxes, and wake as before.
+
+**One regisseur per instance** *(built, ticket 3)*. `regisseur@.service` runs `regisseur serve --config
+/etc/regisseur/%i.toml --state /var/lib/regisseur/%i --run /run/regisseur/%i`, after `mime@%i` and
+`jete`. The sudoers file has one App line per instance's regisseur App and each `mime` line names its
+instance; the `jete` and `barre-vm` lines are shared. `agent-credentials` takes `--instance NAME` and
+reads that instance's Claude token (`scripts/install-claude-token --instance NAME`). The web app reads
+the first instance's `viewer.sock`; several is the web app's ticket.
 
 **The web app:**
 - Its configuration lists instances, each with its regisseur and mime sockets. barre's socket stays one.
@@ -350,7 +361,7 @@ and wake as before.
 1. ~~**Host slots in jete.**~~ Done. `max_vms`, the refusal, regisseur's handling of it. After `jete-serve`.
 2. ~~**mime per instance.**~~ Done. `mime@.service`, `--instance` on the client commands, regisseur and
    barre-vm passing the socket, the sudoers lines.
-3. **regisseur per instance.** `regisseur@.service`, `--instance`, per-instance paths and Claude
+3. ~~**regisseur per instance.**~~ Done. `regisseur@.service`, `--instance`, per-instance paths and Claude
    token, Ansible's list of instances (`md_instances`, below), `install-regisseur` and `deploy` looping
    over it, and moving the existing instance. Ships with 2 in one deploy.
 4. **The web app per instance.** Config, routes, picker, filtered egress, thread matching.

@@ -2,11 +2,16 @@
 # install-claude-token: copies the Claude token from the Mac to a VM host,
 # where agent-credentials gives it to barre for the VMs regisseur starts.
 #
-#   scripts/install-claude-token
+#   scripts/install-claude-token [--instance NAME]
+#
+# Each instance has its own token (two may use different Claude accounts).
+# NAME is the instance's name: --instance, or else the `name` of the instance
+# MD_INSTANCE is a checkout of (or the path in
+# ~/.config/machinesdancing/instance).
 #
 # Reads CLAUDE_TOKEN_FILE (default ~/.config/machinesdancing/claude-token,
 # from `claude setup-token`; see docs/guides/claude-code.md) and writes
-# /etc/machinesdancing/credentials/claude/token on the host, root only. The
+# /etc/machinesdancing/credentials/NAME/claude/token on the host, root only. The
 # token goes over ssh's stdin: never on a command line. Overwrites what is
 # there, so it also installs a new token.
 #
@@ -18,9 +23,26 @@ set -euo pipefail
 
 host=${MD_HOST:?set MD_HOST to the SSH name of the host (export MD_HOST=host.example.net)}
 token=${CLAUDE_TOKEN_FILE:-$HOME/.config/machinesdancing/claude-token}
-dest=/etc/machinesdancing/credentials/claude
+repo=$(cd "$(dirname "$0")/.." && pwd)
 
-[[ $# -eq 0 ]] || { echo "usage: install-claude-token" >&2; exit 2; }
+usage() { echo "usage: install-claude-token [--instance NAME]" >&2; exit 2; }
+name=""
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    --instance) [[ $# -ge 2 ]] || usage; name=$2; shift 2 ;;
+    *) usage ;;
+  esac
+done
+if [[ -z $name ]]; then
+  inst=${MD_INSTANCE:-}
+  if [[ -z $inst && -f ~/.config/machinesdancing/instance ]]; then
+    inst=$(sed -e 's/[[:space:]]*$//' -e "s|^~|$HOME|" ~/.config/machinesdancing/instance)
+  fi
+  [[ -n $inst ]] || { echo "install-claude-token: say which instance: --instance NAME, or set MD_INSTANCE" >&2; exit 2; }
+  name=$(python3 -I "$repo/scripts/instance-name" "$inst")
+fi
+[[ $name =~ ^[a-z0-9][a-z0-9-]*$ ]] || { echo "install-claude-token: $name isn't an instance's name" >&2; exit 2; }
+dest=/etc/machinesdancing/credentials/$name/claude
 [[ -s $token ]] || { echo "install-claude-token: no token in $token; run \`claude setup-token\` and save it there" >&2; exit 1; }
 
 ssh "$host" "sudo test -d /etc/machinesdancing/credentials" ||

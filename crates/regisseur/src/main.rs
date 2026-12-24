@@ -14,6 +14,11 @@ use serde_json::{Value, json};
     about = "The control plane: turns queued tickets into agents, and runs the work through its states"
 )]
 struct Cli {
+    /// The instance whose regisseur to ask (ls, show, stop, follow):
+    /// /run/regisseur/NAME/control.sock. May be left out when the host has
+    /// one; REGISSEUR_SOCKET overrides it.
+    #[arg(long, global = true, value_name = "NAME")]
+    instance: Option<String>,
     #[command(subcommand)]
     command: Command,
 }
@@ -43,11 +48,14 @@ enum Command {
     },
     /// Run the service
     Serve {
-        #[arg(long, default_value = regisseur::CONFIG)]
+        /// Its configuration: /etc/regisseur/NAME.toml
+        #[arg(long)]
         config: PathBuf,
-        #[arg(long, default_value = regisseur::STATE_DIR)]
+        /// Its state: /var/lib/regisseur/NAME
+        #[arg(long)]
         state: PathBuf,
-        #[arg(long, default_value = regisseur::RUN_DIR)]
+        /// Its sockets: /run/regisseur/NAME
+        #[arg(long)]
         run: PathBuf,
         /// Also listen on the viewer socket, for this group: ls, show,
         /// follow, events and stop, nothing else
@@ -56,10 +64,12 @@ enum Command {
     },
 }
 
-fn socket() -> PathBuf {
-    std::env::var_os("REGISSEUR_SOCKET")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(regisseur::RUN_DIR).join(regisseur::CONTROL))
+/// The socket a client command asks: REGISSEUR_SOCKET, or the instance's.
+fn socket(instance: Option<&str>) -> Result<PathBuf, String> {
+    match std::env::var_os("REGISSEUR_SOCKET") {
+        Some(s) => Ok(PathBuf::from(s)),
+        None => regisseur::control_socket(Path::new(regisseur::RUN_DIR), instance),
+    }
 }
 
 #[tokio::main]
@@ -74,8 +84,11 @@ async fn main() -> ExitCode {
 }
 
 async fn run(cli: Cli) -> Result<(), String> {
-    let s = socket();
-    let ask = |req: Value| regisseur::control::request(&s, &req).map_err(|e| e.to_string());
+    let instance = cli.instance;
+    let ask = |req: Value| {
+        let s = socket(instance.as_deref())?;
+        regisseur::control::request(&s, &req).map_err(|e| e.to_string())
+    };
     match cli.command {
         Command::Ls { json, finished } => {
             let mut req = json!({"op": "ls"});
@@ -96,7 +109,9 @@ async fn run(cli: Cli) -> Result<(), String> {
         Command::Stop { ticket } => {
             ask(json!({"op": "stop", "ticket": ticket}))?;
         }
-        Command::Follow => regisseur::control::follow(&s).map_err(|e| e.to_string())?,
+        Command::Follow => {
+            regisseur::control::follow(&socket(instance.as_deref())?).map_err(|e| e.to_string())?
+        }
         Command::Check { instance, work } => {
             let inst = regisseur::instance::Instance::load(&instance)?;
             println!(

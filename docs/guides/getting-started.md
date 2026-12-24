@@ -327,8 +327,10 @@ Save the token it prints in `~/.config/machinesdancing/claude-token`, then copy 
 
 ```bash
 chmod 600 ~/.config/machinesdancing/claude-token
-scripts/install-claude-token
+scripts/install-claude-token --instance TEAM    # TEAM: the `name` in your instance.toml
 ```
+
+Each instance has its own token, at `/etc/machinesdancing/credentials/TEAM/claude/token`.
 
 **5. Protect the code repo with rulesets,** so that merging and releasing stay yours. Rulesets on
 a **private** repo need a paid GitHub plan (Pro, Team or Enterprise); on the free plan they work
@@ -356,6 +358,11 @@ machinesdancing_components: [jete, barre, mime, regisseur, webapp]
 regisseur_instance: https://github.com/OWNER/my-instance
 regisseur_github_app: TEAM-regisseur
 ```
+
+That starts `regisseur@TEAM` (and `mime@TEAM`), with its configuration in `/etc/regisseur/TEAM.toml` and its state
+in `/var/lib/regisseur/TEAM`. A host may run another instance beside it: instead of the two variables, list
+each in `md_instances` (`- { name: TEAM, repo: https://github.com/OWNER/my-instance, github_app: TEAM-regisseur }`),
+and install each one's Claude token with `--instance`. Its full setup is a guide to come.
 
 Then run the host playbook again:
 
@@ -393,7 +400,7 @@ To take a trial setup away again, or one instance:
    tokens.
 2. **The keys:** on the host, `sudo sh -c 'rm -r /etc/machinesdancing/credentials/TEAM-*'` (the
    directory is root's, so the `*` must be expanded as root), and
-   `sudo rm -r /etc/machinesdancing/credentials/claude` if no instance is left on it; on this
+   `sudo rm -r /etc/machinesdancing/credentials/TEAM` (its Claude token); on this
    machine, `rm -r ~/.config/machinesdancing/github-apps/TEAM-*`.
 3. **The repos** you made for it, if they were only for trying: `gh repo delete OWNER/REPO` (it
    asks you to confirm; `gh auth refresh -s delete_repo` first if it says it can't).

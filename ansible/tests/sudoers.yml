@@ -1,0 +1,45 @@
+# The regisseur role's sudoers template: one App line per instance, and every
+# mime line names its own instance. Run by scripts/test-ansible.
+- name: Render the sudoers file for two instances
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    md_instance_list:
+      - { name: a, repo: "https://github.com/o/a", github_app: a-regisseur }
+      - { name: b, repo: "https://github.com/o/b", github_app: b-regisseur }
+  tasks:
+    - name: Render it
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../roles/regisseur/templates/sudoers.j2"
+        dest: /tmp/regisseur-sudoers-test
+        mode: "0600"
+      changed_when: false
+
+    - name: Read it
+      ansible.builtin.slurp:
+        src: /tmp/regisseur-sudoers-test
+      register: sudoers
+
+    - name: Check it
+      vars:
+        text: "{{ sudoers.content | b64decode }}"
+      ansible.builtin.assert:
+        that:
+          - "'github-token --contents a-regisseur *' in text"
+          - "'github-token --read a-regisseur *' in text"
+          - "'github-token --contents b-regisseur *' in text"
+          - "'github-token --read b-regisseur *' in text"
+          - text.count('github-token --contents') == 2
+          - "'mime send --instance a --as system *' in text"
+          - "'mime send --instance b --as system *' in text"
+          - text.count('mime ls --instance') == 2
+          - text.count('mime attach --instance') == 2
+          - text.rstrip().endswith('agent-credentials *')
+        quiet: true
+
+    - name: Remove it
+      ansible.builtin.file:
+        path: /tmp/regisseur-sudoers-test
+        state: absent
+      changed_when: false
