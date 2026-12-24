@@ -9,6 +9,7 @@
 //! journal once a minute at most, with how many lines were lost since, and
 //! the next line is tried again.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
@@ -66,6 +67,9 @@ pub struct Record {
     dir: PathBuf,
     /// The last id's time and random part, so ids only grow.
     last_id: Mutex<(u64, u128)>,
+    /// Each VM's first and last day in the record, so reading one VM's
+    /// lines opens only those days' files, and an unknown VM none.
+    vm_days: Mutex<BTreeMap<String, (String, String)>>,
     tx: SyncSender<Msg>,
     trouble: Arc<Trouble>,
 }
@@ -87,6 +91,7 @@ impl Record {
         let record = Arc::new(Record {
             dir: dir.to_path_buf(),
             last_id: Mutex::new(last_id(dir).unwrap_or((0, 0))),
+            vm_days: Mutex::new(index_vms(dir)),
             tx,
             trouble: trouble.clone(),
         });
@@ -127,6 +132,9 @@ impl Record {
     /// Hands `line`, which has its `id` and `at`, to be written. Never
     /// waits for the disk.
     pub fn append(&self, line: Value) {
+        if let (Some(vm), Some(day)) = (line["vm"].as_str(), line["id"].as_str().and_then(id_day)) {
+            note_day(&mut self.vm_days.lock().unwrap(), vm, &day);
+        }
         if self.tx.try_send(Msg::Line(line)).is_err() {
             self.trouble.lose("the queue to the disk is full");
         }
@@ -163,7 +171,20 @@ impl Record {
         vm: Option<&str>,
         n: usize,
     ) -> io::Result<Vec<Value>> {
-        read_last(&self.dir, after, vm, n)
+        let span = match vm {
+            None => None,
+            Some(vm) => match self.vm_days.lock().unwrap().get(vm) {
+                Some(span) => Some(span.clone()),
+                None => return Ok(Vec::new()),
+            },
+        };
+        read_last(
+            &self.dir,
+            after,
+            vm,
+            span.as_ref().map(|(a, b)| (a.as_str(), b.as_str())),
+            n,
+        )
     }
 
     /// Deletes the days' files older than `keep_days` days before `now_ms`.
@@ -210,13 +231,16 @@ pub fn read_after(
 
 /// The last `n` lines of the record after `after`, of `vm` if given,
 /// oldest first. Reads the newest days first, and stops when it has them.
+/// `span` is the first and last day worth opening.
 pub fn read_last(
     dir: &Path,
     after: Option<&str>,
     vm: Option<&str>,
+    span: Option<(&str, &str)>,
     n: usize,
 ) -> io::Result<Vec<Value>> {
     let mut newest_first = days(dir, after.and_then(id_day).as_deref())?;
+    newest_first.retain(|d| span.is_none_or(|(a, b)| d.as_str() >= a && d.as_str() <= b));
     newest_first.reverse();
     let mut out: Vec<Value> = Vec::new();
     for day in newest_first {
@@ -236,6 +260,42 @@ pub fn read_last(
     let skip = out.len().saturating_sub(n);
     out.drain(..skip);
     Ok(out)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Day files opened by this thread.
+    static OPENED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn note_day(map: &mut BTreeMap<String, (String, String)>, vm: &str, day: &str) {
+    match map.get_mut(vm) {
+        Some((first, last)) => {
+            if day < first.as_str() {
+                *first = day.to_string();
+            }
+            if day > last.as_str() {
+                *last = day.to_string();
+            }
+        }
+        None => {
+            map.insert(vm.to_string(), (day.to_string(), day.to_string()));
+        }
+    }
+}
+
+/// One pass over the record: each VM's first and last day.
+fn index_vms(dir: &Path) -> BTreeMap<String, (String, String)> {
+    let mut map = BTreeMap::new();
+    for day in days(dir, None).unwrap_or_default() {
+        let _ = for_each_line(dir, &day, |v| {
+            if let Some(vm) = v["vm"].as_str() {
+                note_day(&mut map, vm, &day);
+            }
+            true
+        });
+    }
+    map
 }
 
 /// The days with a file, from `from_day` on, oldest first.
@@ -267,6 +327,8 @@ pub fn is_refusal(v: &Value) -> bool {
 /// Calls `f` with each line of a day's file that is JSON, until it says
 /// no. A file that isn't there is empty; a line cut off by a crash is skipped.
 fn for_each_line(dir: &Path, day: &str, mut f: impl FnMut(Value) -> bool) -> io::Result<()> {
+    #[cfg(test)]
+    OPENED.with(|o| o.set(o.get() + 1));
     let file = match fs::File::open(dir.join(format!("{day}.jsonl"))) {
         Ok(f) => f,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -585,6 +647,33 @@ mod tests {
         let mut want = want;
         want.sort();
         assert_eq!(left, want);
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn one_vms_last_lines_open_only_its_days() {
+        let d = dir("span");
+        fs::create_dir_all(&d).unwrap();
+        // 30 days of a busy VM; "short" only on day 12 and 13.
+        for day in 0..30u64 {
+            let at = day * 86_400_000;
+            let mut text = format!("{}\n", json!({"id": id_at(at), "vm": "busy"}));
+            if day == 12 || day == 13 {
+                text += &format!("{}\n", json!({"id": id_at(at + 1), "vm": "short"}));
+            }
+            fs::write(d.join(format!("{}.jsonl", day_of(at))), text).unwrap();
+        }
+        let r = Record::open(&d);
+        let opened = || OPENED.with(|o| o.replace(0));
+        opened();
+        assert_eq!(r.read_last(None, Some("short"), 200).unwrap().len(), 2);
+        assert_eq!(opened(), 2, "its two days, not the thirty");
+        assert!(r.read_last(None, Some("nobody"), 200).unwrap().is_empty());
+        assert_eq!(opened(), 0, "an unknown VM opens nothing");
+        // A line logged now moves the VM's span to today.
+        log(&r, json!({"vm": "short"}));
+        r.flush();
+        assert_eq!(r.read_last(None, Some("short"), 200).unwrap().len(), 3);
         let _ = fs::remove_dir_all(d);
     }
 }
