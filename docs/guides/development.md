@@ -245,8 +245,8 @@ with `{"ok": false, "error": ...}` and noted in the tool's journal.
 
 | Tool | Socket | Allows |
 |---|---|---|
-| barre | `/run/barre/viewer/viewer.sock` | `recent`, `log` and `follow` of its log; nothing else |
 | mime | `/run/mime/NAME/viewer.sock` | `log`, `follow`, `ls`, and `send` of type `answer` only, as `human` whatever the request says (recorded with `"via": "viewer"`) |
+| barre | `/run/barre/viewer/viewer.sock` | `recent`, `log` and `follow` of its log; nothing else |
 | regisseur | `/run/regisseur/viewer.sock` | `ls`, `show`, `follow`, `events` and `stop`; nothing else |
 
 To check on the host that a member of the group can do what it should and nothing else, run a
