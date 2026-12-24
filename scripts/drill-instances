@@ -221,7 +221,7 @@ def separation(d, names):
     a, b = names
     ag, bg = d.agents(a), d.agents(b)
     if not ag or not bg:
-        raise Failed(f"needs a running agent in each ({a}: {len(ag)}, {b}: {len(bg)}); queue tickets, or pass --sample")
+        raise Skipped(f"needs a running agent in each ({a}: {len(ag)}, {b}: {len(bg)}); queue tickets, or pass --sample")
     va, vb = ag[0][1]["vm"], bg[0][1]["vm"]
     rc, out = d.run(
         f"sudo jete exec {va} -- runuser -u agent -- sh -c "
@@ -253,7 +253,7 @@ def tokens(d, names):
     if bad:
         raise Failed("; ".join(bad))
     if not checked:
-        raise Failed("no agent is running to check")
+        raise Skipped("no agent is running to check")
     a, b = names
     rc, out = d.run(f"sudo cmp -s /etc/machinesdancing/credentials/{a}/claude/token "
                     f"/etc/machinesdancing/credentials/{b}/claude/token && echo same || echo different")
@@ -305,7 +305,7 @@ def restarts(d, names):
     a, b = names
     bag = d.agents(b)
     if not bag:
-        raise Failed(f"needs a running agent in {b}")
+        raise Skipped(f"needs a running agent in {b}")
     busy = [ag["vm"] for t, ag in d.agents(a) if ag.get("in_turn")]
     if busy:
         raise Skipped(f"{a}'s agent {', '.join(busy)} is in a turn, which a restart would cut short: run it again when it isn't")

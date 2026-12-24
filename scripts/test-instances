@@ -237,6 +237,11 @@ has "$out" "FAIL  units: mime@beta is failed"
 # An agent of A in a turn: restarts is skipped, and a skip isn't a failure.
 out=$(drill '{"busy_alpha": 1}' "${samples[@]}") || fail "a skip failed the drill: $out"
 has "$out" "skip  restarts:"; has "$out" "6 of 7 checks passed, 1 skipped"
+# A healthy host with no agent running: the checks that need one skip, and it passes.
+printf '{"knob": {}, "max_vms": 3, "n": 0, "vms": {}, "tickets": {}, "events": {}, "queued": [], "units": {}, "inv": {}}' >"$FAKE_STATE"
+out=$("$repo/scripts/drill-instances" --poll 0 --wait 3 2>&1) || fail "no agents failed the drill: $out"
+for c in slots separation tokens restarts; do has "$out" "skip  $c:"; done
+has "$out" "3 of 7 checks passed, 4 skipped"
 # One token for both is said, not failed.
 out=$(drill '{"same_token": 1}' "${samples[@]}") || fail "same token failed: $out"
 has "$out" "can't tell them apart"
@@ -244,6 +249,5 @@ has "$out" "can't tell them apart"
 # (With no agents running the other checks fail, so the host is given two.)
 out=$(drill '{}' || true)
 has "$out" "skip  slots: needs --sample"
-has "$out" "1 skipped"
 [[ $(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["queued"]))' "$FAKE_STATE") == 0 ]] || fail "queued without a sample"
 echo "test-instances: ok"
