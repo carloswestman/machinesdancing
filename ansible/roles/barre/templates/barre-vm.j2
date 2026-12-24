@@ -18,7 +18,8 @@
 #                          attaches mime again and sets fresh credentials,
 #                          as after run.
 #   barre-vm rm ID         remove the VM and its policy, and detach it from
-#                          mime, the message bus, if it's installed
+#                          whichever mime (one per instance) has it, if
+#                          mime is installed
 #
 # Rules are barre's: NAME, *.NAME or ADDRESS[/PREFIX], then optionally
 # :PORT[,PORT...]; port 443 by default. See `barre allow --help`.
@@ -100,8 +101,14 @@ case ${1:-} in
       barre revoke "$addr"
     fi
     # Its messages stay in mime's record and inbox.
+    # VM ids are unique, so at most one mime (one per instance) has it: ask
+    # each, and the others say they don't know it.
     if command -v mime >/dev/null; then
-      mime detach "$2" || true
+      for sock in /run/mime/*/control.sock; do
+        [[ -S $sock ]] || continue
+        name=${sock%/control.sock}
+        mime detach --instance "${name##*/}" "$2" 2>/dev/null || true
+      done
     fi
     jete rm "$2"
     ;;

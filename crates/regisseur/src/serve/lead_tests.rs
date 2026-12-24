@@ -39,9 +39,10 @@ case "$cmd" in
     case "$1" in
       log) exit 0 ;;
       ack) echo "$*" >> "$d/ack.log"; exit 0 ;;
-      attach) cat > "$d/attach/$(next)"; exit 0 ;;
+      attach) echo "$4" >> "$d/attached"; cat > "$d/attach/$(next)"; exit 0 ;;
+      ls) echo "VM  ROLE"; sed 's/$/  worker/' "$d/attached" 2>/dev/null; exit 0 ;;
       send)
-        shift 3; ty="$1"; shift; to=""; refs=""
+        shift 5; ty="$1"; shift; to=""; refs=""
         while [ $# -gt 0 ]; do
           case "$1" in
             --to) to="$2"; shift 2 ;;
@@ -59,7 +60,7 @@ case "$cmd" in
         echo "$id"; exit 0 ;;
       wait)
         for i in $(seq 1 30); do
-          for box in "$d/inbox/$3" "$d/inbox"; do
+          for box in "$d/inbox/$5" "$d/inbox"; do
             f=$(ls -p "$box" 2>/dev/null | grep -v / | sort | head -n 1)
             if [ -n "$f" ]; then cat "$box/$f"; rm "$box/$f"; exit 0; fi
           done
@@ -245,6 +246,7 @@ impl Lab {
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         let host = Host {
             sudo: vec![script.to_string_lossy().into_owned()],
+            instance: "test".into(),
         };
 
         // The work repo: a bare one, which `https://github.com/o/work` is

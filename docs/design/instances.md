@@ -307,7 +307,8 @@ instance's name.
 
 **The commands on the host:**
 - `regisseur` and `mime` take `--instance NAME`, which picks the sockets above. With one instance on
-  the host it may be left out.
+  the host it may be left out. *(Built for mime, in ticket 2: with several instances and no flag it
+  refuses and names them; `MIME_SOCKET` still wins, for tests. regisseur's is ticket 3.)*
 - Each sudoers line names its instance's socket, not an environment variable, which `sudo` drops.
 - `barre-vm rm` detaches the VM from the mime it was attached to.
 
@@ -315,6 +316,21 @@ instance's name.
 other's VMs through `sudo jete exec`. Same owner, same host, same tools: accepted for this step. A user
 per instance, with jete's daemon checking which VMs a connection may touch, is the fix when an
 instance with another owner needs it (pool.md: another owner gets a pool of its own anyway).
+
+**Ansible's list.** `md_instances` is a list of the host's instances, each with `name` and, for
+regisseur, `repo` and `github_app`. Unset, the one entry is built from `regisseur_instance` and
+`regisseur_github_app`, with the name read from the checkout `MD_INSTANCE` names
+(`scripts/instance-name`), so an existing inventory keeps working. A host with neither (jete, barre and mime, no instance yet) runs
+`mime@default`, which moves to the instance's name once there is one. The `instances` role makes the list
+(`md_instance_list`) for the mime, regisseur and webapp roles.
+
+**Moving mime** *(built, ticket 2)*. The mime role stops and removes `mime.service`, moves what is in
+`/var/lib/mime` into `/var/lib/mime/<name>/` (the first instance's, if there are several), clears the old
+runtime files and starts `mime@<name>`; a second run moves nothing. The old unit's descriptor store,
+with each VM's listening socket, went with it, so the new mime knows no VM. regisseur looks at
+`mime ls` on every pass: a running agent is attached at once, and a parked one, whose VM is stopped and
+can't be attached, is woken the usual way and parked again once it is. `barre-vm rm` asks every
+`/run/mime/*/control.sock` to detach the VM; ids are unique, so one knows it.
 
 **Moving the existing instance.** The host's one instance today becomes `regisseur@<its name>`. A
 deploy stops regisseur and mime, moves `/var/lib/regisseur` and `/var/lib/mime` into the instance's
@@ -332,10 +348,10 @@ and wake as before.
 **Tickets, in order.** Each leaves one instance working as before:
 
 1. ~~**Host slots in jete.**~~ Done. `max_vms`, the refusal, regisseur's handling of it. After `jete-serve`.
-2. **mime per instance.** `mime@.service`, `--instance` on the client commands, regisseur and
+2. ~~**mime per instance.**~~ Done. `mime@.service`, `--instance` on the client commands, regisseur and
    barre-vm passing the socket, the sudoers lines.
 3. **regisseur per instance.** `regisseur@.service`, `--instance`, per-instance paths and Claude
-   token, Ansible's list of instances (`regisseur_instances`), `install-regisseur` and `deploy` looping
+   token, Ansible's list of instances (`md_instances`, below), `install-regisseur` and `deploy` looping
    over it, and moving the existing instance. Ships with 2 in one deploy.
 4. **The web app per instance.** Config, routes, picker, filtered egress, thread matching.
 5. **The drill.** A second instance on the host, from `scripts/new-instance`, with its own sample

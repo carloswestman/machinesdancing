@@ -6,7 +6,7 @@ use std::io::{self, BufRead, BufReader};
 use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::fs::{PermissionsExt, chown};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use jete::vm::Vm;
 use serde_json::Value;
@@ -24,6 +24,63 @@ pub fn request(socket: &Path, req: &Request, fd: Option<BorrowedFd<'_>>) -> io::
     let mut response = String::new();
     BufReader::new(stream).read_line(&mut response)?;
     parse_response(&response)
+}
+
+/// The instances with a bus under `root` (`/run/mime`): one directory each,
+/// by name.
+pub fn instances(root: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(root)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .collect();
+    names.sort();
+    names
+}
+
+/// The instance a host command means: the one named, or the host's only one.
+/// With none running, or several and no name, why not, naming the choices.
+pub fn instance_name(root: &Path, instance: Option<&str>) -> Result<String, String> {
+    let all = instances(root);
+    match instance {
+        Some(n) => {
+            if n.is_empty() || n.starts_with('.') || n.contains('/') {
+                return Err(format!("{n:?} isn't an instance's name"));
+            }
+            if !all.is_empty() && !all.iter().any(|a| a == n) {
+                return Err(format!(
+                    "no mime for the instance {n:?} on this host; its instances: {}",
+                    all.join(", ")
+                ));
+            }
+            Ok(n.to_string())
+        }
+        None => match all.as_slice() {
+            [one] => Ok(one.clone()),
+            [] => Err(format!(
+                "no mime is running on this host ({} is empty)",
+                root.display()
+            )),
+            _ => Err(format!(
+                "this host has several instances: say which with --instance NAME ({})",
+                all.join(", ")
+            )),
+        },
+    }
+}
+
+/// The control socket a host command goes to: the instance's under `root`.
+/// `None` in a VM, where `root` doesn't exist and the bus is over vsock.
+pub fn control_socket(root: &Path, instance: Option<&str>) -> Result<Option<PathBuf>, String> {
+    // The directory, not the socket: only root can see into it, and anyone
+    // else on the host should be told so, not sent to vsock.
+    if !root.exists() {
+        return Ok(None);
+    }
+    let name = instance_name(root, instance)?;
+    Ok(Some(root.join(name).join(crate::CONTROL)))
 }
 
 pub fn parse_response(line: &str) -> io::Result<Value> {
@@ -108,4 +165,60 @@ pub fn detach(control: &Path, id: &str) -> io::Result<()> {
         let _ = fs::remove_file(vm.vsock_listener(crate::PORT));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn root(names: &[&str]) -> PathBuf {
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "mime-instances-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        for n in names {
+            fs::create_dir_all(dir.join(n)).unwrap();
+        }
+        dir
+    }
+
+    #[test]
+    fn the_flag_picks_the_instances_socket() {
+        let r = root(&["a", "b"]);
+        assert_eq!(
+            control_socket(&r, Some("b")).unwrap(),
+            Some(r.join("b").join("control.sock"))
+        );
+        let e = control_socket(&r, Some("c")).unwrap_err();
+        assert!(e.contains("a, b"), "{e}");
+        assert!(control_socket(&r, Some("../x")).is_err());
+    }
+
+    #[test]
+    fn one_instance_may_be_left_out() {
+        let r = root(&["only"]);
+        assert_eq!(
+            control_socket(&r, None).unwrap(),
+            Some(r.join("only").join("control.sock"))
+        );
+    }
+
+    #[test]
+    fn several_instances_without_the_flag_are_refused_and_named() {
+        let r = root(&["a", "b"]);
+        let e = control_socket(&r, None).unwrap_err();
+        assert!(e.contains("--instance") && e.contains("a, b"), "{e}");
+        assert!(control_socket(&root(&[]), None).is_err());
+    }
+
+    #[test]
+    fn in_a_vm_there_is_no_run_directory() {
+        let r = root(&[]);
+        fs::remove_dir_all(&r).unwrap();
+        assert_eq!(control_socket(&r, None).unwrap(), None);
+    }
 }

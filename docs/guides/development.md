@@ -180,10 +180,13 @@ jete rm $id
 
 ### Running mime
 
-mime, the message bus ([mime.md](../design/mime.md)), runs on the host as the `mime` service,
-installed with `scripts/install-mime`. It keeps its record and inboxes in `/var/lib/mime`, and its
-control socket in `/run/mime`, which only root can use. `sudo mime` on the host talks to it as the
-human; in a VM, `mime` talks to it over vsock, as the VM, once the VM is attached:
+mime, the message bus ([mime.md](../design/mime.md)), runs on the host as one service per instance,
+`mime@NAME` (NAME is the `name` in the instance's `instance.toml`), installed with
+`scripts/install-mime`. It keeps its record and inboxes in `/var/lib/mime/NAME`, and its control
+socket in `/run/mime/NAME`, which only root can use. `sudo mime` on the host talks to it as the
+human; with one instance on the host that is all it takes, and with several, `--instance NAME` says
+which (a flag, because `sudo` drops the environment). In a VM, `mime` talks to its bus over vsock,
+as the VM, once the VM is attached:
 
 ```bash
 id=$(sudo jete run)
@@ -196,7 +199,8 @@ sudo mime inbox                      # the human's messages, one JSON line each
 sudo mime log -f                     # the record: every message, accepted or refused
 sudo mime ls                         # attached VMs
 sudo mime detach $id                 # barre-vm rm does this too
-journalctl -u mime -o cat
+sudo mime ls --instance NAME         # any host command takes --instance; optional with one instance
+journalctl -u mime@NAME -o cat
 ```
 
 The guest image has `mime` and its skill once it's rebuilt (`scripts/build-rootfs`). The service
@@ -234,7 +238,7 @@ with `{"ok": false, "error": ...}` and noted in the tool's journal.
 
 | Tool | Socket | Allows |
 |---|---|---|
-| mime | `/run/mime/viewer.sock` | `log`, `follow`, `ls`, and `send` of type `answer` only, as `human` whatever the request says (recorded with `"via": "viewer"`) |
+| mime | `/run/mime/NAME/viewer.sock` | `log`, `follow`, `ls`, and `send` of type `answer` only, as `human` whatever the request says (recorded with `"via": "viewer"`) |
 | barre | `/run/barre/viewer/viewer.sock` | `recent` and `follow` of its log; nothing else |
 | regisseur | `/run/regisseur/viewer.sock` | `ls`, `show`, `follow`, `events` and `stop`; nothing else |
 
@@ -261,8 +265,8 @@ for _ in range(int(sys.argv[3]) if len(sys.argv) > 3 else 1):
 Then, for each socket, an allowed operation works and a refused one is refused:
 
 ```bash
-vq /run/mime/viewer.sock '{"op":"ls"}'                 # {"ok":true,"vms":[...]}
-vq /run/mime/viewer.sock '{"op":"inbox"}'              # {"ok":false,"error":...}: refused
+vq /run/mime/NAME/viewer.sock '{"op":"ls"}'                 # {"ok":true,"vms":[...]}
+vq /run/mime/NAME/viewer.sock '{"op":"inbox"}'              # {"ok":false,"error":...}: refused
 vq /run/barre/viewer/viewer.sock '{"op":"recent","n":3}' 3   # up to 3 log lines
 vq /run/barre/viewer/viewer.sock '{"op":"allow"}'      # {"ok":false,"error":"the viewer socket may only: recent, follow"}
 vq /run/regisseur/viewer.sock '{"op":"ls"}'            # the tickets, slots and queue
@@ -273,7 +277,7 @@ To check mime's one write, answer a question an attached VM has asked (find it w
 `sudo mime inbox`, or `sudo mime log`), as the group, and see the record say who sent it:
 
 ```bash
-vq /run/mime/viewer.sock '{"op":"send","type":"answer","to":"VM_ID","refs":["QUESTION_ID"],"body":{"text":"Yes."}}'
+vq /run/mime/NAME/viewer.sock '{"op":"send","type":"answer","to":"VM_ID","refs":["QUESTION_ID"],"body":{"text":"Yes."}}'
 sudo mime log | tail -1              # "from": "human", "via": "viewer"
 ```
 
@@ -281,17 +285,17 @@ It sends as the human only: the same send with `"as": "system"` is refused, not 
 human's:
 
 ```bash
-vq /run/mime/viewer.sock '{"op":"send","type":"answer","to":"VM_ID","refs":["QUESTION_ID"],"as":"system","body":{"text":"Yes."}}'
+vq /run/mime/NAME/viewer.sock '{"op":"send","type":"answer","to":"VM_ID","refs":["QUESTION_ID"],"as":"system","body":{"text":"Yes."}}'
 # {"ok":false,"error":"the viewer socket sends as the human only"}
 ```
 
 Last, a user outside the group must not get in. This should fail with `Permission denied`:
 
 ```bash
-sudo -u nobody python3 -I -c 'import socket; socket.socket(socket.AF_UNIX).connect("/run/mime/viewer.sock")'
+sudo -u nobody python3 -I -c 'import socket; socket.socket(socket.AF_UNIX).connect("/run/mime/NAME/viewer.sock")'
 ```
 
-Do the same for the other two sockets. The group itself shows with `ls -l /run/mime/viewer.sock
+Do the same for the other two sockets. The group itself shows with `ls -l /run/mime/NAME/viewer.sock
 /run/barre/viewer/viewer.sock /run/regisseur/viewer.sock`: `srw-rw----`, owned by the tool's user,
 group `webapp`.
 
@@ -356,7 +360,7 @@ It runs as `webapp serve --config FILE`, with a TOML file:
 listen = "100.64.1.2:8080"            # the one address; never loopback, 0.0.0.0 or 10.200.0.0/16
 allowed_hosts = ["host.example.ts.net"]   # names besides the address; any other Host is refused
 regisseur_socket = "/run/regisseur/viewer.sock"
-mime_socket = "/run/mime/viewer.sock"
+mime_socket = "/run/mime/NAME/viewer.sock"
 barre_socket = "/run/barre/viewer/viewer.sock"
 ```
 
@@ -389,8 +393,8 @@ curl -sN http://ADDR:8080/api/stream                       # events as they happ
 curl -s "http://ADDR:8080/api/egress?vm=VM_ID&n=5"         # barre's last decisions for a VM
 curl -si -H 'Host: evil.example' http://ADDR:8080/         # 403
 curl -si -H 'Origin: http://evil.example' http://ADDR:8080/api/tickets   # 403
-sudo systemctl stop mime; curl -si http://ADDR:8080/api/tickets/TICKET/messages | head -1   # 503, and the rest still work
-sudo systemctl start mime
+sudo systemctl stop mime@NAME; curl -si http://ADDR:8080/api/tickets/TICKET/messages | head -1   # 503, and the rest still work
+sudo systemctl start mime@NAME
 ```
 
 To check W2 by hand (`ADDR` as above; these change nothing, each is refused):

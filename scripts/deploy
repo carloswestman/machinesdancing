@@ -114,9 +114,10 @@ else
         Cargo.lock|Cargo.toml|.cargo/*|ansible/group_vars/*|ansible/ansible.cfg|ansible/preflight.yml)
           add "${order[@]}" ;;
         crates/jete/*|crates/jete-cli/*|crates/jete-protocol/*|ansible/jete.yml|ansible/roles/jete/*|scripts/install-jete)
-          add jete barre mime ;;   # barre and mime are built with the jete crate
+          add jete barre mime regisseur ;;   # barre and mime are built with the jete crate
         crates/barre/*|ansible/barre.yml|ansible/roles/barre/*|scripts/install-barre) add barre ;;
-        crates/mime/*|ansible/mime.yml|ansible/roles/mime/*|scripts/install-mime) add mime ;;
+        # regisseur too: it's restarted to attach every agent's VM to the new mime
+        crates/mime/*|ansible/mime.yml|ansible/roles/mime/*|ansible/roles/instances/*|scripts/install-mime|scripts/instance-name) add mime regisseur ;;
         crates/regisseur/*|ansible/regisseur.yml|ansible/roles/regisseur/*|scripts/install-regisseur) add regisseur ;;
         crates/webapp/*|web/*|ansible/webapp.yml|ansible/roles/webapp/*|scripts/install-webapp) add webapp ;;
       esac
