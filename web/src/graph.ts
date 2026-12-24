@@ -151,6 +151,8 @@ export const EDGE_WINDOW_MS = 10 * 60_000;
 export const REFUSAL_WINDOW_MS = 15 * 60_000;
 const MAX_REFUSALS = 200;
 const MAX_KEPT = 400;
+/** Lines of barre's kept per VM: what the egress table counts after the record's counts. */
+const MAX_EGRESS = 5000;
 /** Below this frame width the hubs go in a row along the top and the grid takes the whole width. */
 export const COMPACT = 640;
 const SIDE = HUB_W + 40;
@@ -809,7 +811,7 @@ export class GraphStore {
     if (!vm) return;
     const list = this.egress.get(vm) ?? [];
     list.push(b);
-    if (list.length > MAX_KEPT) list.shift();
+    if (list.length > MAX_EGRESS) list.shift();
     this.egress.set(vm, list);
     let refusal: Refusal | undefined;
     // The A and AAAA lines of one refused lookup are one refusal.
@@ -910,6 +912,10 @@ export class GraphStore {
   }
   egressOf(vm: string): BarreLine[] {
     return this.egress.get(vm) ?? [];
+  }
+  /** Every VM's lines of barre's, oldest first per VM. */
+  egressAll(): BarreLine[] {
+    return [...this.egress.values()].flat();
   }
   /** The messages that went to or from `human` or `system`, newest last. */
   hubMessagesOf(h: "human" | "system"): Message[] {

@@ -7,6 +7,7 @@ import { load, parseReplay, playReplay, type ReplayConfig, type ReplayLine } fro
 import { saveSpeed, readSpeed } from "./controls.ts";
 import { Travel, type Mark, type Speed, type TravelState, type View } from "./timebar.ts";
 import type { Presence } from "./trend.ts";
+import type { Counted } from "./endpoints.ts";
 import { GraphStore, isBarreRefusal, type BarreLine } from "./graph.ts";
 import type { Metrics, Range } from "./metrics.ts";
 
@@ -328,7 +329,12 @@ export function useGraphVersion(g: GraphStore, every = 250): number {
   return v;
 }
 
-/** barre's recent lines for one VM (its egress), fetched again when the page hears from barre. */
-export function useEgress(vm: string, tick: number): Loaded<{ lines: BarreLine[] }> {
-  return useFetched((s) => api.egress(vm, s), tick, `egress-${vm}`);
+/** barre's recent lines for one VM (its egress), or all (the hub), fetched again when the page hears from barre. */
+export function useEgress(vm: string | undefined, tick: number, on = true): Loaded<{ lines: BarreLine[] }> {
+  return useFetched((s) => (on ? api.egress(vm, s) : Promise.resolve({ lines: [] })), tick, `egress-${vm ?? "all"}-${on}`);
+}
+
+/** The record's counts of a window by endpoint, when its lines are too many to count here. Off (`on` false) it fetches nothing. */
+export function useEgressCounts(vm: string | undefined, since: number, until: number, bucket: number, on: boolean, tick: number): Loaded<Counted> {
+  return useFetched((s) => (on ? api.egressCounts(vm, since, until, bucket, s) : Promise.resolve(undefined as unknown as Counted)), tick, `counts-${vm ?? "all"}-${since}-${until}-${bucket}-${on}`);
 }

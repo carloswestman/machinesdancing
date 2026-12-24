@@ -32,4 +32,9 @@ export const events = (id: string, s?: AbortSignal) =>
 export const types = (s?: AbortSignal) => getJson<{ types: import("./fields.ts").Schemas }>("/api/types", s);
 
 export const metrics = (range: Range, s?: AbortSignal) => getJson<Metrics>(`/api/metrics?range=${range}`, s);
-export const egress = (vm: string, s?: AbortSignal) => getJson<{ lines: import("./graph.ts").BarreLine[] }>(`/api/egress?vm=${encodeURIComponent(vm)}&n=200`, s);
+/** barre's last lines, of one VM or all. */
+export const egress = (vm: string | undefined, s?: AbortSignal) =>
+  getJson<{ lines: import("./graph.ts").BarreLine[] }>(`/api/egress?${vm ? `vm=${encodeURIComponent(vm)}&` : ""}n=5000`, s);
+/** barre's record of a window counted by endpoint and bucket, for a window with too many lines to send. */
+export const egressCounts = (vm: string | undefined, since: number, until: number, bucket: number, s?: AbortSignal) =>
+  getJson<import("./endpoints.ts").Counted>(`/api/egress?${vm ? `vm=${encodeURIComponent(vm)}&` : ""}since=${since}&until=${until}&bucket=${bucket}`, s);
