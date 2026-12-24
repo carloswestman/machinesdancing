@@ -104,10 +104,14 @@ async fn bus(name: &str) -> Bus {
 }
 
 fn attach(control: &Path, vm: &Path) {
+    attach_as(control, vm, VM);
+}
+
+fn attach_as(control: &Path, vm: &Path, id: &str) {
     let _ = std::fs::remove_file(vm);
     let listener = UnixListener::bind(vm).unwrap();
     let req = serde_json::to_value(Request::Attach {
-        vm: VM.into(),
+        vm: id.into(),
         config: config(),
     })
     .unwrap();
@@ -592,4 +596,50 @@ async fn a_closed_type_is_refused_with_its_reason_until_attached_again() {
 
     attach(&bus.control, &bus.vm);
     assert_eq!(call(&bus.control, note).await["ok"], true);
+}
+
+/// Two services on their own state and run directories, one per instance:
+/// each has its own VM, and a message to one never shows on the other.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_services_keep_their_own_vms_and_messages() {
+    let one = bus("inst-one").await;
+    let two = bus("inst-two").await;
+    // A VM only the second knows.
+    let other = two.dir.join("w.sock_1025");
+    attach_as(&two.control, &other, "ffff0000");
+
+    let ids = |r: &Value| -> Vec<String> {
+        r["vms"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v["vm"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(ids(&call(&one.control, json!({"op": "ls"})).await), [VM]);
+    assert_eq!(
+        ids(&call(&two.control, json!({"op": "ls"})).await),
+        [VM, "ffff0000"]
+    );
+    // The first doesn't know the second's VM: nothing can be sent to it.
+    let r = call(
+        &one.control,
+        json!({"op": "send", "type": "answer", "to": "ffff0000", "body": {"text": "x"}}),
+    )
+    .await;
+    assert_eq!(r["ok"], false, "{r}");
+
+    let sent = call(
+        &one.vm,
+        json!({"op": "send", "type": "question", "to": "human", "body": {"text": "Which?"}}),
+    )
+    .await;
+    assert_eq!(sent["ok"], true, "{sent}");
+    let first = call(&one.control, json!({"op": "inbox"})).await;
+    assert_eq!(first["messages"].as_array().unwrap().len(), 1);
+    let second = call(&two.control, json!({"op": "inbox"})).await;
+    assert_eq!(second["messages"], json!([]));
+    // The refused send and the question; nothing on the second.
+    assert_eq!(records(&one).len(), 2);
+    assert_eq!(records(&two).len(), 0);
 }

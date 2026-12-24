@@ -3,8 +3,8 @@
 # release; a build on the Mac goes through regisseur.yml (scripts/install-regisseur).
 - name: Require the instance and its App
   ansible.builtin.fail:
-    msg: "regisseur_instance and regisseur_github_app aren't set. Run scripts/install-regisseur, which reads them from MD_INSTANCE."
-  when: regisseur_instance is not defined or regisseur_github_app is not defined
+    msg: "The instance's repo and regisseur App aren't set. Run scripts/install-regisseur, which reads them from MD_INSTANCE, or set md_instances (name, repo, github_app) or regisseur_instance and regisseur_github_app."
+  when: regisseur_repo | length == 0 or regisseur_app | length == 0
 
 - name: Get regisseur, from the release or the build
   ansible.builtin.include_role:

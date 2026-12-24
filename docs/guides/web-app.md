@@ -363,9 +363,9 @@ event stream works, or `stream lost: …` / `connecting…` in violet when it do
   keeps showing what it last saw, with "Showing what was last seen", and retries. On the host:
 
   ```bash
-  systemctl status regisseur mime            # running?
-  journalctl -u regisseur -u mime -o cat -n 50
-  ls -l /run/regisseur/viewer.sock /run/mime/viewer.sock
+  systemctl status regisseur mime@NAME          # running?
+  journalctl -u regisseur -u mime@NAME -o cat -n 50
+  ls -l /run/regisseur/viewer.sock /run/mime/NAME/viewer.sock
   ```
 
   Restart the tool if it's stopped. If it runs but its viewer socket is missing, it was started

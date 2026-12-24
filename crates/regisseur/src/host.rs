@@ -55,13 +55,29 @@ impl Drop for Ending {
 pub struct Host {
     /// What each command runs under: sudo, non-interactive.
     pub sudo: Vec<String>,
+    /// The instance's name: which mime it uses (`mime@NAME`), through
+    /// `--instance` on every call. The sudoers file names it too.
+    pub instance: String,
+}
+
+impl Host {
+    pub fn new(instance: &str) -> Host {
+        Host {
+            sudo: vec!["/usr/bin/sudo".into(), "-n".into()],
+            instance: instance.to_string(),
+        }
+    }
+
+    /// `mime SUBCOMMAND --instance NAME`: the instance right after the
+    /// subcommand, as the sudoers lines have it.
+    fn mime<'a>(&'a self, sub: &'a str) -> Vec<&'a str> {
+        vec![MIME, sub, "--instance", &self.instance]
+    }
 }
 
 impl Default for Host {
     fn default() -> Self {
-        Host {
-            sudo: vec!["/usr/bin/sudo".into(), "-n".into()],
-        }
+        Host::new("test")
     }
 }
 
@@ -272,9 +288,21 @@ impl Host {
 
     pub async fn attach(&self, vm: &str, role: &str, config: &Value) -> Result<(), String> {
         let config = serde_json::to_vec(config).unwrap();
-        self.run(&[MIME, "attach", vm, "--as", role], Some(&config))
-            .await
-            .map(drop)
+        let mut argv = self.mime("attach");
+        argv.extend([vm, "--as", role]);
+        self.run(&argv, Some(&config)).await.map(drop)
+    }
+
+    /// The VMs attached to this instance's mime.
+    pub async fn attached(&self) -> Result<BTreeSet<String>, String> {
+        let out = self.run(&self.mime("ls"), None).await?;
+        // `VM  ROLE`, a heading first.
+        Ok(String::from_utf8_lossy(&out)
+            .lines()
+            .skip(1)
+            .filter_map(|l| l.split_whitespace().next())
+            .map(String::from)
+            .collect())
     }
 
     /// Sends a message as `system`: its id, or why mime refused it.
@@ -285,8 +313,10 @@ impl Host {
         refs: &[String],
         body: &Value,
     ) -> Result<String, String> {
-        // First: the sudoers file allows `mime send --as system *` only.
-        let mut argv = vec![MIME, "send", "--as", "system", ty, "--to", to];
+        // First: the sudoers file allows `mime send --instance NAME --as
+        // system *` only.
+        let mut argv = self.mime("send");
+        argv.extend(["--as", "system", ty, "--to", to]);
         for r in refs {
             argv.extend(["--ref", r]);
         }
@@ -298,9 +328,9 @@ impl Host {
     /// Removes the messages in `endpoint`'s inbox up to and including `upto`:
     /// to say they're saved.
     pub async fn ack(&self, endpoint: &str, upto: &str) -> Result<(), String> {
-        self.run(&[MIME, "ack", "--for", endpoint, "--upto", upto], None)
-            .await
-            .map(drop)
+        let mut argv = self.mime("ack");
+        argv.extend(["--for", endpoint, "--upto", upto]);
+        self.run(&argv, None).await.map(drop)
     }
 
     /// Waits up to `timeout` seconds for messages in `endpoint`'s inbox after
@@ -312,7 +342,8 @@ impl Host {
         timeout: u64,
     ) -> Result<Vec<Value>, String> {
         let t = timeout.to_string();
-        let mut argv = vec![MIME, "wait", "--for", endpoint, "--timeout", &t];
+        let mut argv = self.mime("wait");
+        argv.extend(["--for", endpoint, "--timeout", &t]);
         if let Some(a) = after {
             argv.extend(["--after", a]);
         }
@@ -328,12 +359,16 @@ impl Host {
 
     /// Everything `vm` sent, accepted or refused, from mime's record.
     pub async fn sent_by(&self, vm: &str) -> Result<Vec<Value>, String> {
-        Ok(lines(&self.run(&[MIME, "log", "--from", vm], None).await?))
+        let mut argv = self.mime("log");
+        argv.extend(["--from", vm]);
+        Ok(lines(&self.run(&argv, None).await?))
     }
 
     /// The last message id in mime's record.
     pub async fn last_id(&self) -> Result<Option<String>, String> {
-        let out = lines(&self.run(&[MIME, "log", "-n", "1"], None).await?);
+        let mut argv = self.mime("log");
+        argv.extend(["-n", "1"]);
+        let out = lines(&self.run(&argv, None).await?);
         Ok(out.last().and_then(|m| m["id"].as_str()).map(String::from))
     }
 

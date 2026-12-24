@@ -42,7 +42,7 @@ use to talk to each other on stage, where a gesture outside it means nothing.
 | Schemas | JSON Schema, one per message type, in the instance. |
 | Delivery into the agent | The runner's job. Between turns, by continuing the agent's session, for every program; optionally, for a program that has one, a live input channel. |
 | jete-agent | Unchanged. It stays jete's channel for running commands. |
-| Storage | Durable, on the host, in `/var/lib/mime`: an append-only record and an inbox per endpoint. |
+| Storage | Durable, on the host, in `/var/lib/mime/NAME` (one mime per instance, `mime@NAME`): an append-only record and an inbox per endpoint. |
 
 ### Why a CLI, not an MCP server
 
@@ -218,7 +218,17 @@ mime wait --timeout 600                     # blocks until a message arrives, th
 where in the body), with exit code 1. The skill says when to use each and how to ask a question:
 send it, then end the turn (see [Delivery](#delivery)).
 
-On the host, the same binary talks to `mime serve` over a Unix socket that only root can use:
+On the host, the same binary talks to `mime serve` over a Unix socket that only root can use,
+`/run/mime/NAME/control.sock` for the instance NAME ([instances.md](instances.md)). Every command
+below takes `--instance NAME` for it. It may be left out when the host has one instance (one
+directory under `/run/mime/`); with several and no flag, mime refuses and names them. It is a flag,
+not an environment variable, because `sudo` drops the environment; `MIME_SOCKET` still wins, for
+tests. In a VM nothing changes: the bus is over vsock.
+
+```bash
+sudo mime ls --instance acme                       # for example
+```
+
 
 ```bash
 sudo mime attach ID --as worker < channels.json    # at boot: listen for the VM
@@ -288,14 +298,14 @@ the instance.
 
 | | Where | What |
 |---|---|---|
-| Record | `/var/lib/mime/record/<date>.jsonl` | Every message, accepted or rejected (with the reason), in order. Append-only. The bus's log is the record of conversation (principle 9). |
-| Inboxes | `/var/lib/mime/inbox/<endpoint>/` | Accepted messages not yet acknowledged, one file each. `inbox` and `wait` only look (from `after`, if given); `mime ack` on the host removes them, once the reader has saved them. A VM can look, never acknowledge. |
-| Attachments | `/run/mime/vms/<id>.json`, and systemd's file descriptor store | Each attached VM's role and channels, and its listening socket, kept in the service's file descriptor store so a restarted `mime serve` has it again. Gone at reboot, like the VMs. |
+| Record | `/var/lib/mime/NAME/record/<date>.jsonl` | Every message, accepted or rejected (with the reason), in order. Append-only. The bus's log is the record of conversation (principle 9). |
+| Inboxes | `/var/lib/mime/NAME/inbox/<endpoint>/` | Accepted messages not yet acknowledged, one file each. `inbox` and `wait` only look (from `after`, if given); `mime ack` on the host removes them, once the reader has saved them. A VM can look, never acknowledge. |
+| Attachments | `/run/mime/NAME/vms/<id>.json`, and systemd's file descriptor store | Each attached VM's role and channels, and its listening socket, kept in the service's file descriptor store so a restarted `mime serve` has it again. Gone at reboot, like the VMs. |
 
 ## The viewer socket
 
 For a viewer of the bus, the web app first ([web-app.md](web-app.md)), `mime serve
---viewer-group GROUP` also listens on `/run/mime/viewer.sock`, mode 0660, for that group. It
+--viewer-group GROUP` also listens on `/run/mime/NAME/viewer.sock`, mode 0660, for that group. It
 speaks the same protocol, and mime decides what it may do:
 
 | Op | What |
@@ -316,7 +326,7 @@ on the control socket too.
 ## Running it
 
 Like barre: a static binary installed by Ansible (`scripts/install-mime`), `mime serve` as a
-systemd service under its own user, sandboxed, with only `/var/lib/mime` and `/run/mime`
+systemd service per instance (`mime@NAME`, a template unit) under its own user, sandboxed, with only `/var/lib/mime/NAME` and `/run/mime/NAME`
 writable, and no network at all: Unix sockets only. It never opens jete's jails: it gets each
 VM's listening socket from `mime attach` (see [Identity from the socket](#identity-from-the-socket)),
 and hands it to systemd to keep, so restarting the service, as installing a new build does,

@@ -23,6 +23,10 @@ use tokio_vsock::{VMADDR_CID_HOST, VsockAddr, VsockStream};
     about = "The agent message bus: send and read messages over the channels your configuration declares"
 )]
 struct Cli {
+    /// On the host: which instance's bus (`/run/mime/NAME/control.sock`). May
+    /// be left out when the host has one instance
+    #[arg(long, global = true, value_name = "NAME")]
+    instance: Option<String>,
     #[command(subcommand)]
     command: Command,
 }
@@ -110,8 +114,9 @@ enum Command {
         /// Keep printing messages as they're recorded
         #[arg(long, short = 'f')]
         follow: bool,
-        #[arg(long, default_value_os_t = Path::new(mime::STATE_DIR).join("record"))]
-        dir: PathBuf,
+        /// The record's directory (default: the instance's, under /var/lib/mime)
+        #[arg(long)]
+        dir: Option<PathBuf>,
     },
     /// Run the service
     Serve {
@@ -139,9 +144,11 @@ async fn main() -> ExitCode {
 }
 
 async fn run(cli: Cli) -> io::Result<ExitCode> {
+    let instance = cli.instance;
+    let instance = instance.as_deref();
     match cli.command {
         Command::Types { as_, type_ } => {
-            let mut r = call(&Request::Types { as_ }).await?;
+            let mut r = call(instance, &Request::Types { as_ }).await?;
             r.as_object_mut().map(|o| o.remove("ok"));
             if let Some(t) = type_ {
                 r = one_type(&r, &t).map_err(io::Error::other)?;
@@ -164,42 +171,48 @@ async fn run(cli: Cli) -> io::Result<ExitCode> {
                     format!("the body on standard input isn't JSON: {e}"),
                 )
             })?;
-            let r = call(&Request::Send {
-                type_,
-                to,
-                refs,
-                body,
-                as_,
-            })
+            let r = call(
+                instance,
+                &Request::Send {
+                    type_,
+                    to,
+                    refs,
+                    body,
+                    as_,
+                },
+            )
             .await?;
             println!("{}", r["id"].as_str().unwrap_or_default());
         }
         Command::Inbox { for_, after } => {
-            print_messages(&call(&Request::Inbox { for_, after }).await?)?;
+            print_messages(&call(instance, &Request::Inbox { for_, after }).await?)?;
         }
         Command::Ack { for_, upto } => {
-            call(&Request::Ack { for_, upto }).await?;
+            call(instance, &Request::Ack { for_, upto }).await?;
         }
         Command::Wait {
             for_,
             after,
             timeout,
         } => {
-            let r = call(&Request::Wait {
-                for_,
-                after,
-                timeout_s: timeout,
-            })
+            let r = call(
+                instance,
+                &Request::Wait {
+                    for_,
+                    after,
+                    timeout_s: timeout,
+                },
+            )
             .await?;
             if print_messages(&r)? == 0 {
                 eprintln!("mime: no message within {}s", timeout.unwrap_or_default());
                 return Ok(ExitCode::FAILURE);
             }
         }
-        Command::Attach { vm, role } => attach(&vm, role)?,
-        Command::Detach { vm } => mime::client::detach(&control(), &vm)?,
+        Command::Attach { vm, role } => attach(instance, &vm, role)?,
+        Command::Detach { vm } => mime::client::detach(&control(instance)?, &vm)?,
         Command::Ls => {
-            let r = call(&Request::Ls).await?;
+            let r = call(instance, &Request::Ls).await?;
             println!("{:<10}  ROLE", "VM");
             for v in r["vms"].as_array().into_iter().flatten() {
                 println!(
@@ -215,12 +228,24 @@ async fn run(cli: Cli) -> io::Result<ExitCode> {
             last,
             follow,
             dir,
-        } => log(&dir, from, to, last, follow).await?,
+        } => {
+            let dir = match dir {
+                Some(d) => d,
+                None => record_dir(instance)?,
+            };
+            log(&dir, from, to, last, follow).await?
+        }
         Command::Serve {
             state,
             run,
             viewer_group,
         } => {
+            if instance.is_some() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "serve takes --state and --run, not --instance",
+                ));
+            }
             let viewer_group = viewer_group.map(|g| group_id(&g)).transpose()?;
             let paths = mime::serve::Paths {
                 state,
@@ -285,21 +310,19 @@ fn print_messages(r: &Value) -> io::Result<usize> {
 }
 
 /// Where requests go: `MIME_SOCKET` if set; on the host, to the control
-/// socket; in a VM, over vsock.
-fn socket() -> Option<PathBuf> {
+/// socket of the instance (`--instance`, or the host's only one); in a VM
+/// (none), over vsock.
+fn socket(instance: Option<&str>) -> io::Result<Option<PathBuf>> {
     if let Some(p) = std::env::var_os("MIME_SOCKET") {
-        return Some(p.into());
+        return Ok(Some(p.into()));
     }
-    // The directory, not the socket: only root can see into it, and anyone
-    // else on the host should be told so, not sent to vsock.
-    Path::new(mime::RUN_DIR)
-        .exists()
-        .then(|| Path::new(mime::RUN_DIR).join(mime::CONTROL))
+    mime::client::control_socket(Path::new(mime::RUN_DIR), instance)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))
 }
 
 /// Sends `req` and returns the response, or its error as an `Err`.
-async fn call(req: &Request) -> io::Result<Value> {
-    let response = match socket() {
+async fn call(instance: Option<&str>, req: &Request) -> io::Result<Value> {
+    let response = match socket(instance)? {
         Some(path) => {
             let req = req.clone();
             tokio::task::spawn_blocking(move || mime::client::request(&path, &req, None))
@@ -344,10 +367,18 @@ async fn call(req: &Request) -> io::Result<Value> {
     }
 }
 
-fn control() -> PathBuf {
-    std::env::var_os("MIME_SOCKET")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(mime::RUN_DIR).join(mime::CONTROL))
+/// The control socket, for the commands that only the host has.
+fn control(instance: Option<&str>) -> io::Result<PathBuf> {
+    socket(instance)?.ok_or_else(|| {
+        io::Error::other("this command is for the host: it needs the host's mime, not a VM's")
+    })
+}
+
+/// The instance's record: under its state directory.
+fn record_dir(instance: Option<&str>) -> io::Result<PathBuf> {
+    let name = mime::client::instance_name(Path::new(mime::RUN_DIR), instance)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    Ok(Path::new(mime::STATE_DIR).join(name).join("record"))
 }
 
 #[derive(Deserialize)]
@@ -360,7 +391,7 @@ struct Channels {
 }
 
 /// Attaches VM `vm` as `role`, with the channels on standard input.
-fn attach(vm: &str, role: String) -> io::Result<()> {
+fn attach(instance: Option<&str>, vm: &str, role: String) -> io::Result<()> {
     let mut text = String::new();
     io::stdin()
         .take(proto::CONTROL_LINE_LIMIT as u64)
@@ -382,7 +413,7 @@ fn attach(vm: &str, role: String) -> io::Result<()> {
         closed,
     };
     let vm = jete::vm::Vm::load(&jete::vm::Host::default(), vm)?;
-    mime::client::attach(&control(), &vm, config)
+    mime::client::attach(&control(instance)?, &vm, config)
 }
 
 /// Whether `endpoint`, as the record names it (`role:id`, `human`), is the

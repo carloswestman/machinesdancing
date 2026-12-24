@@ -58,6 +58,9 @@ pub struct Config {
     pub instance: String,
     /// regisseur's GitHub App: a credential name on the host.
     pub github_app: String,
+    /// The instance's name, from its `instance.toml`: it names its mime
+    /// (`mime@NAME`, `--instance NAME`).
+    pub name: String,
 }
 
 impl Config {
@@ -161,7 +164,7 @@ struct Regisseur {
 }
 
 pub async fn serve(config: Config, paths: Paths) -> Result<(), String> {
-    let host = Host::default();
+    let host = Host::new(&config.name);
     let store = Store::new(&paths.state).map_err(|e| format!("{}: {e}", paths.state.display()))?;
     let agents = store.agents().map_err(|e| e.to_string())?;
     let (tx, mut rx) = mpsc::unbounded_channel::<Event>();
@@ -1457,6 +1460,48 @@ impl Regisseur {
         }
     }
 
+    /// Every agent's VM is attached to this instance's mime. A mime that
+    /// starts afresh (`mime@NAME` after the move from `mime.service`, whose
+    /// descriptor store went with it) knows no VM. A running agent is
+    /// attached at once; a parked one's VM is stopped and can't be, so it's
+    /// woken the usual way (`needs_vm`) and parked again once it is
+    /// attached.
+    async fn ensure_attached(&mut self) {
+        let attached = match self.host.attached().await {
+            Ok(a) => a,
+            Err(e) => {
+                self.event(json!({"event": "error", "error": format!("listing mime's VMs: {e}")}));
+                return;
+            }
+        };
+        let agents: Vec<Agent> = self.agents.values().cloned().collect();
+        for a in agents {
+            let vm = a.vm.as_str();
+            if attached.contains(vm) {
+                if self.woken_for.get(vm).is_some_and(|w| w.why == "attach") {
+                    self.done_with_vm(vm);
+                }
+                continue;
+            }
+            match a.status {
+                Status::Active if self.vms.vm_alive(vm) => {
+                    let done = match self.attach_config(&a) {
+                        Ok(c) => self.host.attach(vm, &a.role, &c).await,
+                        Err(e) => Err(e),
+                    };
+                    if let Err(e) = done {
+                        self.event(json!({"event": "error", "vm": vm, "ticket": a.ticket,
+                            "error": format!("attaching it to mime: {e}")}));
+                    }
+                }
+                Status::Parked if self.vms.stopped.contains(vm) => {
+                    self.needs_vm(&a, "attach");
+                }
+                _ => {}
+            }
+        }
+    }
+
     // ---- The control socket ----
 
     async fn ask(&mut self, req: &Value) -> Value {
@@ -1777,6 +1822,7 @@ impl Regisseur {
         }
         self.check_human_changes().await;
         self.reconcile_vms().await;
+        self.ensure_attached().await;
         self.wake_for_messages();
         // Wakes before queued tickets.
         self.wakes().await;
@@ -3395,6 +3441,7 @@ mod tests {
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         r.host = Host {
             sudo: vec![script.to_string_lossy().into_owned()],
+            instance: "test".into(),
         };
         let ready = json!({"id": "01R1", "from": "worker:v", "type": "ready-for-review",
             "body": {"pull_request": "https://github.com/o/r/pull/1", "head": "abc"}});
@@ -3420,7 +3467,10 @@ mod tests {
             Some("01R1")
         );
         let calls = std::fs::read_to_string(dir.join("calls")).unwrap();
-        assert!(calls.contains("ack --for system --upto 01R1"), "{calls}");
+        assert!(
+            calls.contains("ack --instance test --for system --upto 01R1"),
+            "{calls}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

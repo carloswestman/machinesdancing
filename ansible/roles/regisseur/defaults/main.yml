@@ -11,3 +11,11 @@ regisseur_viewer_group: webapp
 # scripts/install-regisseur reads them from MD_INSTANCE's checkout.
 # regisseur_instance: https://github.com/OWNER/REPO
 # regisseur_github_app: example-regisseur
+
+# The instance it runs, from the host's list of instances (the `instances`
+# role: md_instances, or the two variables above): its name, which names its
+# mime, its repo and its App. Until regisseur runs one per instance, it runs
+# the first.
+regisseur_name: "{{ md_instance_list[0].name }}"
+regisseur_repo: "{{ md_instance_list[0].repo | default(regisseur_instance | default('')) }}"
+regisseur_app: "{{ md_instance_list[0].github_app | default(regisseur_github_app | default('')) }}"

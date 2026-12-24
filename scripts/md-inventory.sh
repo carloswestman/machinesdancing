@@ -16,3 +16,12 @@ if [[ ! -e $MD_INVENTORY ]]; then
   exit 1
 fi
 export MD_INVENTORY
+
+# The instance too, if there is one: MD_INSTANCE, or else the path in
+# ~/.config/machinesdancing/instance. Ansible reads its name from it when the
+# inventory has no md_instances (it names mime@NAME, so a host with mime needs
+# one or the other). Not required here.
+if [[ -z ${MD_INSTANCE:-} && -f ~/.config/machinesdancing/instance ]]; then
+  MD_INSTANCE=$(sed -e 's/[[:space:]]*$//' -e "s|^~|$HOME|" ~/.config/machinesdancing/instance)
+fi
+export MD_INSTANCE=${MD_INSTANCE:-}

@@ -1,0 +1,15 @@
+#!/usr/bin/env python3
+"""instance-name DIR: prints the `name` in DIR/instance.toml (a checkout of an instance)."""
+import sys
+import tomllib
+
+if len(sys.argv) != 2:
+    sys.exit("usage: instance-name DIR")
+try:
+    with open(sys.argv[1] + "/instance.toml", "rb") as f:
+        name = tomllib.load(f).get("name", "")
+except (OSError, tomllib.TOMLDecodeError) as e:
+    sys.exit(f"instance-name: {e}")
+if not name:
+    sys.exit("instance-name: instance.toml has no name")
+print(name)

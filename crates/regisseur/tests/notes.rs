@@ -85,6 +85,7 @@ impl Fake {
     fn host(&self) -> Host {
         Host {
             sudo: vec![self.dir.join("sudo").to_string_lossy().into_owned()],
+            instance: "test".into(),
         }
     }
 
