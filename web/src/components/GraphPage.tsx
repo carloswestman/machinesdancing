@@ -3,9 +3,9 @@
 // never the live instance, so the page doesn't mix the two.
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useEgress, useEvents, useGraphVersion, useMessages, useTicket, type Live, type Loaded } from "../hooks.ts";
-import { CANT_WAKE, askable, barreReason, barreTarget, collapseLookups, endpoints, formatWait, isFinished, mergeMessages, related, safeUrl, type Message, type TicketEvent, type TicketList } from "../model.ts";
-import { STATE_WORD, hubLabel, agentLook, isBarreRefusal, same, type AgentNode, type Attention, type BarreLine, type Edge, type GraphStore, type Hub, type Selection } from "../graph.ts";
+import { useEvents, useGraphVersion, useMessages, useTicket, type Live, type Loaded } from "../hooks.ts";
+import { CANT_WAKE, askable, endpoints, formatWait, isFinished, mergeMessages, related, safeUrl, type Message, type TicketEvent, type TicketList } from "../model.ts";
+import { STATE_WORD, hubLabel, agentLook, same, type AgentNode, type Attention, type Edge, type GraphStore, type Hub, type Selection } from "../graph.ts";
 import { prLabel } from "../metrics.ts";
 import * as write from "../write.ts";
 import { go } from "../route.ts";
@@ -16,8 +16,9 @@ import { Timeline } from "./Timeline.tsx";
 import { Feed } from "./Feed.tsx";
 import { AgentLine } from "./Tickets.tsx";
 import { AgentRow, type RowData } from "./AgentRow.tsx";
+import { EgressTable } from "./EgressTable.tsx";
 import { Marks, TimeBar } from "./TimeBar.tsx";
-import { Link, MEANING, Notice, Scroll, cn, time } from "./ui.tsx";
+import { Link, MEANING, Notice, Scroll, cn } from "./ui.tsx";
 
 function useWide(): boolean {
   const q = "(min-width: 1024px)";
@@ -315,59 +316,8 @@ function TicketPanel({ id, node, live, now }: { id: string; node?: AgentNode; li
   );
 }
 
-/** The lines of barre's log, as text: nothing a VM wrote is anything but text here. */
-export function EgressList({ lines, empty }: { lines: BarreLine[]; empty: string }) {
-  if (lines.length === 0) return <p className="text-sm text-muted">{empty}</p>;
-  return (
-    <Scroll className="panel h-72">
-      <ul className="divide-y divide-line/60" aria-label="Egress">
-        {lines.map((l, i) => {
-          const refused = isBarreRefusal(l);
-          const m = refused ? MEANING.refused : MEANING.allowed;
-          return (
-            <li key={`${l.id ?? i}`} className="flex min-w-0 gap-2 px-3 py-1.5 text-sm">
-              <span aria-hidden className={cn("w-4 shrink-0 text-center", m.text)}>
-                {m.glyph}
-              </span>
-              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-                <span className={cn("mr-1 font-semibold", m.text)}>{refused ? "refused" : "ok"}</span>
-                <span className="font-mono">
-                  {barreTarget(l)}
-                </span>
-                {barreReason(l) ? <span className="text-muted"> · {barreReason(l)}</span> : null}
-              </span>
-              <span className="shrink-0 font-mono text-xs text-muted">{time(typeof l.at === "string" ? l.at : undefined)}</span>
-            </li>
-          );
-        })}
-      </ul>
-    </Scroll>
-  );
-}
-
 function EgressPanel({ vm, live }: { vm: string; live: Live }) {
-  useGraphVersion(live.graph);
-  return live.past ? <EgressBody vm={vm} fetched={undefined} g={live.graph} /> : <LiveEgress vm={vm} live={live} />;
-}
-
-function LiveEgress({ vm, live }: { vm: string; live: Live }) {
-  const r = useEgress(vm, live.ticks.mime);
-  return <EgressBody vm={vm} fetched={r} g={live.graph} />;
-}
-
-function EgressBody({ vm, fetched, g }: { vm: string; fetched?: Loaded<{ lines: BarreLine[] }>; g: GraphStore }) {
-  const lines = useMemo(() => {
-    const byId = new Map<string, BarreLine>();
-    for (const l of [...(fetched?.data?.lines ?? []), ...g.egressOf(vm)]) byId.set(String(l.id ?? `${l.at}-${l.name}-${byId.size}`), l);
-    return collapseLookups([...byId.values()]).reverse();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fetched?.data, vm, g.version]);
-  return (
-    <div className="space-y-2">
-      {fetched?.error && <Notice kind="refused" title={`barre: ${fetched.error.message}`}>Showing the lines this page has seen.</Notice>}
-      <EgressList lines={lines} empty="barre has logged nothing for this VM." />
-    </div>
-  );
+  return <EgressTable vm={vm} live={live} />;
 }
 
 function MessagesBetween({ vm, hub, live }: { vm: string; hub: Hub; live: Live }) {
@@ -393,26 +343,7 @@ function HubPanel({ hub, live }: { hub: Hub; live: Live }) {
   useGraphVersion(live.graph);
   const g = live.graph;
   if (hub === "barre") {
-    const items = g.refusals.filter((r) => r.kind === "barre" && g.nodes.has(r.vm));
-    return (
-      <div className="space-y-2">
-        <p className="text-sm text-muted">barre is the egress: every connection a VM makes goes through it. Refused ones, the newest first. Pick an agent's egress for its whole log.</p>
-        {items.length === 0 ? (
-          <p className="text-sm text-muted">No refused connection from the agents here.</p>
-        ) : (
-          <ul className="panel max-h-72 divide-y divide-line/60 overflow-auto">
-            {items.slice(0, 50).map((r, i) => (
-              <li key={i} className="px-3 py-1.5 text-sm [overflow-wrap:anywhere]">
-                <span className="font-semibold text-refused">
-                  <span aria-hidden>✕ </span>refused
-                </span>{" "}
-                <span className="font-mono">{r.vm}</span> <span className="text-muted">{r.text}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-    );
+    return <EgressTable live={live} />;
   }
   const messages = live.past ? g.hubMessagesOf(hub) : live.mime.filter((m) => m.from === hub || m.to === hub);
   return (

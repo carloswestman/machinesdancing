@@ -6,6 +6,7 @@ instance, whose tickets and repos are private.
 | Image | Data |
 |---|---|
 | `graph.png` | The generated day's replay (`web/scripts/generate-day.ts`), at 14:00 |
+| `egress/*.png` | `web/scripts/egress-lines.ts`, made-up lines of two agents; `EGRESS_SHOTS=DIR node --test scripts/egress-table.test.ts` takes them |
 | `tickets.png`, `question.png` | `web/scripts/readme-fixture.json`, a made-up team |
 
 To take them again, from `web/`, after `npm run build`, with `CHROMIUM` set to a headless
