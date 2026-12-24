@@ -139,7 +139,7 @@ On top of the name and port, barre checks the protocols it can read:
 | DNS | Allowed names: an `A` record with the name's synthetic address, short TTL. Allowed names, other record types (`AAAA`, `HTTPS`, `SVCB`, ...): an empty answer, so clients use IPv4 and don't get encrypted-handshake keys (see ECH below). Everything else: `NXDOMAIN`. Nothing is forwarded upstream for names that aren't allowed, so DNS can't carry data out. |
 | Destinations | barre **refuses non-public addresses** for names: an allowed name that resolves to the LAN, the tailnet, loopback, jete's pool or any other private range is refused, so DNS can't point a VM's traffic at the host's neighbours. An address rule reaches exactly what it names. |
 | Refusals | A refused connection is closed at once, and logged with the reason. |
-| Logging | One JSON line per DNS query and per connection, to the journal: time, VM id and address, name, original destination, port, decision and reason, bytes each way, duration. |
+| Logging | One JSON line per DNS query and per connection, to the journal and to [the record](#the-record): time, VM id and address, name, original destination, port, decision and reason, bytes each way, duration. |
 | Limits | Per VM: concurrent connections (default 256) and an idle timeout (default 10 minutes). A handshake or request that doesn't arrive within 10 seconds is dropped. |
 | Hardening | A dedicated `barre` user with no capabilities (its port is above 1024), plus systemd sandboxing: read-only filesystem, no new privileges, only IPv4 and Unix sockets, a system call filter. Until G2 it holds no secrets; from G2, the private key of its certificate authority and the credentials of running VMs, readable by it alone. |
 | Guest image | Adds `curl`, which agents need anyway, and the tests use to make real HTTPS requests. |
@@ -249,13 +249,43 @@ mode 0660, for that group. Read only:
 
 | Op | What |
 |---|---|
-| `recent` | The last `n` log lines (200 by default), of one VM with `vm` |
-| `follow` | The lines after `after` still kept, then each as it's logged, of one VM with `vm` |
+| `recent` | The last `n` lines (200 by default, 5,000 at most), after `after` if given, of one VM with `vm`. From memory if it holds that many, else from the record |
+| `log` | The record's lines after `after` (from its start without), at most `limit` (1,000 by default, 10,000 at most), of one VM with `vm`, only refusals with `refused`: mime's `log`, as the web app pages through it |
+| `follow` | The record's lines after `after`, then each as it's logged, of one VM with `vm`, only refusals with `refused`. Without `after`, from now; so is an `after` that isn't one of barre's ids |
 
-barre keeps the last 5,000 lines in memory, each with an `id` (unique across restarts, sorting in
-time) and an `at`. The journal stays its durable log: a restart of barre empties what the viewer
-can see, not the record. Nothing else goes through the socket: no policy, no credential, only the
-lines barre already logs.
+Nothing else goes through the socket: no policy, no credential, only the lines barre already logs.
+The newest 5,000 lines are also kept in memory, as a cache: a viewer that falls behind is caught up
+from it, and `recent` answers from it when it can.
+
+## The record
+
+barre keeps every line it logs on disk, as mime and regisseur keep theirs: `/var/lib/barre/record/YYYY-MM-DD.jsonl`
+(UTC), one JSON line per line, exactly what goes to the journal plus an `id` and an `at`. It is
+appended as the line is logged, to a file opened in append mode, mode 0640, owned by `barre`; the
+directory is 0750, so only `barre` and its group read it (`StateDirectory=barre`, mode 0750). It
+holds what the journal holds: names, ports, decisions and reasons, a header's *name*, never its
+value ([security-model.md](../security-model.md)). The journal keeps what came before the record
+began, and goes on keeping the same lines.
+
+- **Ids** are ULIDs, as mime's: 48 bits of milliseconds, then 80 of which only grow. They
+  sort in time and grow across restarts (barre starts above the last id in the newest file), so
+  a cursor can be a time: "the last hour" is the id made from a millisecond an hour ago. They
+  replace the earlier `start-counter` ids; a cursor in that shape is no cursor, and a `follow` given
+  one starts from now.
+- **Disk trouble never stops egress.** The policy path doesn't wait for the disk. A line goes to a
+  bounded queue (8,192 lines), which a thread of its own writes from; if the queue is full the
+  line is dropped and counted, never waited for. A failed write (disk full, a bad file or
+  directory) is counted too, and the next line tries again from scratch. The failure is said to
+  the journal once a minute at most, with how many lines were lost since it was last said
+  (`barre: record: N lines lost since the last report: ...`). Lines lost are lost to the record
+  only: the journal and the viewers' stream have them. Lines are written, not synced, so a crash
+  of the host can lose the last few seconds; a restart of barre loses none.
+- **Retention.** Daily files older than `--keep-days` (90 by default; the Ansible variable
+  `barre_record_days`) are deleted when barre starts and once a day after. At about 13,000 lines
+  and 2 MB a day, 90 days is under 200 MB. The dashboard reads 30.
+- **Reading it.** The viewer socket's `log` and `follow` (above), and, for the human on the host,
+  `barre log [--vm ID] [--since WHEN] [--refused]`: JSON lines, oldest first, for root or the `barre`
+  group. `WHEN` is a time (`2026-12-24T10:00:00Z`) or how long ago (`30m`, `6h`, `2d`).
 
 ## Milestones
 

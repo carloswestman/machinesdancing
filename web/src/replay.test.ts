@@ -93,7 +93,7 @@ test("a day from the server is played through the same handlers as the live stre
   const history = {
     day: "2026-11-27", cap: 50000, truncated: true, count: 2,
     lines: [line("regisseur", "R1", "2026-11-27T10:00:00Z"), line("mime", "M1", "2026-11-27T10:00:30Z")],
-    barre: { available: true, since: "2026-11-27T09:00:00Z", lines: [line("barre", "B1", "2026-11-27T10:00:10Z")] },
+    barre: { available: true, lines: [line("barre", "B1", "2026-11-27T10:00:10Z")] },
   };
   const f = (async (url: string, init?: RequestInit) => {
     calls.push({ url, method: init?.method });
@@ -110,7 +110,6 @@ test("a day from the server is played through the same handlers as the live stre
   assert.deepEqual(conn, [true]);
   assert.deepEqual(events, ["status", "status", "regisseur", "barre", "mime"]);
   assert.match(note ?? "", /more than 50000/);
-  assert.match(note ?? "", /since 2026-11-27 09:00:00 UTC/);
 });
 
 test("a day the server refuses is said, not played", async () => {
@@ -134,8 +133,8 @@ test("the replay banner is one line: day, speed, and its own note shortened", as
   const { replayBanner } = await import("./replay.ts");
   assert.equal(replayBanner({ day: "2026-12-11", speed: 600 }), "Replay · 2026-12-11 · 600×");
   assert.equal(replayBanner({ day: "generated", speed: 1 }), "Replay · a made-up day · 1×");
-  const b = replayBanner({ day: "2026-12-11", speed: 600 }, `barre's refusals are only those since 2026-12-11 08:00:00 UTC; ${"x".repeat(300)}`);
-  assert.ok(b.startsWith("Replay · 2026-12-11 · 600× · barre's refusals are only"));
+  const b = replayBanner({ day: "2026-12-11", speed: 600 }, `barre didn't answer: no refused connections; ${"x".repeat(300)}`);
+  assert.ok(b.startsWith("Replay · 2026-12-11 · 600× · barre didn't answer"));
   assert.ok(b.endsWith("…"));
   assert.ok(b.length < 160 && !b.includes("\n"));
 });

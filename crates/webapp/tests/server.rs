@@ -814,6 +814,37 @@ async fn the_stream_carries_barres_lines_with_their_cursor() {
 }
 
 #[tokio::test]
+async fn a_fresh_stream_starts_barre_from_the_last_hour() {
+    let s = start("stream-barre-hour", &[]).await;
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let asked2 = asked.clone();
+    fake(&s.sock("barre"), move |req| {
+        asked2.lock().unwrap().push(req.clone());
+        follow(
+            &req,
+            &[json!({"id": "B1", "vm": "vmA", "decision": "refuse"})],
+        )
+    });
+    let mut ev = s.stream("/api/stream", &[]).await;
+    loop {
+        if ev.next().await.name.as_deref() == Some("barre") {
+            break;
+        }
+    }
+    let after = asked.lock().unwrap()[0]["after"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let hour_ago = webapp::sse::ulid_ago(Duration::from_secs(3600));
+    // The cursor is a ULID made from a time about an hour ago.
+    let ms = |id: &str| webapp::sse::ulid_ms(id).unwrap() as i64;
+    assert!(
+        (ms(&after) - ms(&hour_ago)).abs() < 5000,
+        "{after} vs {hour_ago}"
+    );
+}
+
+#[tokio::test]
 async fn the_stream_asks_again_from_its_cursor_when_a_socket_goes_and_comes_back() {
     let s = start("reconnect", &[]).await;
     let asked = Arc::new(Mutex::new(Vec::new()));
@@ -1433,15 +1464,38 @@ async fn metrics_are_built_from_both_records_in_pages_and_kept_current() {
         l
     }];
     fake(&s.sock("mime"), move |req| paged(&req, &record, "lines"));
-    fake(&s.sock("barre"), |_| {
-        Reply::Lines(vec![json!({"ok": true, "lines": [
-            {"id": "1", "at": "2026-01-01T00:00:00Z", "decision": "refuse"},
-        ]})])
+    // Refusals from 5 days ago: more than the old in-memory ring held.
+    let barre_lines = vec![
+        event_ago(
+            "7000000000000000000000001",
+            Duration::from_secs(5 * 86_400),
+            json!({"decision": "refuse", "vm": "v", "name": "old.example"}),
+        ),
+        event_ago(
+            "7000000000000000000000002",
+            hour,
+            json!({"decision": "refuse", "vm": "v", "name": "new.example"}),
+        ),
+    ];
+    let barre_asked = Arc::new(Mutex::new(Vec::new()));
+    let barre_asked2 = barre_asked.clone();
+    fake(&s.sock("barre"), move |req| {
+        barre_asked2.lock().unwrap().push(req.clone());
+        paged(&req, &barre_lines, "lines")
     });
     let m = metrics_when(&s, |m| {
-        m["throughput"]["total"] == 1 && m["refusals"]["mime"]["total"] == 1
+        m["throughput"]["total"] == 1
+            && m["refusals"]["mime"]["total"] == 1
+            && m["refusals"]["barre"]["total"] == 2
     })
     .await;
+    assert!(
+        barre_asked
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|r| r["refused"] == true)
+    );
     let checks: u64 = m["failed_ready"]["per_day"]
         .as_array()
         .unwrap()
@@ -1450,13 +1504,9 @@ async fn metrics_are_built_from_both_records_in_pages_and_kept_current() {
         .sum();
     assert_eq!(checks, 1500, "every page was folded");
     assert_eq!(m["range"], "7d", "the default range");
-    // barre's section says what it covers.
-    assert!(
-        m["refusals"]["barre"]["note"]
-            .as_str()
-            .unwrap()
-            .contains("keeps no record")
-    );
+    // barre's section is a record's: no "since", no note.
+    assert!(m["refusals"]["barre"]["since"].is_null());
+    assert!(m["refusals"]["barre"]["note"].is_null());
     let before = asked.lock().unwrap().len();
     for _ in 0..5 {
         assert_eq!(s.get("/api/metrics?range=30d", &[]).await.status, 200);
@@ -1585,18 +1635,25 @@ async fn history_is_one_utc_day_of_both_records_merged_in_pages() {
         *a2.lock().unwrap() += 1;
         paged(&req, &record, "lines")
     });
-    fake(&s.sock("barre"), move |_| {
+    // barre's record, which gives only the refusals when asked for them.
+    let barre_record = [
+        json!({"id": "b1", "at": "2026-11-26T10:00:00Z", "decision": "refuse"}),
+        json!({"id": "b2", "at": "2026-11-27T10:00:00Z", "decision": "allow"}),
+        json!({"id": "b3", "at": "2026-11-27T11:00:00Z", "decision": "refuse"}),
+        json!({"id": "d1", "at": "2026-11-27T12:00:00Z", "event": "dns", "name": "www.apple.com", "type": 1, "answer": "NXDOMAIN", "decision": "refuse", "reason": "name not allowed"}),
+        json!({"id": "d3", "at": "2026-11-27T12:00:02Z", "event": "dns", "name": "github.com", "type": 1, "answer": "198.18.0.1", "decision": "allow"}),
+        json!({"id": "d5", "at": "2026-11-28T12:00:03Z", "event": "dns", "name": "tomorrow.example", "decision": "refuse"}),
+    ];
+    fake(&s.sock("barre"), move |req| {
         *a3.lock().unwrap() += 1;
-        Reply::Lines(vec![json!({"ok": true, "lines": [
-            {"id": "b1", "at": "2026-11-26T10:00:00Z", "decision": "refuse"},
-            {"id": "b2", "at": "2026-11-27T10:00:00Z", "decision": "allow"},
-            {"id": "b3", "at": "2026-11-27T11:00:00Z", "decision": "refuse"},
-            {"id": "d1", "at": "2026-11-27T12:00:00Z", "event": "dns", "name": "www.apple.com", "type": 1, "answer": "NXDOMAIN", "decision": "refuse", "reason": "name not allowed"},
-            {"id": "d2", "at": "2026-11-27T12:00:01Z", "event": "dns", "name": "www.apple.com", "type": 28, "answer": "NXDOMAIN"},
-            {"id": "d3", "at": "2026-11-27T12:00:02Z", "event": "dns", "name": "github.com", "type": 1, "answer": "198.18.0.1"},
-            {"id": "d4", "at": "2026-11-27T12:00:03Z", "event": "dns", "name": "github.com", "type": 28, "answer": "empty"},
-            {"id": "d5", "at": "2026-11-26T12:00:03Z", "event": "dns", "name": "old.example", "type": 1, "answer": "NXDOMAIN"},
-        ]})])
+        assert_eq!(req["op"], "log");
+        assert_eq!(req["refused"], true, "only the refusals are asked for");
+        let only: Vec<Value> = barre_record
+            .iter()
+            .filter(|l| l["decision"] == "refuse")
+            .cloned()
+            .collect();
+        paged(&req, &only, "lines")
     });
     let r = s.get("/api/history?day=2026-11-27", &[]).await;
     assert_eq!(r.status, 200);
@@ -1624,20 +1681,22 @@ async fn history_is_one_utc_day_of_both_records_merged_in_pages() {
             .iter()
             .any(|l| l["source"] == "mime" && l["event"]["outcome"] == "refused")
     );
-    // barre's refusals of the day, and what it keeps said.
+    // barre's refusals of the day, from its record.
     let b = &h["barre"];
     assert_eq!(b["available"], true);
-    // b3, and the day's dns refusals (new and old format), not its allowed lookups.
+    // b3 and the day's dns refusal, not its allowed lookups.
     let ids: Vec<&str> = b["lines"]
         .as_array()
         .unwrap()
         .iter()
         .map(|l| l["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, ["b3", "d1", "d2"]);
+    assert_eq!(ids, ["b3", "d1"]);
     assert_eq!(b["lines"][0]["source"], "barre");
-    assert_eq!(b["since"], "2026-11-26T10:00:00Z");
-    assert!(b["note"].as_str().unwrap().contains("keeps no record"));
+    assert!(
+        b["since"].is_null() && b["note"].is_null(),
+        "it's a record now"
+    );
     // Pages, not one call per line: 3 pages of the day, the last short.
     assert_eq!(*asked_r.lock().unwrap(), 3);
     assert_eq!(*asked_m.lock().unwrap(), 1);

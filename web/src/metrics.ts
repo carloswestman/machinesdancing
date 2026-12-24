@@ -77,7 +77,7 @@ export interface Metrics {
   failed_ready: Section & { per_day?: { day: string; check: number; nudge: number; accepted: number }[]; check_before_kind?: number };
   refusals: {
     mime: Section & { per_day?: { day: string; refused: number }[]; by_reason?: { reason: string; count: number }[]; total?: number };
-    barre: Partial<Section> & { since?: string | null; total?: number; per_day?: { day: string; refused: number }[]; note?: string; error?: string; kept_lines?: number };
+    barre: Partial<Section> & { total?: number; per_day?: { day: string; refused: number }[]; error?: string };
   };
 }
 

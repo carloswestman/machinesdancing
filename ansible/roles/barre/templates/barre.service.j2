@@ -10,8 +10,12 @@ Group=barre
 # Its log, read only, for the web app's group: recent lines and new ones.
 # barre is in the group so it can give the socket to it.
 SupplementaryGroups={{ barre_viewer_group }}
-ExecStart=/usr/local/bin/barre serve --port {{ barre_port }} --viewer /run/barre/viewer/viewer.sock --viewer-group {{ barre_viewer_group }}
+ExecStart=/usr/local/bin/barre serve --port {{ barre_port }} --viewer /run/barre/viewer/viewer.sock --viewer-group {{ barre_viewer_group }} --keep-days {{ barre_record_days }}
 ReadWritePaths=/run/barre/viewer
+# The record of its lines, a file per day: /var/lib/barre/record, readable by
+# the barre group (barre log), kept barre_record_days days.
+StateDirectory=barre
+StateDirectoryMode=0750
 Restart=on-failure
 
 # It needs to listen on VMs' addresses, connect out, resolve names and read

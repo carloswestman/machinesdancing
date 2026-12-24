@@ -10,7 +10,6 @@ import {
   problemDays,
   problemTotal,
   timeShares,
-  utc,
   duration,
   gaps,
   unavailable,
@@ -237,7 +236,7 @@ function Problems({ m }: { m: Metrics }) {
           ]}
         />
       )}
-      <p className="mt-1 text-sm text-muted">{barre.available === false ? `barre: can't be read${barre.error ? ` (${barre.error})` : ""}` : `barre: since ${barre.since ? utc(barre.since) : "its earliest kept line"} only`}</p>
+      {barre.available === false && <p className="mt-1 text-sm text-muted">{`barre: can't be read${barre.error ? ` (${barre.error})` : ""}`}</p>}
     </ChartFrame>
   );
 }

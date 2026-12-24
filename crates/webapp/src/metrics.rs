@@ -1,7 +1,7 @@
 //! The dashboard's numbers (docs/design/web-app.md, "W3: what each dashboard
 //! number is made of"). Built once on start from the last 30 days of
-//! regisseur's event record and mime's record, read in pages, then kept
-//! current from each tool's `follow`. `GET /api/metrics` answers from what is
+//! regisseur's event record, mime's record and barre's refusals, read in
+//! pages, then kept current from each tool's `follow`. `GET /api/metrics` answers from what is
 //! held here and reads no record.
 //!
 //! Events from before regisseur's #84 lack some fields (`ticket.seen`, the
@@ -10,20 +10,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
 use crate::App;
-use crate::upstream::Upstream;
 
 /// How much is read on start: the longest range.
 pub const WINDOW_DAYS: i64 = 30;
 /// Lines asked for per page.
 const PAGE: usize = 1000;
 pub(crate) const DAY_MS: i64 = 86_400_000;
-/// How long barre's answer is kept.
-const BARRE_TTL: Duration = Duration::from_secs(30);
 
 // ---- Time ----
 
@@ -281,6 +278,9 @@ pub struct State {
     post84_since: Option<i64>,
     pub regisseur: SourceState,
     pub mime: SourceState,
+    pub barre: SourceState,
+    /// barre's refused connections of the window, oldest first.
+    barre_refusals: Vec<Value>,
     folded: u64,
 }
 
@@ -573,6 +573,8 @@ impl State {
         let day = day_of(keep);
         self.days.retain(|d, _| *d >= day);
         self.questions.retain(|_, q| q.at >= keep);
+        self.barre_refusals
+            .retain(|l| s(l, "at").and_then(parse_time).is_none_or(|at| at >= keep));
         let dropped: Vec<String> = self
             .tickets
             .iter()
@@ -598,15 +600,35 @@ impl State {
     }
 
     fn source(&self, name: &str) -> &SourceState {
-        if name == "mime" {
-            &self.mime
-        } else {
-            &self.regisseur
+        match name {
+            "mime" => &self.mime,
+            "barre" => &self.barre,
+            _ => &self.regisseur,
         }
     }
 
-    /// The numbers for `range`, as of `now`. `barre` is barre's section, kept
-    /// apart because barre keeps no record.
+    /// One line of barre's record: only its refusals are kept.
+    pub fn fold_barre(&mut self, l: &Value) {
+        if let Some(id) = s(l, "id") {
+            self.barre.last_id = Some(id.to_string());
+        }
+        self.folded += 1;
+        if l["decision"] == "refuse" {
+            self.barre_refusals.push(l.clone());
+        }
+    }
+
+    /// barre's section of the report: its refusals in the days.
+    fn barre_report(&self, days: &[String], now: i64) -> Value {
+        if self.barre.loaded {
+            barre_section(&self.barre_refusals, days, now)
+        } else {
+            barre_down(self.barre.error.as_deref().unwrap_or("not read yet"))
+        }
+    }
+
+    /// The numbers for `range`, as of `now`. `barre` is barre's section,
+    /// built apart (see [`barre_section`]).
     pub fn report(&self, range: Range, now: i64, barre: Value) -> Value {
         let start = range.start(now);
         let first_day = day_of(start);
@@ -849,7 +871,7 @@ impl State {
             "days": days,
             "from": iso(start),
             "now": iso(now),
-            "sources": {"regisseur": src("regisseur"), "mime": src("mime")},
+            "sources": {"regisseur": src("regisseur"), "mime": src("mime"), "barre": src("barre")},
             // Before this moment the events lack the fields #84 added.
             "post84_since": self.post84_since.map(iso),
             "range_has_pre84_events": pre84,
@@ -924,11 +946,13 @@ fn mime_days_total(days: &[Value]) -> u64 {
 
 // ---- barre ----
 
-/// barre's refused connections, from what its viewer still keeps. barre keeps
-/// a few thousand lines in memory, hours and not days, so this says since when.
-pub fn barre_section(lines: &[Value], days: &[String], now: i64) -> Value {
-    let refused: Vec<&Value> = lines.iter().filter(|l| l["decision"] == "refuse").collect();
-    let since = lines.first().and_then(|l| s(l, "at")).map(String::from);
+/// barre's refused connections: `refused` are its lines with `decision:
+/// refuse`, from its record, oldest first.
+pub fn barre_section(refused: &[Value], days: &[String], now: i64) -> Value {
+    let refused: Vec<&Value> = refused
+        .iter()
+        .filter(|l| l["decision"] == "refuse")
+        .collect();
     let per_day: Vec<Value> = days
         .iter()
         .map(|d| {
@@ -943,12 +967,14 @@ pub fn barre_section(lines: &[Value], days: &[String], now: i64) -> Value {
             json!({"day": d, "refused": n})
         })
         .collect();
+    let total: u64 = per_day
+        .iter()
+        .map(|d| d["refused"].as_u64().unwrap_or(0))
+        .sum();
     json!({
         "available": true, "needs": ["barre"], "unavailable": [],
         "list": refusal_list(&refused),
-        "since": since, "now": iso(now), "kept_lines": lines.len(),
-        "total": refused.len(), "per_day": per_day,
-        "note": "barre keeps no record yet: its viewer holds the last few thousand lines in memory, so this covers only the time since `since`, and a restart of barre empties it",
+        "now": iso(now), "total": total, "per_day": per_day,
     })
 }
 
@@ -1019,15 +1045,13 @@ fn refusal_list(refused: &[&Value]) -> Vec<Value> {
 }
 
 fn barre_down(error: &str) -> Value {
-    json!({"available": false, "needs": ["barre"], "unavailable": ["barre"], "error": error,
-        "note": "barre keeps no record yet: its viewer holds only the last few thousand lines in memory"})
+    json!({"available": false, "needs": ["barre"], "unavailable": ["barre"], "error": error})
 }
 
 // ---- Keeping it ----
 
 pub struct Metrics {
     state: Mutex<State>,
-    barre: Mutex<Option<(Instant, Value)>>,
 }
 
 impl Default for Metrics {
@@ -1040,7 +1064,6 @@ impl Metrics {
     pub fn new() -> Metrics {
         Metrics {
             state: Mutex::new(State::default()),
-            barre: Mutex::new(None),
         }
     }
 
@@ -1048,37 +1071,15 @@ impl Metrics {
         f(&mut self.state.lock().unwrap())
     }
 
-    pub async fn report(&self, app: &App, range: Range) -> Value {
+    pub async fn report(&self, _app: &App, range: Range) -> Value {
         let now = now_ms();
         let days: Vec<String> = (0..range.days())
             .map(|i| day_of(range.start(now) + i * DAY_MS))
             .collect();
-        let barre = self.barre_lines(&app.barre).await;
-        let barre = match barre {
-            Ok(lines) => barre_section(&lines, &days, now),
-            Err(e) => barre_down(&e),
-        };
-        self.with(|s| s.report(range, now, barre))
-    }
-
-    /// barre's kept lines, asked for at most every 30 seconds.
-    pub(crate) async fn barre_lines(&self, up: &Upstream) -> Result<Vec<Value>, String> {
-        let cached = {
-            let c = self.barre.lock().unwrap();
-            c.as_ref()
-                .filter(|(t, _)| t.elapsed() < BARRE_TTL)
-                .map(|(_, v)| v.clone())
-        };
-        if let Some(v) = cached {
-            return v.as_array().cloned().ok_or_else(|| "no lines".into());
-        }
-        let reply = up
-            .call(&json!({"op": "recent", "n": 5000}))
-            .await
-            .map_err(|e| format!("{e:?}"))?;
-        let lines = reply["lines"].clone();
-        *self.barre.lock().unwrap() = Some((Instant::now(), lines.clone()));
-        lines.as_array().cloned().ok_or_else(|| "no lines".into())
+        self.with(|s| {
+            let barre = s.barre_report(&days, now);
+            s.report(range, now, barre)
+        })
     }
 }
 
@@ -1086,30 +1087,35 @@ impl Metrics {
 /// process ends. A tool that's down is retried; its numbers say it is.
 pub async fn run(app: Arc<App>) {
     let r = tokio::spawn(keep(app.clone(), "regisseur"));
-    let m = tokio::spawn(keep(app, "mime"));
-    let _ = tokio::join!(r, m);
+    let m = tokio::spawn(keep(app.clone(), "mime"));
+    let b = tokio::spawn(keep(app, "barre"));
+    let _ = tokio::join!(r, m, b);
 }
 
 async fn keep(app: Arc<App>, tool: &'static str) {
-    let (up, page_op) = if tool == "mime" {
-        (&app.mime, "log")
-    } else {
-        (&app.regisseur, "events")
+    let (up, page_op) = match tool {
+        "mime" => (&app.mime, "log"),
+        "barre" => (&app.barre, "log"),
+        _ => (&app.regisseur, "events"),
     };
-    let key = if tool == "mime" { "lines" } else { "events" };
-    let fold = |s: &mut State, v: &Value| {
-        if tool == "mime" {
-            s.fold_mime(v)
-        } else {
-            s.fold_regisseur(v)
-        }
+    let key = if tool == "regisseur" {
+        "events"
+    } else {
+        "lines"
+    };
+    // barre's lines are many and only its refusals count: it sends those.
+    let only = tool == "barre";
+    let fold = |s: &mut State, v: &Value| match tool {
+        "mime" => s.fold_mime(v),
+        "barre" => s.fold_barre(v),
+        _ => s.fold_regisseur(v),
     };
     let set = |f: &dyn Fn(&mut SourceState)| {
         app.metrics.with(|s| {
-            f(if tool == "mime" {
-                &mut s.mime
-            } else {
-                &mut s.regisseur
+            f(match tool {
+                "mime" => &mut s.mime,
+                "barre" => &mut s.barre,
+                _ => &mut s.regisseur,
             })
         })
     };
@@ -1122,6 +1128,9 @@ async fn keep(app: Arc<App>, tool: &'static str) {
             loop {
                 let mut req = json!({"op": page_op, "limit": PAGE});
                 req["after"] = json!(after);
+                if only {
+                    req["refused"] = json!(true);
+                }
                 let reply = match up.call(&req).await {
                     Ok(r) => r,
                     Err(e) => break 'work format!("{e:?}"),
@@ -1147,6 +1156,9 @@ async fn keep(app: Arc<App>, tool: &'static str) {
             // Then what is appended.
             let mut req = json!({"op": "follow"});
             req["after"] = json!(after);
+            if only {
+                req["refused"] = json!(true);
+            }
             let mut opened = match up.open(&req).await {
                 Ok(o) => o,
                 Err(e) => break 'work format!("{e:?}"),
