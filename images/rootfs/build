@@ -25,10 +25,11 @@
 #                  -updates and its -security pockets are all used, and are
 #                  the image's apt sources.
 #   ROOTFS_PACKAGES  extra Ubuntu packages for the image, comma- or space-
-#                  separated (e.g. "ruby-full libpq-dev"), added to the fixed
+#                  separated (e.g. "ruby ruby-dev libpq-dev"), added to the fixed
 #                  list below, from the same pinned snapshot. Names must match
 #                  ^[a-z0-9][a-z0-9+.-]*$, checked before anything is
-#                  downloaded; empty (the default) adds nothing. The manifest
+#                  downloaded (only the `main` component is in the image: a
+#                  package from universe is not found); empty (the default) adds nothing. The manifest
 #                  lists each with its installed version (extra-package lines).
 #                  A large toolchain may need more than the default
 #                  ROOTFS_SIZE. scripts/build-rootfs reads it from the host's

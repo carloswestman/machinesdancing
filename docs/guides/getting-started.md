@@ -177,12 +177,12 @@ for a project that needs another toolchain, list Ubuntu packages in the host's v
 inventory's `host_vars/<host>.yml`:
 
 ```yaml
-guest_image_packages: [ruby-full, libpq-dev, build-essential]
+guest_image_packages: [ruby, ruby-dev, libpq-dev, build-essential]
 ```
 
 Then rebuild: `ansible-playbook host.yml -e guest_image_rebuild=true`, or `scripts/build-rootfs`,
-which reads the list from the inventory (`ROOTFS_PACKAGES="ruby-full libpq-dev"` in the environment
-overrides it). Names are checked before anything downloads; the packages come from the same pinned
+which reads the list from the inventory (`ROOTFS_PACKAGES="ruby ruby-dev libpq-dev"` in the environment
+overrides it). Only Ubuntu's `main` component is in the image, so a package in `universe` (`ruby-full`, `bundler`) is not found: name the `main` ones (`ruby`, `ruby-dev`). Names are checked for form before anything downloads; the packages come from the same pinned
 snapshot as the rest, and the image's manifest lists them with their versions. The image is shared
 by every instance on the host. Two more things: a large toolchain may need more than the default
 12G `ROOTFS_SIZE` (set it through `guest_image_env`, or in the environment for `scripts/build-rootfs`),

@@ -29,7 +29,7 @@
 # --- Guest image -----------------------------------------------------------
 # Extra Ubuntu packages in the guest image, for the toolchains your repos need
 # (see docs/guides/getting-started.md). Rebuild the image after changing it.
-# guest_image_packages: [ruby-full, libpq-dev, build-essential]
+# guest_image_packages: [ruby, ruby-dev, libpq-dev, build-essential]
 
 # --- Optional roles (turn them on in host.yml; see README.md) ----------------
 # access: the login that keeps access, passwordless sudo.
