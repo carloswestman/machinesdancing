@@ -42,7 +42,10 @@ enum Command {
     Follow,
     /// Check an instance's checkout and, if given, a work repo's tickets
     Check {
-        instance: PathBuf,
+        /// The instance's checkout (named `dir`: `--instance` is the global
+        /// option, and clap can't have both under one name)
+        #[arg(value_name = "INSTANCE")]
+        dir: PathBuf,
         #[arg(long)]
         work: Option<PathBuf>,
     },
@@ -112,11 +115,11 @@ async fn run(cli: Cli) -> Result<(), String> {
         Command::Follow => {
             regisseur::control::follow(&socket(instance.as_deref())?).map_err(|e| e.to_string())?
         }
-        Command::Check { instance, work } => {
-            let inst = regisseur::instance::Instance::load(&instance)?;
+        Command::Check { dir, work } => {
+            let inst = regisseur::instance::Instance::load(&dir)?;
             println!(
                 "{}: ok, roles {:?}",
-                instance.display(),
+                dir.display(),
                 inst.roles.keys().collect::<Vec<_>>()
             );
             for w in inst.warnings() {
@@ -229,5 +232,29 @@ fn print_ls(tickets: &Value) {
                 field("tokens")
             },
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each subcommand parses with and without the global `--instance`: a
+    /// subcommand argument of the same name made clap panic on access.
+    #[test]
+    fn every_command_parses_beside_the_global_instance() {
+        for args in [
+            &["regisseur", "check", "inst"][..],
+            &["regisseur", "check", "inst", "--work", "w"],
+            &["regisseur", "--instance", "a", "ls"],
+            &["regisseur", "ls", "--instance", "a"],
+            &["regisseur", "follow"],
+        ] {
+            let cli = Cli::try_parse_from(args).unwrap_or_else(|e| panic!("{args:?}: {e}"));
+            if let Command::Check { dir, .. } = &cli.command {
+                assert_eq!(dir, Path::new("inst"));
+            }
+        }
+        <Cli as clap::CommandFactory>::command().debug_assert();
     }
 }
