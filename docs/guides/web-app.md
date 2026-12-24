@@ -198,7 +198,7 @@ whole UTC days, today included, so "Today" is the day so far. Every chart has it
 | **Why tickets blocked** | Blocks by kind: `budget-turns`, `budget-tokens`, `turn-timeout`, `turn-failed`, `no-progress`, `vm-gone`, `spawn-failed`, other | The `blocked` tickets' reasons in `regisseur ls`; the `ticket.state` lines with `"to": "blocked"` in `/var/lib/regisseur/events/DATE.jsonl` |
 | **Failed ready-for-review** | **check**: regisseur looked at the pull request and it wasn't ready (no pull request, tests not passing, …). **nudge**: the agent ended a turn with neither a question nor a ready-for-review, and regisseur told it so | The `not-ready` messages from `system` in mime's log |
 | **Messages mime refused** | Messages the bus didn't accept, by day, with the most common reasons | `mime log`: the lines with `outcome: refused` |
-| **Connections barre refused** | Only what barre still keeps: its viewer holds the last few thousand lines in memory, so it covers hours, not the range, and a restart of barre empties it. The chart says since when | `journalctl -u barre -o cat` on the host (the lines with a refusal) |
+| **Connections barre refused** | barre's record: the lines with `decision: refuse`, for the whole range, from the day barre began keeping it (`/var/lib/barre/record`). A lookup asked for both `A` and `AAAA` is two lines in the day's count and one row in the list | `barre log --refused` on the host |
 
 **What these numbers can't say** lists, for the range you're looking at, what the record can't
 give. regisseur's record from before the dashboard's events (#84) has no first sighting of a ticket
@@ -342,7 +342,7 @@ isn't shown there, and the live stream isn't opened):
 | Address | Plays |
 |---|---|
 | `/?replay=generated` | A made-up busy day: 70 tickets, up to 35 agents at once, with questions, reviews, conflicts, blocks and refusals. The same each time. Nothing in it is from your instance |
-| `/?replay=2026-11-27` | That UTC day of regisseur's events and mime's record, as `GET /api/history?day=2026-11-27` gives them, with barre's refusals as far as barre still keeps them |
+| `/?replay=2026-11-27` | That UTC day of regisseur's events and mime's record, as `GET /api/history?day=2026-11-27` gives them, with barre's refusals of that day, from its record |
 | add `&tickets=140` | For the generated day: that many tickets (up to 1000), to try the page at a scale |
 | add `&from=13` | Start at that UTC hour: what came before is applied at once, then the rest is played |
 | add `&speed=600` | Faster: the lines keep their spacing, divided by the speed (1 by default, up to 100000) |

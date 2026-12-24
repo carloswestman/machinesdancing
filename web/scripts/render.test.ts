@@ -134,7 +134,7 @@ const metrics = (o: object = {}) => ({
   blocked: { ...sec, by_kind: { "budget-tokens": 1, unknown: 1 }, per_day: [{ day: "2026-11-27", blocks: 2 }] },
   problems: { ...sec, list: [{ kind: "block", reason: "budget-tokens: budget", ticket: "t1", day: "2026-11-27" }, { kind: "mime-refused", reason: "no such recipient", ticket: null, day: "2026-11-27" }] },
   failed_ready: { ...sec, per_day: [{ day: "2026-11-27", check: 1, nudge: 2, accepted: 1 }], check_before_kind: 0 },
-  refusals: { mime: { ...sec, per_day: [{ day: "2026-11-27", refused: 1 }], by_reason: [{ reason: hostile, count: 1 }], total: 1 }, barre: { available: true, since: "2026-11-27T01:00:00Z", total: 4, per_day: [{ day: "2026-11-27", refused: 4 }], note: "barre keeps no record yet" } },
+  refusals: { mime: { ...sec, per_day: [{ day: "2026-11-27", refused: 1 }], by_reason: [{ reason: hostile, count: 1 }], total: 1 }, barre: { available: true, total: 4, per_day: [{ day: "2026-11-27", refused: 4 }] } },
   ...o,
 });
 
@@ -143,7 +143,7 @@ test("the dashboard has three tiles with sublines and four charts, each with a t
   for (const t of ["Tickets done", "Median cycle time", "Tokens", "waiting for you", "per ticket", "Tickets done per day", "Where the time goes", "Tokens per day", "Problems per day"]) assert.ok(html.includes(t), t);
   assert.equal(html.split("Show as a table").length - 1, 4);
   assert.ok(html.includes("What these numbers can&#x27;t say") || html.includes("What these numbers can't say"));
-  assert.ok(html.includes("barre: since 2026-11-27 01:00 UTC only"));
+  assert.ok(!html.includes("barre: since"), "barre has a record: no since");
   assert.ok(html.includes("no kind recorded"), "an unknown block kind is named as such");
   // A reason written by a sender is text.
   assert.ok(!html.includes("<img src=x"));
@@ -158,7 +158,7 @@ test("the removed charts and tiles are gone", () => {
 
 test("Problems says so in one line when there are none", () => {
   const none = { ...sec, per_day: [] };
-  const html = render("charts", metrics({ blocked: { ...sec, by_kind: {} }, failed_ready: { ...sec, per_day: [{ day: "2026-11-27", check: 0, nudge: 0, accepted: 1 }] }, refusals: { mime: { ...none, by_reason: [], total: 0 }, barre: { available: true, since: "2026-11-27T01:00:00Z", per_day: [] } } }));
+  const html = render("charts", metrics({ blocked: { ...sec, by_kind: {} }, failed_ready: { ...sec, per_day: [{ day: "2026-11-27", check: 0, nudge: 0, accepted: 1 }] }, refusals: { mime: { ...none, by_reason: [], total: 0 }, barre: { available: true, per_day: [] } } }));
   assert.ok(html.includes("No problems in this range."));
   const full = render("charts", metrics());
   assert.ok(!full.includes("No problems in this range."));

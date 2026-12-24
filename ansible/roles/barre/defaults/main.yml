@@ -17,3 +17,8 @@ barre_vm_mem_mib: 4096
 # The group whose members may read barre's log through its viewer socket:
 # the web app's (docs/design/web-app.md).
 barre_viewer_group: webapp
+
+# How many days barre keeps its record of every line it logs, a file per day
+# in /var/lib/barre/record (about 2 MB a day on a host running agents now).
+# Older files are deleted at start and once a day. The dashboard reads 30.
+barre_record_days: 90

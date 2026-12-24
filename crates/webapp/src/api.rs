@@ -21,7 +21,7 @@ const PAGE: usize = 10_000;
 const PAGES: usize = 50;
 /// How far back a stream without a `Last-Event-ID` starts.
 const HISTORY: std::time::Duration = std::time::Duration::from_secs(3600);
-/// What barre keeps.
+/// The most lines `recent` of barre answers.
 const EGRESS_MAX: u64 = 5000;
 
 pub async fn route(
@@ -650,7 +650,7 @@ fn last_event_id(headers: &HeaderMap) -> Option<&str> {
 /// regisseur's events, mime's records and barre's lines, merged: the one
 /// stream a tab follows. The id of an event is the cursor after it:
 /// `r=<regisseur id>;m=<mime id>;b=<barre id>` (a part is empty until its
-/// source has sent a line; barre, without a cursor, starts from now).
+/// source has sent a line).
 fn stream(app: &Arc<App>, headers: &HeaderMap) -> Resp {
     let mut cursor = Cursor::new();
     for part in last_event_id(headers).unwrap_or_default().split(';') {
@@ -667,12 +667,13 @@ fn stream(app: &Arc<App>, headers: &HeaderMap) -> Resp {
             _ => {}
         }
     }
-    // Without a cursor, both start from the last hour, so a reload shows
-    // the recent past. (Without `after`, regisseur's follow starts from now
-    // and mime's from the record's start.)
+    // Without a cursor, all three start from the last hour, so a reload
+    // shows the recent past. (Without `after`, regisseur's and barre's
+    // follow start from now and mime's from the record's start.)
     if last_event_id(headers).is_none() {
         cursor.insert("regisseur", sse::ulid_ago(HISTORY));
         cursor.insert("mime", sse::ulid_ago(HISTORY));
+        cursor.insert("barre", sse::ulid_ago(HISTORY));
     }
     cursor.entry("mime").or_insert_with(sse::ulid_now);
     let sources = vec![
@@ -794,20 +795,24 @@ fn day_bounds(day: &str) -> Option<(i64, i64)> {
 
 /// One tool's lines of the day, in the tool's order, in pages from the
 /// day's start id, until a page is short, a line is past the day, or `room`
-/// lines are held. Says whether it stopped for room.
+/// lines are held. Says whether it stopped for room. `filter`'s fields go in
+/// each request (barre's `refused`).
 async fn day_of_record(
     up: &Upstream,
     op: &str,
     key: &str,
+    filter: Value,
     (start, end): (i64, i64),
     room: usize,
 ) -> Result<(Vec<Value>, bool), Error> {
     let mut out = Vec::new();
     let mut after = sse::ulid_for((start - 1).max(0) as u64);
     loop {
-        let reply = up
-            .call(&json!({"op": op, "limit": DAY_PAGE, "after": after}))
-            .await?;
+        let mut req = json!({"op": op, "limit": DAY_PAGE, "after": after});
+        if let (Some(r), Some(f)) = (req.as_object_mut(), filter.as_object()) {
+            r.extend(f.clone());
+        }
+        let reply = up.call(&req).await?;
         let lines = reply[key].as_array().map_or(&[][..], |l| l.as_slice());
         for l in lines {
             let ms = match l["id"].as_str().and_then(sse::ulid_ms) {
@@ -841,29 +846,38 @@ fn at_ms(l: &Value) -> i64 {
         .unwrap_or(0)
 }
 
-/// A barre line that is a refusal: `decision: refuse`, or a `dns` line from before
-/// lookups carried a decision, whose NXDOMAIN was always barre's refusal.
-fn is_refusal(l: &Value) -> bool {
-    l["decision"] == "refuse"
-        || (l["event"] == "dns" && l["decision"].is_null() && l["answer"] == "NXDOMAIN")
-}
-
 /// `GET /api/history?day=YYYY-MM-DD`: that UTC day of regisseur's events and
 /// mime's lines, as `/api/stream` sends them (`{source, id, event}`), merged
 /// by time (regisseur's first at a tie), at most [`HISTORY_CAP`] of them
 /// (`truncated` says if there were more); and barre's refusals of the day,
-/// as far as barre still keeps them. Read in pages, as the metrics are.
+/// from its record. Read in pages, as the metrics are.
 async fn history(app: &App, query: &[(String, String)]) -> Resp {
     let Some(bounds) = param(query, "day").and_then(day_bounds) else {
         return error_response(StatusCode::BAD_REQUEST, "day is a date, YYYY-MM-DD");
     };
     let day = param(query, "day").unwrap_or_default();
-    let reg = day_of_record(&app.regisseur, "events", "events", bounds, HISTORY_CAP).await;
+    let reg = day_of_record(
+        &app.regisseur,
+        "events",
+        "events",
+        json!({}),
+        bounds,
+        HISTORY_CAP,
+    )
+    .await;
     let (reg, reg_cut) = match reg {
         Ok(r) => r,
         Err(e) => return tool_error(&app.regisseur, e),
     };
-    let mim = day_of_record(&app.mime, "log", "lines", bounds, HISTORY_CAP - reg.len()).await;
+    let mim = day_of_record(
+        &app.mime,
+        "log",
+        "lines",
+        json!({}),
+        bounds,
+        HISTORY_CAP - reg.len(),
+    )
+    .await;
     let (mim, mim_cut) = match mim {
         Ok(r) => r,
         Err(e) => return tool_error(&app.mime, e),
@@ -884,20 +898,21 @@ async fn history(app: &App, query: &[(String, String)]) -> Resp {
             item("mime", b.next().unwrap_or_default())
         });
     }
-    let note = "barre keeps no record yet: its viewer holds the last few thousand lines in memory, so this covers only the time since `since`, and a restart of barre empties it";
-    let barre = match app.metrics.barre_lines(&app.barre).await {
-        Ok(kept) => {
-            let refused: Vec<Value> = kept
-                .iter()
-                .filter(|l| is_refusal(l) && (bounds.0..bounds.1).contains(&at_ms(l)))
-                .map(|l| item("barre", l.clone()))
-                .collect();
-            json!({
-                "available": true, "since": kept.first().and_then(|l| l["at"].as_str()),
-                "kept_lines": kept.len(), "lines": refused, "note": note,
-            })
-        }
-        Err(e) => json!({"available": false, "error": e, "lines": [], "note": note}),
+    let barre = day_of_record(
+        &app.barre,
+        "log",
+        "lines",
+        json!({"refused": true}),
+        bounds,
+        HISTORY_CAP,
+    )
+    .await;
+    let barre = match barre {
+        Ok((refused, cut)) => json!({
+            "available": true, "truncated": cut,
+            "lines": refused.into_iter().map(|l| item("barre", l)).collect::<Vec<_>>(),
+        }),
+        Err(e) => json!({"available": false, "error": format!("{e:?}"), "lines": []}),
     };
     json_response(
         StatusCode::OK,

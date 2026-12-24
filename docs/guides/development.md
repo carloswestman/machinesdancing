@@ -150,10 +150,17 @@ id=$(sudo barre-vm run example.com github.com:22)   # jete run --egress-proxy 15
 sudo jete exec $id -- curl -sI https://example.com
 sudo barre ls                                       # policies: address, VM, rules
 journalctl -u barre -o cat -f                       # every query and connection, with its decision
+sudo barre log --vm $id --since 1h --refused        # the same, from its record, as JSON lines
 sudo barre-vm stop $id                              # barre revoke, mime detach, then jete stop
 sudo barre-vm start $id example.com github.com:22   # jete start, then barre allow with the same rules
 sudo barre-vm rm $id                                # barre revoke, then jete rm
 ```
+
+barre keeps a record of every line it logs: `/var/lib/barre/record/YYYY-MM-DD.jsonl` (UTC), a file
+per day, readable by root and the `barre` group, as `barre log` reads it. Files older than
+`barre_record_days` (90 by default, an Ansible variable) are deleted. The record is what the web app's
+egress view and refusals read; it survives a restart of barre. If the disk can't be written, barre
+goes on and says so in the journal, once a minute, with how many lines it lost.
 
 From the Mac, run your working copy on the host through the runner instead, as with `jete`:
 
@@ -239,7 +246,7 @@ with `{"ok": false, "error": ...}` and noted in the tool's journal.
 | Tool | Socket | Allows |
 |---|---|---|
 | mime | `/run/mime/NAME/viewer.sock` | `log`, `follow`, `ls`, and `send` of type `answer` only, as `human` whatever the request says (recorded with `"via": "viewer"`) |
-| barre | `/run/barre/viewer/viewer.sock` | `recent` and `follow` of its log; nothing else |
+| barre | `/run/barre/viewer/viewer.sock` | `recent`, `log` and `follow` of its log; nothing else |
 | regisseur | `/run/regisseur/viewer.sock` | `ls`, `show`, `follow`, `events` and `stop`; nothing else |
 
 To check on the host that a member of the group can do what it should and nothing else, run a
@@ -268,7 +275,7 @@ Then, for each socket, an allowed operation works and a refused one is refused:
 vq /run/mime/NAME/viewer.sock '{"op":"ls"}'                 # {"ok":true,"vms":[...]}
 vq /run/mime/NAME/viewer.sock '{"op":"inbox"}'              # {"ok":false,"error":...}: refused
 vq /run/barre/viewer/viewer.sock '{"op":"recent","n":3}' 3   # up to 3 log lines
-vq /run/barre/viewer/viewer.sock '{"op":"allow"}'      # {"ok":false,"error":"the viewer socket may only: recent, follow"}
+vq /run/barre/viewer/viewer.sock '{"op":"allow"}'      # {"ok":false,"error":"the viewer socket may only: recent, log, follow"}
 vq /run/regisseur/viewer.sock '{"op":"ls"}'            # the tickets, slots and queue
 vq /run/regisseur/viewer.sock '{"op":"pause"}'         # {"ok":false,"error":"... may only ..."}
 ```
@@ -426,7 +433,7 @@ http://ADDR:8080/` must fail, with barre's refusal in `journalctl -u barre`.
 The routes, all `GET`: `/api/tickets`, `/api/tickets/ID` (regisseur's `ls` and `show`),
 `/api/tickets/ID/messages` (mime's record: lines to or from the ticket's agents' VMs, and lines
 whose `refs` name the ticket), `/api/stream` (SSE of regisseur's events, mime's records and barre's lines), and
-`/api/egress?vm=ID&n=N` and `/api/egress/stream?vm=ID` (barre's `recent` and `follow`). An event of
+`/api/egress?vm=ID&n=N` and `/api/egress/stream?vm=ID` (barre's `recent`, which reads its record, and `follow`). An event of
 `/api/stream` is named by its source (`regisseur`, `mime`, `barre`), carries `{"source", "id", "event"}` as
 data, and has as its `id` the cursor after it, `r=<regisseur id>;m=<mime id>;b=<barre id>`, which the browser
 sends back as `Last-Event-ID` to resume. A stream also says `event: status` when a tool's socket

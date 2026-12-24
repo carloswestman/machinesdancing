@@ -110,7 +110,7 @@ export interface History {
   cap: number;
   count?: number;
   lines: ReplayLine[];
-  barre: { available: boolean; since?: string | null; lines: ReplayLine[]; note?: string };
+  barre: { available: boolean; lines: ReplayLine[]; error?: string };
 }
 
 /** The lines of a replay: the server's day, or the generated one (loaded only when asked for). */
@@ -134,10 +134,6 @@ export async function load(cfg: ReplayConfig, fetchFn: typeof fetch = fetch, sig
   const notes: string[] = [];
   if (h.truncated) notes.push(`the day has more than ${h.cap} lines: this is its first ${h.count ?? h.lines.length}`);
   if (!h.barre?.available) notes.push("barre didn't answer: no refused connections");
-  else if (h.barre.since) {
-    const ms = Date.parse(h.barre.since);
-    notes.push(`barre's refusals are only those since ${Number.isNaN(ms) ? h.barre.since : `${new Date(ms).toISOString().slice(0, 19).replace("T", " ")} UTC`}`);
-  }
   return { lines, note: notes.join("; ") || undefined };
 }
 
