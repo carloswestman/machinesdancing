@@ -18,3 +18,11 @@ node scripts/shoot.mjs /tickets/dark-mode --widths 1440 --fixture scripts/readme
 ```
 
 Look at each before replacing the old ones.
+
+## The icon
+
+`icon.svg` is the project's mark: "md" in a rounded square, in the web app's colors, drawn as
+strokes so it needs no font. The web app uses it as its tab icon (`web/public/favicon.svg`, and
+`web/public/apple-touch-icon.png` at 180 px for phones). `avatar-800.png` is the same mark at
+800 × 800, for profile pictures. To render a PNG again, open `icon.svg` in a browser at the size
+you need and take a screenshot, or use any SVG renderer.
