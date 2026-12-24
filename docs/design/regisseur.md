@@ -48,7 +48,7 @@ This is a starting design, for review before any code.
 | Tickets | One Markdown file per ticket in the work repo, with YAML front matter. regisseur commits each state change itself. |
 | Agents per ticket | Any number, one per role. Step 7 spawns one, the worker, but nothing assumes there's only one: a reviewer joins the same ticket later. |
 | What a role delivers | Each role says how its work is finished: `delivers = "pull-request"` for a worker. It's the only kind at step 7, and the lifecycle's pull request rows apply to it alone. Others come with their roles ([Later](#later-and-how-it-fits)). |
-| Its interface | A control socket, `/run/regisseur/control.sock`, with mime's protocol: one JSON request line, one JSON response line. `regisseur ls` and the web app (step 8) are its clients. See [Watching it](#watching-it). |
+| Its interface | A control socket, `/run/regisseur/<instance>/control.sock`, with mime's protocol: one JSON request line, one JSON response line. `regisseur ls` and the web app (step 8) are its clients. See [Watching it](#watching-it). |
 | The runner | Part of regisseur, not a tool of its own: a module that knows a VM, a harness adapter and an inbox, and nothing about tickets or rules. The Claude Code adapter is `harnesses/claude-code.toml`. See [The runner](#the-runner). |
 | Its identity on GitHub | A GitHub App of its own (`<instance>-regisseur`). See [Its GitHub App](#its-github-app). |
 | The instance on the host | regisseur keeps a clone of the instance repo and reads `main` after each fetch. A change takes effect once the human merges it. |
@@ -72,7 +72,7 @@ need this anyway, since GitHub doesn't guarantee their delivery and the host isn
 minute ever matters, webhooks can be added as a signal to run the loop now, with polling kept as
 the safety net, the way Kubernetes controllers watch and resync.
 
-The few facts that aren't in git or on GitHub are kept in `/var/lib/regisseur/agents/<vm>.json`:
+The few facts that aren't in git or on GitHub are kept in `/var/lib/regisseur/<instance>/agents/<vm>.json`:
 the agent's ticket, role and repo, its session, the last message id it was given, and what it has
 spent.
 
@@ -340,7 +340,7 @@ Questions and answers stay between the agent and the human, as in B1.
 
 ## Watching it
 
-regisseur listens on `/run/regisseur/control.sock`, owned by `regisseur`, mode 0600, so only it
+regisseur listens on `/run/regisseur/<instance>/control.sock`, owned by `regisseur`, mode 0600, so only it
 and root can use it. The protocol is mime's: one JSON request line per connection, one JSON
 response line, `{"ok": true, ...}` or `{"ok": false, "error": ...}`.
 
@@ -352,7 +352,7 @@ response line, `{"ok": true, ...}` or `{"ok": false, "error": ...}`.
 | `follow` | Events as they happen, one JSON line each, until the client goes: state changes, turns starting and ending, budget, checks failed. With `after`, from there in the record |
 | `events` | The event record after an id (`after`), oldest first, at most `limit` (1,000 by default, 10,000 at most) |
 
-Every event is kept, in `/var/lib/regisseur/events/<date>.jsonl`, append-only, one JSON line
+Every event is kept, in `/var/lib/regisseur/<instance>/events/<date>.jsonl`, append-only, one JSON line
 each, with an `id` (a ULID, so ids sort in time) and a version `v`: states changing, agents
 spawned and removed, turns started and ended (with how long, the tokens, and the harness's own
 usage), checks, reviews, conflicts, errors. It's what git doesn't hold, and what the web app's
@@ -380,7 +380,7 @@ What the dashboard needs of an event, all additions to `v: 1` (the fields before
   human asks for, has `by: "human"`). The human's edits of the file: `by: "human"` and a `why` of
   "the human set it to STATE", with ", in the work repo's commit SHA" if the commit is found.
 
-`regisseur serve --viewer-group GROUP` also listens on `/run/regisseur/viewer.sock`, mode 0660,
+`regisseur serve --viewer-group GROUP` also listens on `/run/regisseur/<instance>/viewer.sock`, mode 0660,
 for that group: `ls`, `show`, `follow`, `events`, `stop`, and the three that write tickets, and
 nothing else ([web-app.md](web-app.md)). `ls` says, beside the tickets, the slots (`max_agents`, in use; and the host's, `max_vms`, when jete reports them) and
 the queue in its order, and each agent's budget next to its spend.
@@ -547,14 +547,17 @@ read only on the instance repo and the product repos (`github-token --contents` 
 `scripts/create-github-app NAME --permissions contents=write,pull_requests=read`.
 
 regisseur needs its App's name before it can read the instance, so the host's configuration,
-`/etc/regisseur/config.toml`, says it too, with the instance repo. `scripts/install-regisseur`
+`/etc/regisseur/<instance>.toml`, says it too, with the instance repo. `scripts/install-regisseur`
 copies both from the instance's checkout, for that run: neither is written to this repo.
 
 ## Running it
 
 Like mime and barre: a static binary installed by Ansible (`scripts/install-regisseur`), and
-`regisseur serve` as a systemd service. Its state is in `/var/lib/regisseur`: the clones of the
-instance and work repos, and the agents' state files. Its control socket is in `/run/regisseur`.
+`regisseur serve` as a systemd service per instance, `regisseur@<instance>` ([instances.md](instances.md#several-instances)).
+Its state is in `/var/lib/regisseur/<instance>`: the clones of the instance and work repos, and the agents'
+state files. Its sockets are in `/run/regisseur/<instance>`. The client commands (`ls`, `show`, `stop`,
+`follow`) take `--instance NAME`, which picks that directory's `control.sock`; with one instance on the host
+it may be left out, with several and no flag they refuse and name them. `REGISSEUR_SOCKET` still wins.
 
 It runs as the user `regisseur`. The commands it needs as root are allowed by a sudoers file, from
 the Ansible role, by exact command and arguments where sudoers can say so:
@@ -567,8 +570,9 @@ the Ansible role, by exact command and arguments where sudoers can say so:
 | `mime attach`, `mime send --as system …`, `mime inbox`, `mime wait`, `mime ack`, `mime ls`, `mime log`, each with `--instance NAME` right after the subcommand | Its own instance's bus, as `system`, and no other instance's. `--as system` must come first, and mime refuses `--as` twice, so it can't send as the human |
 | `jete ls`, `jete exec` | Seeing which VMs are there; preparing the workspace, and running turns |
 
-The Claude token is on the host for this, in `/etc/machinesdancing/credentials/claude/token`
-(`scripts/install-claude-token` copies it from the Mac). The service has little systemd
+The Claude token is on the host for this, in `/etc/machinesdancing/credentials/<instance>/claude/token`, the instance's own
+(`scripts/install-claude-token --instance NAME` copies it from the Mac); regisseur passes its name to
+`agent-credentials --instance`. The service has little systemd
 sandboxing: the commands it runs through sudo run in its namespace, and need the host as it is.
 
 `jete exec` is root in any VM, which is fine: every VM is an agent's, and untrusted anyway. What

@@ -1,7 +1,7 @@
 # {{ ansible_managed }}
 [Unit]
-Description=regisseur, the control plane for machinesdancing's agents
-After=network-online.target mime@{{ regisseur_name }}.service barre.service
+Description=regisseur, the control plane of the instance %i, for machinesdancing's agents
+After=network-online.target mime@%i.service jete.service barre.service
 Wants=network-online.target
 
 [Service]
@@ -11,16 +11,17 @@ Group=regisseur
 # The viewer socket is for the web app's group: ls, show, follow, events and
 # stop. regisseur is in the group so it can give the socket to it.
 SupplementaryGroups={{ regisseur_viewer_group }}
-ExecStart=/usr/local/bin/regisseur serve --viewer-group {{ regisseur_viewer_group }}
+ExecStart=/usr/local/bin/regisseur serve --config /etc/regisseur/%i.toml --state /var/lib/regisseur/%i --run /run/regisseur/%i --viewer-group {{ regisseur_viewer_group }}
 Restart=on-failure
 RestartSec=10
-Environment=HOME=/var/lib/regisseur
+Environment=HOME=/var/lib/regisseur/%i
 
-# Its clones and agents' state: /var/lib/regisseur, kept. The control
-# socket: /run/regisseur.
-StateDirectory=regisseur
+# Its clones and agents' state: /var/lib/regisseur/NAME, kept. Its sockets:
+# /run/regisseur/NAME. One service per instance, all as the regisseur user
+# (a user per instance comes later).
+StateDirectory=regisseur/%i
 StateDirectoryMode=0700
-RuntimeDirectory=regisseur
+RuntimeDirectory=regisseur/%i
 # 0711: the viewer group can reach viewer.sock; control.sock stays 0600.
 RuntimeDirectoryMode=0711
 

@@ -1,6 +1,6 @@
 # {{ ansible_managed }}
-# regisseur's own configuration: which instance it runs, as which App.
+# regisseur@{{ item.name }}'s own configuration: which instance it runs, as which App.
 # Everything else is the instance's (docs/design/regisseur.md).
-name = "{{ regisseur_name }}"
-instance = "{{ regisseur_repo }}"
-github_app = "{{ regisseur_app }}"
+name = "{{ item.name }}"
+instance = "{{ item.repo }}"
+github_app = "{{ item.github_app }}"

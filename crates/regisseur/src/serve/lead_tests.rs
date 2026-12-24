@@ -241,9 +241,11 @@ impl Lab {
             std::fs::create_dir_all(dir.join("fake").join(d)).unwrap();
         }
         let script = dir.join("fake/sudo");
-        std::fs::write(&script, SCRIPT).unwrap();
+        let aside = dir.join("fake/sudo.new");
+        std::fs::write(&aside, SCRIPT).unwrap();
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&aside, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::rename(&aside, &script).unwrap();
         let host = Host {
             sudo: vec![script.to_string_lossy().into_owned()],
             instance: "test".into(),
@@ -444,7 +446,7 @@ async fn a_lead_ticket_is_written_queued_and_started_with_read_only_clones_and_n
     let creds = lab.fake("creds.log");
     assert!(
         creds.contains(&format!(
-            "{vm} --claude --read --github example-lead o/r o/s o/work"
+            "{vm} --instance test --claude --read --github example-lead o/r o/s o/work"
         )),
         "{creds}"
     );

@@ -33,10 +33,10 @@
     # An old regisseur against a new mime lost messages (lost-message): it is
     # stopped before mime is replaced, and the regisseur role starts it again
     # after. Running agents' turns are cut short and redone.
+    # Every instance's, and the old regisseur.service of a host not yet moved.
     - name: Stop regisseur before the tools are replaced
-      ansible.builtin.systemd_service:
-        name: regisseur
-        state: stopped
+      ansible.builtin.command: systemctl stop regisseur.service "regisseur@*.service"
+      changed_when: true
       failed_when: false
       when:
         - md_version != 'source'

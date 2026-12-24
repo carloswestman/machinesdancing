@@ -258,7 +258,7 @@ impl Host {
         claude: bool,
         github: Option<(&str, &[String], bool)>,
     ) -> Result<(), String> {
-        let mut argv = vec![AGENT_CREDENTIALS, vm];
+        let mut argv = vec![AGENT_CREDENTIALS, vm, "--instance", &self.instance];
         if claude {
             argv.push("--claude");
         }

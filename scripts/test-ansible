@@ -34,6 +34,36 @@ mkdir -p "$tmp/other/alpha/record" "$tmp/other/alpha/inbox"
 # A host that had no instance: `default` becomes the instance's.
 mkdir -p "$tmp/dflt/default/record"
 [[ $(ms "$tmp/dflt" alpha) == moved && -d $tmp/dflt/alpha/record && ! -e $tmp/dflt/default ]]
+echo "== regisseur's move-state.sh"
+rs="$repo/ansible/roles/regisseur/files/move-state.sh"
+sed 's/install -d -o regisseur -g regisseur -m 0700/install -d -m 0700/' "$rs" >"$tmp/rmove.sh"
+rm_() { sh "$tmp/rmove.sh" "$1" "$tmp/r/state" "$tmp/r/etc" "$tmp/r/creds" "${@:2}"; }
+mkdir -p "$tmp/r/state/instance" "$tmp/r/state/events" "$tmp/r/etc" "$tmp/r/creds/claude"
+echo old >"$tmp/r/etc/config.toml"; echo tok >"$tmp/r/creds/claude/token"; echo x >"$tmp/r/state/state.json"
+[[ $(rm_ old alpha beta) == moved ]]
+[[ -d $tmp/r/state/alpha/instance && -f $tmp/r/state/alpha/state.json && -f $tmp/r/etc/alpha.toml && ! -e $tmp/r/etc/config.toml ]]
+[[ $(cat "$tmp/r/creds/alpha/claude/token") == tok && ! -e $tmp/r/creds/claude ]]
+# A second run, and a second instance's directory, move nothing.
+mkdir -p "$tmp/r/state/beta"
+[[ -z $(rm_ old alpha beta) && -z $(rm_ token alpha beta) && -d $tmp/r/state/beta ]]
+# The token alone moves when there was no old unit.
+mkdir -p "$tmp/r/creds/claude"; rm -f "$tmp/r/creds/alpha/claude/token"; echo t2 >"$tmp/r/creds/claude/token"
+[[ $(rm_ token alpha) == moved && $(cat "$tmp/r/creds/alpha/claude/token") == t2 ]]
+echo "== agent-credentials"
+mkdir -p "$tmp/ac/bin" "$tmp/ac/creds/alpha/claude" "$tmp/ac/creds/beta"
+printf '#!/bin/sh\ncat >"%s/ac/out-$2"\n' "$tmp" >"$tmp/ac/bin/barre"; chmod +x "$tmp/ac/bin/barre"
+echo "tok-alpha" >"$tmp/ac/creds/alpha/claude/token"
+ac() { MD_CREDENTIALS=$tmp/ac/creds PATH=$tmp/ac/bin:$PATH bash roles/credentials/files/agent-credentials aaaa0000 "$@"; }
+ac --instance alpha --claude 2>/dev/null
+grep -q 'Bearer tok-alpha' "$tmp/ac/out-aaaa0000"
+# An instance with no token is refused, and so is a claude token with no instance.
+! ac --instance beta --claude 2>"$tmp/ac/err"
+grep -q "creds/beta/claude/token" "$tmp/ac/err"
+! ac --claude 2>/dev/null
+echo "== regisseur.yml installs agent-credentials"
+grep -q "role: credentials" roles/regisseur/meta/main.yml && grep -q "dest: /usr/local/sbin/agent-credentials" roles/credentials/tasks/main.yml
+echo "== the sudoers template"
+ansible-playbook -i localhost, tests/sudoers.yml
 echo "== vm_storage"
 ansible-playbook -i localhost, tests/vm_storage.yml
 echo "== release_asset"

@@ -31,7 +31,7 @@ machinesdancing_components: [jete, barre, mime]
 # regisseur_github_app: my-regisseur
 
 # The instances on this host, by name (the `name` in each instance.toml): each
-# gets its own mime, mime@NAME. Leave it out for the one instance of the
+# gets its own mime and regisseur, mime@NAME and regisseur@NAME. Leave it out for the one instance of the
 # variables above, whose name is read from the checkout MD_INSTANCE names
 # (scripts/install-* and scripts/deploy set it from
 # ~/.config/machinesdancing/instance). Entries: name, repo, github_app.

@@ -20,7 +20,7 @@ webapp_port: 8080
 webapp_allowed_hosts: []
 
 # The viewer sockets, as the tools' roles make them.
-webapp_regisseur_socket: /run/regisseur/viewer.sock
+webapp_regisseur_socket: "/run/regisseur/{{ md_instance_list[0].name }}/viewer.sock"
 # The one instance's: several are a later step (docs/design/instances.md).
 webapp_mime_socket: "/run/mime/{{ md_instance_list[0].name }}/viewer.sock"
 webapp_barre_socket: /run/barre/viewer/viewer.sock

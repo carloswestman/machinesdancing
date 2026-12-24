@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # install-regisseur: builds regisseur (release) and installs it on the VM
-# hosts as a service, through ansible/regisseur.yml, running the instance
-# MD_INSTANCE is a checkout of. Arguments go to ansible-playbook, e.g.
+# hosts as a service, through ansible/regisseur.yml: regisseur@NAME for the
+# instance MD_INSTANCE is a checkout of, under its name (instance.toml's).
+# With md_instances in the inventory, it installs one for each entry. Arguments go to ansible-playbook, e.g.
 # --check --diff for a dry run, or --limit <host>.
 #
 # From the instance it reads its GitHub repo (the checkout's origin) and
