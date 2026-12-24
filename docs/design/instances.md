@@ -250,10 +250,11 @@ Not for a new repo of the same owner: that's a `[[repos]]` entry.
 | Instance config | Per instance | Its own repo, owned by whoever owns the code it governs |
 | Work repo | Per instance | Next to its instance repo, same owner |
 | GitHub Apps | Per instance | Registered by the instance's owner, installed only on its repos. GitHub allows 100 Apps per account or organization; an instance needs a few |
-| Credentials | Per instance | On the host, under `/etc/machinesdancing/credentials/<instance>/`, the Claude token too |
+| Credentials | Per instance | On the host: the Claude token under `/etc/machinesdancing/credentials/<instance>/`; GitHub App keys under their instance-prefixed names |
 | regisseur | Per instance | One process each (below) |
-| jete, barre, mime | Shared | One of each per host |
-| Slots | Shared | The host's, in its configuration (below) |
+| jete, barre | Shared | One of each per host |
+| mime | Per instance | One each, on the host (below) |
+| Slots | Shared | The host's, kept by jete (below) |
 | Web app | Shared | One app, an instance picker, and an "All" view |
 
 What keeps instances apart is credentials and egress, not where their files are: an agent of one
@@ -262,42 +263,91 @@ who may change those rules.
 
 ### Two instances on one host
 
-> Superseded by [pool.md](pool.md): hosts form one owner's pool, with slots per host, and
-> instances run on the pool. What follows still holds for one host: regisseur once per instance,
-> mime and the viewer sockets carrying the instance.
+The first step of the pool's P2 ([pool.md](pool.md#milestones)), on one host, before the second host
+joins. Designed, not built.
 
-Instances share a host when it has the memory for both. Its services:
+**The rule: each instance gets its own process wherever a process holds its state, and shares a
+process only where state is kept per VM.** Kept apart by the operating system, not by a filter in
+the code: a bug in one instance's tools can't hand its messages or tickets to the other.
 
-- **jete and barre** work per VM and read no instance: each VM gets its rules and credentials when
-  it boots. They serve every instance as they are.
-- **mime** is configured per VM too, so an agent reaches only its own channels. But `human` and
-  `system` are one endpoint each on the bus, and its record and viewer socket hold every
-  instance's messages. Endpoints and messages carry their instance, and the viewer socket is
-  read per instance.
-- **regisseur** runs once per instance, as a systemd template (`regisseur@<instance>`), each with
-  its own App, configuration (`/etc/regisseur/<instance>.toml`), state
-  (`/var/lib/regisseur/<instance>`) and socket (`/run/regisseur/<instance>`). One instance's bug,
-  crash, rule or reload leaves the other alone, and none of them needs to know about the others.
-- **The web app** connects to each regisseur's socket, and its instance picker chooses between
-  them.
+| Part | Shared or per instance | Why |
+|---|---|---|
+| jete | Shared | Per VM. Each regisseur already acts only on the VMs it recorded: `reconcile_vms` and `remove` loop over its own agents, and VM ids are random. |
+| barre | Shared | Per VM, keyed by address: each VM's policy and credentials come with it and go with it. Its log holds every instance's VMs; the web app shows each instance its own. |
+| mime | **Per instance**, `mime@<instance>` | It holds an instance's conversation: one `system` inbox that regisseur reads and acknowledges, one `human`, one record, one viewer socket. Shared, two regisseurs would acknowledge each other's messages, and the viewer would show and answer across instances. Each VM's listener is in its own jail, so two mimes don't collide: each attaches only its instance's VMs. |
+| regisseur | Per instance, `regisseur@<instance>` | As before: one instance's crash, reload or rule leaves the other alone. |
+| The web app | Shared, one app | It reads each instance's sockets, with an instance picker. |
+| Slots | **The host's, kept by jete** | Below. |
 
-Slots are the host's memory, not an instance's budget, so `max_agents` moves from
-`[regisseur]` in the instance to the host's configuration. Every instance draws from one pool:
-each regisseur takes a slot before it boots a VM and gives it back when the VM is removed, through
-a lock per slot in `/run/machinesdancing/slots`. An instance can set a cap of its own below the
-host's, so one busy instance can't take every slot:
+This changes the pool's bus: one mime **per instance** for the pool, not one for every instance.
+Each relay forwards a VM's messages to the mime of the instance that placed it.
 
-```toml
-# The host's configuration, from Ansible
-[slots]
-total = 6
+**Slots.** Today each regisseur counts its own agents against its own `max_agents`, so two
+instances could run twice the host's VMs. The host's count belongs to the host: jete knows every VM
+running on it.
+- `jete run` and `jete start` refuse when the host already runs its `max_vms`, set by Ansible from the
+  host's memory budget. They check under the allocation lock they already take, or in the daemon
+  ([M3, second part](jete.md#m3-second-part-the-daemon)) once it owns the allocations.
+- `jete ls --json` reports `max_vms` and how many run.
+- regisseur takes a refusal as "no slot": the ticket waits, as it does at `max_agents` now.
+- An instance keeps `max_agents` as a cap of its own, so one busy instance can't take every slot.
+- Stopped (parked) VMs don't count. Waking one takes a slot like booting one.
+- This is the pool's model too: regisseur asks each host for its free slots.
 
-# instance.toml
-[regisseur]
-max_agents = 4                       # optional: this instance's cap, at most the host's
-```
+**Names.** The instance's `name` in `instance.toml` is its key everywhere:
+- `/etc/regisseur/<name>.toml`, `/var/lib/regisseur/<name>`, `/run/regisseur/<name>/`
+- `/var/lib/mime/<name>`, `/run/mime/<name>/`
+- `/etc/machinesdancing/credentials/<name>/claude/token`, so two instances can use two model accounts
 
-With one instance on a host, nothing changes but where `total` is set.
+GitHub Apps keep their flat names under `credentials/`: `new-instance` already prefixes them with the
+instance's name.
+
+**The commands on the host:**
+- `regisseur` and `mime` take `--instance NAME`, which picks the sockets above. With one instance on
+  the host it may be left out.
+- Each sudoers line names its instance's socket, not an environment variable, which `sudo` drops.
+- `barre-vm rm` detaches the VM from the mime it was attached to.
+
+**One regisseur user, for now.** Both regisseurs run as `regisseur`, so a bug in one could reach the
+other's VMs through `sudo jete exec`. Same owner, same host, same tools: accepted for this step. A user
+per instance, with jete's daemon checking which VMs a connection may touch, is the fix when an
+instance with another owner needs it (pool.md: another owner gets a pool of its own anyway).
+
+**Moving the existing instance.** The host's one instance today becomes `regisseur@<its name>`. A
+deploy stops regisseur and mime, moves `/var/lib/regisseur` and `/var/lib/mime` into the instance's
+directories, and starts both under the new names. Parked agents keep their records, VMs and inboxes,
+and wake as before.
+
+**The web app:**
+- Its configuration lists instances, each with its regisseur and mime sockets. barre's socket stays one.
+- Every route that reads or sends takes the instance: `/api/i/<name>/tickets`, `/api/i/<name>/stream`
+  and the rest. The picker chooses, and the URL keeps the choice.
+- barre's log is filtered to the instance's VMs.
+- A ticket's thread is matched by the full URL of its work repo's ticket file, not by the ending
+  `/tickets/<id>.md`, which two work repos can share.
+
+**Tickets, in order.** Each leaves one instance working as before:
+
+1. **Host slots in jete.** `max_vms`, the refusal, regisseur's handling of it. After `jete-serve`.
+2. **mime per instance.** `mime@.service`, `--instance` on the client commands, regisseur and
+   barre-vm passing the socket, the sudoers lines.
+3. **regisseur per instance.** `regisseur@.service`, `--instance`, per-instance paths and Claude
+   token, Ansible's list of instances (`regisseur_instances`), `install-regisseur` and `deploy` looping
+   over it, and moving the existing instance. Ships with 2 in one deploy.
+4. **The web app per instance.** Config, routes, picker, filtered egress, thread matching.
+5. **The drill.** A second instance on the host, from `scripts/new-instance`, with its own sample
+   repo and Apps.
+
+**Done when** (the drill):
+- Two instances run on one host, each with its regisseur and mime.
+- A ticket in each runs to review at the same time.
+- The host's slots hold across both: with `max_vms` 3 and three agents running, a fourth ticket in
+  either instance waits.
+- Neither sees the other's tickets, messages or egress in the web app, `regisseur ls` or
+  `mime log`.
+- An agent of one can't message the other's agents (mime refuses: no such VM).
+- Each instance's agents use their own instance's Claude token.
+- Restarting one regisseur leaves the other's agents running.
 
 ## Credentials
 
