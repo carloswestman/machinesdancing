@@ -39,7 +39,7 @@ This is a starting design, for review before any code.
 
 | Topic | Decision |
 |---|---|
-| Packaging | Its own crate and binary, `regisseur`, run as a systemd service on the host. Not part of jete: jete has no daemon, and jete must never depend on it. |
+| Packaging | Its own crate and binary, `regisseur`, run as a systemd service on the host. Not part of jete: jete's daemon (`jete serve`) knows nothing of regisseur, and jete must never depend on it. |
 | Privilege | Its own user. A sudoers file (from Ansible) lets it run exactly the commands it needs as root, and nothing else. See [Running it](#running-it). |
 | Workflow engine | Our own, small, as a reconcile loop. Not Temporal or another engine. See [Why not a workflow engine](#why-not-a-workflow-engine). |
 | Lifecycle | A workflow: stages, each a role doing something, with a condition for when it's finished. Step 7 has one workflow, built in, the [lifecycle](#the-lifecycle) below. Workflows the instance declares come with the second role ([Later](#later-and-how-it-fits)). |

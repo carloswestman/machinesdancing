@@ -1,0 +1,30 @@
+# {{ ansible_managed }}
+[Unit]
+Description=jete, the VM manager
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+# Root, since the jailer starts as root. It owns the host's VMs and serves the
+# `jete` command on /run/jete/jete.sock: mode 0660, group {{ jete_group }}.
+ExecStart=/usr/local/bin/jete serve --group {{ jete_group }}
+Restart=on-failure
+RestartSec=2
+
+# VMs outlive the service: the jailer puts each Firecracker process in its own
+# cgroup (/sys/fs/cgroup/jete/<id>), outside this unit's, and only the daemon
+# itself is stopped. What a restart ends is the sessions in progress.
+KillMode=process
+
+# The socket's directory.
+RuntimeDirectory=jete
+RuntimeDirectoryPreserve=yes
+RuntimeDirectoryMode=0755
+
+# The usual umask: jete writes a VM's jail with it, which the VM's own user
+# must read.
+UMask=0022
+
+[Install]
+WantedBy=multi-user.target

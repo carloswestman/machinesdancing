@@ -1,3 +1,11 @@
 # The jete binary to install, built on the Mac (scripts/install-jete builds
 # it first). A release build for the host's target.
 jete_binary: "{{ playbook_dir }}/../target/x86_64-unknown-linux-musl/release/jete"
+
+# The group that may use jete's socket. Being in it is the power of
+# `sudo jete`: run VMs, run commands as root in any of them, remove them. So
+# only the admin and regisseur's user are in it.
+jete_group: jete
+
+# The admin who may use `jete` without sudo: the user Ansible logs in as.
+jete_admin_user: "{{ ansible_user | default('') }}"

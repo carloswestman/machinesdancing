@@ -167,7 +167,7 @@ before an earlier one has run, so it can't predict everything. The second applie
 `host.yml` runs the optional roles you turned on (none, so far), then machinesdancing's
 `site.yml`. That sets up the VMs' routing and firewall rules, VM storage, Firecracker and the
 jailer, and the credentials directory; downloads the release's binaries (jete, barre, mime), checks
-them against the release's `SHA256SUMS`, installs them as services; downloads the guest kernel; and
+them against the release's `SHA256SUMS`, installs them as services (jete's is `jete.service`, which owns the VMs; the `jete` command talks to it on `/run/jete/jete.sock`, for root and the `jete` group, which the SSH user is added to); downloads the guest kernel; and
 **builds the guest image on the host, which takes about 40 minutes** the first time (most of it downloading packages from Ubuntu's snapshot service, slower than the archive; `ROOTFS_MIRROR` can point at a local caching proxy of it). The
 playbook is safe to run again: it changes only what's different.
 
@@ -214,7 +214,7 @@ Read the `FAILED` line first. Then, on the host:
 
 | Failing | Look at |
 |---|---|
-| 1, the µVM doesn't boot | `ls /dev/kvm` (see [requirements](#requirements)); `sudo systemctl status barre` and `sudo journalctl -u barre -n 50`; `df -h /var/lib/vms` for room on VM storage; that the guest image exists (below). jete isn't a service, so it has no journal: the task's error message carries its output. While a VM is still there (`sudo jete ls`), its console log and jete's record of it are in `/var/lib/vms/state/<id>/`. The smoke test removes its VM when it ends. |
+| 1, the µVM doesn't boot | `ls /dev/kvm` (see [requirements](#requirements)); `sudo systemctl status barre` and `sudo journalctl -u barre -n 50`; `df -h /var/lib/vms` for room on VM storage; that the guest image exists (below). jete is a service: `sudo systemctl status jete` and `sudo journalctl -u jete -n 50` (`jete` says "no jete daemon" when it isn't running). While a VM is still there (`sudo jete ls`), its console log and jete's record of it are in `/var/lib/vms/state/<id>/`. The smoke test removes its VM when it ends. |
 | 1, the guest image is missing | The 20-minute build in `host.yml` didn't finish. Run `ansible-playbook host.yml` again from the inventory; add `-e guest_image_rebuild=true` to rebuild it. |
 | 2, barre doesn't let the name through | The network is the likelier cause: the host can't reach the site (`ssh "$MD_HOST" curl -sI https://example.com`), or DNS is down. Then `sudo barre ls` and `sudo journalctl -u barre -n 50`. |
 | 3, barre doesn't refuse | If 2 passed too, barre is allowing what it shouldn't: `sudo barre ls`, `sudo journalctl -u barre -n 50`, and open an issue. |

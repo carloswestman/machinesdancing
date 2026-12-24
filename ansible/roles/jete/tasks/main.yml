@@ -1,4 +1,5 @@
-# Installs the jete CLI from the release or from a build on the Mac. site.yml installs it for a
+# Installs jete from the release or from a build on the Mac, and runs it as a service: `jete serve`
+# owns the host's VMs, and the `jete` command is its client. site.yml installs it for a
 # release; a build on the Mac goes through jete.yml (scripts/install-jete).
 - name: Get jete, from the release or the build
   ansible.builtin.include_role:
@@ -16,3 +17,42 @@
     group: root
     mode: "0755"
   when: release_asset_ready
+  notify: Restart jete
+
+- name: Create the group that may use jete's socket
+  ansible.builtin.group:
+    name: "{{ jete_group }}"
+    system: true
+
+- name: Let the admin use jete without sudo
+  ansible.builtin.user:
+    name: "{{ jete_admin_user }}"
+    groups: "{{ jete_group }}"
+    append: true
+  when: jete_admin_user not in ['', 'root']
+
+- name: Install the jete service
+  ansible.builtin.template:
+    src: jete.service.j2
+    dest: /etc/systemd/system/jete.service
+    owner: root
+    group: root
+    mode: "0644"
+  register: jete_unit
+  notify: Restart jete
+
+# A dry run of a first install has no unit to start.
+- name: Run jete
+  when: not (ansible_check_mode and jete_unit is changed)
+  ansible.builtin.systemd_service:
+    name: jete
+    enabled: true
+    state: started
+    daemon_reload: true
+
+# Later roles and tasks run `jete`: they need the socket.
+- name: Wait for jete's socket
+  when: not ansible_check_mode
+  ansible.builtin.wait_for:
+    path: /run/jete/jete.sock
+    timeout: 30

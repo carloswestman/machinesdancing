@@ -17,6 +17,8 @@ use crate::vm::Host;
 
 /// How many images besides the current ones are kept to roll back to.
 pub const DEFAULT_KEEP: usize = 2;
+/// Where the root filesystem images are.
+pub const DEFAULT_DIR: &str = "/var/lib/vms/images/rootfs";
 
 /// Why an image stays.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -209,6 +211,41 @@ pub fn remove(dir: &Path, plan: &Plan) -> io::Result<u64> {
         }
     }
     Ok(freed)
+}
+
+/// Prunes `dir` (or only plans to, with `dry_run`) and returns what jete
+/// prints: a line for each image kept or removed, and a total.
+pub fn prune(host: &Host, dir: &Path, keep: usize, dry_run: bool) -> io::Result<Vec<String>> {
+    let listing = list_dir(dir)?;
+    let used = in_use(host, dir)?;
+    let plan = plan(&listing, &used, keep);
+    if let Some(why) = &plan.refused {
+        return Err(io::Error::other(why.clone()));
+    }
+    let mut lines = Vec::new();
+    for (name, why) in &plan.keep {
+        lines.push(format!("keep    {name}  ({why})"));
+    }
+    for name in &plan.remove {
+        let verb = if dry_run { "would remove" } else { "remove" };
+        lines.push(format!("{verb} {name}  (and {})", manifest_name(name)));
+    }
+    if dry_run {
+        lines.push(format!(
+            "dry run: {} kept, {} would be removed",
+            plan.keep.len(),
+            plan.remove.len()
+        ));
+        return Ok(lines);
+    }
+    let freed = remove(dir, &plan)?;
+    lines.push(format!(
+        "{} kept, {} removed, {:.1} GiB freed",
+        plan.keep.len(),
+        plan.remove.len(),
+        freed as f64 / (1u64 << 30) as f64
+    ));
+    Ok(lines)
 }
 
 /// Where the manifest of `name` is, for reports.
