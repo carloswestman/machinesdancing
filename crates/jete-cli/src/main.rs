@@ -10,6 +10,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use jete::agent::{self, AGENT_PORT};
+use jete::images;
 use jete::net::{Cidr, NetSpec};
 use jete::vm::{self, Host, Spec, Vm};
 use jete_protocol::{Exec, ExitStatus, WindowSize};
@@ -95,6 +96,27 @@ enum Command {
     Rm {
         #[arg(required = true)]
         ids: Vec<String>,
+    },
+    /// Manage root filesystem images.
+    #[command(subcommand, alias = "image")]
+    Images(ImagesCommand),
+}
+
+#[derive(Subcommand)]
+enum ImagesCommand {
+    /// Remove old root filesystem images and their manifests. Keeps the image
+    /// the ubuntu-<version>.ext4 link points at, the newest others to roll
+    /// back to, and every image a VM's record names, running or stopped.
+    Prune {
+        /// How many images besides the current and the VMs' to keep
+        #[arg(long, default_value_t = images::DEFAULT_KEEP)]
+        keep: usize,
+        /// Only print what would be removed
+        #[arg(long)]
+        dry_run: bool,
+        /// The image directory
+        #[arg(long, default_value = "/var/lib/vms/images/rootfs")]
+        dir: PathBuf,
     },
 }
 
@@ -257,6 +279,9 @@ async fn run(command: Command) -> io::Result<i32> {
             let vm = running(&host, &id)?;
             shell(&vm).await
         }
+        Command::Images(ImagesCommand::Prune { keep, dry_run, dir }) => {
+            prune(&host, &dir, keep, dry_run)
+        }
         Command::Rm { ids } => {
             let mut failed = false;
             for id in ids {
@@ -271,6 +296,38 @@ async fn run(command: Command) -> io::Result<i32> {
             Ok(i32::from(failed))
         }
     }
+}
+
+fn prune(host: &Host, dir: &std::path::Path, keep: usize, dry_run: bool) -> io::Result<i32> {
+    let listing = images::list_dir(dir)?;
+    let used = images::in_use(host, dir)?;
+    let plan = images::plan(&listing, &used, keep);
+    if let Some(why) = &plan.refused {
+        return Err(io::Error::other(why.clone()));
+    }
+    for (name, why) in &plan.keep {
+        println!("keep    {name}  ({why})");
+    }
+    for name in &plan.remove {
+        let verb = if dry_run { "would remove" } else { "remove" };
+        println!("{verb} {name}  (and {})", images::manifest_name(name));
+    }
+    if dry_run {
+        println!(
+            "dry run: {} kept, {} would be removed",
+            plan.keep.len(),
+            plan.remove.len()
+        );
+        return Ok(0);
+    }
+    let freed = images::remove(dir, &plan)?;
+    println!(
+        "{} kept, {} removed, {:.1} GiB freed",
+        plan.keep.len(),
+        plan.remove.len(),
+        freed as f64 / (1u64 << 30) as f64
+    );
+    Ok(0)
 }
 
 fn running(host: &Host, id: &str) -> io::Result<Vm> {

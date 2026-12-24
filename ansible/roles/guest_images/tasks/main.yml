@@ -178,6 +178,30 @@
         group: root
         mode: "0644"
 
+    # Each build leaves the old image behind. jete keeps the current one,
+    # the newest few, and those VM records name.
+    - name: Prune old guest images
+      ansible.builtin.command: "/usr/local/bin/jete images prune --keep {{ guest_images_keep }}"
+      register: guest_images_pruned
+      changed_when: "' 0 removed' not in guest_images_pruned.stdout"
+
+    - name: Say what was pruned
+      ansible.builtin.debug:
+        var: guest_images_pruned.stdout_lines
+
+    # A marker names its image's path; with the image gone, the version has
+    # none, and the next run builds it.
+    - name: Drop the markers of images that are gone
+      ansible.builtin.shell: |
+        for f in .built-*; do
+          [ -e "$f" ] || continue
+          [ -e "$(cat "$f")" ] || { rm -f -- "$f"; echo "$f"; }
+        done
+      args:
+        chdir: "{{ guest_rootfs_dir }}"
+      register: guest_images_markers
+      changed_when: guest_images_markers.stdout != ''
+
   always:
     - name: Remove the build directory
       ansible.builtin.file:
