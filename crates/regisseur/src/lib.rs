@@ -14,6 +14,7 @@ pub mod events;
 pub mod github;
 pub mod harness;
 pub mod host;
+pub mod inbox;
 pub mod instance;
 pub mod instructions;
 pub mod lifecycle;
