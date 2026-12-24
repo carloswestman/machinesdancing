@@ -790,6 +790,30 @@ async fn the_stream_resumes_from_last_event_id() {
 }
 
 #[tokio::test]
+async fn the_stream_carries_barres_lines_with_their_cursor() {
+    let s = start("stream-barre", &[]).await;
+    let lines: Vec<Value> = (1..=2)
+        .map(|i| json!({"id": format!("B{i}"), "vm": "vmA", "decision": "refuse"}))
+        .collect();
+    fake(&s.sock("barre"), move |req| follow(&req, &lines));
+    let mut ev = s.stream("/api/stream", &[("Last-Event-ID", "b=B0")]).await;
+    let mut got = Vec::new();
+    while got.len() < 2 {
+        let e = ev.next().await;
+        if e.name.as_deref() == Some("barre") {
+            got.push(e);
+        }
+    }
+    assert_eq!(got[0].data["id"], "B1");
+    assert_eq!(got[0].data["source"], "barre");
+    assert!(
+        got[1].id.as_deref().unwrap().ends_with(";b=B2"),
+        "{:?}",
+        got[1].id
+    );
+}
+
+#[tokio::test]
 async fn the_stream_asks_again_from_its_cursor_when_a_socket_goes_and_comes_back() {
     let s = start("reconnect", &[]).await;
     let asked = Arc::new(Mutex::new(Vec::new()));

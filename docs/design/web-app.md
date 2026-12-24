@@ -183,7 +183,7 @@ JSON for reads, SSE for streams, the same origin as the app. Names are a sketch.
 | `GET /api/tickets`, `/api/tickets/:id` | regisseur's `ls` and `show`. `/api/tickets?finished=N` (0 to 200, 20 by default) also lists the N most recently finished tickets, newest first, after the others; the tickets view shows them below, quieter, each opening its ticket view |
 | `GET /api/tickets/:id/messages` | The ticket's conversation: mime's record, for the ticket's agents and `system`/`human` messages with its refs |
 | `GET /api/tickets/:id/events` | The ticket's timeline: its events from regisseur's record, oldest first, as recorded (`{ticket, events, truncated}`): `ticket.seen`, `ticket.state` (`from`, `to`, `by`, `why`, `kind`, `via`), `agent.spawned` (with its budget) and `agent.removed`, `turn.started`, `turn.ended` (seconds, tokens and their split), `not-ready` (`kind`), `review`, `conflict`, `branch.updated` and `error`. A field an event from before #84 lacks is absent, never made up. `404` for a ticket regisseur doesn't know (it is asked `show`, which reads no record); `503` while the first read of the record isn't done. Answered from the aggregates `/api/metrics` holds: each ticket keeps these events (at most 2000, newest kept, then `truncated` is `true`), added on the first read and by `follow`, dropped with the ticket when it is older than the window; a request reads no record |
-| `GET /api/stream` | SSE: regisseur's events and mime's records, merged, each with its source and id |
+| `GET /api/stream` | SSE: regisseur's events, mime's records and barre's lines, merged, each with its source and id (the cursor, `r=…;m=…;b=…`, covers all three). The one stream a tab follows ([below](#one-stream-per-browser)) |
 | `GET /api/history?day=YYYY-MM-DD` | One UTC day of regisseur's events and mime's record, for the replay of W4 (below): `lines`, each `{source, id, event}` as `/api/stream` sends them, merged by time (regisseur's first at a tie), and `barre`, which holds barre's refusals of that day as far as barre still keeps them (`available`, `since`, `kept_lines`, `lines`, and the same `note` as `/api/metrics`: barre has no record, so a day past its few thousand lines in memory is missing). Read-only, behind the same Host and Origin check. `400` for anything but a real date; `503`/`502` as the other reads when regisseur or mime can't answer (barre being down only says so in `barre`). At most 50 000 lines of regisseur's and mime's together (`cap`; `truncated` says the day had more, and what is returned is its first). Read as the dashboard reads the records: pages of 1000 from a start id made from the day's first millisecond, until a page is short or a line is past the day, so a day costs one call per 1000 lines per tool, and barre's lines come from the 30-second cache `/api/metrics` uses, not a call of their own |
 | `GET /api/egress?vm=ID`, `/api/egress/stream` | barre's `recent` and `follow`, per VM |
 | `GET /api/metrics?range=1d\|7d\|30d` | The dashboard's numbers ([below](#the-views)), 7 days by default (`400` for another range). Answered from aggregates held in memory, built on start from the last 30 days of regisseur's event record and mime's record and kept current from `follow`: a request reads no record. A range is the last N UTC days, today included. Each section (`throughput`, `cycle`, `usage`, `blocked`, `failed_ready`, `refusals.mime`, `refusals.barre`) says `available` and, if not, which tool (`unavailable`) it waits for; `sources` says whether each tool answers now; what a pre-#84 event can't give is counted (`gaps`, `post84_since`, `interrupted_turns`), not guessed |
@@ -620,7 +620,7 @@ old code.
 
 - **The live graph** (`web/src/graph.ts`, `graphDraw.ts`, `components/GraphPage.tsx`). The tickets
   page moved to `/tickets`; `/` is the graph. One store, `GraphStore`, is fed the same
-  `{source, id, event}` lines whether they come from `/api/stream` (and `/api/egress/stream`) or
+  `{source, id, event}` lines whether they come from `/api/stream` or
   from `?replay=`; it keeps the agents, the edges' recent counts, what's waiting and what was
   refused. Nodes are the human, `system`, barre (the egress end of the edges) and one per agent,
   which carries its ticket's id; edges are the agent's channels to the human and to `system`, and
@@ -680,7 +680,7 @@ old code.
   `/api/history` and kept while the page is open, at most 3 days (the least recently used goes
   first; today's is fetched again when it is older than 30 s and the moment is after it was
   fetched). Going back across midnight fetches the day before; playing past midnight fetches the
-  next. Going live resets the graph, reopens `/api/stream` and `/api/egress/stream` and asks the
+  next. Going live resets the graph, reopens `/api/stream` and asks the
   instance's list again. While the human drags, `graph.still` is on: nothing travels, states just
   change; with `prefers-reduced-motion` the bar works the same (it has no motion of its own). The
   bar's marks come from the same days (the last 24 hours' are fetched a moment after the page
@@ -699,7 +699,24 @@ old code.
   control, nothing written, no live stream opened, and the page says it is a replay. A real day is
   `GET /api/history`; the generated one is `web/scripts/generate-day.ts`, seeded and made up (no
   instance's names or text), with up to 35 agents at once. Barre's refusals are played as `barre`
-  events, as `/api/egress/stream` sends them.
+  events, as `/api/stream` sends barre's lines.
+- **One stream per browser** (`web/src/shared.ts`). Over plain HTTP/1.1 a browser allows 6
+  connections to a server, and each tab used to hold two streams for good, so a third tab's
+  fetches queued for ever. Now a tab holds none of its own: the tabs of a browser take the Web
+  Lock `machinesdancing-stream` (`navigator.locks`), and the one that has it follows `/api/stream`
+  (barre's lines come on it as `barre` events, so that is the only stream) and posts every event
+  and the connection's state on a `BroadcastChannel` of the same name; the others show what it
+  posts, "live" included. The lock goes with the tab that holds it, closed or crashed; the next
+  tab in the queue gets it and follows with `Last-Event-ID` set to the last event id it saw, so the
+  server sends what came between, and a tab skips an id it has shown. A tab that opens later says
+  `hello` and the holder answers with the events it has had (up to 20 000), so the tab starts as
+  one that had been there; events that arrive before the answer wait for it (1.5 s at most, for the
+  case of no holder yet). Replay and time travel are each tab's own: they read `/api/history` and
+  feed that tab's graph, and going live joins the shared stream again. Without `navigator.locks` or
+  `BroadcastChannel` a tab follows on its own. The CSP is unchanged (no worker, no script from
+  elsewhere), and the server's checks on the stream are the same. Test:
+  `web/scripts/one-stream.test.ts` (6 tabs, then the holder closed).
+  `/api/egress/stream` stays for the command line; the page doesn't use it.
 - **The graph is drawn on a canvas** (open question 9, closed). Both drawings were built as spikes
   (`web/spike/`) on the same model, fed the generated day through the replay, and measured in a
   production build in headless Chromium with the main thread throttled 4× to stand for a laptop:

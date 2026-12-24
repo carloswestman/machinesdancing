@@ -394,10 +394,10 @@ http://ADDR:8080/` must fail, with barre's refusal in `journalctl -u barre`.
 
 The routes, all `GET`: `/api/tickets`, `/api/tickets/ID` (regisseur's `ls` and `show`),
 `/api/tickets/ID/messages` (mime's record: lines to or from the ticket's agents' VMs, and lines
-whose `refs` name the ticket), `/api/stream` (SSE of regisseur's events and mime's records), and
+whose `refs` name the ticket), `/api/stream` (SSE of regisseur's events, mime's records and barre's lines), and
 `/api/egress?vm=ID&n=N` and `/api/egress/stream?vm=ID` (barre's `recent` and `follow`). An event of
-`/api/stream` is named by its source (`regisseur`, `mime`), carries `{"source", "id", "event"}` as
-data, and has as its `id` the cursor after it, `r=<regisseur id>;m=<mime id>`, which the browser
+`/api/stream` is named by its source (`regisseur`, `mime`, `barre`), carries `{"source", "id", "event"}` as
+data, and has as its `id` the cursor after it, `r=<regisseur id>;m=<mime id>;b=<barre id>`, which the browser
 sends back as `Last-Event-ID` to resume. A stream also says `event: status` when a tool's socket
 goes or comes back, and asks it again every two seconds. A route whose tool's socket is missing is
 a 503 saying which tool.

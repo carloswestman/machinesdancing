@@ -69,9 +69,10 @@ export function backoff(failures: number, retry = 1000): number {
  * Follows `url` for good: when the connection fails or ends, waits and asks
  * again with `Last-Event-ID` set to the last id received. Returns a stop.
  */
-export function follow(url: string, h: StreamHandlers, fetchFn: typeof fetch = fetch): () => void {
+export function follow(url: string, h: StreamHandlers, fetchFn: typeof fetch = fetch, lastId?: string): () => void {
   const abort = new AbortController();
   const parser = new SseParser();
+  parser.lastId = lastId;
   let failures = 0;
   (async () => {
     while (!abort.signal.aborted) {

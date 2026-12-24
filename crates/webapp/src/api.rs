@@ -647,8 +647,10 @@ fn last_event_id(headers: &HeaderMap) -> Option<&str> {
     headers.get("last-event-id")?.to_str().ok()
 }
 
-/// regisseur's events and mime's records, merged. The id of an event is the
-/// cursor after it: `r=<regisseur id>;m=<mime id>`.
+/// regisseur's events, mime's records and barre's lines, merged: the one
+/// stream a tab follows. The id of an event is the cursor after it:
+/// `r=<regisseur id>;m=<mime id>;b=<barre id>` (a part is empty until its
+/// source has sent a line; barre, without a cursor, starts from now).
 fn stream(app: &Arc<App>, headers: &HeaderMap) -> Resp {
     let mut cursor = Cursor::new();
     for part in last_event_id(headers).unwrap_or_default().split(';') {
@@ -658,6 +660,9 @@ fn stream(app: &Arc<App>, headers: &HeaderMap) -> Resp {
             }
             Some(("m", id)) if sse::valid_id(id) => {
                 cursor.insert("mime", id.to_string());
+            }
+            Some(("b", id)) if sse::valid_id(id) => {
+                cursor.insert("barre", id.to_string());
             }
             _ => {}
         }
@@ -681,11 +686,21 @@ fn stream(app: &Arc<App>, headers: &HeaderMap) -> Resp {
             upstream: app.mime.clone(),
             request: Box::new(|after| after_request("follow", after, None)),
         },
+        Source {
+            name: "barre",
+            upstream: app.barre.clone(),
+            request: Box::new(|after| after_request("follow", after, None)),
+        },
     ];
     sse::response(app, sources, cursor, |c| {
         let part =
             |k: &str, name: &str| c.get(name).map_or(String::new(), |id| format!("{k}={id}"));
-        format!("{};{}", part("r", "regisseur"), part("m", "mime"))
+        format!(
+            "{};{};{}",
+            part("r", "regisseur"),
+            part("m", "mime"),
+            part("b", "barre")
+        )
     })
 }
 
