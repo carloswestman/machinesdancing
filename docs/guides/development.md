@@ -88,7 +88,9 @@ The daemon owns the VMs and listens on `/run/jete/jete.sock` (mode 0660, group `
 `jete` command is its client, so it needs the socket, not root: the SSH user is in the `jete` group, or use
 `sudo`. With no daemon, `jete` says so and exits 1 (`sudo systemctl status jete`, `sudo journalctl -u jete`).
 Restarting the service (an upgrade does) leaves VMs running and stopped ones stopped, and ends sessions in
-progress. `--socket PATH` or `JETE_SOCKET` points the client at another socket.
+progress: regisseur's `sudo jete exec` for an agent's turn is one, so a deploy that restarts jete cuts
+the turns in progress short, and `scripts/deploy` asks first, as it does for regisseur (`--yes` skips the
+question). `--socket PATH` or `JETE_SOCKET` points the client at another socket.
 
 ```bash
 id=$(sudo jete run)              # boots a VM; prints its id, and "ready in N ms" on stderr
@@ -462,7 +464,7 @@ It maps the changed paths to components and runs their `install-*` scripts in de
 Each host keeps the last deployed commit in `/var/lib/machinesdancing/deployed`, written once every
 install has passed, so a failed deploy is simply run again. With no record yet it installs
 everything; `--since COMMIT` tells it where the hosts are instead. `--all` and `--only NAME` choose
-by hand. Before restarting regisseur while an agent is in a turn, it asks (`--yes` doesn't); the
+by hand. Before restarting regisseur or jete while an agent is in a turn, it asks (`--yes` doesn't); the
 agent is told its turn was cut short and carries on. It doesn't rebuild the guest image or apply
 `site.yml`: it says when they changed. regisseur's instance is `MD_INSTANCE`, or the path in
 `~/.config/machinesdancing/instance`:
