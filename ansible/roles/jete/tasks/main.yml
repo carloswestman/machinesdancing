@@ -55,7 +55,7 @@
     group: root
     mode: "0644"
     content: |
-      # {{ ansible_managed }}
+      # Written by Ansible (machinesdancing's jete role); edits are overwritten.
       # The most VMs the host runs at once: jete refuses `run` and `start` past it.
       max_vms = {{ jete_max_vms_set }}
   when: jete_max_vms_set | string != ''

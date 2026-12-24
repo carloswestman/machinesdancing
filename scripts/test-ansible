@@ -62,6 +62,9 @@ grep -q "creds/beta/claude/token" "$tmp/ac/err"
 ! ac --claude 2>/dev/null
 echo "== regisseur.yml installs agent-credentials"
 grep -q "role: credentials" roles/regisseur/meta/main.yml && grep -q "dest: /usr/local/sbin/agent-credentials" roles/credentials/tasks/main.yml
+echo "== ansible_managed only in templates"
+# It's defined for templates only: in a task's content it fails at run time.
+! grep -rn "ansible_managed" roles/*/tasks
 echo "== the sudoers template"
 ansible-playbook -i localhost, tests/sudoers.yml
 ansible-playbook -i localhost, tests/webapp_config.yml
