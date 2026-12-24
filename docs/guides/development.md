@@ -638,3 +638,13 @@ Mac and install through the same roles, and `scripts/build-rootfs` builds the im
 - Work on a branch and open a pull request. Nothing goes to `main` directly.
 - What machinesdancing installs on a host changes only through `ansible/`; the rest of the machine through your inventory. Never edit configuration on the host by hand.
 - Secrets never live in the repo. See *Environment variables* in [`ansible/README.md`](../../ansible/README.md).
+
+## The several-tabs test
+
+`web/scripts/one-stream.test.ts` (6 tabs of one browser share one stream) runs in `npm test` only
+when `CHROMIUM` is set; it builds the app into a temporary directory itself. After
+`npx playwright-core install chromium`:
+
+```sh
+CHROMIUM=$(node -e 'import("playwright-core").then(p=>console.log(p.chromium.executablePath()))') node --test scripts/one-stream.test.ts
+```

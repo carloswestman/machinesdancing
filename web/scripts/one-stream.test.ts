@@ -25,17 +25,23 @@ test("6 tabs of one browser share one stream", { skip: process.env.CHROMIUM ? fa
   const asked: (string | undefined)[] = [];
   let n = 0;
   const log: string[] = [];
+  // While set, a request for the stream waits: nobody holds the stream in the meantime.
+  let gate: Promise<void> | undefined;
+  const serve = (res: ServerResponse, cursor: string | undefined) => {
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
+    res.write(": open\n\n");
+    // As the real server does: what came after the cursor.
+    const from = Number(/^r=R(\d+);/.exec(cursor ?? "")?.[1] ?? 0);
+    for (const [i, frame] of log.entries()) if (i + 1 > from) res.write(frame);
+    open.add(res);
+    res.on("close", () => open.delete(res));
+  };
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://x");
     if (url.pathname === "/api/stream") {
-      asked.push(req.headers["last-event-id"] as string | undefined);
-      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
-      res.write(": open\n\n");
-      // As the real server does: what came after the cursor.
-      const from = Number(/^r=R(\d+);/.exec(asked[asked.length - 1] ?? "")?.[1] ?? 0);
-      for (const [i, frame] of log.entries()) if (i + 1 > from) res.write(frame);
-      open.add(res);
-      res.on("close", () => open.delete(res));
+      const cursor = req.headers["last-event-id"] as string | undefined;
+      asked.push(cursor);
+      void (gate ?? Promise.resolve()).then(() => serve(res, cursor));
       return;
     }
     if (url.pathname.startsWith("/api/")) {
@@ -89,10 +95,18 @@ test("6 tabs of one browser share one stream", { skip: process.env.CHROMIUM ? fa
     // Close the tab holding the stream; one of the others takes over, and an event sent meanwhile reaches the rest once.
     const before = asked.length;
     const holder = pages[0]; // the first to ask for the lock holds it
+    let release = () => {};
+    gate = new Promise<void>((r) => (release = r));
     await holder.close();
     const rest = pages.slice(1);
+    // Nobody holds the stream while the server still sees the old connection: wait for it to go.
+    await until("the old stream closed", async () => open.size === 0, 8000);
+    await until("the old stream closed", async () => open.size === 0, 8000);
     send("while-away");
-    await until("a new holder", async () => open.size === 1 && asked.length > before, 8000);
+    await until("another tab asking for the stream", async () => asked.length > before, 8000);
+    gate = undefined;
+    release();
+    await until("a new holder", async () => open.size === 1, 8000);
     send("after-takeover");
     await until("later events in every remaining tab", everyTab(rest, async (p) => (await count(p, "after-takeover → merged")) > 0));
     await new Promise((r) => setTimeout(r, 500));
