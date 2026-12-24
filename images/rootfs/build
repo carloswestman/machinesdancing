@@ -24,6 +24,16 @@
 #                  a local caching proxy of the snapshot). The suite, its
 #                  -updates and its -security pockets are all used, and are
 #                  the image's apt sources.
+#   ROOTFS_PACKAGES  extra Ubuntu packages for the image, comma- or space-
+#                  separated (e.g. "ruby ruby-dev libpq-dev"), added to the fixed
+#                  list below, from the same pinned snapshot. Names must match
+#                  ^[a-z0-9][a-z0-9+.-]*$, checked before anything is
+#                  downloaded (only the `main` component is in the image: a
+#                  package from universe is not found); empty (the default) adds nothing. The manifest
+#                  lists each with its installed version (extra-package lines).
+#                  A large toolchain may need more than the default
+#                  ROOTFS_SIZE. scripts/build-rootfs reads it from the host's
+#                  guest_image_packages in the inventory.
 #   RUST_VERSION   Rust release to include, with the musl target (the build
 #                  stops without it; scripts/build-rootfs passes
 #                  rust-toolchain.toml's)
@@ -85,6 +95,18 @@ zig_version=${ZIG_VERSION:-$pin_zig}
 zig_index=https://ziglang.org/download/index.json
 barre_ca=${BARRE_CA:-/etc/barre/ca.crt}
 
+# Extra packages: validated here, before anything is downloaded.
+extra_packages=()
+IFS=', ' read -r -a requested <<<"${ROOTFS_PACKAGES:-}"
+for pkg in "${requested[@]}"; do
+  [[ -n $pkg ]] || continue
+  if [[ ! $pkg =~ ^[a-z0-9][a-z0-9+.-]*$ ]]; then
+    echo "build: ROOTFS_PACKAGES: '$pkg' is not a package name (lowercase letters, digits, + . -)" >&2
+    exit 1
+  fi
+  [[ " ${extra_packages[*]:-} " == *" $pkg "* ]] || extra_packages+=("$pkg")
+done
+
 # systemd as init, udev for /dev, CA certificates for TLS, curl for HTTP
 # (agents need it, and the gateway's tests use it), git for the repos agents
 # work on, Python because agents reach for it for small edits and scripts.
@@ -95,6 +117,9 @@ barre_ca=${BARRE_CA:-/etc/barre/ca.crt}
 # to render legibly: Liberation (Arial, Times and Courier's metrics) and no more.
 chromium_packages=libasound2t64,libatk-bridge2.0-0t64,libatk1.0-0t64,libatspi2.0-0t64,libcairo2,libcups2t64,libdbus-1-3,libdrm2,libgbm1,libglib2.0-0t64,libnspr4,libnss3,libpango-1.0-0,libx11-6,libxcb1,libxcomposite1,libxdamage1,libxext6,libxfixes3,libxkbcommon0,libxrandr2,libfontconfig1,libfreetype6,fonts-liberation,fonts-dejavu-core
 packages=systemd-sysv,udev,ca-certificates,curl,git,python3,gcc,libc6-dev,$chromium_packages
+if ((${#extra_packages[@]})); then
+  packages+=,$(IFS=,; echo "${extra_packages[*]}")
+fi
 
 here=$(cd "$(dirname "$0")" && pwd)
 
@@ -276,6 +301,11 @@ cat "$work/rust.manifest" >> "$work/$name.manifest"
 echo "node $node_version sha256:$node_sum" >> "$work/$name.manifest"
 echo "chrome-headless-shell $chromium_version sha256:$chromium_sha256" >> "$work/$name.manifest"
 echo "zig $zig_version sha256:$zig_sum" >> "$work/$name.manifest"
+for pkg in "${extra_packages[@]}"; do
+  ver=$(awk -v p="$pkg" '$1 == p { print $2 }' "$work/$name.manifest")
+  [[ -n $ver ]] || { echo "build: extra package $pkg is not in the image (a virtual package?); name a real one" >&2; exit 1; }
+  echo "extra-package $pkg $ver" >> "$work/$name.manifest"
+done
 echo "ubuntu-mirror $mirror" >> "$work/$name.manifest"
 echo "barre-ca sha256:$(sha256sum "$barre_ca" | cut -d' ' -f1)" >> "$work/$name.manifest"
 

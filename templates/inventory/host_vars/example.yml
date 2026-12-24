@@ -26,6 +26,11 @@
 # Each agent VM's memory, in MiB.
 # barre_vm_mem_mib: 3072
 
+# --- Guest image -----------------------------------------------------------
+# Extra Ubuntu packages in the guest image, for the toolchains your repos need
+# (see docs/guides/getting-started.md). Rebuild the image after changing it.
+# guest_image_packages: [ruby, ruby-dev, libpq-dev, build-essential]
+
 # --- Optional roles (turn them on in host.yml; see README.md) ----------------
 # access: the login that keeps access, passwordless sudo.
 # admin_user: ubuntu

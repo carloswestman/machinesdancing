@@ -7,6 +7,10 @@
 # ZIG_VERSION, BARRE_CA), which are forwarded. RUST_VERSION is rust-toolchain.toml's channel, so agents build
 # with the toolchain the repo pins.
 #
+# ROOTFS_PACKAGES (extra Ubuntu packages) is read from the host's
+# guest_image_packages in the inventory (MD_INVENTORY, or the path in
+# ~/.config/machinesdancing/inventory), unless it is set in the environment.
+#
 # Environment:
 #   MD_HOST   SSH host to build on (required)
 
@@ -17,8 +21,27 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 remote_dir=.cache/jete-build
 
 env_prefix=""
+if [[ -z ${ROOTFS_PACKAGES+x} ]]; then
+  . "$repo/scripts/md-inventory.sh"
+  # The host's variables, merged from the inventory; the host is MD_HOST by
+  # its inventory name or its ansible_host.
+  ROOTFS_PACKAGES=$(cd "$repo/ansible" && ansible-inventory --list | MD_HOST=$host python3 -c '
+import json, os, sys
+inv = json.load(sys.stdin)["_meta"]["hostvars"]
+want = os.environ["MD_HOST"]
+for name, v in inv.items():
+    if want in (name, v.get("ansible_host")):
+        pk = v.get("guest_image_packages", [])
+        if not isinstance(pk, list):
+            sys.exit("guest_image_packages must be a list")
+        print(",".join(map(str, pk)))
+        break
+else:
+    sys.exit("no host %s in the inventory; set ROOTFS_PACKAGES to override" % want)
+') || { echo "build-rootfs: cannot read guest_image_packages from the inventory" >&2; exit 1; }
+fi
 RUST_VERSION=$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$repo/rust-toolchain.toml")
-for var in ROOTFS_OUT ROOTFS_SIZE ROOTFS_MIRROR UBUNTU_SNAPSHOT CLAUDE_CODE_VERSION GH_VERSION NODE_VERSION CHROMIUM_VERSION CHROMIUM_SHA256 ZIG_VERSION RUST_VERSION BARRE_CA; do
+for var in ROOTFS_OUT ROOTFS_SIZE ROOTFS_PACKAGES ROOTFS_MIRROR UBUNTU_SNAPSHOT CLAUDE_CODE_VERSION GH_VERSION NODE_VERSION CHROMIUM_VERSION CHROMIUM_SHA256 ZIG_VERSION RUST_VERSION BARRE_CA; do
   if [[ -n ${!var:-} ]]; then
     env_prefix+="$var=$(printf '%q' "${!var}") "
   fi
