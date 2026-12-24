@@ -756,6 +756,8 @@ async fn egress(app: &App, query: &[(String, String)]) -> Resp {
 
 /// The most lines of barre's record read to count a window.
 const COUNT_ROOM: usize = 400_000;
+/// Lines asked of barre's `log` per page when counting: its most.
+const COUNT_PAGE: usize = 10_000;
 
 /// `GET /api/egress?since=MS&until=MS&bucket=MS[&vm=]`: the window counted by endpoint
 /// and bucket (see `egress.rs`), from barre's record, with the day before it read too,
@@ -792,6 +794,7 @@ async fn egress_counts(app: &App, vm: Option<String>, query: &[(String, String)]
         filter,
         ((since - day).max(0), until),
         COUNT_ROOM,
+        COUNT_PAGE,
     )
     .await
     {
@@ -862,11 +865,12 @@ async fn day_of_record(
     filter: Value,
     (start, end): (i64, i64),
     room: usize,
+    page: usize,
 ) -> Result<(Vec<Value>, bool), Error> {
     let mut out = Vec::new();
     let mut after = sse::ulid_for((start - 1).max(0) as u64);
     loop {
-        let mut req = json!({"op": op, "limit": DAY_PAGE, "after": after});
+        let mut req = json!({"op": op, "limit": page, "after": after});
         if let (Some(r), Some(f)) = (req.as_object_mut(), filter.as_object()) {
             r.extend(f.clone());
         }
@@ -891,7 +895,7 @@ async fn day_of_record(
             out.push(l.clone());
         }
         match lines.last().and_then(|l| l["id"].as_str()) {
-            Some(last) if lines.len() >= DAY_PAGE => after = last.to_string(),
+            Some(last) if lines.len() >= page => after = last.to_string(),
             _ => return Ok((out, false)),
         }
     }
@@ -921,6 +925,7 @@ async fn history(app: &App, query: &[(String, String)]) -> Resp {
         json!({}),
         bounds,
         HISTORY_CAP,
+        DAY_PAGE,
     )
     .await;
     let (reg, reg_cut) = match reg {
@@ -934,6 +939,7 @@ async fn history(app: &App, query: &[(String, String)]) -> Resp {
         json!({}),
         bounds,
         HISTORY_CAP - reg.len(),
+        DAY_PAGE,
     )
     .await;
     let (mim, mim_cut) = match mim {
@@ -963,6 +969,7 @@ async fn history(app: &App, query: &[(String, String)]) -> Resp {
         json!({"refused": true}),
         bounds,
         HISTORY_CAP,
+        DAY_PAGE,
     )
     .await;
     let barre = match barre {

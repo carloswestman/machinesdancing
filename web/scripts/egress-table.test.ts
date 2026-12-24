@@ -72,6 +72,37 @@ test("the egress panel: endpoints, their order, a row opened", { skip: process.e
     assert.equal(await page.locator("tbody tr", { hasText: "registry.npmjs.org" }).first().locator("td").nth(2).innerText(), "7", "lookups and connections together, in 24 hours");
     assert.ok((await page.locator('svg[role="img"][aria-label*="refused"]').count()) >= 1, "a sparkline says what was refused");
 
+    // At the side panel's width nothing overflows it, and a name breaks only after a dot.
+    const fits = async (what: string) => {
+      const o = await page.locator('table[aria-label="Endpoints"]').evaluate((t) => {
+        const box = t.parentElement!;
+        const right = box.getBoundingClientRect().right;
+        const cut = [...t.querySelectorAll("th, td, li > span:last-child")].filter((e) => e.getBoundingClientRect().right > right + 0.5).map((e) => e.textContent);
+        return { scroll: box.scrollWidth - box.clientWidth, cut };
+      });
+      assert.deepEqual(o, { scroll: 0, cut: [] }, `${what} fits the panel`);
+    };
+    await fits("the hub");
+    const names = await page.locator("tbody tr button[aria-expanded] .font-mono[title]").evaluateAll((els) =>
+      els.map((el) => {
+        // The lines a name takes: each ends at a dot or at its end.
+        const r = document.createRange();
+        const text = el.textContent ?? "";
+        const t = [...el.childNodes].filter((n) => n.nodeType === 3);
+        const lines: string[] = [];
+        let top = -1;
+        for (const n of t) for (let i = 0; i < (n.textContent ?? "").length; i++) {
+          r.setStart(n, i);
+          r.setEnd(n, i + 1);
+          const y = Math.round(r.getBoundingClientRect().top);
+          if (y !== top) lines.push("");
+          top = y;
+          lines[lines.length - 1] += n.textContent![i];
+        }
+        return { text, lines };
+      }),
+    );
+    for (const n of names) for (const l of n.lines.slice(0, -1)) assert.ok(/\.$|^\./.test(l) || n.text.includes(l + "."), `${n.text} broke inside a label: ${n.lines.join(" | ")}`);
     const shot = async (name: string) => void (process.env.EGRESS_SHOTS && (await page.screenshot({ path: join(process.env.EGRESS_SHOTS, `${name}.png`), fullPage: true })));
     await shot("hub");
 
@@ -94,6 +125,7 @@ test("the egress panel: endpoints, their order, a row opened", { skip: process.e
     const items = page.locator('ul[aria-label="Egress"] li');
     assert.equal(await items.count(), 3, "the lines the page has, the older one too");
     assert.match(await items.first().innerText(), /refused/);
+    await fits("the hub with a row open");
     await shot("hub-row-open");
     await page.getByRole("button", { name: "evil.example: close its lines" }).click();
     assert.equal(await items.count(), 0);
@@ -104,6 +136,7 @@ test("the egress panel: endpoints, their order, a row opened", { skip: process.e
     await page.locator('table[aria-label="Endpoints"]').waitFor();
     assert.doesNotMatch(await page.locator('table[aria-label="Endpoints"]').innerText(), /Agents/);
     assert.equal((await keys()).includes("evil.example"), false, "the other agent's refusal isn't here");
+    await fits("the agent's egress");
     await shot("agent");
   } finally {
     await browser.close();

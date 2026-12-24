@@ -233,7 +233,7 @@ export function useLive(): Live {
 }
 
 /** Fetches again when `tick` changes (debounced) and on a slow timer, so a missed event heals. */
-function useFetched<T>(load: (s: AbortSignal) => Promise<T>, tick: number, key: string): Loaded<T> {
+function useFetched<T>(load: (s: AbortSignal) => Promise<T>, tick: number, key: string, poll = true): Loaded<T> {
   const [state, setState] = useState<Loaded<T>>({ loading: true });
   const loadRef = useRef(load);
   loadRef.current = load;
@@ -254,13 +254,13 @@ function useFetched<T>(load: (s: AbortSignal) => Promise<T>, tick: number, key: 
     const abort = new AbortController();
     setState((s) => (s.data && s.error === undefined ? s : { loading: true }));
     const t = setTimeout(() => run(abort.signal), tick === 0 ? 0 : 400);
-    const poll = setInterval(() => run(abort.signal), 15_000);
+    const timer = poll ? setInterval(() => run(abort.signal), 15_000) : undefined;
     return () => {
       abort.abort();
       clearTimeout(t);
-      clearInterval(poll);
+      clearInterval(timer);
     };
-  }, [tick, key, run]);
+  }, [tick, key, run, poll]);
   return state;
 }
 
@@ -334,7 +334,7 @@ export function useEgress(vm: string | undefined, tick: number, on = true): Load
   return useFetched((s) => (on ? api.egress(vm, s) : Promise.resolve({ lines: [] })), tick, `egress-${vm ?? "all"}-${on}`);
 }
 
-/** The record's counts of a window by endpoint, when its lines are too many to count here. Off (`on` false) it fetches nothing. */
-export function useEgressCounts(vm: string | undefined, since: number, until: number, bucket: number, on: boolean, tick: number): Loaded<Counted> {
-  return useFetched((s) => (on ? api.egressCounts(vm, since, until, bucket, s) : Promise.resolve(undefined as unknown as Counted)), tick, `counts-${vm ?? "all"}-${since}-${until}-${bucket}-${on}`);
+/** The record's counts of a window by endpoint, when its lines are too many to count here: fetched once for the window and bucket (the stream brings what comes after), as each read costs the record a day's lines. Off (`on` false) it fetches nothing. */
+export function useEgressCounts(vm: string | undefined, since: number, until: number, bucket: number, on: boolean): Loaded<Counted> {
+  return useFetched((s) => (on ? api.egressCounts(vm, since, until, bucket, s) : Promise.resolve(undefined as unknown as Counted)), 0, `counts-${vm ?? "all"}-${since}-${until}-${bucket}-${on}`, false);
 }

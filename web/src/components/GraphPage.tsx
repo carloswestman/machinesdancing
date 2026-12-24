@@ -343,12 +343,7 @@ function HubPanel({ hub, live }: { hub: Hub; live: Live }) {
   useGraphVersion(live.graph);
   const g = live.graph;
   if (hub === "barre") {
-    return (
-      <div className="space-y-2">
-        <p className="text-sm text-muted">barre is the egress: every connection a VM makes goes through it. Pick an agent&apos;s egress for its own endpoints.</p>
-        <EgressTable live={live} />
-      </div>
-    );
+    return <EgressTable live={live} />;
   }
   const messages = live.past ? g.hubMessagesOf(hub) : live.mime.filter((m) => m.from === hub || m.to === hub);
   return (

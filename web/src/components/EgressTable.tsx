@@ -20,7 +20,7 @@ export function EgressList({ lines, empty }: { lines: BarreLine[]; empty: string
           const refused = isBarreRefusal(l);
           const m = refused ? MEANING.refused : MEANING.allowed;
           return (
-            <li key={`${l.id ?? i}`} className="flex min-w-0 gap-2 px-1.5 py-1.5 text-sm">
+            <li key={`${l.id ?? i}`} className="flex min-w-0 gap-2 px-1 py-1.5 text-sm">
               <span aria-hidden className={cn("w-4 shrink-0 text-center", m.text)}>
                 {m.glyph}
               </span>
@@ -38,7 +38,7 @@ export function EgressList({ lines, empty }: { lines: BarreLine[]; empty: string
   );
 }
 
-const SW = 48;
+const SW = 36;
 const SH = 22;
 
 /** Connections over the window as a line, the refused ones in the refused colour on the same line, on one scale. */
@@ -67,26 +67,30 @@ export function EndpointTable({ rows, lines, now, hub, empty }: { rows: Row[]; l
   const [open, setOpen] = useState<string | null>(null);
   const sorted = useMemo(() => sortRows(rows, sort), [rows, sort]);
   if (rows.length === 0) return <p className="text-sm text-muted">{empty}</p>;
-  const cols = HEADS.length + (hub ? 1 : 0);
+  const bytes = rows.some((r) => r.bytes !== undefined);
+  const heads = HEADS.filter((h) => bytes || h.label !== "Bytes");
+  const cols = heads.length + (hub ? 1 : 0);
   return (
     <div className="panel overflow-x-auto">
       <table className="w-full text-sm" aria-label="Endpoints">
         <thead>
           <tr className="border-b border-line text-left text-xs text-muted">
-            {HEADS.map((h) => (
-              <th key={h.label} scope="col" className={cn("whitespace-nowrap px-1.5 py-1.5 font-medium align-bottom", h.right && "text-right")} aria-sort={h.key && h.key === sort.key ? (sort.desc ? "descending" : "ascending") : undefined}>
+            {heads.map((h) => (
+              <th key={h.label} scope="col" className={cn("px-1 py-1.5 font-medium align-bottom", h.right && "text-right")} aria-sort={h.key && h.key === sort.key ? (sort.desc ? "descending" : "ascending") : undefined}>
                 {h.key ? (
                   <button type="button" className="hover:text-fg" onClick={() => setSort(clickSort(sort, h.key!))}>
                     {h.label}
                     {h.key === sort.key && <span aria-hidden> {sort.desc ? "↓" : "↑"}</span>}
                   </button>
+                ) : h.label === "Window" ? (
+                  <span className="sr-only">{h.label}</span>
                 ) : (
                   h.label
                 )}
               </th>
             ))}
             {hub && (
-              <th scope="col" className="px-1.5 py-1.5 text-right font-medium">
+              <th scope="col" className="px-1 py-1.5 text-right font-medium">
                 Agents
               </th>
             )}
@@ -99,13 +103,15 @@ export function EndpointTable({ rows, lines, now, hub, empty }: { rows: Row[]; l
             return (
               <FragmentRows key={r.key}>
                 <tr className="align-top">
-                  <td className="min-w-[8rem] max-w-[18rem] px-1.5 py-1.5 [overflow-wrap:anywhere]">
+                  <td className="min-w-[4rem] max-w-[18rem] px-1 py-1.5 [overflow-wrap:break-word]">
                     <button type="button" aria-expanded={isOpen} aria-label={`${r.key}: ${isOpen ? "close" : "open"} its lines`} className="text-left" onClick={() => setOpen(isOpen ? null : r.key)}>
                       <span aria-hidden className="text-muted">
                         {isOpen ? "▾ " : "▸ "}
                       </span>
-                      <span className="font-mono">{r.key}</span>
-                      {r.ports.length > 0 && <span className="font-mono text-muted">{r.ports.map((p) => `:${p}`).join("")}</span>}
+                      <span className="font-mono" title={r.key}>
+                        {breakable(r.key)}
+                      </span>
+                      {r.ports.length > 0 && <span className="whitespace-nowrap font-mono text-muted">{r.ports.map((p) => `:${p}`).join("")}</span>}
                     </button>
                     {r.isNew && <span className="ml-2 rounded border border-line px-1 text-xs text-muted">new</span>}
                     {r.refusals > 0 && (
@@ -114,14 +120,14 @@ export function EndpointTable({ rows, lines, now, hub, empty }: { rows: Row[]; l
                       </span>
                     )}
                   </td>
-                  <td className="px-1.5 py-1.5">
+                  <td className="px-1 py-1.5">
                     <Sparkline conn={r.conn} refused={r.refused} label={label} />
                   </td>
-                  <td className="px-1.5 py-1.5 text-right font-mono">{r.connections}</td>
-                  <td className={cn("px-1.5 py-1.5 text-right font-mono", r.refusals > 0 && MEANING.refused.text)}>{r.refusals}</td>
-                  <td className="px-1.5 py-1.5 text-right font-mono">{r.bytes === undefined ? <span className="text-muted">–</span> : bytesWord(r.bytes)}</td>
-                  <td className="whitespace-nowrap px-1.5 py-1.5 text-right text-xs text-muted">{ago(r.last, now)}</td>
-                  {hub && <td className="px-1.5 py-1.5 text-right font-mono">{r.agents.length}</td>}
+                  <td className="px-1 py-1.5 text-right font-mono">{r.connections}</td>
+                  <td className={cn("px-1 py-1.5 text-right font-mono", r.refusals > 0 && MEANING.refused.text)}>{r.refusals}</td>
+                  {bytes && <td className="px-1 py-1.5 text-right font-mono">{r.bytes === undefined ? <span className="text-muted">–</span> : bytesWord(r.bytes)}</td>}
+                  <td className="whitespace-nowrap px-1 py-1.5 text-right text-xs text-muted">{ago(r.last, now)}</td>
+                  {hub && <td className="px-1 py-1.5 text-right font-mono">{r.agents.length}</td>}
                 </tr>
                 {isOpen && (
                   <tr>
@@ -138,6 +144,11 @@ export function EndpointTable({ rows, lines, now, hub, empty }: { rows: Row[]; l
       </table>
     </div>
   );
+}
+
+/** A name that may break after a dot and nowhere else, so its labels read whole. */
+function breakable(key: string): React.ReactNode {
+  return key.split(".").map((part, i) => (i === 0 ? part : [<wbr key={i} />, `.${part}`]));
 }
 
 function FragmentRows({ children }: { children: React.ReactNode }) {
@@ -163,7 +174,7 @@ export function EgressTable({ vm, live }: { vm?: string; live: Live }) {
   const recent = useEgress(vm, live.ticks.mime, !live.past);
   const fetchedLines = recent.data?.lines;
   const needCounts = travelling || (fetchedLines !== undefined && !coversWindow(fetchedLines, from));
-  const counts = useEgressCounts(vm, from, to, w.bucket, needCounts, live.ticks.mime);
+  const counts = useEgressCounts(vm, from, to, w.bucket, needCounts);
   const g = live.graph;
   const lines = useMemo(() => {
     const byId = new Map<string, BarreLine>();
