@@ -12,11 +12,14 @@ use super::*;
 const SCRIPT: &str = r#"#!/bin/bash
 d="$(dirname "$0")"
 cmd="$1"; shift
+full() { [ -e "$d/max_vms" ] && [ "$(cat "$d/vms" 2>/dev/null | grep -c .)" -ge "$(cat "$d/max_vms")" ]; }
+refuse() { echo "jete: the host runs its $(cat "$d/max_vms") VMs (max_vms)" >&2; exit 75; }
 next() { n=$(cat "$d/counter" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > "$d/counter"; echo $n; }
 case "$cmd" in
   */barre-vm)
     case "$1" in
-      run) id=$(printf 'aaaa%04d' "$(next)"); echo "$id" >> "$d/vms"; echo "$id"; exit 0 ;;
+      run) echo run >> "$d/run-attempts"; if full; then refuse; fi
+           id=$(printf 'aaaa%04d' "$(next)"); echo "$id" >> "$d/vms"; echo "$id"; exit 0 ;;
       rm) grep -v "^$2" "$d/vms" > "$d/vms.new"; mv "$d/vms.new" "$d/vms"
           grep -v "^$2" "$d/stopped" > "$d/stopped.new" 2>/dev/null; mv "$d/stopped.new" "$d/stopped" 2>/dev/null
           echo "$2" >> "$d/rm.log"; exit 0 ;;
@@ -25,6 +28,7 @@ case "$cmd" in
         if [ -e "$d/fail-stop" ]; then echo "barre-vm: stop failed" >&2; exit 1; fi
         grep -v "^$2" "$d/vms" > "$d/vms.new"; mv "$d/vms.new" "$d/vms"; echo "$2" >> "$d/stopped"; exit 0 ;;
       start)
+        if full; then refuse; fi
         echo "$*" >> "$d/start.log"
         if [ -e "$d/fail-start" ]; then echo "barre-vm: start failed" >&2; exit 1; fi
         grep -v "^$2" "$d/stopped" > "$d/stopped.new"; mv "$d/stopped.new" "$d/stopped"; echo "$2" >> "$d/vms"; echo "$2"; exit 0 ;;
@@ -69,7 +73,10 @@ case "$cmd" in
         out=""
         for v in $(cat "$d/vms" 2>/dev/null); do out="$out{\"id\":\"$v\",\"state\":\"running\"},"; done
         for v in $(cat "$d/stopped" 2>/dev/null); do out="$out{\"id\":\"$v\",\"state\":\"stopped\"},"; done
-        echo "[${out%,}]"; exit 0 ;;
+        if [ -e "$d/ls-max" ]; then
+          echo "{\"max_vms\":$(cat "$d/ls-max"),\"running\":$(cat "$d/vms" 2>/dev/null | grep -c .),\"vms\":[${out%,}]}"
+        else echo "[${out%,}]"; fi
+        exit 0 ;;
     esac
     # Not the last argument: a turn's prompt, which may say anything.
     case " ${*:1:$#-1} " in
@@ -290,6 +297,9 @@ impl Lab {
             asking: HashMap::new(),
             wake_tries: HashMap::new(),
             wake_failing: HashMap::new(),
+            host_others: 0,
+            host_refused: false,
+            host_waiting: Default::default(),
             woken_for: HashMap::new(),
             said: Default::default(),
             busy: HashMap::new(),
@@ -722,6 +732,7 @@ async fn with_its_budget_spent_the_ticket_is_blocked_and_a_note_is_refused() {
     assert!(matches!(lab.r.agents[&vm].status, Status::Blocked { .. }));
 }
 
+mod host_tests;
 #[cfg(test)]
 mod parking_tests;
 

@@ -19,7 +19,7 @@ fn note(id: &str) -> String {
 
 impl Lab {
     /// Queues a worker ticket and passes until its agent is there; its VM.
-    async fn worker(&mut self, id: &str) -> String {
+    pub(super) async fn worker(&mut self, id: &str) -> String {
         self.write(id, "worker", "queued").await;
         self.r.pass().await;
         self.r.pass().await;
@@ -72,7 +72,7 @@ impl Lab {
 
     /// Asks it to park, as if its policy said so, and goes through the
     /// handshake: parked when this returns.
-    async fn park(&mut self, vm: &str) {
+    pub(super) async fn park(&mut self, vm: &str) {
         let a = self.r.agents[vm].clone();
         self.r.ask_to_park(&a, "in-flight");
         assert!(self.r.asking.contains_key(vm), "it wasn't asked to park");
@@ -82,22 +82,22 @@ impl Lab {
     }
 
     /// Delivers a note and hands regisseur what its wait on the inbox read.
-    async fn message(&mut self, vm: &str, id: &str) {
+    pub(super) async fn message(&mut self, vm: &str, id: &str) {
         self.deliver(vm, id);
         self.until(|r| matches!(r, Report::Inbox { vm: v, .. } if v == vm))
             .await;
     }
 
-    fn lines(&self, file: &str) -> Vec<String> {
+    pub(super) fn lines(&self, file: &str) -> Vec<String> {
         self.fake(file).lines().map(String::from).collect()
     }
 
-    fn status(&self, vm: &str) -> Status {
+    pub(super) fn status(&self, vm: &str) -> Status {
         self.r.agents[vm].status.clone()
     }
 }
 
-fn events(rx: &mut broadcast::Receiver<Value>) -> Vec<Value> {
+pub(super) fn events(rx: &mut broadcast::Receiver<Value>) -> Vec<Value> {
     let mut out = vec![];
     while let Ok(e) = rx.try_recv() {
         out.push(e);
@@ -105,7 +105,7 @@ fn events(rx: &mut broadcast::Receiver<Value>) -> Vec<Value> {
     out
 }
 
-fn count(es: &[Value], name: &str) -> usize {
+pub(super) fn count(es: &[Value], name: &str) -> usize {
     es.iter().filter(|e| e["event"] == name).count()
 }
 

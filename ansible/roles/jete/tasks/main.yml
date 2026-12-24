@@ -31,6 +31,28 @@
     append: true
   when: jete_admin_user not in ['', 'root']
 
+- name: Create jete's configuration directory
+  ansible.builtin.file:
+    path: "{{ jete_config | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# The host's slots. The daemon reads it at start, so a change restarts jete
+# (VMs keep running).
+- name: Write jete's configuration
+  ansible.builtin.copy:
+    dest: "{{ jete_config }}"
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # {{ ansible_managed }}
+      # The most VMs the host runs at once: jete refuses `run` and `start` past it.
+      max_vms = {{ jete_max_vms }}
+  notify: Restart jete
+
 - name: Install the jete service
   ansible.builtin.template:
     src: jete.service.j2

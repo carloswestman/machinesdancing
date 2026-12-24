@@ -8,7 +8,7 @@ Wants=network-online.target
 Type=exec
 # Root, since the jailer starts as root. It owns the host's VMs and serves the
 # `jete` command on /run/jete/jete.sock: mode 0660, group {{ jete_group }}.
-ExecStart=/usr/local/bin/jete serve --group {{ jete_group }}
+ExecStart=/usr/local/bin/jete serve --group {{ jete_group }} --config {{ jete_config }}
 Restart=on-failure
 RestartSec=2
 

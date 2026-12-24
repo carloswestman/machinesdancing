@@ -382,7 +382,7 @@ What the dashboard needs of an event, all additions to `v: 1` (the fields before
 
 `regisseur serve --viewer-group GROUP` also listens on `/run/regisseur/viewer.sock`, mode 0660,
 for that group: `ls`, `show`, `follow`, `events`, `stop`, and the three that write tickets, and
-nothing else ([web-app.md](web-app.md)). `ls` says, beside the tickets, the slots (`max_agents`, in use) and
+nothing else ([web-app.md](web-app.md)). `ls` says, beside the tickets, the slots (`max_agents`, in use; and the host's, `max_vms`, when jete reports them) and
 the queue in its order, and each agent's budget next to its spend.
 
 The three that write tickets are the viewer socket's alone: the control socket refuses them.

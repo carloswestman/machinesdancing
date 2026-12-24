@@ -20,6 +20,31 @@ use jete_protocol::{
 use rustix::termios;
 use tokio::sync::mpsc;
 
+/// jete's configuration, which the daemon reads at start.
+const CONFIG: &str = "/etc/jete/jete.toml";
+
+/// What the configuration file may say.
+#[derive(serde::Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct Config {
+    /// The most VMs the host runs at once. None: no limit.
+    max_vms: Option<usize>,
+}
+
+fn read_config(path: &Path) -> io::Result<Config> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Config::default()),
+        Err(e) => return Err(io::Error::new(e.kind(), format!("{}: {e}", path.display()))),
+    };
+    toml::from_str(&text).map_err(|e| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{}: {e}", path.display()),
+        )
+    })
+}
+
 #[derive(Parser)]
 #[command(
     name = "jete",
@@ -43,6 +68,9 @@ enum Command {
         /// Give the socket to this group (mode 0660)
         #[arg(long, default_value = "jete")]
         group: String,
+        /// The configuration file, read at start; may be missing
+        #[arg(long, default_value = CONFIG)]
+        config: PathBuf,
     },
     /// Boot a VM and wait until it is ready. Prints its id.
     Run {
@@ -168,6 +196,10 @@ fn main() -> ExitCode {
         Ok(code) => std::process::exit(code),
         Err(e) => {
             eprintln!("jete: {e}");
+            // The host is full: tell it apart from a failure.
+            if e.kind() == io::ErrorKind::QuotaExceeded {
+                return ExitCode::from(jete_protocol::EXIT_NO_SLOT as u8);
+            }
             ExitCode::from(1)
         }
     }
@@ -181,10 +213,14 @@ fn json<T: serde::Serialize>(value: &T) -> io::Result<()> {
     Ok(())
 }
 
-async fn serve(socket: &Path, group: &str) -> io::Result<i32> {
-    let daemon = daemon::Daemon::new(Host::default())?;
+async fn serve(socket: &Path, group: &str, config: &Path) -> io::Result<i32> {
+    let config = read_config(config)?;
+    let daemon = daemon::Daemon::with_limit(Host::default(), config.max_vms)?;
     let listener = daemon::bind(socket, Some(group))?;
-    eprintln!("jete: serving on {}", socket.display());
+    match config.max_vms {
+        Some(max) => eprintln!("jete: serving on {} (max_vms {max})", socket.display()),
+        None => eprintln!("jete: serving on {}", socket.display()),
+    }
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let result = tokio::select! {
         result = daemon.serve(listener) => result.map(|()| 0),
@@ -199,7 +235,7 @@ async fn serve(socket: &Path, group: &str) -> io::Result<i32> {
 async fn run(socket: PathBuf, command: Command) -> io::Result<i32> {
     let socket = socket.as_path();
     match command {
-        Command::Serve { group } => serve(socket, &group).await,
+        Command::Serve { group, config } => serve(socket, &group, &config).await,
         Command::Run {
             kernel,
             rootfs,
@@ -231,16 +267,16 @@ async fn run(socket: PathBuf, command: Command) -> io::Result<i32> {
             Ok(0)
         }
         Command::Ls { json: as_json } => {
-            let vms: Vec<Vm> = client::call(socket, DaemonOp::Ls).await?;
+            let listing: daemon::Listing = client::call(socket, DaemonOp::Ls).await?;
             if as_json {
-                json(&vms)?;
+                json(&listing)?;
                 return Ok(0);
             }
             println!(
                 "{:<10} {:<8} {:>5} {:>8} {:>9}  ADDRESS",
                 "ID", "STATE", "VCPUS", "MEM MiB", "READY ms"
             );
-            for vm in vms {
+            for vm in listing.vms {
                 let state = vm.state.as_str();
                 let ready = vm.ready_ms.map_or("-".into(), |ms| ms.to_string());
                 let address = vm

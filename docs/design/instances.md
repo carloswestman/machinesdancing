@@ -282,14 +282,17 @@ the code: a bug in one instance's tools can't hand its messages or tickets to th
 This changes the pool's bus: one mime **per instance** for the pool, not one for every instance.
 Each relay forwards a VM's messages to the mime of the instance that placed it.
 
-**Slots.** Today each regisseur counts its own agents against its own `max_agents`, so two
+**Slots.** *(Built: the first ticket, `host-slots`.)* Before it, each regisseur counts its own agents against its own `max_agents`, so two
 instances could run twice the host's VMs. The host's count belongs to the host: jete knows every VM
 running on it.
-- `jete run` and `jete start` refuse when the host already runs its `max_vms`, set by Ansible from the
-  host's memory budget. They check under the allocation lock they already take, or in the daemon
-  ([M3, second part](jete.md#m3-second-part-the-daemon)) once it owns the allocations.
-- `jete ls --json` reports `max_vms` and how many run.
-- regisseur takes a refusal as "no slot": the ticket waits, as it does at `max_agents` now.
+- `jete run` and `jete start` refuse when the host already runs its `max_vms`, which the Ansible role
+  writes to `/etc/jete/jete.toml` from the host's memory budget (`pool_memory_mib`). The daemon counts
+  the running VMs and takes the slot in one step, so two requests can't both take the last one. The
+  error is "the host runs its 3 VMs (max_vms)" and the exit code 75. Stopped VMs don't count.
+- `jete ls --json` is an object: `max_vms`, `running` and `vms` (the list it used to print alone).
+- regisseur takes a refusal as "no slot": the ticket waits, as it does at `max_agents` now, with one
+  `ticket.waiting-for-host` event. It also reads the free slots from `jete ls --json` before trying,
+  so the queue doesn't spin on refusals; the refusal is the guarantee. A refused wake waits too.
 - An instance keeps `max_agents` as a cap of its own, so one busy instance can't take every slot.
 - Stopped (parked) VMs don't count. Waking one takes a slot like booting one.
 - This is the pool's model too: regisseur asks each host for its free slots.
@@ -328,7 +331,7 @@ and wake as before.
 
 **Tickets, in order.** Each leaves one instance working as before:
 
-1. **Host slots in jete.** `max_vms`, the refusal, regisseur's handling of it. After `jete-serve`.
+1. ~~**Host slots in jete.**~~ Done. `max_vms`, the refusal, regisseur's handling of it. After `jete-serve`.
 2. **mime per instance.** `mime@.service`, `--instance` on the client commands, regisseur and
    barre-vm passing the socket, the sudoers lines.
 3. **regisseur per instance.** `regisseur@.service`, `--instance`, per-instance paths and Claude

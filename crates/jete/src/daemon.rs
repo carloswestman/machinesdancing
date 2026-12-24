@@ -17,6 +17,7 @@ use std::io;
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -24,7 +25,7 @@ use jete_protocol::{
     self as proto, DAEMON_VERSION, DaemonOp, Event, EventKind, Exec, Frame, Op, PruneReply,
     PruneSpec, Request, RunSpec, StopReply,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::io::unix::AsyncFd;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{UnixListener, UnixStream};
@@ -38,9 +39,38 @@ use crate::vm::{self, Allocations, Host, Spec, Vm};
 /// How long a client has to send its call.
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// What `ls` answers: the VMs, and the host's slots.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Listing {
+    /// The most VMs the host may run at once; none if it has no limit.
+    pub max_vms: Option<usize>,
+    /// How many run now.
+    pub running: usize,
+    pub vms: Vec<Vm>,
+}
+
+/// A slot taken for a VM that is booting. It counts against `max_vms` until
+/// dropped, by when the VM's process counts for itself.
+struct Slot<'a>(Option<&'a AtomicUsize>);
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        if let Some(pending) = self.0 {
+            pending.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+}
+
 pub struct Daemon {
     host: Host,
     alloc: Allocations,
+    /// The most VMs the host runs at once, from jete's configuration.
+    max_vms: Option<usize>,
+    /// Serializes counting the running VMs and taking a slot, so two
+    /// requests can't both take the last one.
+    counting: tokio::sync::Mutex<()>,
+    /// VMs that hold a slot and are still booting.
+    booting: AtomicUsize,
     events: broadcast::Sender<Event>,
     /// One at a time per VM for stop, start and rm.
     locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
@@ -53,10 +83,18 @@ impl Daemon {
     /// Rebuilds the allocations from the VMs' records and starts watching
     /// the running ones.
     pub fn new(host: Host) -> io::Result<Arc<Daemon>> {
+        Daemon::with_limit(host, None)
+    }
+
+    /// [`Daemon::new`], refusing `run` and `start` while `max_vms` VMs run.
+    pub fn with_limit(host: Host, max_vms: Option<usize>) -> io::Result<Arc<Daemon>> {
         let vms = vm::list(&host)?;
         let (events, _) = broadcast::channel(256);
         let daemon = Arc::new(Daemon {
             alloc: Allocations::from_records(&vms),
+            max_vms,
+            counting: tokio::sync::Mutex::new(()),
+            booting: AtomicUsize::new(0),
             host,
             events,
             locks: Mutex::default(),
@@ -129,6 +167,7 @@ impl Daemon {
         match op {
             DaemonOp::Run(spec) => {
                 let spec = spec_of(spec)?;
+                let _slot = self.take_slot().await?;
                 let vm = Vm::start_in(&self.host, &spec, Some(&self.alloc)).await?;
                 self.watch(&vm);
                 self.emit(&vm.id, EventKind::Started);
@@ -141,7 +180,15 @@ impl Daemon {
                 for vm in &mut vms {
                     vm.state = vm.state();
                 }
-                json(&vms)
+                let running = vms
+                    .iter()
+                    .filter(|vm| vm.state == vm::State::Running)
+                    .count();
+                json(&Listing {
+                    max_vms: self.max_vms,
+                    running,
+                    vms,
+                })
             }
             DaemonOp::Inspect { id } => {
                 let mut vm = Vm::load(&self.host, &id)?;
@@ -166,6 +213,13 @@ impl Daemon {
             DaemonOp::Start { id } => {
                 let _one = self.lock(&id).await;
                 let mut vm = Vm::load(&self.host, &id)?;
+                // One that runs is refused by the restart, as before, not
+                // for want of a slot.
+                let _slot = if vm.is_running() {
+                    Slot(None)
+                } else {
+                    self.take_slot().await?
+                };
                 vm.restart_in(&self.host, Some(&self.alloc)).await?;
                 self.watch(&vm);
                 self.emit(&id, EventKind::Started);
@@ -193,6 +247,27 @@ impl Daemon {
                 unreachable!("streamed by the session")
             }
         }
+    }
+
+    /// Takes a slot for a VM about to boot, or refuses if the host already
+    /// runs `max_vms`. Counting and taking are one step.
+    async fn take_slot(&self) -> io::Result<Slot<'_>> {
+        let Some(max) = self.max_vms else {
+            return Ok(Slot(None));
+        };
+        let _one = self.counting.lock().await;
+        let host = self.host.clone();
+        let running =
+            blocking(move || Ok(vm::list(&host)?.iter().filter(|vm| vm.is_running()).count()))
+                .await?;
+        if running + self.booting.load(Ordering::SeqCst) >= max {
+            return Err(io::Error::new(
+                io::ErrorKind::QuotaExceeded,
+                proto::host_full(max),
+            ));
+        }
+        self.booting.fetch_add(1, Ordering::SeqCst);
+        Ok(Slot(Some(&self.booting)))
     }
 
     /// Runs a process in a VM for a client, passing frames both ways. If the

@@ -114,6 +114,13 @@ host reboot, is `stopped`, and `jete start` brings it back. Stopping a stopped V
 running one is an error. Files in the jail that the caller made, such as vsock listener sockets, don't
 survive a stop: make them again after `start`.
 
+**The host's slots.** `max_vms` in `/etc/jete/jete.toml` (Ansible's `jete_max_vms`, from `pool_memory_mib`;
+`pool_max_agents_today`, 2, times a VM's size when unset) is the most VMs the host runs at once, whichever
+instance starts them. Past it `jete run` and `jete start` fail with "the host runs its N VMs (max_vms)"
+and exit code 75; stopped VMs don't count. `jete ls --json` is `{"max_vms": N, "running": N, "vms": [...]}`
+(`max_vms` is null with no file). regisseur waits for a slot on exit 75, as at its own `max_agents`.
+The daemon's tests of it run without a VM (`max_vms = 0`); the ones with VMs are in `daemon_vm.rs`.
+
 To install or update it, build a release on the Mac and copy it over with Ansible:
 
 ```bash

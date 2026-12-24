@@ -47,6 +47,21 @@ pub const DAEMON_VERSION: u32 = 1;
 /// Where the daemon listens.
 pub const SOCKET: &str = "/run/jete/jete.sock";
 
+/// The exit code of `jete run` and `jete start` when the host already runs
+/// its `max_vms` (sysexits' EX_TEMPFAIL: try again later).
+pub const EXIT_NO_SLOT: i32 = 75;
+
+/// What the daemon says when it refuses a VM for want of a slot.
+pub fn host_full(max_vms: usize) -> String {
+    let vms = if max_vms == 1 { "VM" } else { "VMs" };
+    format!("the host runs its {max_vms} {vms} (max_vms)")
+}
+
+/// Whether an error message is [`host_full`]'s.
+pub fn is_host_full(msg: &str) -> bool {
+    msg.starts_with("the host runs its ") && msg.ends_with(" (max_vms)")
+}
+
 /// Largest payload either side sends or accepts.
 pub const MAX_PAYLOAD: usize = 1 << 20;
 

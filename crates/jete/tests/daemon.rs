@@ -29,6 +29,10 @@ impl Drop for Served {
 static BINDING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn serve(name: &str) -> Served {
+    serve_limited(name, None)
+}
+
+fn serve_limited(name: &str, max_vms: Option<usize>) -> Served {
     let _binding = BINDING.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("jete-test-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -39,7 +43,7 @@ fn serve(name: &str) -> Served {
         ..Host::default()
     };
     let socket = dir.join("run").join("jete.sock");
-    let daemon = Daemon::new(host).unwrap();
+    let daemon = Daemon::with_limit(host, max_vms).unwrap();
     let listener = daemon::bind(&socket, None).unwrap();
     let task = tokio::spawn(async move {
         let _ = daemon.serve(listener).await;
@@ -72,10 +76,57 @@ async fn the_socket_is_for_its_group_only() {
 }
 
 #[tokio::test]
-async fn ls_of_nothing_is_an_empty_list() {
+async fn ls_of_nothing_is_an_empty_list_with_the_hosts_slots() {
     let served = serve("ls");
-    let vms: Vec<serde_json::Value> = client::call(&served.socket, DaemonOp::Ls).await.unwrap();
-    assert!(vms.is_empty());
+    let ls: daemon::Listing = client::call(&served.socket, DaemonOp::Ls).await.unwrap();
+    assert!(ls.vms.is_empty());
+    assert_eq!((ls.max_vms, ls.running), (None, 0));
+
+    let limited = serve_limited("ls-limited", Some(3));
+    let ls: serde_json::Value = client::call(&limited.socket, DaemonOp::Ls).await.unwrap();
+    assert_eq!(ls["max_vms"], 3);
+    assert_eq!(ls["running"], 0);
+}
+
+#[tokio::test]
+async fn a_host_with_no_room_refuses_run_and_start_with_its_own_error() {
+    // No VM is needed: with no slot at all, both are refused before anything
+    // is made or booted.
+    let served = serve_limited("no-room", Some(0));
+    let spec = proto::RunSpec {
+        kernel: None,
+        rootfs: None,
+        vcpus: 1,
+        mem_mib: 128,
+        allow: Vec::new(),
+        host_ports: Vec::new(),
+        dns: None,
+        egress_proxy: None,
+    };
+    let err = client::call::<serde_json::Value>(&served.socket, DaemonOp::Run(spec))
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::QuotaExceeded);
+    assert_eq!(err.to_string(), "the host runs its 0 VMs (max_vms)");
+
+    // A stopped VM, from a record.
+    let id = "0000000b";
+    let dir = served.dir.join("state").join(id);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("vm.json"),
+        serde_json::json!({
+            "id": id, "uid": 300000, "pid": null, "chroot": "/nonexistent/j/root",
+            "cgroup": "/nonexistent/cg", "kernel": "/k", "rootfs": "/r", "vcpus": 1,
+            "mem_mib": 128, "created_unix_ms": 0, "state": "stopped",
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let err = client::call::<serde_json::Value>(&served.socket, DaemonOp::Start { id: id.into() })
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::QuotaExceeded, "{err}");
 }
 
 #[tokio::test]
@@ -246,6 +297,6 @@ async fn events_end_when_the_client_goes_and_the_daemon_carries_on() {
         .await
         .unwrap();
     drop(stream);
-    let vms: Vec<serde_json::Value> = client::call(&served.socket, DaemonOp::Ls).await.unwrap();
-    assert!(vms.is_empty());
+    let ls: daemon::Listing = client::call(&served.socket, DaemonOp::Ls).await.unwrap();
+    assert!(ls.vms.is_empty());
 }

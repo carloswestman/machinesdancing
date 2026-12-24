@@ -178,6 +178,9 @@ fn invalid(msg: impl Into<String>) -> io::Error {
 pub(crate) fn unexpected(frame: Option<Frame>, peer: &str) -> io::Error {
     match frame {
         Some(Frame::Error(msg)) if peer == "agent" => io::Error::other(format!("agent: {msg}")),
+        Some(Frame::Error(msg)) if proto::is_host_full(&msg) => {
+            io::Error::new(io::ErrorKind::QuotaExceeded, msg)
+        }
         Some(Frame::Error(msg)) => io::Error::other(msg),
         Some(frame) => invalid(format!("unexpected frame from {peer}: {frame:?}")),
         None => io::Error::new(
