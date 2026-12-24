@@ -267,7 +267,7 @@ impl Lab {
         let inst = instance(&inst_dir, turns, rule, extra, max).unwrap();
         let clock = Clock::fake();
         let mut r = Regisseur {
-            gh: GitHub::new("app", host.clone()),
+            gh: GitHub::fake("app", host.clone()),
             host: host.clone(),
             store: Store::new(&dir.join("state")).unwrap(),
             instance_repo: Checkout::new("https://github.com/o/i", &dir.join("instance-clone")),

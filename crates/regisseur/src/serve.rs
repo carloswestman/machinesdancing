@@ -2164,7 +2164,7 @@ impl Regisseur {
         let id = match self.bots.get(app) {
             Some(id) => *id,
             None => {
-                let id = github::bot_id(app).await?;
+                let id = self.gh.bot_id(app).await?;
                 self.bots.insert(app.to_string(), id);
                 id
             }
@@ -2762,7 +2762,7 @@ mod tests {
         let (events, _) = broadcast::channel(16);
         let clock = Clock::fake();
         let mut r = Regisseur {
-            gh: GitHub::new("app", host.clone()),
+            gh: GitHub::fake("app", host.clone()),
             host,
             store: Store::new(&dir.join("state")).unwrap(),
             instance_repo: Checkout::new("https://github.com/o/i", &dir.join("instance")),
@@ -2827,7 +2827,7 @@ mod tests {
         let (events, mut sub) = broadcast::channel(16);
         let clock = Clock::fake();
         let mut r = Regisseur {
-            gh: GitHub::new("app", host.clone()),
+            gh: GitHub::fake("app", host.clone()),
             host,
             store: Store::new(&dir.join("state")).unwrap(),
             instance_repo: Checkout::new("https://github.com/o/i", &dir.join("instance")),
@@ -3115,7 +3115,7 @@ mod tests {
         let (events, sub) = broadcast::channel(64);
         let clock = Clock::fake();
         let mut r = Regisseur {
-            gh: GitHub::new("app", host.clone()),
+            gh: GitHub::fake("app", host.clone()),
             host,
             store: Store::new(&dir.join("state")).unwrap(),
             instance_repo: Checkout::new("https://github.com/o/i", &dir.join("instance")),

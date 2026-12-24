@@ -146,9 +146,32 @@ pub struct GitHub {
     host: Host,
     tokens: HashMap<(String, bool), (String, Instant)>,
     seen: HashMap<String, (String, Vec<u8>)>,
-    /// What `pulls_from` says, in place of GitHub.
-    #[cfg(test)]
-    pub fake_pulls: Option<Vec<Pull>>,
+    /// Set in a test: answers from memory, and nothing leaves the process.
+    pub fake: Option<Fake>,
+}
+
+/// What a test's GitHub says, in place of GitHub's API.
+#[derive(Default)]
+pub struct Fake {
+    /// Every pull request, whatever branch is asked for.
+    pub pulls: Vec<Pull>,
+    /// The reviews of every pull request.
+    pub reviews: Vec<Review>,
+    /// The commit at the head of every repo's default branch.
+    pub head: Option<String>,
+    /// Bot ids by App name.
+    pub bots: HashMap<String, u64>,
+    /// When set, every call that would reach GitHub fails with this.
+    pub error: Option<String>,
+}
+
+impl Fake {
+    fn check(&self) -> Result<(), String> {
+        match &self.error {
+            Some(e) => Err(e.clone()),
+            None => Ok(()),
+        }
+    }
 }
 
 impl GitHub {
@@ -158,8 +181,15 @@ impl GitHub {
             host,
             tokens: HashMap::new(),
             seen: HashMap::new(),
-            #[cfg(test)]
-            fake_pulls: None,
+            fake: None,
+        }
+    }
+
+    /// A GitHub for tests: it answers from what the test sets in `fake`.
+    pub fn fake(app: &str, host: Host) -> GitHub {
+        GitHub {
+            fake: Some(Fake::default()),
+            ..GitHub::new(app, host)
         }
     }
 
@@ -212,9 +242,9 @@ impl GitHub {
         branch: &str,
         fresh: bool,
     ) -> Result<Vec<Pull>, String> {
-        #[cfg(test)]
-        if let Some(p) = &self.fake_pulls {
-            return Ok(p.clone());
+        if let Some(f) = &self.fake {
+            f.check()?;
+            return Ok(f.pulls.clone());
         }
         let owner = repo.split('/').next().unwrap();
         let path = format!(
@@ -228,12 +258,23 @@ impl GitHub {
 
     /// The reviews of pull request `number`, oldest first.
     pub async fn reviews(&mut self, repo: &str, number: u64) -> Result<Vec<Review>, String> {
+        if let Some(f) = &self.fake {
+            f.check()?;
+            return Ok(f.reviews.clone());
+        }
         let path = format!("/repos/{repo}/pulls/{number}/reviews?per_page=100");
         reviews(&self.get(repo, path, false).await?)
     }
 
     /// The commit at the head of `repo`'s default branch.
     pub async fn head(&mut self, repo: &str) -> Result<String, String> {
+        if let Some(f) = &self.fake {
+            f.check()?;
+            return f
+                .head
+                .clone()
+                .ok_or_else(|| format!("{repo}'s head: not set"));
+        }
         let body = self
             .get(repo, format!("/repos/{repo}/commits/HEAD"), false)
             .await?;
@@ -272,7 +313,7 @@ pub fn reviews(body: &[u8]) -> Result<Vec<Review>, String> {
 }
 
 /// The numeric id of an App's bot user, for commits GitHub links to it.
-pub async fn bot_id(app: &str) -> Result<u64, String> {
+async fn real_bot_id(app: &str) -> Result<u64, String> {
     let r = request(
         Method::GET,
         &format!("/users/{app}%5Bbot%5D"),
@@ -288,6 +329,21 @@ pub async fn bot_id(app: &str) -> Result<u64, String> {
     v["id"]
         .as_u64()
         .ok_or_else(|| format!("{app}[bot] has no id"))
+}
+
+impl GitHub {
+    /// The numeric id of an App's bot user.
+    pub async fn bot_id(&self, app: &str) -> Result<u64, String> {
+        if let Some(f) = &self.fake {
+            f.check()?;
+            return f
+                .bots
+                .get(app)
+                .copied()
+                .ok_or_else(|| format!("GitHub has no user {app}[bot]"));
+        }
+        real_bot_id(app).await
+    }
 }
 
 /// How an App's bot signs commits: `name`, and its email.
@@ -322,5 +378,30 @@ mod tests {
         let r = reviews(body).unwrap();
         assert_eq!(r.len(), 2);
         assert_eq!((r[0].id, r[0].state.as_str()), (11, "CHANGES_REQUESTED"));
+    }
+}
+
+#[cfg(test)]
+mod fake_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_fake_answers_from_memory_and_fails_when_told() {
+        let mut gh = GitHub::fake("app", Host::default());
+        let f = gh.fake.as_mut().unwrap();
+        f.bots.insert("app".into(), 7);
+        f.head = Some("abc".into());
+        assert!(
+            gh.pulls_from("o/r", "ticket/x", true)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(gh.reviews("o/r", 1).await.unwrap().is_empty());
+        assert_eq!(gh.head("o/r").await.unwrap(), "abc");
+        assert_eq!(gh.bot_id("app").await.unwrap(), 7);
+        gh.fake.as_mut().unwrap().error = Some("down".into());
+        assert_eq!(gh.bot_id("app").await, Err("down".into()));
+        assert!(gh.pulls_from("o/r", "ticket/x", true).await.is_err());
     }
 }
