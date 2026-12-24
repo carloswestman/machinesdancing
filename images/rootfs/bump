@@ -75,7 +75,7 @@ for pin in CLAUDE_CODE_VERSION:$claude GH_VERSION:$gh NODE_VERSION:$node UBUNTU_
   changed=true
   printf '%-20s %s -> %s\n' "$name" "$old" "$new"
   if $write; then
-    sed -i "s/^$name=.*/$name=$new/" "$versions"
+    sed -i.bak "s/^$name=.*/$name=$new/" "$versions" && rm "$versions.bak"
   fi
 done
 printf '%-20s %s (not moved)\n' ZIG_VERSION "$zig" CHROMIUM_VERSION "$chromium"

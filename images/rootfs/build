@@ -20,7 +20,10 @@
 #                  workspace's builds)
 #   ROOTFS_MIRROR  Ubuntu archive (default: Ubuntu's snapshot of the moment
 #                  versions pins: https://snapshot.ubuntu.com/ubuntu/<UBUNTU_SNAPSHOT>;
-#                  a mirror here is recorded in the manifest as is)
+#                  a mirror here is recorded in the manifest as is, and may be
+#                  a local caching proxy of the snapshot). The suite, its
+#                  -updates and its -security pockets are all used, and are
+#                  the image's apt sources.
 #   RUST_VERSION   Rust release to include, with the musl target (the build
 #                  stops without it; scripts/build-rootfs passes
 #                  rust-toolchain.toml's)
@@ -261,7 +264,10 @@ mmdebstrap \
   --customize-hook='chroot "$1" passwd --lock root' \
   --customize-hook='rm -f "$1/etc/machine-id" && touch "$1/etc/machine-id"' \
   --customize-hook="chroot \"\$1\" dpkg-query -W -f='\${Package} \${Version}\n' > '$work/$name.manifest'" \
-  "$suite" "$work/rootfs" "$mirror"
+  "$suite" "$work/rootfs" \
+  "deb $mirror $suite main" \
+  "deb $mirror $suite-updates main" \
+  "deb $mirror $suite-security main"
 echo "jete-agent sha256:$(sha256sum "$here/jete-agent" | cut -d' ' -f1)" >> "$work/$name.manifest"
 echo "mime sha256:$(sha256sum "$here/mime" | cut -d' ' -f1)" >> "$work/$name.manifest"
 echo "claude-code $claude_version sha256:$claude_sum" >> "$work/$name.manifest"

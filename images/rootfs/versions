@@ -33,5 +33,6 @@ CHROMIUM_SHA256=77a6442fd3c8acd3bef9e1067fc26f5ef464277d22f0e8cb58dc3e4077a3e458
 
 # The Ubuntu archive as of a moment (UTC, YYYYMMDDTHHMMSSZ), through Ubuntu's
 # snapshot service: https://snapshot.ubuntu.com/ubuntu/<timestamp>. The
-# image's packages are those of this moment.
+# image's packages are those of this moment: the release, its -updates and
+# its -security pockets, so bumping this takes the security fixes up to then.
 UBUNTU_SNAPSHOT=20261223T000000Z

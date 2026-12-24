@@ -463,8 +463,8 @@ scripts/build-rootfs
 
 **Pins.** The image is a function of the release, not of the day. `images/rootfs/versions` pins
 Claude Code, `gh`, Node, zig, chrome-headless-shell (with its sha256) and the Ubuntu archive as a
-snapshot (`https://snapshot.ubuntu.com/ubuntu/<UTC timestamp>`, so the packages are those of a
-fixed moment); Rust is `rust-toolchain.toml`'s. `build` takes its defaults from that file, and the
+snapshot (`https://snapshot.ubuntu.com/ubuntu/<UTC timestamp>`, so the packages, from the release,
+`-updates` and `-security`, are those of a fixed moment, security fixes included); Rust is `rust-toolchain.toml`'s. `build` takes its defaults from that file, and the
 environment variable of the same name overrides one for one build (`CLAUDE_CODE_VERSION=latest
 scripts/build-rootfs`; `latest`, `stable` and `lts` still work there), so a newer version can be
 tried without editing the file. Checksums are checked as before. The image's `.manifest` records
