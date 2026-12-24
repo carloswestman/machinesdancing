@@ -158,7 +158,7 @@
     # As scripts/build-rootfs does: the build runs as root on the host.
     - name: Build the image
       ansible.builtin.command: "{{ guest_images_build_dir }}/rootfs/build"
-      environment: "{{ {'RUST_VERSION': guest_images_rust} | combine(guest_image_env) }}"
+      environment: "{{ {'RUST_VERSION': guest_images_rust, 'ROOTFS_PACKAGES': guest_image_packages | join(',')} | combine(guest_image_env) }}"
       vars:
         guest_images_rust: "{{ lookup('file', guest_images_checkout + '/rust-toolchain.toml') | regex_search('channel = \"([^\"]+)\"', '\\1') | first }}"
       async: 7200

@@ -171,6 +171,24 @@ them against the release's `SHA256SUMS`, installs them as services (jete's is `j
 **builds the guest image on the host, which takes about 40 minutes** the first time (most of it downloading packages from Ubuntu's snapshot service, slower than the archive; `ROOTFS_MIRROR` can point at a local caching proxy of it). The
 playbook is safe to run again: it changes only what's different.
 
+**Extra packages in the guest image.** The image has the tools for machinesdancing's own repos
+(Rust, Node, Python, a C compiler). An agent can only run the tests its image has the tools for, so
+for a project that needs another toolchain, list Ubuntu packages in the host's vars, in your
+inventory's `host_vars/<host>.yml`:
+
+```yaml
+guest_image_packages: [ruby-full, libpq-dev, build-essential]
+```
+
+Then rebuild: `ansible-playbook host.yml -e guest_image_rebuild=true`, or `scripts/build-rootfs`,
+which reads the list from the inventory (`ROOTFS_PACKAGES="ruby-full libpq-dev"` in the environment
+overrides it). Names are checked before anything downloads; the packages come from the same pinned
+snapshot as the rest, and the image's manifest lists them with their versions. The image is shared
+by every instance on the host. Two more things: a large toolchain may need more than the default
+12G `ROOTFS_SIZE` (set it through `guest_image_env`, or in the environment for `scripts/build-rootfs`),
+and each instance's `allow` must also list the package registry its builds use (`rubygems.org`,
+`pypi.org`, …), since the VMs reach the network only through the allow list.
+
 ## Smoke test
 
 A check that the host works, before any GitHub or Claude is involved. From the machinesdancing

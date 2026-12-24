@@ -30,6 +30,11 @@ guest_image_rebuild: false
 # rust-toolchain.toml's channel, as scripts/build-rootfs sets it.
 guest_image_env: {}
 
+# Extra Ubuntu packages in the image, from the same snapshot as the rest: a
+# list of names, passed as ROOTFS_PACKAGES (images/rootfs/build checks them).
+# Set it in the host's vars; rebuild after changing it (-e guest_image_rebuild=true).
+guest_image_packages: []
+
 # The image's symlink, as the build names it, and where the build runs.
 guest_image_link: ubuntu-26.04.ext4
 guest_images_build_dir: /var/tmp/machinesdancing-rootfs
