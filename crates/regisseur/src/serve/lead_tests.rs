@@ -33,7 +33,8 @@ case "$cmd" in
   */agent-credentials) echo "$*" >> "$d/creds.log"; exit 0 ;;
   */mime)
     case "$1" in
-      log|ack) exit 0 ;;
+      log) exit 0 ;;
+      ack) echo "$*" >> "$d/ack.log"; exit 0 ;;
       attach) cat > "$d/attach/$(next)"; exit 0 ;;
       send)
         shift 3; ty="$1"; shift; to=""; refs=""
@@ -277,6 +278,7 @@ impl Lab {
             known: BTreeMap::new(),
             agents: BTreeMap::new(),
             runners: HashMap::new(),
+            inboxes: HashMap::new(),
             pulls: HashMap::new(),
             lag: HashMap::new(),
             wake: tx,

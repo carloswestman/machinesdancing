@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use regisseur::harness::Harness;
 use regisseur::host::Host;
+use regisseur::inbox::{self, Inbox};
 use regisseur::instance::{BUILTIN, Budget};
 use regisseur::runner::{Control, Report, Runner};
 use regisseur::state::{Agent, Status};
@@ -170,31 +171,78 @@ fn run(fake: &Fake, agent: Agent) -> Running {
 fn run_with(fake: &Fake, agent: Agent, parked: bool, save: bool) -> Running {
     let (tx, mut raw) = mpsc::unbounded_channel();
     let (fwd, reports) = mpsc::unbounded_channel();
+    let (ctl, ctl_rx) = mpsc::unbounded_channel();
     let saved = Arc::new(Mutex::new(agent.clone()));
     let keep = saved.clone();
-    tokio::spawn(async move {
-        while let Some(r) = raw.recv().await {
-            let r = match r {
-                Report::Received { agent, saved } => {
-                    if save {
-                        *keep.lock().unwrap() = (*agent).clone();
-                        let _ = saved.send(());
-                    }
-                    Report::Progress(agent)
-                }
-                Report::Progress(a) => {
-                    if save {
-                        *keep.lock().unwrap() = (*a).clone();
-                    }
-                    Report::Progress(a)
-                }
-                r => r,
-            };
-            let _ = fwd.send(r);
-        }
-    });
-    let (ctl, ctl_rx) = mpsc::unbounded_channel();
     let (stop, stop_rx) = watch::channel(false);
+    // regisseur's part: it reads the inbox, merges into its copy of the agent,
+    // saves, acknowledges, and hands the runner the messages.
+    {
+        let (host, tx, ctl, mut stop_rx) = (fake.host(), tx.clone(), ctl.clone(), stop_rx.clone());
+        let mut ag = agent.clone();
+        tokio::spawn(async move {
+            let mut inbox = Some(Inbox::start(
+                host.clone(),
+                tx.clone(),
+                VM.into(),
+                inbox::place(&ag),
+                None,
+                0,
+            ));
+            loop {
+                let r = tokio::select! {
+                    r = raw.recv() => match r {
+                        Some(r) => r,
+                        None => break,
+                    },
+                    _ = stop_rx.wait_for(|s| *s) => break,
+                };
+                match &r {
+                    Report::Progress(p) => {
+                        ag.session = p.session.clone();
+                        ag.turns = p.turns;
+                        ag.tokens = p.tokens;
+                        ag.in_turn = p.in_turn;
+                        ag.turn_messages = p.turn_messages.clone();
+                        ag.failures = p.failures;
+                        ag.note_turn = p.note_turn;
+                        ag.turn_for = p.turn_for.clone();
+                        inbox::taken(&mut ag, &p.taken);
+                        if save {
+                            *keep.lock().unwrap() = ag.clone();
+                        }
+                    }
+                    Report::Inbox { result, .. } => {
+                        let mut ack = None;
+                        if let Ok(m) = result {
+                            let last = m.last().and_then(|m| m["id"].as_str()).map(String::from);
+                            let added = inbox::merge(&mut ag, m.clone());
+                            if save {
+                                *keep.lock().unwrap() = ag.clone();
+                                ack = last;
+                            }
+                            let _ = ctl.send(Control::Messages(added));
+                        }
+                        inbox = Some(Inbox::start(
+                            host.clone(),
+                            tx.clone(),
+                            VM.into(),
+                            inbox::place(&ag),
+                            ack,
+                            0,
+                        ));
+                    }
+                    _ => {}
+                }
+                if !matches!(r, Report::Inbox { .. }) {
+                    let _ = fwd.send(r);
+                }
+            }
+            if let Some(i) = inbox {
+                i.stop();
+            }
+        });
+    }
     let runner = Runner {
         host: fake.host(),
         agent,

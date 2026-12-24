@@ -200,7 +200,7 @@ step needs no wake code of its own:
 
 | Kind | Examples | How it reaches a parked agent |
 |---|---|---|
-| A message to the agent | a review, an answer, a note, a conflict; any type, from anyone | Its runner waits on its inbox, parked or not, and any message (but `proposed`) wakes it. Nothing per type. |
+| A message to the agent | a review, an answer, a note, a conflict; any type, from anyone | regisseur waits on its inbox, parked or not (one wait per agent), puts what arrives in the agent's record and hands it to the runner, and any message (but `proposed`) wakes it. Nothing per type. |
 | A setting regisseur puts in the VM | GitHub tokens, mime's config (notes closed) | Put in again at every wake. Never needs a wake. |
 | regisseur's own work in the VM, that can't wait for a message | bringing a branch up to main | Through one gate, `needs_vm`: the VM runs, so go ahead; or the agent is parked, so it's woken the usual way (slot-limited, retried), the work is done, and it's parked again if nothing came of it. |
 

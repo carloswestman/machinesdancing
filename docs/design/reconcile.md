@@ -97,7 +97,7 @@ working, with the same events.
    instead of remembered.
 2. **One clock.** `Regisseur` and the runner read the time from a clock they're given: the real
    one in service, a settable one in tests. The parking tests stop sleeping.
-3. **regisseur reads the inboxes.** One wait per agent, with its place from #159, feeds the loop.
+3. **regisseur reads the inboxes** (built). One wait per agent, with its place from #159, feeds the loop.
    Messages go into the agent's record (`pending`) there, not in the runner. The runner no longer
    reads mime.
 4. **Turns are started by regisseur.** When an agent is active, its VM runs, it's in no turn, and it
