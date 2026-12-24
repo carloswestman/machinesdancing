@@ -24,7 +24,7 @@ guest_images_checkout: "{{ role_path }}/../../.."
 # image from the Mac without this).
 guest_image_rebuild: false
 
-# Settings for images/rootfs/build (ROOTFS_SIZE, CLAUDE_CODE_VERSION,
+# Overrides for images/rootfs/build, whose versions file pins the rest (ROOTFS_SIZE, UBUNTU_SNAPSHOT, CLAUDE_CODE_VERSION,
 # GH_VERSION, NODE_VERSION, CHROMIUM_VERSION, CHROMIUM_SHA256, ZIG_VERSION,
 # BARRE_CA, ROOTFS_MIRROR, ROOTFS_OUT); see the script. RUST_VERSION is
 # rust-toolchain.toml's channel, as scripts/build-rootfs sets it.
