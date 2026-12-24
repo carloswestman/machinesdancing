@@ -19,6 +19,8 @@ struct Served {
     dir: PathBuf,
     socket: PathBuf,
     daemon: Arc<Daemon>,
+    /// Roots made for this daemon, removed with it.
+    roots: Option<PathBuf>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -34,13 +36,27 @@ impl Served {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let socket = dir.join("jete.sock");
+        let mut roots = None;
         let host = match max_vms {
             None => Host::default(),
-            Some(_) => Host {
-                state_root: dir.join("state"),
-                jailer_root: dir.join("jailer"),
-                ..Host::default()
-            },
+            // Beside the real roots: the jail links the kernel and disk
+            // from /var/lib/vms/images, which needs the same filesystem.
+            Some(_) => {
+                let real = Host::default();
+                let beside = real
+                    .state_root
+                    .parent()
+                    .unwrap()
+                    .join(format!("review-{name}-{}", std::process::id()));
+                std::fs::create_dir_all(beside.join("state")).unwrap();
+                std::fs::create_dir_all(beside.join("jailer")).unwrap();
+                roots = Some(beside.clone());
+                Host {
+                    state_root: beside.join("state"),
+                    jailer_root: beside.join("jailer"),
+                    ..real
+                }
+            }
         };
         let daemon = Daemon::with_limit(host, max_vms).unwrap();
         let listener = daemon::bind(&socket, None).unwrap();
@@ -52,6 +68,7 @@ impl Served {
             dir,
             socket,
             daemon,
+            roots,
             task,
         }
     }
@@ -120,6 +137,9 @@ impl Drop for Served {
     fn drop(&mut self) {
         self.task.abort();
         let _ = std::fs::remove_dir_all(&self.dir);
+        if let Some(roots) = &self.roots {
+            let _ = std::fs::remove_dir_all(roots);
+        }
     }
 }
 

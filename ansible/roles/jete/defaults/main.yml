@@ -12,24 +12,27 @@ jete_admin_user: "{{ ansible_user | default('') }}"
 
 # The most VMs the host runs at once, kept by jete's daemon: `jete run` and
 # `jete start` are refused past it, whichever instance asks (instances on one
-# host share its slots; docs/design/instances.md). It is the host's memory
-# budget for agents divided by what a VM takes: its size and jete's overhead.
-# An instance's own max_agents stays below it.
-jete_max_vms: "{{ (pool_memory_mib // (jete_vm_mem_mib + jete_vm_overhead_mib)) | int }}"
-
-# The host's memory for agents' VMs, in MiB (docs/design/pool.md). The
-# default is what the host runs today: the instance's max_agents, 2 unless it
-# says otherwise, times a VM's size. Set it to your instance's max_agents x
-# (VM size + overhead), or set jete_max_vms itself.
-pool_max_agents_today: 2
-pool_memory_mib: "{{ pool_max_agents_today * (jete_vm_mem_mib + jete_vm_overhead_mib) }}"
+# host share its slots; docs/design/instances.md). NOT SET by default, and the
+# daemon then has no limit: Ansible can't read an instance's max_agents, so it
+# doesn't guess, and a deploy changes nothing on an existing host. Set the
+# budget on purpose, when a second instance shares the host, either as
+#
+#   jete_max_vms: 3
+#
+# or as the host's memory for agents' VMs in MiB (docs/design/pool.md), which
+# is divided by what a VM takes, jete_vm_mem_mib + jete_vm_overhead_mib:
+#
+#   pool_memory_mib: 12288
+#
+# An instance's max_agents stays below it.
 
 # What a VM takes of the host: the guest's memory as barre-vm boots it (the
 # barre role's barre_vm_mem_mib; 4096 is its default, repeated here because
 # jete.yml doesn't load that role) ...
 jete_vm_mem_mib: "{{ barre_vm_mem_mib | default(4096) }}"
-# ... and what Firecracker and the jailer take besides. 0 counts the guest's
-# memory only; raise it to leave room for them.
+# ... and what Firecracker and the jailer take besides. jete's cgroup allows a
+# VM its guest memory plus 128 MiB, so 128 is right for a budget meant as the
+# memory the host gives agents; 0 counts the guest's memory only.
 jete_vm_overhead_mib: 0
 
 # jete's configuration, read by the daemon at start.

@@ -286,7 +286,7 @@ Each relay forwards a VM's messages to the mime of the instance that placed it.
 instances could run twice the host's VMs. The host's count belongs to the host: jete knows every VM
 running on it.
 - `jete run` and `jete start` refuse when the host already runs its `max_vms`, which the Ansible role
-  writes to `/etc/jete/jete.toml` from the host's memory budget (`pool_memory_mib`). The daemon counts
+  writes to `/etc/jete/jete.toml` when the host sets a budget (`pool_memory_mib`); unset, no limit. The daemon counts
   the running VMs and takes the slot in one step, so two requests can't both take the last one. The
   error is "the host runs its 3 VMs (max_vms)" and the exit code 75. Stopped VMs don't count.
 - `jete ls --json` is an object: `max_vms`, `running` and `vms` (the list it used to print alone).
