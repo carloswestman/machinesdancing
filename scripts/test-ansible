@@ -60,6 +60,8 @@ grep -q 'Bearer tok-alpha' "$tmp/ac/out-aaaa0000"
 ! ac --instance beta --claude 2>"$tmp/ac/err"
 grep -q "creds/beta/claude/token" "$tmp/ac/err"
 ! ac --claude 2>/dev/null
+echo "== regisseur.yml installs agent-credentials"
+grep -q "role: credentials" roles/regisseur/meta/main.yml && grep -q "dest: /usr/local/sbin/agent-credentials" roles/credentials/tasks/main.yml
 echo "== the sudoers template"
 ansible-playbook -i localhost, tests/sudoers.yml
 echo "== vm_storage"

@@ -76,9 +76,11 @@ impl Fake {
         std::fs::create_dir_all(dir.join("prompts")).unwrap();
         std::fs::write(dir.join("head"), "start\n").unwrap();
         let script = dir.join("sudo");
-        std::fs::write(&script, SCRIPT).unwrap();
+        let aside = dir.join("sudo.new");
+        std::fs::write(&aside, SCRIPT).unwrap();
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&aside, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::rename(&aside, &script).unwrap();
         Fake { dir }
     }
 

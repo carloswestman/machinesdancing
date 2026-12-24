@@ -1,2 +1,5 @@
 dependencies:
   - role: instances
+  # agent-credentials, which this regisseur calls with --instance, and the
+  # token's directory: they must arrive in the same play as the regisseur.
+  - role: credentials
