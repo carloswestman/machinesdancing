@@ -1,7 +1,7 @@
 # {{ ansible_managed }}
 [Unit]
 Description=regisseur, the control plane for machinesdancing's agents
-After=network-online.target mime.service barre.service
+After=network-online.target mime@{{ regisseur_name }}.service barre.service
 Wants=network-online.target
 
 [Service]

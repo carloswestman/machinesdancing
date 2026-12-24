@@ -113,7 +113,7 @@ commits (principle 9). It adds what git doesn't have: turns, tokens and times.
 
 | Addition | What |
 |---|---|
-| Viewer socket | `/run/mime/viewer.sock`, group `webapp`. Operations: `log` (the record, from an id or time, filtered by endpoint, ticket ref or type), `follow` (the record as it grows, one JSON line each, accepted or rejected), `ls` (the attached endpoints), and `send`, **only** of type `answer`, **only** from `human`. |
+| Viewer socket | `/run/mime/NAME/viewer.sock`, group `webapp`. Operations: `log` (the record, from an id or time, filtered by endpoint, ticket ref or type), `follow` (the record as it grows, one JSON line each, accepted or rejected), `ls` (the attached endpoints), and `send`, **only** of type `answer`, **only** from `human`. |
 | `follow` | New in the service. Today `mime log --follow` is the CLI tailing the record files, not an operation on the control socket, so the service needs a way to stream the record as it grows, with a starting id so a client can resume without gaps. |
 | `send` as `human` | The sender is taken from *which socket the connection came on*, as an agent's is from its vsock (principle 7): the viewer socket's sender is `human`, whatever the request says. The usual checks still apply: the channel `human` to the agent must allow `answer`, and the body must match its schema. The record gains a field, `via: "viewer"`, so the human can tell an answer sent through the viewer socket from one sent from a shell (principle 16). mime says which socket, not which program: it knows nothing of the web app (principle 2). |
 

@@ -218,7 +218,7 @@ Read the `FAILED` line first. Then, on the host:
 | 1, the guest image is missing | The 20-minute build in `host.yml` didn't finish. Run `ansible-playbook host.yml` again from the inventory; add `-e guest_image_rebuild=true` to rebuild it. |
 | 2, barre doesn't let the name through | The network is the likelier cause: the host can't reach the site (`ssh "$MD_HOST" curl -sI https://example.com`), or DNS is down. Then `sudo barre ls` and `sudo journalctl -u barre -n 50`. |
 | 3, barre doesn't refuse | If 2 passed too, barre is allowing what it shouldn't: `sudo barre ls`, `sudo journalctl -u barre -n 50`, and open an issue. |
-| 4, mime doesn't deliver | `sudo systemctl status mime`, `sudo journalctl -u mime -n 50`; `sudo mime ls` lists the attached VMs. |
+| 4, mime doesn't deliver | `sudo systemctl status mime@NAME`, `sudo journalctl -u mime@NAME -n 50` (NAME is your instance's `name`); `sudo mime ls` lists the attached VMs. |
 | Any, after an upgrade | `cat /var/lib/machinesdancing/version` on the host is what `host.yml` last installed; it must be the tag your checkout is on (`git -C ~/work/machinesdancing describe --tags`). |
 
 If a VM is left over (the last line says so), remove it with the command that line gives. If it

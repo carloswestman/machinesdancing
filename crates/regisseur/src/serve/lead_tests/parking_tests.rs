@@ -1262,3 +1262,33 @@ async fn a_message_that_failed_to_save_is_not_acknowledged() {
     // The next wait backs off (not tested here) and starts without an ack.
     assert_eq!(pending_ids(&lab, &vm), [N1]);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_parked_agent_the_mime_doesnt_know_is_woken_to_be_attached_and_parked_again() {
+    // After the move to mime@NAME the new mime knows no VM: a parked agent's
+    // VM is stopped, so it's woken to be attached.
+    let mut lab = Lab::with("reattach", 60, false, LONG, 3).await;
+    let vm = lab.worker("w-1").await;
+    lab.until_turn().await;
+    lab.park(&vm).await;
+    lab.r.pass().await;
+    assert!(lab.lines("start.log").is_empty(), "woken though attached");
+
+    std::fs::remove_file(lab.dir.join("fake/attached")).unwrap();
+    lab.r.pass().await;
+    assert_eq!(lab.lines("start.log").len(), 1);
+    assert!(lab.fake("attached").contains(&vm));
+    assert_eq!(lab.status(&vm), Status::Active);
+
+    // Attached now: the next pass asks it to park again, and it does.
+    lab.r.pass().await;
+    assert!(lab.r.asking.contains_key(&vm), "not asked to park again");
+    lab.until(|r| matches!(r, Report::ParkReady { .. } | Report::Busy { .. }))
+        .await;
+    assert_eq!(lab.status(&vm), Status::Parked);
+    // And it isn't woken again: attached and stopped is a rest, not a loop.
+    lab.r.pass().await;
+    lab.r.pass().await;
+    assert_eq!(lab.lines("start.log").len(), 1);
+    assert_eq!(lab.status(&vm), Status::Parked);
+}

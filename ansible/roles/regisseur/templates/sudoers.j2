@@ -3,7 +3,9 @@
 # else (docs/design/regisseur.md#running-it). sudo-rs, Ubuntu's sudo, allows
 # `*` only as the last argument, for any further ones. regisseur sends on the
 # bus as system only: `--as system` comes first, and mime refuses `--as`
-# twice.
+# twice. Each mime call names the instance's own mime, right after the
+# subcommand: regisseur can use only its own (`sudo` drops the environment, so
+# it's an option, not a variable).
 regisseur ALL=(root) NOPASSWD: \
   /usr/local/bin/barre-vm run *, \
   /usr/local/bin/barre-vm rm *, \
@@ -11,12 +13,13 @@ regisseur ALL=(root) NOPASSWD: \
   /usr/local/bin/barre-vm start *, \
   /usr/local/bin/jete ls --json, \
   /usr/local/bin/jete exec *, \
-  /usr/local/bin/mime attach *, \
-  /usr/local/bin/mime send --as system *, \
-  /usr/local/bin/mime inbox --for *, \
-  /usr/local/bin/mime wait --for *, \
-  /usr/local/bin/mime ack --for *, \
-  /usr/local/bin/mime log *, \
-  /usr/local/sbin/github-token --contents {{ regisseur_github_app }} *, \
-  /usr/local/sbin/github-token --read {{ regisseur_github_app }} *, \
+  /usr/local/bin/mime attach --instance {{ regisseur_name }} *, \
+  /usr/local/bin/mime send --instance {{ regisseur_name }} --as system *, \
+  /usr/local/bin/mime inbox --instance {{ regisseur_name }} --for *, \
+  /usr/local/bin/mime wait --instance {{ regisseur_name }} --for *, \
+  /usr/local/bin/mime ack --instance {{ regisseur_name }} --for *, \
+  /usr/local/bin/mime ls --instance {{ regisseur_name }}, \
+  /usr/local/bin/mime log --instance {{ regisseur_name }} *, \
+  /usr/local/sbin/github-token --contents {{ regisseur_app }} *, \
+  /usr/local/sbin/github-token --read {{ regisseur_app }} *, \
   /usr/local/sbin/agent-credentials *

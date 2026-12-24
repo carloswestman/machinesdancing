@@ -1,0 +1,92 @@
+# The host's instances, as the list `md_instance_list`: one entry each, with
+# `name` (the `name` in the instance's instance.toml, which names its mime and
+# everything else of its own: docs/design/instances.md#names) and, for
+# regisseur, `repo` (the instance's GitHub repo) and `github_app` (its
+# regisseur App).
+#
+# From `md_instances`, the host's list, when the inventory sets it. Without
+# it, the one instance of today's variables: `regisseur_instance` and
+# `regisseur_github_app`, with the name read from the checkout MD_INSTANCE
+# names (what scripts/install-regisseur reads it from, too).
+- name: Take the host's list of instances
+  ansible.builtin.set_fact:
+    md_instance_list: "{{ md_instances }}"
+  when: md_instances is defined
+
+- name: Read the instance's name from its instance.toml
+  when:
+    - md_instances is not defined
+    - lookup('ansible.builtin.env', 'MD_INSTANCE') | length > 0
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  check_mode: false
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -I
+      - "{{ playbook_dir }}/../scripts/instance-name"
+      - "{{ lookup('ansible.builtin.env', 'MD_INSTANCE') }}"
+  register: md_instance_name
+
+# Without MD_INSTANCE there is nothing to read: the host has no instance yet
+# (a host of jete, barre and mime alone), and its mime is `default`, until
+# the host has an instance and the mime role moves it.
+- name: Build the one entry from today's variables
+  when:
+    - md_instances is not defined
+    - md_instance_name is not skipped
+  ansible.builtin.set_fact:
+    md_instance_list: >-
+      {{ [ {'name': md_instance_name.stdout | trim}
+           | combine({'repo': regisseur_instance} if regisseur_instance is defined else {})
+           | combine({'github_app': regisseur_github_app} if regisseur_github_app is defined else {}) ] }}
+
+# `default` is for a host that has no instance at all. One that has
+# (regisseur installed, or a mime of another name) must say which.
+- name: Look for an instance on the host
+  when:
+    - md_instances is not defined
+    - md_instance_name is skipped
+  ansible.builtin.shell: |
+    [ -e /etc/regisseur/config.toml ] && echo regisseur
+    for d in /var/lib/mime/*/; do
+      n=${d%/}; n=${n##*/}
+      case $n in default|record|inbox|'*') ;; *) echo "$n" ;; esac
+    done
+    exit 0
+  register: md_instance_found
+  changed_when: false
+  check_mode: false
+
+- name: Refuse to guess the name of a host that has an instance
+  when:
+    - md_instances is not defined
+    - md_instance_name is skipped
+    - md_instance_found.stdout | trim | length > 0
+  ansible.builtin.fail:
+    msg: >-
+      This host has an instance already ({{ md_instance_found.stdout_lines | join(', ') }})
+      but its name isn't known here. Set MD_INSTANCE to the instance's checkout
+      (or ~/.config/machinesdancing/instance), or md_instances in the inventory.
+      Otherwise mime would start as `default` beside the instance's.
+
+- name: Name the mime of a host with no instance yet
+  when:
+    - md_instances is not defined
+    - md_instance_name is skipped
+  ansible.builtin.set_fact:
+    md_instance_list: [{ name: default }]
+
+- name: Require the instance's name
+  ansible.builtin.assert:
+    that:
+      - md_instance_list is defined
+      - md_instance_list | length > 0
+      - md_instance_list | map(attribute='name') | select('match', '^[a-z0-9][a-z0-9-]*$') | list | length == md_instance_list | length
+      - "'vms' not in (md_instance_list | map(attribute='name') | list)"
+    fail_msg: >-
+      The instances' names aren't valid: lowercase letters, digits and dashes,
+      and not `vms`. Set md_instances in the inventory (entries with a `name`),
+      or MD_INSTANCE to the checkout of the instance, whose instance.toml has it.
+    quiet: true

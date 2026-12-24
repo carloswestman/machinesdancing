@@ -8,6 +8,8 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 export MD_INVENTORY=$repo/templates/inventory/inventory.yml
 cd "$repo/ansible"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
 for p in *.yml; do
   [[ $p == requirements.yml ]] && continue
   echo "== syntax-check $p"
@@ -16,11 +18,22 @@ done
 # host.yml is meant for an inventory directory beside a machinesdancing
 # checkout: build that layout.
 echo "== syntax-check host.yml (inventory beside a checkout)"
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
 cp -a "$repo/templates/inventory" "$tmp/my-inventory"
 ln -s "$repo" "$tmp/machinesdancing"
 (cd "$tmp/my-inventory" && ansible-playbook --syntax-check host.yml)
+echo "== move-state.sh"
+sed 's/install -d -o mime -g mime -m 0750/mkdir -p/' roles/mime/files/move-state.sh >"$tmp/move-state.sh"
+ms() { sh "$tmp/move-state.sh" "$@"; }
+# The old layout moves, once.
+mkdir -p "$tmp/old/record" "$tmp/old/inbox"
+[[ $(ms "$tmp/old" alpha) == moved && -d $tmp/old/alpha/record && -d $tmp/old/alpha/inbox ]]
+[[ -z $(ms "$tmp/old" alpha) ]]
+# An instance's directory under another name is left alone.
+mkdir -p "$tmp/other/alpha/record" "$tmp/other/alpha/inbox"
+[[ -z $(ms "$tmp/other" default) && -d $tmp/other/alpha/record && ! -e $tmp/other/default ]]
+# A host that had no instance: `default` becomes the instance's.
+mkdir -p "$tmp/dflt/default/record"
+[[ $(ms "$tmp/dflt" alpha) == moved && -d $tmp/dflt/alpha/record && ! -e $tmp/dflt/default ]]
 echo "== vm_storage"
 ansible-playbook -i localhost, tests/vm_storage.yml
 echo "== release_asset"

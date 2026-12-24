@@ -1,5 +1,5 @@
 # Installs mime, the agent message bus, from the release or from a build on the Mac, and runs it
-# as a service. site.yml installs it for a release; a build on the Mac
+# as a service per instance (mime@NAME, docs/design/instances.md). site.yml installs it for a release; a build on the Mac
 # is installed through mime.yml (scripts/install-*), so site.yml never needs one.
 - name: Get mime, from the release or the build
   ansible.builtin.include_role:
@@ -31,15 +31,74 @@
   when: release_asset_ready
   notify: Restart mime
 
+# ---- Moving from the one mime.service ----
+# Its record and inboxes (/var/lib/mime) go to the instance's directory, and
+# its runtime files (/run/mime) are cleared. Its descriptor store, with each
+# attached VM's listening socket, goes with the unit: regisseur attaches every
+# VM again when it starts (it looks at `mime ls`). Done before any mime@ starts.
+# With several instances, the old state is the first one's.
+- name: Look for the old mime.service
+  ansible.builtin.stat:
+    path: /etc/systemd/system/mime.service
+  register: mime_old_unit
+
+- name: Stop the old mime.service
+  when: mime_old_unit.stat.exists
+  ansible.builtin.systemd_service:
+    name: mime
+    state: stopped
+    enabled: false
+
+- name: Remove the old mime.service
+  when: mime_old_unit.stat.exists
+  ansible.builtin.file:
+    path: /etc/systemd/system/mime.service
+    state: absent
+  register: mime_old_unit_removed
+
+# A host that had no instance ran `default`; with one, it's the instance's.
+- name: Stop the mime of a host that had no instance
+  when: "'default' not in (md_instance_list | map(attribute='name') | list)"
+  ansible.builtin.systemd_service:
+    name: mime@default
+    state: stopped
+    enabled: false
+  failed_when: false
+
+- name: Clear the old mime's runtime files
+  ansible.builtin.file:
+    path: "/run/mime/{{ item }}"
+    state: absent
+  loop: [control.sock, viewer.sock, vms]
+
+- name: Clear the runtime files of the mime of a host that had no instance
+  when: "'default' not in (md_instance_list | map(attribute='name') | list)"
+  ansible.builtin.file:
+    path: /run/mime/default
+    state: absent
+
+# Whatever of /var/lib/mime isn't an instance's directory moves into the
+# first instance's. A second run finds nothing to move.
+- name: Move the old mime's state into the instance's directory
+  ansible.builtin.script:
+    cmd: move-state.sh /var/lib/mime {{ md_instance_list | map(attribute='name') | join(' ') }}
+  register: mime_moved
+  changed_when: "'moved' in mime_moved.stdout"
+
 - name: Install the mime service
   ansible.builtin.template:
-    src: mime.service.j2
-    dest: /etc/systemd/system/mime.service
+    src: mime@.service.j2
+    dest: /etc/systemd/system/mime@.service
     owner: root
     group: root
     mode: "0644"
   register: mime_unit
   notify: Restart mime
+
+- name: Reload systemd after the unit changes
+  when: mime_old_unit_removed is changed or mime_unit is changed
+  ansible.builtin.systemd_service:
+    daemon_reload: true
 
 # Restarts it now, not at the end of the play: regisseur, which an upgrade
 # stops before this and starts after, must never meet an old mime.
@@ -47,10 +106,13 @@
   ansible.builtin.meta: flush_handlers
 
 # A dry run of a first install has no unit to start.
-- name: Run mime
+- name: Run mime, one per instance
   when: not (ansible_check_mode and mime_unit is changed)
   ansible.builtin.systemd_service:
-    name: mime
+    name: "mime@{{ item.name }}"
     enabled: true
     state: started
     daemon_reload: true
+  loop: "{{ md_instance_list }}"
+  loop_control:
+    label: "{{ item.name }}"

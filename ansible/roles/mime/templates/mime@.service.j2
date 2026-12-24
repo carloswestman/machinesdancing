@@ -1,6 +1,6 @@
 # {{ ansible_managed }}
 [Unit]
-Description=mime, the message bus for jete's VMs
+Description=mime, the message bus of the instance %i, for jete's VMs
 After=local-fs.target
 
 [Service]
@@ -11,15 +11,15 @@ Group=mime
 # the record and sends answers as the human, nothing else. mime is in the
 # group so it can give the socket to it.
 SupplementaryGroups={{ mime_viewer_group }}
-ExecStart=/usr/local/bin/mime serve --viewer-group {{ mime_viewer_group }}
+ExecStart=/usr/local/bin/mime serve --state /var/lib/mime/%i --run /run/mime/%i --viewer-group {{ mime_viewer_group }}
 Restart=on-failure
 
-# The record and the inboxes: /var/lib/mime, kept. The control socket and
-# attached VMs' configurations: /run/mime, gone at reboot like the VMs, kept
-# across restarts.
-StateDirectory=mime
+# The record and the inboxes: /var/lib/mime/NAME, kept. The control socket and
+# attached VMs' configurations: /run/mime/NAME, gone at reboot like the VMs,
+# kept across restarts. One service per instance.
+StateDirectory=mime/%i
 StateDirectoryMode=0750
-RuntimeDirectory=mime
+RuntimeDirectory=mime/%i
 # 0711: the viewer group can reach viewer.sock; the control socket (0600) and
 # vms/ (0700) stay mime's.
 RuntimeDirectoryMode=0711
