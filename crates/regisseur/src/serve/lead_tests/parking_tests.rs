@@ -938,7 +938,7 @@ impl Lab {
         let vm = self.worker("w-1").await;
         let mut ready = ready("01A00000000000000000000001");
         ready["from"] = json!(format!("worker:{vm}"));
-        self.r.gh.fake_pulls = Some(vec![self.pull()]);
+        self.r.gh.fake.as_mut().unwrap().pulls = vec![self.pull()];
         self.r.bus(vec![ready]).await;
         self.r.pass().await;
         assert_eq!(self.state("w-1"), State::Review);
