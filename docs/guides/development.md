@@ -221,8 +221,8 @@ regisseur, the control plane ([regisseur.md](../design/regisseur.md)), runs on t
 its clones and its agents' state in `/var/lib/regisseur/NAME`, and its sockets in
 `/run/regisseur/NAME`; its configuration is `/etc/regisseur/NAME.toml`. `regisseur ls`, `show`, `stop` and
 `follow` take `--instance NAME`, which may be left out while the host has one. A second instance is another
-entry in `md_instances` (name, repo, github_app) in the inventory; its setup in full is a guide of its own
-to come. What it may run as root is in `/etc/sudoers.d/regisseur`. Setting it up, and
+entry in `md_instances` (name, repo, github_app) in the inventory; its setup in full is
+[a section of the getting-started guide](getting-started.md#a-second-instance-on-the-host). What it may run as root is in `/etc/sudoers.d/regisseur`. Setting it up, and
 running tickets with it: [regisseur.md](regisseur.md).
 
 ```bash

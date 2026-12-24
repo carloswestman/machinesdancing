@@ -1,0 +1,253 @@
+#!/usr/bin/env bash
+# test-instances: tests scripts/new-instance, scripts/md-instances and
+# scripts/drill-instances without a host: ansible-inventory and ssh are fakes
+# on PATH. Run by scripts/test-ansible.
+
+set -euo pipefail
+
+repo=$(cd "$(dirname "$0")/.." && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/bin" "$tmp/home"
+export HOME=$tmp/home PATH=$tmp/bin:$PATH
+unset MD_INVENTORY MD_INSTANCE MD_HOST
+fail() { echo "FAIL: $*" >&2; exit 1; }
+has() { grep -qF -- "$2" <<<"$1" || fail "expected '$2' in: $1"; }
+hasnt() { ! grep -qF -- "$2" <<<"$1" || fail "didn't expect '$2' in: $1"; }
+
+# ---- a fake inventory: ansible-inventory --list prints $FAKE_INVENTORY ----
+cat >"$tmp/bin/ansible-inventory" <<'EOF'
+#!/bin/sh
+cat "$FAKE_INVENTORY"
+EOF
+chmod +x "$tmp/bin/ansible-inventory"
+cat >"$tmp/inv-two.json" <<'EOF'
+{"vm_hosts": {"hosts": ["h1"]}, "_meta": {"hostvars": {"h1": {"md_instances": [
+  {"name": "alpha", "repo": "https://github.com/o/alpha", "github_app": "alpha-regisseur"},
+  {"name": "beta", "repo": "https://github.com/o/beta", "github_app": "beta-regisseur"}]}}}}
+EOF
+cat >"$tmp/inv-none.json" <<'EOF'
+{"vm_hosts": {"hosts": ["h1"]}, "_meta": {"hostvars": {"h1": {}}}}
+EOF
+mkdir "$tmp/inventory"
+
+echo "== md-instances"
+export MD_INVENTORY=$tmp/inventory
+[[ $(FAKE_INVENTORY=$tmp/inv-two.json "$repo/scripts/md-instances" | tr '\n' ' ') == "alpha beta " ]] || fail "md-instances names"
+[[ -z $(FAKE_INVENTORY=$tmp/inv-none.json "$repo/scripts/md-instances") ]] || fail "md-instances with none set"
+
+echo "== new-instance"
+# A host with one instance (MD_INSTANCE, no md_instances): both entries are written out.
+git init -q "$tmp/first"
+cp "$repo/templates/instance/instance.toml" "$tmp/first/"
+sed -i.bak 's/name = "example"/name = "first"/; s/OWNER-regisseur/first-regisseur/' "$tmp/first/instance.toml" && rm -f "$tmp/first/instance.toml.bak"
+git -C "$tmp/first" remote add origin git@github.com:o/first-instance.git
+ni() { "$repo/scripts/new-instance" "$@" </dev/null 2>&1; }
+export FAKE_INVENTORY=$tmp/inv-none.json MD_INSTANCE=$tmp/first
+out=$(ni "$tmp/second" --owner o --repo code --work second-work --name second)
+has "$out" "- { name: first, repo: https://github.com/o/first-instance, github_app: first-regisseur }"
+has "$out" "- { name: second, repo: https://github.com/o/second, github_app: second-regisseur }"
+has "$out" "set md_instances to both"
+# The commands, in order: Apps, their keys, the Claude token.
+order=$(grep -oE 'scripts/(create-github-app|install-github-app|install-claude-token) [a-z-]+( --instance second)?' <<<"$out" | awk '{print $1" "$2}' | tr '\n' ',')
+exp="scripts/create-github-app second-worker,scripts/create-github-app second-lead,scripts/create-github-app second-regisseur,scripts/install-github-app second-worker,scripts/install-github-app second-lead,scripts/install-github-app second-regisseur,scripts/install-claude-token --instance,"
+[[ $order == "$exp" ]] || fail "commands out of order: $order"
+# A name an instance has already is refused, and nothing is made.
+! out=$(ni "$tmp/dup" --owner o --repo code --work w --name first) || fail "a duplicate name was taken"
+has "$out" "used by an instance on this host"
+[[ ! -e $tmp/dup ]] || fail "refused, but made the directory"
+# The inventory's names too.
+FAKE_INVENTORY=$tmp/inv-two.json
+! out=$(ni "$tmp/dup" --owner o --repo code --work w --name beta) || fail "a name of md_instances was taken"
+has "$out" "used by an instance"
+out=$(ni "$tmp/third" --owner o --repo code --work w --name third)
+has "$out" "already set for: alpha, beta"
+has "$out" "- { name: third,"
+hasnt "$out" "set md_instances to both"
+# The sample: one role, one repo.
+out=$(ni "$tmp/sample" --owner o --repo code --repo other --work w --name sample --sample)
+[[ ! -e $tmp/sample/roles/lead.md ]] || fail "sample has a lead"
+! grep -qE 'roles.lead|"lead"' "$tmp/sample/instance.toml" || fail "sample's instance.toml mentions the lead"
+[[ $(grep -c '^\[\[repos\]\]' "$tmp/sample/instance.toml") == 1 ]] || fail "sample has more than one repo"
+hasnt "$out" "create-github-app sample-lead"
+unset MD_INSTANCE
+unset FAKE_INVENTORY MD_INVENTORY
+
+echo "== drill-instances"
+"$repo/scripts/drill-instances" --help | grep -q "^drill-instances" || fail "--help"
+! out=$("$repo/scripts/drill-instances" 2>&1) || fail "ran without MD_HOST"
+has "$out" "MD_HOST"
+
+# ---- a fake host behind ssh: its state is a JSON file, FAKE_STATE ----
+cat >"$tmp/bin/ssh" <<'EOF'
+#!/usr/bin/env python3
+import json, os, re, sys
+cmd = sys.argv[2]
+sp = os.environ["FAKE_STATE"]
+S = json.load(open(sp))
+knob = S["knob"]
+stdin = sys.stdin.read() if "-d @-" in cmd else None
+
+def save():
+    json.dump(S, open(sp, "w"))
+
+def running():
+    return [v for v, up in S["vms"].items() if up]
+
+def spawn(inst, t):
+    S["n"] += 1
+    vm = "%08x" % S["n"]
+    S["vms"][vm] = True
+    t["agents"] = [{"vm": vm, "status": "active", "turns": 2, "in_turn": bool(knob.get("busy_alpha")) and inst == "alpha"}]
+    S["events"].setdefault(t["ticket"], []).append({"event": "agent.spawned", "vm": vm})
+
+def tickets_of(inst):
+    return S["tickets"].setdefault(inst, [])
+
+def start_waiting():
+    for inst, ts in S["tickets"].items():
+        for t in ts:
+            if not t.get("agents") and len(running()) < S["max_vms"] and not t.get("stopped"):
+                spawn(inst, t)
+
+def out(x, rc=0):
+    sys.stdout.write(x if isinstance(x, str) else json.dumps(x))
+    save()
+    sys.exit(rc)
+
+m = re.match(r"systemctl is-active (\S+)", cmd)
+if m:
+    out(S["units"].get(m.group(1), "active") + "\n")
+if "/etc/webapp/config.toml" in cmd:
+    out("100.64.0.1:8080\n")
+if cmd == "ls /etc/regisseur/":
+    out("alpha.toml beta.toml\n")
+if cmd == "sudo jete ls --json":
+    out({"max_vms": S["max_vms"], "running": len(running()),
+         "vms": [{"id": v, "state": "running" if up else "stopped"} for v, up in S["vms"].items()]})
+m = re.match(r"sudo regisseur ls --instance (\S+) ", cmd)
+if m:
+    out(tickets_of(m.group(1)))
+m = re.match(r"sudo regisseur stop --instance (\S+) (\S+)", cmd)
+if m:
+    for t in tickets_of(m.group(1)):
+        if t["ticket"] == m.group(2):
+            for a in t.get("agents", []):
+                S["vms"][a["vm"]] = False
+            t["agents"] = []
+            t["stopped"] = True
+    start_waiting()
+    out("")
+if "/api/session" in cmd:
+    out({"token": "tok"})
+m = re.search(r"-X POST .*/api/i/(\S+)/tickets ", cmd)
+if m:
+    inst, body = m.group(1), json.loads(stdin)
+    t = {"ticket": body["id"], "state": "queued", "agents": []}
+    tickets_of(inst).append(t)
+    S["queued"].append(body["id"])
+    if len(running()) < S["max_vms"]:
+        spawn(inst, t)
+    else:
+        S["events"].setdefault(t["ticket"], []).append({"event": "ticket.waiting-for-host"})
+        if knob.get("no_wait_event"):
+            S["events"][t["ticket"]] = []
+    out({"ticket": body["id"]})
+m = re.search(r"/api/i/(\S+)/tickets/(\S+)/events", cmd)
+if m:
+    out({"events": S["events"].get(m.group(2), [])})
+m = re.search(r"/api/i/(\S+)/tickets\?", cmd)
+if m:
+    ts = tickets_of(m.group(1)) + ([{"ticket": knob["web_dup"]}] if knob.get("web_dup") else [])
+    out({"tickets": ts})
+m = re.search(r"/api/i/(\S+)/egress", cmd)
+if m:
+    inst = m.group(1)
+    vms = [a["vm"] for t in tickets_of(inst) for a in t.get("agents", [])]
+    if "100.64.0.1" not in cmd:
+        sys.exit(7)
+    if knob.get("egress_leak"):
+        vms += [a["vm"] for t in tickets_of("beta" if inst == "alpha" else "alpha") for a in t.get("agents", [])]
+    out({"lines": [{"vm": v, "event": "request"} for v in vms]})
+if cmd.startswith("sudo jete exec"):
+    if knob.get("send_ok"):
+        out("sent 01ABC\n")
+    out("mime: refused: no recipient 0000: human, system, or an attached VM's id\n")
+if cmd == "sudo barre ls":
+    lines = ["ADDRESS  VM  RULES"] + ["10.0.0.%d  %s  api.anthropic.com@claude" % (i, v) for i, v in enumerate(S["vms"])]
+    out("\n".join(lines) + "\n")
+m = re.search(r"/credentials/(\S+)/claude/token \| tr", cmd)
+if m and "echo match" in cmd:
+    out("differ\n" if knob.get("wrong_token") else "match\n")
+if "cmp -s" in cmd:
+    out("same\n" if knob.get("same_token") else "different\n")
+m = re.match(r"sudo mime log --instance (\S+) ", cmd)
+if m:
+    inst = m.group(1)
+    text = "".join('{"from":"%s","ticket":"%s"}\n' % (a["vm"], t["ticket"]) for t in tickets_of(inst) for a in t.get("agents", []))
+    # the drill's refused message to the other instance's VM stays in the record
+    other = "beta" if inst == "alpha" else "alpha"
+    text += "".join('{"to":"%s","outcome":"refused"}\n' % a["vm"] for t in tickets_of(other) for a in t.get("agents", []))
+    if knob.get("log_leak"):
+        other = "beta" if inst == "alpha" else "alpha"
+        text += "".join('{"to":"%s"}\n' % a["vm"] for t in tickets_of(other) for a in t.get("agents", []))
+    out(text)
+m = re.match(r"systemctl show -p InvocationID --value regisseur@(\S+)", cmd)
+if m:
+    out(S["inv"].get(m.group(1), "inv-" + m.group(1)) + "\n")
+m = re.match(r"sudo systemctl restart regisseur@(\S+)", cmd)
+if m:
+    S["inv"][m.group(1)] = "new-" + m.group(1)
+    if knob.get("restart_both"):
+        S["inv"]["beta" if m.group(1) == "alpha" else "alpha"] = "new-other"
+    out("")
+sys.stderr.write("fake ssh: unknown command: " + cmd + "\n")
+sys.exit(99)
+EOF
+chmod +x "$tmp/bin/ssh"
+export FAKE_STATE=$tmp/state.json MD_HOST=fake
+drill() {  # drill KNOB-JSON [args]: a fresh host, then the drill
+  printf '{"knob": %s, "max_vms": 3, "n": 0, "vms": {}, "tickets": {}, "events": {}, "queued": [], "units": {}, "inv": {}}' "$1" >"$FAKE_STATE"
+  shift; "$repo/scripts/drill-instances" --poll 0 --wait 3 "$@" 2>&1
+}
+samples=(--sample alpha=https://github.com/o/scratch-a --sample beta=https://github.com/o/scratch-b)
+
+out=$(drill '{}' "${samples[@]}") || fail "the drill failed on a good host: $out"
+for c in units slots separation tokens isolation web restarts; do has "$out" "ok    $c:"; done
+has "$out" "7 of 7 checks passed"
+# It stopped what it queued.
+[[ $(python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); print(sum(1 for v in s["vms"].values() if v))' "$FAKE_STATE") == 0 ]] ||
+  fail "the drill left VMs running"
+
+# Each check's failure, and the exit code.
+bad() {  # bad KNOB CHECK WORDS
+  if out=$(drill "$1" "${samples[@]}"); then fail "the drill passed with $1"; fi
+  has "$out" "FAIL  $2:"; has "$out" "$3"
+}
+bad '{"send_ok": 1}' separation "wasn't refused"
+bad '{"wrong_token": 1}' tokens "doesn't carry"
+bad '{"log_leak": 1}' isolation "mime log of"
+bad '{"web_dup": "alpha-x"}' web "tickets"
+bad '{"egress_leak": 1}' web "egress"
+bad '{"restart_both": 1}' restarts "was restarted too"
+bad '{"no_wait_event": 1}' slots "waiting for a slot"
+printf '{"knob": {}, "max_vms": 3, "n": 0, "vms": {}, "tickets": {}, "events": {}, "queued": [], "units": {"mime@beta": "failed"}, "inv": {}}' >"$FAKE_STATE"
+! out=$("$repo/scripts/drill-instances" --poll 0 --wait 3 "${samples[@]}" 2>&1) || fail "passed with mime@beta failed"
+has "$out" "FAIL  units: mime@beta is failed"
+# An agent of A in a turn: restarts is skipped, and a skip isn't a failure.
+out=$(drill '{"busy_alpha": 1}' "${samples[@]}") || fail "a skip failed the drill: $out"
+has "$out" "skip  restarts:"; has "$out" "6 of 7 checks passed, 1 skipped"
+# A healthy host with no agent running: the checks that need one skip, and it passes.
+printf '{"knob": {}, "max_vms": 3, "n": 0, "vms": {}, "tickets": {}, "events": {}, "queued": [], "units": {}, "inv": {}}' >"$FAKE_STATE"
+out=$("$repo/scripts/drill-instances" --poll 0 --wait 3 2>&1) || fail "no agents failed the drill: $out"
+for c in slots separation tokens restarts; do has "$out" "skip  $c:"; done
+has "$out" "3 of 7 checks passed, 4 skipped"
+# One token for both is said, not failed.
+out=$(drill '{"same_token": 1}' "${samples[@]}") || fail "same token failed: $out"
+has "$out" "can't tell them apart"
+# No sample: slots is skipped, which isn't a failure, and nothing is queued.
+# (With no agents running the other checks fail, so the host is given two.)
+out=$(drill '{}' || true)
+has "$out" "skip  slots: needs --sample"
+[[ $(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["queued"]))' "$FAKE_STATE") == 0 ]] || fail "queued without a sample"
+echo "test-instances: ok"

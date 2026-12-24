@@ -21,8 +21,9 @@
 # The inventory is MD_INVENTORY, or else the path in
 # ~/.config/machinesdancing/inventory, the same way.
 #
-# The instances regisseur runs are the inventory's md_instances (each restarted),
-# or else the one MD_INSTANCE is a checkout of, or else the path in
+# The instances regisseur runs are the inventory's md_instances (each restarted;
+# MD_INSTANCE isn't needed then, and one that is set changes nothing), or else
+# the one MD_INSTANCE is a checkout of, or else the path in
 # ~/.config/machinesdancing/instance. Nothing about it is written here.
 #
 # Not done here, only pointed out: rebuilding the guest image
@@ -118,7 +119,7 @@ else
           add jete barre mime regisseur ;;   # barre and mime are built with the jete crate
         crates/barre/*|ansible/barre.yml|ansible/roles/barre/*|scripts/install-barre) add barre ;;
         # regisseur too: it's restarted to attach every agent's VM to the new mime
-        crates/mime/*|ansible/mime.yml|ansible/roles/mime/*|ansible/roles/instances/*|scripts/install-mime|scripts/instance-name) add mime regisseur ;;
+        crates/mime/*|ansible/mime.yml|ansible/roles/mime/*|ansible/roles/instances/*|scripts/install-mime|scripts/instance-name|scripts/md-instances) add mime regisseur ;;
         crates/regisseur/*|ansible/regisseur.yml|ansible/roles/regisseur/*|ansible/roles/credentials/*|scripts/install-regisseur) add regisseur ;;
         crates/webapp/*|web/*|ansible/webapp.yml|ansible/roles/webapp/*|scripts/install-webapp) add webapp ;;
       esac
@@ -150,8 +151,9 @@ say "to install: ${plan[*]}${since:+ (changes since ${since:0:7})}"
 # Restarting jete ends the sessions its daemon serves, and a turn's `jete exec`
 # is one: jete-agent kills the agent's process mid-turn.
 if [[ " ${plan[*]} " == *" regisseur "* ]]; then
-  [[ -n $MD_INSTANCE && -f $MD_INSTANCE/instance.toml ]] ||
-    die "regisseur needs the instance: set MD_INSTANCE, or put its path in ~/.config/machinesdancing/instance"
+  listed=$("$repo/scripts/md-instances") || die "couldn't read md_instances from the inventory"
+  [[ -n $listed || ( -n $MD_INSTANCE && -f $MD_INSTANCE/instance.toml ) ]] ||
+    die "regisseur needs the instance: list them in md_instances, or set MD_INSTANCE, or put its path in ~/.config/machinesdancing/instance"
 fi
 if [[ " ${plan[*]} " == *" regisseur "* || " ${plan[*]} " == *" jete "* ]]; then
   restarting=()
