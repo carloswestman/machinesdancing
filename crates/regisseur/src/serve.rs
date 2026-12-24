@@ -99,6 +99,8 @@ struct Regisseur {
     known: BTreeMap<String, Known>,
     agents: BTreeMap<String, Agent>,
     runners: HashMap<String, watch::Sender<bool>>,
+    /// Each runner's agent's inbox wait, read by regisseur (`crate::inbox`).
+    inboxes: HashMap<String, crate::inbox::Inbox>,
     pulls: HashMap<String, Option<Pull>>,
     /// Agents whose ready-for-review named a head GitHub didn't show yet: the
     /// message, how many looks so far, and when the last was.
@@ -245,6 +247,7 @@ pub async fn serve(config: Config, paths: Paths) -> Result<(), String> {
         known,
         agents,
         runners: HashMap::new(),
+        inboxes: HashMap::new(),
         pulls: HashMap::new(),
         lag: HashMap::new(),
         wake: tx.clone(),
@@ -548,10 +551,11 @@ impl Regisseur {
 
     async fn report(&mut self, report: Report) {
         match report {
-            Report::Received { agent, saved } => {
-                Box::pin(self.report(Report::Progress(agent))).await;
-                let _ = saved.send(());
-            }
+            Report::Inbox {
+                vm,
+                wait_id,
+                result,
+            } => self.inbox(vm, wait_id, result),
             Report::Progress(p) => {
                 let Some(a) = self.agents.get_mut(&p.vm) else {
                     return;
@@ -560,8 +564,8 @@ impl Regisseur {
                 let before = (a.turns, a.tokens);
                 // The runner's own fields; the rest are regisseur's.
                 a.session = p.session;
-                a.seen = p.seen;
-                a.pending = p.pending;
+                // `pending` and `seen` are regisseur's own.
+                crate::inbox::taken(a, &p.taken);
                 a.turns = p.turns;
                 a.tokens = p.tokens;
                 a.in_turn = p.in_turn;
@@ -747,6 +751,69 @@ impl Regisseur {
                 }
             }
         }
+    }
+
+    /// What a wait on `vm`'s inbox came to: its messages are added to
+    /// `pending` and saved, then acknowledged (by the next wait's task), and
+    /// handed to the runner. Parked, an agent with work pending is woken by
+    /// `wake_for_messages`, in this pass.
+    fn inbox(&mut self, vm: String, wait_id: u64, result: Result<Vec<Value>, String>) {
+        if self.inboxes.get(&vm).map(|i| i.wait_id) != Some(wait_id) {
+            return;
+        }
+        self.inboxes.remove(&vm);
+        let Some(a) = self.agents.get_mut(&vm) else {
+            return;
+        };
+        let (ack, delay) = match result {
+            Ok(m) => {
+                let last = m.last().and_then(|m| m["id"].as_str()).map(String::from);
+                let added = crate::inbox::merge(a, m);
+                if !added.is_empty() {
+                    self.save(&vm);
+                    self.tell(&vm, Control::Messages(added));
+                }
+                (last, 0)
+            }
+            Err(e) => {
+                eprintln!("regisseur: {vm}: waiting on its inbox: {e}");
+                (None, crate::inbox::WAIT_ERROR)
+            }
+        };
+        self.start_inbox(&vm, ack, delay);
+    }
+
+    /// Starts the next wait on `vm`'s inbox, from its place.
+    fn start_inbox(&mut self, vm: &str, ack: Option<String>, delay: u64) {
+        let Some(a) = self.agents.get(vm) else {
+            return;
+        };
+        let place = crate::inbox::place(a);
+        let inbox = crate::inbox::Inbox::start(
+            self.host.clone(),
+            self.reports.clone(),
+            vm.to_string(),
+            place,
+            ack,
+            delay,
+        );
+        if let Some(old) = self.inboxes.insert(vm.to_string(), inbox) {
+            old.stop();
+        }
+    }
+
+    /// Parked agents with a message to start a turn on (not only a
+    /// `proposed`) are woken, in the order they have them.
+    fn wake_for_messages(&mut self) {
+        let due: Vec<String> = self
+            .agents
+            .values()
+            .filter(|a| a.status == Status::Parked && !crate::runner::only_proposed(&a.pending))
+            .filter(|a| self.ticket_state(&a.ticket).is_some_and(|s| !s.finished()))
+            .filter(|a| !self.wakes.contains(&a.vm))
+            .map(|a| a.vm.clone())
+            .collect();
+        self.wakes.extend(due);
     }
 
     /// Closes the agent's inbox to notes once its budget is spent: a note
@@ -937,6 +1004,9 @@ impl Regisseur {
         self.ctls.remove(vm);
         self.asking.remove(vm);
         self.wakes.retain(|v| v != vm);
+        if let Some(i) = self.inboxes.remove(vm) {
+            i.stop();
+        }
         if let Some(stop) = self.runners.remove(vm) {
             let _ = stop.send(true);
         }
@@ -1017,6 +1087,14 @@ impl Regisseur {
         if !self.ctls.contains_key(&a.vm) || self.asking.contains_key(&a.vm) {
             return;
         }
+        // Work pending: not idle, whatever `a` was when it was looked at.
+        if self
+            .agents
+            .get(&a.vm)
+            .is_some_and(|a| !crate::runner::only_proposed(&a.pending))
+        {
+            return;
+        }
         if !self.disk_allows(a, why) {
             return;
         }
@@ -1034,6 +1112,11 @@ impl Regisseur {
             self.tell(vm, Control::Go);
             return;
         };
+        // A message came in since it was asked: not parked after all.
+        if !crate::runner::only_proposed(&a.pending) {
+            self.tell(vm, Control::Go);
+            return;
+        }
         if let Err(e) = self.host.vm_stop(vm).await {
             self.event(json!({"event": "error", "vm": vm, "ticket": a.ticket, "error": format!("parking it: {e}")}));
             self.busy.insert(vm.to_string(), self.clock.instant());
@@ -1627,6 +1710,7 @@ impl Regisseur {
         }
         self.check_human_changes().await;
         self.reconcile_vms().await;
+        self.wake_for_messages();
         // Wakes before queued tickets.
         self.wakes().await;
 
@@ -2558,6 +2642,7 @@ impl Regisseur {
         self.runners.insert(vm.to_string(), stop);
         self.ctls.insert(vm.to_string(), ctl_tx);
         tokio::spawn(runner.run());
+        self.start_inbox(vm, None, 0);
         // After a restart, notes may have been closed already: the same
         // attach again is harmless.
         self.close_notes(vm).await;
@@ -2772,6 +2857,7 @@ mod tests {
             known: BTreeMap::new(),
             agents: BTreeMap::new(),
             runners: HashMap::new(),
+            inboxes: HashMap::new(),
             pulls: HashMap::new(),
             lag: HashMap::new(),
             wake: tx,
@@ -2837,6 +2923,7 @@ mod tests {
             known: BTreeMap::new(),
             agents: BTreeMap::new(),
             runners: HashMap::new(),
+            inboxes: HashMap::new(),
             pulls: HashMap::new(),
             lag: HashMap::new(),
             wake: tx,
@@ -2904,7 +2991,8 @@ mod tests {
         let mut p = a;
         p.in_turn = true;
         p.turn_for = vec!["answer".into(), "note".into()];
-        r.report(Report::Progress(Box::new(p))).await;
+        r.report(Report::Progress(Box::new(crate::runner::Progress::of(&p))))
+            .await;
         let mut started = None;
         while let Ok(e) = sub.try_recv() {
             if e["event"] == "turn.started" {
@@ -3125,6 +3213,7 @@ mod tests {
             known: BTreeMap::new(),
             agents: BTreeMap::new(),
             runners: HashMap::new(),
+            inboxes: HashMap::new(),
             pulls: HashMap::new(),
             lag: HashMap::new(),
             wake: tx,
@@ -3254,7 +3343,8 @@ mod tests {
         let mut p = r.agents["v"].clone();
         p.in_turn = true;
         p.turn_for = vec!["answer".into()];
-        r.report(Report::Progress(Box::new(p))).await;
+        r.report(Report::Progress(Box::new(crate::runner::Progress::of(&p))))
+            .await;
         assert!(r.agents["v"].waiting.is_none());
         assert_eq!(
             waits(&mut sub),
@@ -3283,7 +3373,8 @@ mod tests {
         p.in_turn = true;
         p.note_turn = true;
         p.turn_for = vec!["note".into()];
-        r.report(Report::Progress(Box::new(p))).await;
+        r.report(Report::Progress(Box::new(crate::runner::Progress::of(&p))))
+            .await;
         r.report(turn(None)).await;
         assert!(r.agents["v"].waiting.is_some());
         // A clean branch.updated is no call to wait_end: still waiting.

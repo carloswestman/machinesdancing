@@ -3,8 +3,9 @@
 //! and an inbox, and nothing about tickets or rules: what a turn came to, it
 //! reports, and regisseur decides.
 //!
-//! Each turn's prompt is the messages in the agent's inbox. With none, it
-//! waits, for as long as it takes: an answer, a nudge, a review.
+//! Each turn's prompt is the messages regisseur has handed it (`Control::Messages`:
+//! regisseur reads the inbox, `crate::inbox`). With none, it waits, for as long
+//! as it takes: an answer, a nudge, a review.
 
 use std::time::Duration;
 
@@ -21,12 +22,9 @@ use crate::state::Agent;
 /// The largest prompt in one turn: an argument can't be much longer
 /// (Linux's limit is 128 KiB). More messages wait for the next turn.
 const PROMPT_LIMIT: usize = 100 << 10;
-/// How long one wait on the inbox lasts before checking for a stop. Long:
-/// each wait is a sudo session in the host's journal, and removing an agent
-/// doesn't wait on it (its VM goes, and the wait ends with it).
-const WAIT: u64 = 300;
-/// How long to wait before asking again after the inbox couldn't be read.
-const WAIT_ERROR: u64 = 300;
+
+/// How long to wait before trying again when mime's record couldn't be read.
+const RETRY: u64 = 300;
 
 /// Resolves when stopped; never, if the sender is gone without stopping.
 async fn stopping(stop: &mut watch::Receiver<bool>) {
@@ -41,17 +39,18 @@ async fn stopping(stop: &mut watch::Receiver<bool>) {
 #[derive(Debug)]
 pub enum Report {
     /// Its own fields of the agent changed: save them.
-    Progress(Box<Agent>),
+    Progress(Box<Progress>),
+    /// What regisseur's wait on an agent's inbox came to (`crate::inbox`):
+    /// `wait_id` names the wait, so one of a runner since removed is ignored.
+    Inbox {
+        vm: String,
+        wait_id: u64,
+        result: Result<Vec<Value>, String>,
+    },
     /// A turn cut short (regisseur restarted) is starting again: sent just
     /// before the `Progress` that says it's in a turn, which regisseur can't
     /// tell from the saved state, already in a turn.
     Redo { vm: String },
-    /// Like `Progress`, for messages just taken from the inbox: `saved` is
-    /// answered once the state is saved, so the runner can acknowledge them.
-    Received {
-        agent: Box<Agent>,
-        saved: tokio::sync::oneshot::Sender<()>,
-    },
     /// A turn ended.
     Turn {
         vm: String,
@@ -83,6 +82,42 @@ pub enum Report {
     },
 }
 
+/// The runner's own fields of the agent. `pending` and `seen` are not among
+/// them: only regisseur writes those, and `taken` says which messages a turn
+/// is for.
+#[derive(Debug, Clone, Default)]
+pub struct Progress {
+    pub vm: String,
+    pub session: Option<String>,
+    pub turns: u32,
+    pub tokens: u64,
+    pub in_turn: bool,
+    pub turn_messages: Vec<Value>,
+    pub failures: u32,
+    pub note_turn: bool,
+    pub turn_for: Vec<String>,
+    /// The ids of the messages taken from `pending` for a turn since the last
+    /// report: regisseur removes them, and sets `seen` to the last.
+    pub taken: Vec<String>,
+}
+
+impl Progress {
+    pub fn of(a: &Agent) -> Progress {
+        Progress {
+            vm: a.vm.clone(),
+            session: a.session.clone(),
+            turns: a.turns,
+            tokens: a.tokens,
+            in_turn: a.in_turn,
+            turn_messages: a.turn_messages.clone(),
+            failures: a.failures,
+            note_turn: a.note_turn,
+            turn_for: a.turn_for.clone(),
+            taken: Vec::new(),
+        }
+    }
+}
+
 /// What regisseur tells a runner, besides stopping it.
 #[derive(Debug)]
 pub enum Control {
@@ -91,17 +126,15 @@ pub enum Control {
     ParkIfIdle { turns: u32 },
     /// The VM is up (or parking failed): start turns again.
     Go,
+    /// New messages for `pending`, from regisseur's read of the inbox.
+    Messages(Vec<Value>),
 }
-
-type Waiting =
-    std::pin::Pin<Box<dyn std::future::Future<Output = Result<Vec<Value>, String>> + Send + Sync>>;
 
 /// The runner's own bookkeeping.
 #[derive(Default)]
 pub struct Hold {
-    /// A wait on the inbox that's running. Dropping it loses nothing: mime
-    /// keeps what it returned until it's acknowledged.
-    waiting: Option<Waiting>,
+    /// The ids of the messages taken for a turn, not yet reported.
+    taken: Vec<String>,
     /// `WakeNeeded` was sent for what's pending.
     wake_sent: bool,
     /// Regisseur's end of `ctl` is gone: nothing more will be asked.
@@ -203,10 +236,10 @@ impl Runner {
         *self.stop.borrow()
     }
 
-    fn progress(&self) {
-        let _ = self
-            .reports
-            .send(Report::Progress(Box::new(self.agent.clone())));
+    fn progress(&mut self) {
+        let mut p = Progress::of(&self.agent);
+        p.taken = std::mem::take(&mut self.hold.taken);
+        let _ = self.reports.send(Report::Progress(Box::new(p)));
     }
 
     fn blocked(&self, kind: &'static str, reason: String) {
@@ -267,7 +300,7 @@ impl Runner {
                 Err(e) => {
                     redo = Some(prompt);
                     eprintln!("regisseur: {vm}: reading mime's record: {e}");
-                    tokio::time::sleep(Duration::from_secs(WAIT)).await;
+                    tokio::time::sleep(Duration::from_secs(RETRY)).await;
                     continue;
                 }
             };
@@ -428,6 +461,21 @@ impl Runner {
                 }
             }
             Control::Go => self.parked = false,
+            Control::Messages(m) => self.agent.pending.extend(m),
+        }
+    }
+
+    /// Takes what regisseur has told it, without waiting.
+    fn drain_ctl(&mut self) {
+        while !self.hold.ctl_closed {
+            match self.ctl.try_recv() {
+                Ok(c) => self.control(c),
+                Err(mpsc::error::TryRecvError::Empty) => break,
+                Err(mpsc::error::TryRecvError::Disconnected) => {
+                    self.hold.ctl_closed = true;
+                    self.parked = false;
+                }
+            }
         }
     }
 
@@ -452,6 +500,7 @@ impl Runner {
                         let _ = self.reports.send(Report::Busy { vm: self.agent.vm.clone() });
                     }
                     Some(Control::Go) => self.parked = false,
+                    Some(c @ Control::Messages(_)) => self.control(c),
                     None => self.hold.ctl_closed = true,
                 },
                 _ = stopping(&mut stop) => {}
@@ -463,87 +512,23 @@ impl Runner {
         !self.stopped()
     }
 
-    /// Where it has got to in its inbox: the last message it has saved.
-    fn place(&self) -> Option<String> {
-        self.agent
-            .pending
-            .last()
-            .and_then(|m| m["id"].as_str())
-            .map(String::from)
-            .or_else(|| self.agent.seen.clone())
-    }
-
-    /// Adds what arrived to `pending`, has it saved, then acknowledges it.
-    async fn took(&mut self, r: Result<Vec<Value>, String>) -> bool {
-        match r {
-            Ok(m) if m.is_empty() => true,
-            Ok(m) => {
-                let last = m.last().and_then(|m| m["id"].as_str()).map(String::from);
-                self.agent.pending.extend(m);
-                let (saved, done) = tokio::sync::oneshot::channel();
-                let sent = self.reports.send(Report::Received {
-                    agent: Box::new(self.agent.clone()),
-                    saved,
-                });
-                // Unsaved, it isn't acknowledged: it's read again.
-                if sent.is_ok()
-                    && tokio::time::timeout(Duration::from_secs(60), done)
-                        .await
-                        .is_ok_and(|r| r.is_ok())
-                    && let Some(id) = last
-                    && let Err(e) = self.host.ack(&self.agent.vm, &id).await
-                {
-                    // Skipped by `after` meanwhile; the next ack removes it.
-                    eprintln!("regisseur: {}: acknowledging {id}: {e}", self.agent.vm);
-                }
-                true
-            }
-            Err(e) => {
-                eprintln!("regisseur: {}: waiting on its inbox: {e}", self.agent.vm);
-                false
-            }
-        }
-    }
-
-    /// The next prompt: what's pending, or what arrives, waiting as long as
-    /// it takes. Parked, it starts nothing: it says `WakeNeeded` when
-    /// there's something to start on, and waits for `Go`. None if stopped
-    /// meanwhile.
+    /// The next prompt: what's pending, or what regisseur hands over, waiting
+    /// as long as it takes. Parked, it starts nothing until `Go` (regisseur
+    /// wakes it when there's something to start on). A `proposed` is an
+    /// answer, not work: held until something else arrives, so it costs no
+    /// turn and wakes nobody in review. None if stopped meanwhile.
     async fn next_messages(&mut self) -> Option<String> {
-        let vm = self.agent.vm.clone();
         let mut stop = self.stop.clone();
-        // A `proposed` is an answer, not work: held until something else
-        // arrives, so it costs no turn and wakes nobody in review.
         loop {
             if self.stopped() {
                 return None;
             }
+            self.drain_ctl();
             let ready = !only_proposed(&self.agent.pending);
             if ready && !self.parked {
                 break;
             }
-            if ready && !self.hold.wake_sent {
-                self.hold.wake_sent = true;
-                let _ = self.reports.send(Report::WakeNeeded { vm: vm.clone() });
-            }
-            if self.hold.waiting.is_none() {
-                let (host, v, after) = (self.host.clone(), vm.clone(), self.place());
-                self.hold.waiting = Some(Box::pin(async move {
-                    host.wait(&v, after.as_deref(), WAIT).await
-                }));
-            }
-            let waiting = self.hold.waiting.as_mut().unwrap();
             tokio::select! {
-                r = waiting => {
-                    self.hold.waiting = None;
-                    if !self.took(r).await {
-                        let _ = tokio::time::timeout(
-                            Duration::from_secs(WAIT_ERROR),
-                            stopping(&mut stop),
-                        )
-                        .await;
-                    }
-                }
                 c = self.ctl.recv(), if !self.hold.ctl_closed => match c {
                     Some(c) => self.control(c),
                     None => {
@@ -554,12 +539,14 @@ impl Runner {
                 _ = stopping(&mut stop) => {}
             }
         }
-        // A wait still running is dropped: it loses nothing.
-        self.hold.waiting = None;
         let n = batch(&self.agent.pending);
         let messages: Vec<Value> = self.agent.pending.drain(..n).collect();
-        if let Some(id) = messages.last().and_then(|m| m["id"].as_str()) {
-            self.agent.seen = Some(id.to_string());
+        self.hold.taken = messages
+            .iter()
+            .filter_map(|m| m["id"].as_str().map(String::from))
+            .collect();
+        if let Some(id) = self.hold.taken.last() {
+            self.agent.seen = Some(id.clone());
         }
         self.agent.note_turn = messages.iter().all(|m| m["type"] == "note");
         self.agent.turn_for = turn_for(&messages);

@@ -54,9 +54,20 @@ impl Lab {
 
     /// A note in the agent's inbox.
     fn deliver(&self, vm: &str, id: &str) {
+        self.deliver_as(vm, id, "note");
+    }
+
+    fn deliver_as(&self, vm: &str, id: &str, ty: &str) {
         let dir = self.dir.join("fake/inbox").join(vm);
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join(id), note(id)).unwrap();
+        let m = json!({"id": id, "from": "human", "type": ty, "body": {"text": "hi"}});
+        std::fs::write(dir.join(id), format!("{m}\n")).unwrap();
+    }
+
+    /// Hands regisseur what its wait on `vm`'s inbox read.
+    async fn read(&mut self, vm: &str) {
+        self.until(|r| matches!(r, Report::Inbox { vm: v, .. } if v == vm))
+            .await;
     }
 
     /// Asks it to park, as if its policy said so, and goes through the
@@ -70,10 +81,11 @@ impl Lab {
         assert_eq!(self.r.agents[vm].status, Status::Parked);
     }
 
-    /// Delivers a note and hands regisseur the runner's `wake-needed`.
+    /// Delivers a note and hands regisseur what its wait on the inbox read.
     async fn message(&mut self, vm: &str, id: &str) {
         self.deliver(vm, id);
-        self.until(|r| matches!(r, Report::WakeNeeded { .. })).await;
+        self.until(|r| matches!(r, Report::Inbox { vm: v, .. } if v == vm))
+            .await;
     }
 
     fn lines(&self, file: &str) -> Vec<String> {
@@ -195,11 +207,11 @@ async fn a_message_in_the_handshake_wakes_the_agent_right_after_it_is_parked() {
             r => lab.r.report(r).await,
         }
     };
-    // The message comes now: the runner holds off a turn and says so.
+    // The message comes now: regisseur reads it, and hasn't acted on that either.
     lab.deliver(&vm, "01N00000000000000000000001");
     let needed = loop {
         match lab.recv().await {
-            r @ Report::WakeNeeded { .. } => break r,
+            r @ Report::Inbox { .. } => break r,
             r => lab.r.report(r).await,
         }
     };
@@ -1048,4 +1060,182 @@ async fn a_turn_ending_in_flight_with_only_an_overtaken_ready_is_nudged() {
         "the turn ended"
     );
     assert!(lab.r.agents[&vm].nudges > 0, "nudged");
+}
+
+const N1: &str = "01N00000000000000000000001";
+const N2: &str = "01N00000000000000000000002";
+
+fn pending_ids(lab: &Lab, vm: &str) -> Vec<String> {
+    lab.r.agents[vm]
+        .pending
+        .iter()
+        .filter_map(|m| m["id"].as_str().map(String::from))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_to_a_running_agent_becomes_its_next_turn() {
+    let mut lab = Lab::with("inbox-running", 60, false, LONG, 3).await;
+    let vm = lab.worker("w-1").await;
+    lab.until_turn().await;
+    lab.deliver(&vm, N1);
+    lab.read(&vm).await;
+    // Saved before it was acknowledged, and regisseur's record is the one
+    // that has it.
+    assert_eq!(pending_ids(&lab, &vm), [N1]);
+    let saved = lab.r.store.agents().unwrap();
+    assert_eq!(saved[&vm].pending.len(), 1);
+    lab.until_turn().await;
+    let prompt = lab.fake("prompts/2");
+    assert!(prompt.contains(&format!("note {N1}")), "{prompt}");
+    // Taken by the turn: out of pending, and seen.
+    assert!(pending_ids(&lab, &vm).is_empty());
+    assert_eq!(lab.r.agents[&vm].seen.as_deref(), Some(N1));
+    assert!(lab.r.agents[&vm].turn_messages.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_to_a_parked_agent_wakes_it_and_two_arrive_in_one_turn() {
+    let mut lab = Lab::with("inbox-parked", 60, false, LONG, 3).await;
+    let vm = lab.worker("w-1").await;
+    lab.until_turn().await;
+    lab.park(&vm).await;
+    lab.deliver(&vm, N1);
+    lab.deliver(&vm, N2);
+    lab.read(&vm).await;
+    if pending_ids(&lab, &vm).len() < 2 {
+        lab.read(&vm).await;
+    }
+    assert_eq!(pending_ids(&lab, &vm), [N1, N2]);
+    assert!(lab.fake("prompts/2").is_empty());
+    lab.r.pass().await;
+    assert_eq!(lab.status(&vm), Status::Active);
+    lab.until_turn().await;
+    let prompt = lab.fake("prompts/2");
+    assert!(prompt.contains(&format!("note {N1}")), "{prompt}");
+    assert!(prompt.contains(&format!("note {N2}")), "{prompt}");
+    assert!(lab.fake("prompts/3").is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_arriving_mid_turn_is_the_turn_after() {
+    let mut lab = Lab::with("inbox-mid", 60, false, LONG, 3).await;
+    std::fs::write(lab.dir.join("fake/hold"), "").unwrap();
+    let vm = lab.worker("w-1").await;
+    lab.until(|r| matches!(r, Report::Progress(p) if p.in_turn))
+        .await;
+    for _ in 0..100 {
+        if !lab.fake("prompts/1").is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    lab.deliver(&vm, N1);
+    lab.read(&vm).await;
+    assert_eq!(pending_ids(&lab, &vm), [N1]);
+    assert!(lab.fake("prompts/2").is_empty(), "it interrupted the turn");
+    std::fs::remove_file(lab.dir.join("fake/hold")).unwrap();
+    lab.until_turn().await;
+    lab.until_turn().await;
+    assert!(lab.fake("prompts/1").contains("task"));
+    let second = lab.fake("prompts/2");
+    assert!(second.contains(&format!("note {N1}")), "{second}");
+    assert!(!second.contains("From system, task"), "{second}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_proposed_alone_neither_wakes_nor_starts_a_turn() {
+    let mut lab = Lab::with("inbox-proposed", 60, false, LONG, 3).await;
+    let vm = lab.worker("w-1").await;
+    lab.until_turn().await;
+    // Running: held, no turn.
+    lab.deliver_as(&vm, N1, "proposed");
+    lab.read(&vm).await;
+    lab.r.pass().await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(
+        lab.fake("prompts/2").is_empty(),
+        "a proposed started a turn"
+    );
+    assert_eq!(pending_ids(&lab, &vm), [N1]);
+
+    // Parked: not woken.
+    lab.park(&vm).await;
+    lab.deliver_as(&vm, N2, "proposed");
+    lab.read(&vm).await;
+    lab.r.pass().await;
+    lab.r.pass().await;
+    assert_eq!(lab.status(&vm), Status::Parked);
+    assert!(lab.lines("start.log").is_empty());
+    assert_eq!(pending_ids(&lab, &vm), [N1, N2]);
+
+    // Something else arrives: it wakes, and the proposed ride with it.
+    lab.deliver_as(&vm, "01N00000000000000000000003", "note");
+    lab.read(&vm).await;
+    lab.r.pass().await;
+    assert_eq!(lab.status(&vm), Status::Active);
+    lab.until_turn().await;
+    let p = lab.fake("prompts/2");
+    assert!(
+        p.contains(&format!("proposed {N1}")) && p.contains("note 01N0"),
+        "{p}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_is_acknowledged_only_after_it_is_saved_and_read_twice_it_is_taken_once() {
+    let mut lab = Lab::with("inbox-ack", 60, false, LONG, 3).await;
+    let vm = lab.worker("w-1").await;
+    lab.until_turn().await;
+    // Running with a held turn would race; park it so nothing takes the message.
+    lab.park(&vm).await;
+    lab.deliver(&vm, N1);
+    // Nothing acknowledges what isn't handled (and saved) yet.
+    let rep = loop {
+        match lab.recv().await {
+            r if matches!(&r, Report::Inbox { vm: v, .. } if *v == vm) => break r,
+            r => lab.r.report(r).await,
+        }
+    };
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!lab.fake("ack.log").contains(N1), "acknowledged unsaved");
+    // The crash: regisseur dies here, the message is read again. Same read
+    // again in the next life: skipped by its place, not added twice.
+    let Report::Inbox { wait_id, .. } = &rep else {
+        unreachable!()
+    };
+    let wait_id = *wait_id;
+    let again = Report::Inbox {
+        vm: vm.clone(),
+        wait_id,
+        result: Ok(lab.r.agents[&vm].pending.clone()),
+    };
+    lab.r.report(rep).await;
+    assert_eq!(pending_ids(&lab, &vm), [N1]);
+    assert_eq!(lab.r.store.agents().unwrap()[&vm].pending.len(), 1);
+    // The read repeats under a new wait, as after a restart.
+    let wait_id = lab.r.inboxes[&vm].wait_id;
+    let Report::Inbox { vm: v, result, .. } = again else {
+        unreachable!()
+    };
+    lab.r
+        .report(Report::Inbox {
+            vm: v,
+            wait_id,
+            result,
+        })
+        .await;
+    assert_eq!(pending_ids(&lab, &vm), [N1]);
+    // Acknowledged once saved, up to the last it read.
+    for _ in 0..100 {
+        if lab.fake("ack.log").contains(N1) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(lab.fake("ack.log").contains(N1), "never acknowledged");
+    lab.r.pass().await;
+    lab.until_turn().await;
+    let p = lab.fake("prompts/2");
+    assert_eq!(p.matches(&format!("note {N1}")).count(), 1, "{p}");
 }
