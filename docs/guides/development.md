@@ -368,10 +368,16 @@ It runs as `webapp serve --config FILE`, with a TOML file:
 ```toml
 listen = "100.64.1.2:8080"            # the one address; never loopback, 0.0.0.0 or 10.200.0.0/16
 allowed_hosts = ["host.example.ts.net"]   # names besides the address; any other Host is refused
+barre_socket = "/run/barre/viewer/viewer.sock"
+
+[[instances]]                         # one per instance on the host; the names are the instances' own
+name = "NAME"
 regisseur_socket = "/run/regisseur/NAME/viewer.sock"
 mime_socket = "/run/mime/NAME/viewer.sock"
-barre_socket = "/run/barre/viewer/viewer.sock"
 ```
+
+A file from before several instances, with `regisseur_socket` and `mime_socket` at the top and no
+`[[instances]]`, still loads, as one instance named after its sockets' directory.
 
 Installing it on the host (a release build, through `ansible/webapp.yml`; the role is
 `ansible/roles/webapp`):
@@ -387,8 +393,8 @@ a read-only filesystem, no capabilities, a system call filter, `RestrictAddressF
 AF_UNIX`, and `IPAddressDeny=any` with `IPAddressAllow` for its address and the tailnet's range
 (the clients' addresses; see the variables). Its variables, in `roles/webapp/defaults/main.yml`:
 `webapp_listen_address` (empty: the host's `tailscale ip -4`), `webapp_port` (8080),
-`webapp_allowed_hosts` (the MagicDNS name, say), the three socket paths and
-`webapp_client_ranges`. The tools must run with `--viewer-group webapp`
+`webapp_allowed_hosts` (the MagicDNS name, say), barre's socket path and
+`webapp_client_ranges`. Each instance's two sockets come from `md_instance_list`. The tools must run with `--viewer-group webapp`
 (`scripts/install-mime`, `install-barre` and `install-regisseur` do).
 
 To check it on the host, from the laptop on the tailnet (`ADDR` is the listening address):
@@ -396,10 +402,11 @@ To check it on the host, from the laptop on the tailnet (`ADDR` is the listening
 ```bash
 systemctl status webapp; journalctl -u webapp -o cat       # running; one line per request
 curl -si http://ADDR:8080/ | head -20                      # 200, with the CSP and the other headers
-curl -s http://ADDR:8080/api/tickets                       # regisseur's tickets
-curl -s http://ADDR:8080/api/tickets/TICKET/messages       # the ticket's messages
-curl -sN http://ADDR:8080/api/stream                       # events as they happen; Ctrl-C
-curl -s "http://ADDR:8080/api/egress?vm=VM_ID&n=5"         # barre's last decisions for a VM
+curl -s http://ADDR:8080/api/instances                     # the instances' names
+curl -s http://ADDR:8080/api/i/NAME/tickets                # NAME's tickets (/api/tickets with one instance)
+curl -s http://ADDR:8080/api/i/NAME/tickets/TICKET/messages  # the ticket's messages
+curl -sN http://ADDR:8080/api/i/NAME/stream                # events as they happen; Ctrl-C
+curl -s "http://ADDR:8080/api/i/NAME/egress?vm=VM_ID&n=5"  # barre's last decisions for a VM of NAME
 curl -si -H 'Host: evil.example' http://ADDR:8080/         # 403
 curl -si -H 'Origin: http://evil.example' http://ADDR:8080/api/tickets   # 403
 sudo systemctl stop mime@NAME; curl -si http://ADDR:8080/api/tickets/TICKET/messages | head -1   # 503, and the rest still work

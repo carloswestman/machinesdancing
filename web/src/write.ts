@@ -2,6 +2,7 @@
 // cookie, no storage); one that's refused as expired is fetched again, once.
 
 import { ApiError } from "./model.ts";
+import { apiPath } from "./instance.ts";
 
 export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -66,9 +67,9 @@ export function writer(f: Fetch = (i, n) => fetch(i, n)) {
 
 const post = writer();
 
-export const answer = (ticket: string, question: string, text: string) => post<{ id: string }>("/api/answer", { ticket, question, text });
-export const note = (ticket: string, text: string, to?: string) => post<{ id: string }>("/api/note", to ? { ticket, text, to } : { ticket, text });
-export const stop = (ticket: string) => post<{ ticket: string; state: string }>("/api/stop", { ticket });
+export const answer = (ticket: string, question: string, text: string) => post<{ id: string }>(apiPath("/answer"), { ticket, question, text });
+export const note = (ticket: string, text: string, to?: string) => post<{ id: string }>(apiPath("/note"), to ? { ticket, text, to } : { ticket, text });
+export const stop = (ticket: string) => post<{ ticket: string; state: string }>(apiPath("/stop"), { ticket });
 
 export interface TicketBody {
   id: string;
@@ -79,6 +80,6 @@ export interface TicketBody {
   state: "draft" | "queued";
 }
 
-export const writeTicket = (b: TicketBody) => post<{ ticket: string; state: string }>("/api/tickets", b);
-export const queueTicket = (id: string) => post<{ ticket: string; state: string }>(`/api/tickets/${encodeURIComponent(id)}/queue`, {});
-export const discardTicket = (id: string) => post<{ ticket: string; state: string }>(`/api/tickets/${encodeURIComponent(id)}/discard`, {});
+export const writeTicket = (b: TicketBody) => post<{ ticket: string; state: string }>(apiPath("/tickets"), b);
+export const queueTicket = (id: string) => post<{ ticket: string; state: string }>(apiPath(`/tickets/${encodeURIComponent(id)}/queue`), {});
+export const discardTicket = (id: string) => post<{ ticket: string; state: string }>(apiPath(`/tickets/${encodeURIComponent(id)}/discard`), {});

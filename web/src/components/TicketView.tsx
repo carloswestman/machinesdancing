@@ -14,7 +14,7 @@ import { ProposedReview } from "./Review.tsx";
 import { latestReview } from "../review.ts";
 import { Timeline } from "./Timeline.tsx";
 import { prLabel } from "../metrics.ts";
-import { go } from "../route.ts";
+import { go, pageHref } from "../route.ts";
 
 /** What the header offers: a draft's Queue, Edit and Discard; Stop for any other ticket that isn't finished. */
 export function TicketActions({ ticket, choices }: { ticket: Ticket; choices?: Choices }) {
@@ -72,7 +72,7 @@ export function TicketView({ id, live, choices }: { id: string; live: Live; choi
   return (
     <div className="space-y-4">
       <a
-        href="/tickets"
+        href={pageHref("/tickets")}
         onClick={(e) => {
           e.preventDefault();
           go("/tickets");

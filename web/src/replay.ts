@@ -6,6 +6,7 @@ import { oneLine } from "./text.ts";
 // (scripts/generate-day.ts), and handed to the same handlers `follow` has.
 
 import type { SseEvent, StreamHandlers } from "./sse.ts";
+import { apiPath } from "./instance.ts";
 
 export interface ReplayConfig {
   /** `generated`, or the UTC day to read from the server. */
@@ -119,7 +120,7 @@ export async function load(cfg: ReplayConfig, fetchFn: typeof fetch = fetch, sig
     const { generateDay } = await import("../scripts/generate-day.ts");
     return { lines: generateDay({ tickets: cfg.tickets }) };
   }
-  const r = await fetchFn(`/api/history?day=${cfg.day}`, { headers: { Accept: "application/json" }, cache: "no-store", signal });
+  const r = await fetchFn(apiPath(`/history?day=${cfg.day}`), { headers: { Accept: "application/json" }, cache: "no-store", signal });
   const body = (await r.json().catch(() => ({}))) as Partial<History> & { error?: string };
   if (!r.ok) throw new Error(body.error ?? `HTTP ${r.status}`);
   const h = body as History;

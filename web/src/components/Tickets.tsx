@@ -4,7 +4,7 @@ import { agentStatus, parkedOf, wakeFailingOf, attention, isDraft, proposedBy, s
 import type { Loaded } from "../hooks.ts";
 import { Badge, Link, MEANING, Notice, cn, time } from "./ui.tsx";
 import { inline } from "../markdown.tsx";
-import { go } from "../route.ts";
+import { go, pageHref } from "../route.ts";
 import { isLeadTicket, runningLead, withoutRunningLead } from "../lead.ts";
 import { firstLines } from "../text.ts";
 import * as write from "../write.ts";
@@ -62,7 +62,7 @@ export function TicketCard({ t }: { t: Ticket }) {
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <a
-            href={`/tickets/${encodeURIComponent(t.ticket)}`}
+            href={pageHref(`/tickets/${encodeURIComponent(t.ticket)}`)}
             onClick={(e) => {
               if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
               e.preventDefault();
@@ -108,7 +108,7 @@ export function FinishedRow({ t, lead }: { t: Ticket; lead?: boolean }) {
   return (
     <li className="space-y-0.5 border-b border-line px-3 py-2 text-sm text-muted">
       <div className="flex items-baseline justify-between gap-3">
-        <a href={`/tickets/${encodeURIComponent(t.ticket)}`} onClick={go_(t.ticket)} className="min-w-0 break-all font-mono">
+        <a href={pageHref(`/tickets/${encodeURIComponent(t.ticket)}`)} onClick={go_(t.ticket)} className="min-w-0 break-all font-mono">
           {t.ticket}
         </a>
         <span className="flex shrink-0 gap-1">
@@ -177,7 +177,7 @@ export function ProposedBy({ t }: { t: Ticket }) {
         <>
           {", on "}
           <a
-            href={`/tickets/${encodeURIComponent(p.on)}`}
+            href={pageHref(`/tickets/${encodeURIComponent(p.on)}`)}
             onClick={(e) => {
               if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
               e.preventDefault();
@@ -254,7 +254,7 @@ export function DraftCard({ t, edit }: { t: Ticket; edit: () => void }) {
     <li className="panel arrive min-w-0 space-y-2 p-3 [overflow-wrap:anywhere]">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
-          <a href={`/tickets/${encodeURIComponent(t.ticket)}`} onClick={go_(t.ticket)} className="font-mono text-sm font-semibold">
+          <a href={pageHref(`/tickets/${encodeURIComponent(t.ticket)}`)} onClick={go_(t.ticket)} className="font-mono text-sm font-semibold">
             {t.ticket}
           </a>
           {t.title && <p className="text-sm">{t.title}</p>}
@@ -308,7 +308,7 @@ export function Tickets({ state }: { state: Loaded<TicketList> }) {
       {lead && (
         <p className="text-sm">
           <a
-            href="/lead"
+            href={pageHref("/lead")}
             onClick={(e) => {
               if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
               e.preventDefault();

@@ -1,5 +1,6 @@
 import { ApiError, type Message, type TicketEvent, type Ticket, type TicketList } from "./model.ts";
 import type { Metrics, Range } from "./metrics.ts";
+import { apiPath } from "./instance.ts";
 
 async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
   let r: Response;
@@ -22,19 +23,29 @@ async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
   return body as T;
 }
 
-export const tickets = (s?: AbortSignal) => getJson<TicketList>("/api/tickets?finished=20", s);
-export const ticket = (id: string, s?: AbortSignal) => getJson<{ ticket: Ticket }>(`/api/tickets/${encodeURIComponent(id)}`, s);
+/** The instances of the host, in the order the picker lists them. */
+export const instances = (s?: AbortSignal) => getJson<{ instances: string[] }>("/api/instances", s);
+
+/** The tickets of the instance being shown (see instance.ts); each knows its work repo, which regisseur says once for the list. */
+export const tickets = async (s?: AbortSignal) => {
+  const list = await getJson<TicketList>(apiPath("/tickets?finished=20"), s);
+  return { ...list, tickets: list.tickets.map((t) => ({ ...t, work: list.work })) };
+};
+export const ticket = async (id: string, s?: AbortSignal) => {
+  const r = await getJson<{ ticket: Ticket; work?: string }>(apiPath(`/tickets/${encodeURIComponent(id)}`), s);
+  return { ...r, ticket: { ...r.ticket, work: r.work } };
+};
 export const messages = (id: string, s?: AbortSignal) =>
-  getJson<{ messages: Message[]; complete: boolean }>(`/api/tickets/${encodeURIComponent(id)}/messages`, s);
+  getJson<{ messages: Message[]; complete: boolean }>(apiPath(`/tickets/${encodeURIComponent(id)}/messages`), s);
 export const events = (id: string, s?: AbortSignal) =>
-  getJson<{ events: TicketEvent[]; truncated?: boolean }>(`/api/tickets/${encodeURIComponent(id)}/events`, s);
+  getJson<{ events: TicketEvent[]; truncated?: boolean }>(apiPath(`/tickets/${encodeURIComponent(id)}/events`), s);
 
-export const types = (s?: AbortSignal) => getJson<{ types: import("./fields.ts").Schemas }>("/api/types", s);
+export const types = (s?: AbortSignal) => getJson<{ types: import("./fields.ts").Schemas }>(apiPath("/types"), s);
 
-export const metrics = (range: Range, s?: AbortSignal) => getJson<Metrics>(`/api/metrics?range=${range}`, s);
+export const metrics = (range: Range, s?: AbortSignal) => getJson<Metrics>(apiPath(`/metrics?range=${range}`), s);
 /** barre's last lines, of one VM or all. */
 export const egress = (vm: string | undefined, s?: AbortSignal) =>
-  getJson<{ lines: import("./graph.ts").BarreLine[] }>(`/api/egress?${vm ? `vm=${encodeURIComponent(vm)}&` : ""}n=5000`, s);
+  getJson<{ lines: import("./graph.ts").BarreLine[] }>(apiPath(`/egress?${vm ? `vm=${encodeURIComponent(vm)}&` : ""}n=5000`), s);
 /** barre's record of a window counted by endpoint and bucket, for a window with too many lines to send. */
 export const egressCounts = (vm: string | undefined, since: number, until: number, bucket: number, s?: AbortSignal) =>
-  getJson<import("./endpoints.ts").Counted>(`/api/egress?${vm ? `vm=${encodeURIComponent(vm)}&` : ""}since=${since}&until=${until}&bucket=${bucket}`, s);
+  getJson<import("./endpoints.ts").Counted>(apiPath(`/egress?${vm ? `vm=${encodeURIComponent(vm)}&` : ""}since=${since}&until=${until}&bucket=${bucket}`), s);

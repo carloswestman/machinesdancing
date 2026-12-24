@@ -519,6 +519,12 @@ async fn a_second_lead_ticket_waits_while_one_runs_and_ls_says_why() {
     assert_eq!(lab.r.agents.len(), 1);
     assert_eq!(lab.state("lead-2"), State::Queued);
     let ls = lab.ask(json!({"op": "ls"})).await;
+    // The instance's work repo, which the web app matches a ticket's file URL by.
+    assert_eq!(ls["work"], "https://github.com/o/work");
+    assert_eq!(
+        lab.ask(json!({"op": "show", "ticket": "lead-2"})).await["work"],
+        "https://github.com/o/work"
+    );
     let two = ls["tickets"]
         .as_array()
         .unwrap()

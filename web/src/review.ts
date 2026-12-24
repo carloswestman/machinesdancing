@@ -1,7 +1,7 @@
 // A review the lead proposed (`propose-review`): which one a ticket shows, and the button that
 // copies it and opens the pull request. Pure: the clipboard and the window come in as arguments.
 
-import { safeUrl, type Message, type Ticket } from "./model.ts";
+import { refsUrl, safeUrl, taskUrl, type Message, type Ticket } from "./model.ts";
 
 export type Verdict = "approve" | "changes" | "comment";
 
@@ -33,9 +33,9 @@ export function asReview(m: Message): Review | undefined {
   return { id: m.id, at: m.at, verdict: b.verdict as Verdict, text: b.text, pullRequest: b.pull_request, commit: reviewedCommit(b.text) };
 }
 
-/** Whether a review concerns a ticket: it names its file in its refs, or its pull request. */
+/** Whether a review concerns a ticket: it names the ticket's file in its instance's work repo (the whole URL) in its refs, or its pull request. */
 export function concerns(m: Message, r: Review, t: Ticket): boolean {
-  return !!m.refs?.some((x) => typeof x === "string" && (x === t.ticket || x.endsWith(`/tickets/${t.ticket}.md`))) || (!!t.pull_request && t.pull_request === r.pullRequest);
+  return !!m.refs?.some((x) => x === t.ticket) || refsUrl(m.refs, taskUrl(t.work, t.ticket)) || (!!t.pull_request && t.pull_request === r.pullRequest);
 }
 
 /** The lead's latest proposed review of a ticket, when the ticket is in review. */

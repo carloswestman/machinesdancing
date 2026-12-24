@@ -279,8 +279,14 @@ pub struct State {
     pub regisseur: SourceState,
     pub mime: SourceState,
     pub barre: SourceState,
-    /// barre's refused connections of the window, oldest first.
+    /// barre's refused connections of the window, oldest first. All of them:
+    /// the instance's are picked out when it reports, since a VM's events can
+    /// come after barre's first line for it.
     barre_refusals: Vec<Value>,
+    /// The VMs this instance has had in the window, as regisseur's events and
+    /// mime's lines name them, and when each was last named (ms). What
+    /// barre's lines are filtered by (docs/design/instances.md, "The web app").
+    owned: BTreeMap<String, i64>,
     folded: u64,
 }
 
@@ -289,6 +295,21 @@ pub(crate) fn s<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
 }
 
 impl State {
+    fn own(&mut self, vm: &str, at: i64) {
+        let seen = self.owned.entry(vm.to_string()).or_insert(at);
+        *seen = (*seen).max(at);
+    }
+
+    /// Whether this instance has had the VM in the window.
+    pub fn owns(&self, vm: &str) -> bool {
+        self.owned.contains_key(vm)
+    }
+
+    /// The VMs this instance has had in the window.
+    pub fn owned_vms(&self) -> BTreeSet<String> {
+        self.owned.keys().cloned().collect()
+    }
+
     fn day(&mut self, ms: i64) -> &mut Day {
         self.days.entry(day_of(ms)).or_default()
     }
@@ -315,6 +336,9 @@ impl State {
             return;
         };
         self.folded += 1;
+        if let Some(vm) = s(e, "vm") {
+            self.own(vm, at);
+        }
         let ticket = s(e, "ticket").map(String::from);
         if let Some(t) = &ticket {
             let t = self.tickets.entry(t.clone()).or_default();
@@ -503,6 +527,12 @@ impl State {
             return;
         };
         self.folded += 1;
+        // mime names an agent `ROLE:VM`; the VMs of an instance's mime are its own.
+        for end in ["from", "to"] {
+            if let Some((_, vm)) = s(l, end).and_then(|e| e.split_once(':')) {
+                self.own(vm, at);
+            }
+        }
         if s(l, "outcome") == Some("refused") {
             let reason = s(l, "reason").unwrap_or("no reason given").to_string();
             let vm = s(l, "from").map(|f| f.split_once(':').map_or(f, |(_, vm)| vm).to_string());
@@ -575,6 +605,7 @@ impl State {
         self.questions.retain(|_, q| q.at >= keep);
         self.barre_refusals
             .retain(|l| s(l, "at").and_then(parse_time).is_none_or(|at| at >= keep));
+        self.owned.retain(|_, at| *at >= keep);
         let dropped: Vec<String> = self
             .tickets
             .iter()
@@ -621,7 +652,13 @@ impl State {
     /// barre's section of the report: its refusals in the days.
     fn barre_report(&self, days: &[String], now: i64) -> Value {
         if self.barre.loaded {
-            barre_section(&self.barre_refusals, days, now)
+            let mine: Vec<Value> = self
+                .barre_refusals
+                .iter()
+                .filter(|l| s(l, "vm").is_some_and(|vm| self.owns(vm)))
+                .cloned()
+                .collect();
+            barre_section(&mine, days, now)
         } else {
             barre_down(self.barre.error.as_deref().unwrap_or("not read yet"))
         }
@@ -1083,20 +1120,27 @@ impl Metrics {
     }
 }
 
-/// Builds the aggregates and keeps them current, for both tools, until the
-/// process ends. A tool that's down is retried; its numbers say it is.
+/// Builds each instance's aggregates and keeps them current, for its two
+/// tools and barre, until the process ends. A tool that's down is retried;
+/// its numbers say it is.
 pub async fn run(app: Arc<App>) {
-    let r = tokio::spawn(keep(app.clone(), "regisseur"));
-    let m = tokio::spawn(keep(app.clone(), "mime"));
-    let b = tokio::spawn(keep(app, "barre"));
-    let _ = tokio::join!(r, m, b);
+    let mut tasks = Vec::new();
+    for i in 0..app.instances.len() {
+        for tool in ["regisseur", "mime", "barre"] {
+            tasks.push(tokio::spawn(keep(app.clone(), i, tool)));
+        }
+    }
+    for t in tasks {
+        let _ = t.await;
+    }
 }
 
-async fn keep(app: Arc<App>, tool: &'static str) {
+async fn keep(app: Arc<App>, instance: usize, tool: &'static str) {
+    let inst = &app.instances[instance];
     let (up, page_op) = match tool {
-        "mime" => (&app.mime, "log"),
+        "mime" => (&inst.mime, "log"),
         "barre" => (&app.barre, "log"),
-        _ => (&app.regisseur, "events"),
+        _ => (&inst.regisseur, "events"),
     };
     let key = if tool == "regisseur" {
         "events"
@@ -1111,7 +1155,7 @@ async fn keep(app: Arc<App>, tool: &'static str) {
         _ => s.fold_regisseur(v),
     };
     let set = |f: &dyn Fn(&mut SourceState)| {
-        app.metrics.with(|s| {
+        inst.metrics.with(|s| {
             f(match tool {
                 "mime" => &mut s.mime,
                 "barre" => &mut s.barre,
@@ -1136,7 +1180,7 @@ async fn keep(app: Arc<App>, tool: &'static str) {
                     Err(e) => break 'work format!("{e:?}"),
                 };
                 let items = reply[key].as_array().map_or(&[][..], |a| a.as_slice());
-                app.metrics.with(|s| {
+                inst.metrics.with(|s| {
                     for i in items {
                         fold(s, i);
                     }
@@ -1169,7 +1213,7 @@ async fn keep(app: Arc<App>, tool: &'static str) {
                         break 'work s(&line, "error").unwrap_or("failed").to_string();
                     }
                     Ok(Some(line)) => {
-                        app.metrics.with(|s| {
+                        inst.metrics.with(|s| {
                             fold(s, &line);
                             if s.folded % 512 == 0 {
                                 s.prune(now_ms());

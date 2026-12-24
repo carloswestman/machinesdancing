@@ -21,14 +21,14 @@ import {
 } from "../metrics.ts";
 import type { TicketList } from "../model.ts";
 import { chart } from "../style/tokens.ts";
-import { go } from "../route.ts";
+import { go, pageHref } from "../route.ts";
 import { Badge, Notice, cn } from "./ui.tsx";
 import { ChartFrame, DayBars, NameBars, type Cell } from "./Charts.tsx";
 
 function TicketLink({ id }: { id: string }) {
   return (
     <a
-      href={`/tickets/${encodeURIComponent(id)}`}
+      href={pageHref(`/tickets/${encodeURIComponent(id)}`)}
       onClick={(e) => {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
         e.preventDefault();
@@ -71,7 +71,7 @@ export function Now({ list }: { list?: TicketList }) {
       {!list && <p className="text-muted">Loading…</p>}
       {list && (
         <div className={NOW_GRID}>
-          <Card title="Agents" value={n.agents} href="/">
+          <Card title="Agents" value={n.agents} href={pageHref("/")}>
             {n.parked > 0 && <p className="text-muted">{n.parked} parked</p>}
             <p className="text-muted">{n.inTurn} in a turn</p>
             {n.slots && (
@@ -85,7 +85,7 @@ export function Now({ list }: { list?: TicketList }) {
               </p>
             )}
           </Card>
-          <Card title="Queue" value={n.queue.length} href="/tickets">
+          <Card title="Queue" value={n.queue.length} href={pageHref("/tickets")}>
             {n.queue.slice(0, 5).map((q) => (
               <p key={q} className="font-mono text-xs text-muted">
                 {q}
@@ -93,7 +93,7 @@ export function Now({ list }: { list?: TicketList }) {
             ))}
             {n.queue.length > 5 && <p className="text-xs text-muted">and {n.queue.length - 5} more</p>}
           </Card>
-          <Card title="In review" value={n.review.length} href="/tickets">
+          <Card title="In review" value={n.review.length} href={pageHref("/tickets")}>
             {n.review.length > 0 && <p className="text-muted">waiting for you</p>}
             {n.review.map((t) => (
               <p key={t.ticket} className="font-mono text-xs text-muted">
@@ -101,7 +101,7 @@ export function Now({ list }: { list?: TicketList }) {
               </p>
             ))}
           </Card>
-          <Card title="Blocked" value={n.blocked.length} href="/tickets" glow={n.blocked.length ? "var(--c-blocked)" : undefined}>
+          <Card title="Blocked" value={n.blocked.length} href={pageHref("/tickets")} glow={n.blocked.length ? "var(--c-blocked)" : undefined}>
             {n.blocked.map((b) => (
               <p key={b.ticket}>
                 <Badge kind="blocked" /> <span className="font-mono text-xs">{b.ticket}</span> <span className="text-muted">{b.reason}</span>

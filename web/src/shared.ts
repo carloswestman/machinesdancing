@@ -1,5 +1,5 @@
-// One event stream per browser. The tabs of a browser share a connection: the tab that holds the
-// Web Lock `LOCK` follows the stream and posts each event on a BroadcastChannel; the others read
+// One event stream per browser and instance. The tabs of a browser that show one instance share a
+// connection: the tab that holds the Web Lock `lockName(url)` follows the stream and posts each event on a BroadcastChannel; the others read
 // it from there. A browser lets a server have 6 HTTP/1.1 connections at once, and a stream held
 // open by every tab starves the fetches of the later ones.
 //
@@ -10,6 +10,13 @@
 import { follow, type SseEvent, type StreamHandlers } from "./sse.ts";
 
 const LOCK = "machinesdancing-stream";
+
+/**
+ * The name of the lock, and of the BroadcastChannel, of a stream: it includes the stream's address,
+ * `/api/i/<name>/stream`, so it includes the instance. Two tabs on two instances each follow their
+ * own stream, and neither sees the other's events.
+ */
+export const lockName = (url: string): string => `${LOCK}:${url}`;
 /** The most events a tab keeps for a tab that opens later. */
 const KEEP = 20_000;
 /** How long a new tab waits for the holder's backlog before taking what comes. */
@@ -38,7 +45,8 @@ const browserEnv = (): Env => ({
 export function followShared(url: string, h: StreamHandlers, env: Env = browserEnv()): () => void {
   if (!env.locks || !env.channel) return env.follow(url, h);
   const id = Math.random().toString(36).slice(2);
-  const chan = env.channel(LOCK);
+  const name = lockName(url);
+  const chan = env.channel(name);
   const abort = new AbortController();
   let holder = false;
   let stopped = false;
@@ -103,7 +111,7 @@ export function followShared(url: string, h: StreamHandlers, env: Env = browserE
   };
   send({ t: "hello", from: id });
   env.locks
-    .request(LOCK, { signal: abort.signal }, () => {
+    .request(name, { signal: abort.signal }, () => {
       if (stopped) return;
       holder = true;
       clearTimeout(timer);

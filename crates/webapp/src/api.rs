@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use crate::metrics::Range;
 use crate::sse::{self, Cursor, Source};
 use crate::upstream::{Error, Upstream};
-use crate::{App, Resp, assets, error_response, json_response};
+use crate::{App, Instance, Resp, assets, error_response, json_response};
 
 /// Lines of mime's record asked for at a time, and the most pages looked
 /// through for a ticket's messages.
@@ -24,6 +24,10 @@ const HISTORY: std::time::Duration = std::time::Duration::from_secs(3600);
 /// The most lines `recent` of barre answers.
 const EGRESS_MAX: u64 = 5000;
 
+/// What every instance route answers when the path has no instance and the
+/// host has several.
+const SEVERAL: &str = "this host has several instances: use /api/i/<name>/ before the route";
+
 pub async fn route(
     app: &Arc<App>,
     method: &Method,
@@ -31,28 +35,7 @@ pub async fn route(
     headers: &HeaderMap,
     body: Result<Bytes, StatusCode>,
 ) -> Resp {
-    if method == Method::POST {
-        let segments: Vec<&str> = uri.path().trim_start_matches('/').split('/').collect();
-        let mut r = match segments.as_slice() {
-            ["api", "answer"] => write(app, headers, body, answer).await,
-            ["api", "note"] => write(app, headers, body, note).await,
-            ["api", "stop"] => write(app, headers, body, stop).await,
-            ["api", "tickets"] => write(app, headers, body, write_ticket).await,
-            ["api", "tickets", id, op @ ("queue" | "discard")] if valid_ticket(id) => {
-                let id = id.to_string();
-                let op = if *op == "queue" { "queue" } else { "discard" };
-                write(app, headers, body, move |app, _: Nothing| {
-                    change_draft(app, op, id)
-                })
-                .await
-            }
-            _ => error_response(StatusCode::NOT_FOUND, "no such route"),
-        };
-        r.headers_mut()
-            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-        return r;
-    }
-    if method != Method::GET {
+    if method != Method::GET && method != Method::POST {
         let mut r = error_response(
             StatusCode::METHOD_NOT_ALLOWED,
             "only GET and POST are allowed",
@@ -62,34 +45,112 @@ pub async fn route(
         return r;
     }
     let path = uri.path();
-    if !path.starts_with("/api/") {
+    if method == Method::GET && !path.starts_with("/api/") {
         return assets::serve(app, path);
     }
     let query = query(uri);
-    let segments: Vec<&str> = path.trim_start_matches("/api/").split('/').collect();
+    let segments: Vec<&str> = path
+        .strip_prefix("/api/")
+        .unwrap_or_default()
+        .split('/')
+        .collect();
     let mut r = match segments.as_slice() {
-        ["tickets"] => tickets(app, &query).await,
-        ["tickets", id] if valid_ticket(id) => ticket(app, id).await,
-        ["tickets", id, "messages"] if valid_ticket(id) => messages(app, id).await,
-        ["tickets", id, "events"] if valid_ticket(id) => events(app, id).await,
-        ["types"] => tool(app.regisseur.call(&json!({"op": "types"})), &app.regisseur).await,
-        ["metrics"] => metrics(app, &query).await,
-        ["history"] => history(app, &query).await,
-        ["session"] => session(app),
+        ["session"] if method == Method::GET => session(app),
+        ["instances"] if method == Method::GET => json_response(
+            StatusCode::OK,
+            &json!({"instances": app.instances.iter().map(|i| &i.name).collect::<Vec<_>>()}),
+        ),
+        // The instance is the one in the path, and only that: no route takes it
+        // from the body or a header.
+        ["i", name, rest @ ..] => match app.instance(name) {
+            Some(inst) => instance_route(app, inst, method, rest, &query, headers, body).await,
+            // It lists none of the names: an unknown name is told nothing.
+            None => error_response(StatusCode::NOT_FOUND, "no such instance"),
+        },
+        // The routes from before instances: a tab open across the deploy.
+        rest => match app.instances.as_slice() {
+            [inst] => instance_route(app, inst, method, rest, &query, headers, body).await,
+            _ if is_instance_route(rest) => error_response(StatusCode::BAD_REQUEST, SEVERAL),
+            _ => error_response(StatusCode::NOT_FOUND, "no such route"),
+        },
+    };
+    r.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    r
+}
+
+/// Whether `segments` (after `/api/`) are a route that belongs to an instance.
+fn is_instance_route(segments: &[&str]) -> bool {
+    match segments {
+        ["tickets"]
+        | ["types"]
+        | ["metrics"]
+        | ["history"]
+        | ["stream"]
+        | ["egress"]
+        | ["egress", "stream"]
+        | ["answer"]
+        | ["note"]
+        | ["stop"] => true,
+        ["tickets", id] | ["tickets", id, "messages" | "events" | "queue" | "discard"] => {
+            valid_ticket(id)
+        }
+        _ => false,
+    }
+}
+
+/// A route of one instance, `segments` being what follows its name.
+async fn instance_route(
+    app: &Arc<App>,
+    inst: &Instance,
+    method: &Method,
+    segments: &[&str],
+    query: &[(String, String)],
+    headers: &HeaderMap,
+    body: Result<Bytes, StatusCode>,
+) -> Resp {
+    if method == Method::POST {
+        return match segments {
+            ["answer"] => write(app, inst, headers, body, answer).await,
+            ["note"] => write(app, inst, headers, body, note).await,
+            ["stop"] => write(app, inst, headers, body, stop).await,
+            ["tickets"] => write(app, inst, headers, body, write_ticket).await,
+            ["tickets", id, op @ ("queue" | "discard")] if valid_ticket(id) => {
+                let id = id.to_string();
+                let op = if *op == "queue" { "queue" } else { "discard" };
+                write(app, inst, headers, body, move |inst, _: Nothing| {
+                    change_draft(inst, op, id)
+                })
+                .await
+            }
+            _ => error_response(StatusCode::NOT_FOUND, "no such route"),
+        };
+    }
+    match segments {
+        ["tickets"] => tickets(inst, query).await,
+        ["tickets", id] if valid_ticket(id) => ticket(inst, id).await,
+        ["tickets", id, "messages"] if valid_ticket(id) => messages(inst, id).await,
+        ["tickets", id, "events"] if valid_ticket(id) => events(inst, id).await,
+        ["types"] => {
+            tool(
+                inst.regisseur.call(&json!({"op": "types"})),
+                &inst.regisseur,
+            )
+            .await
+        }
+        ["metrics"] => metrics(app, inst, query).await,
+        ["history"] => history(app, inst, query).await,
         ["answer"] | ["note"] | ["stop"] | ["tickets", _, "queue" | "discard"] => {
             let mut r = error_response(StatusCode::METHOD_NOT_ALLOWED, "this is a POST");
             r.headers_mut()
                 .insert(header::ALLOW, HeaderValue::from_static("POST"));
             r
         }
-        ["stream"] => stream(app, headers),
-        ["egress"] => egress(app, &query).await,
-        ["egress", "stream"] => egress_stream(app, &query, headers),
+        ["stream"] => stream(app, inst, headers),
+        ["egress"] => egress(app, inst, query).await,
+        ["egress", "stream"] => egress_stream(app, inst, query, headers).await,
         _ => error_response(StatusCode::NOT_FOUND, "no such route"),
-    };
-    r.headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    r
+    }
 }
 
 /// Ticket ids are file names in the work repo; nothing else is looked up.
@@ -150,7 +211,7 @@ const FINISHED_MAX: u64 = 200;
 
 /// regisseur's `ls`, with the finished tickets too: `finished` is how many,
 /// 0 to 200, 20 by default.
-async fn tickets(app: &App, query: &[(String, String)]) -> Resp {
+async fn tickets(inst: &Instance, query: &[(String, String)]) -> Resp {
     let finished = match param(query, "finished") {
         None => FINISHED_DEFAULT,
         Some(n) => match n.parse::<u64>() {
@@ -164,17 +225,17 @@ async fn tickets(app: &App, query: &[(String, String)]) -> Resp {
         },
     };
     tool(
-        app.regisseur
+        inst.regisseur
             .call(&json!({"op": "ls", "finished": finished})),
-        &app.regisseur,
+        &inst.regisseur,
     )
     .await
 }
 
-async fn ticket(app: &App, id: &str) -> Resp {
+async fn ticket(inst: &Instance, id: &str) -> Resp {
     tool(
-        app.regisseur.call(&json!({"op": "show", "ticket": id})),
-        &app.regisseur,
+        inst.regisseur.call(&json!({"op": "show", "ticket": id})),
+        &inst.regisseur,
     )
     .await
 }
@@ -186,18 +247,21 @@ struct Conversation {
     messages: Vec<Value>,
     /// Whether the whole record was searched.
     complete: bool,
+    /// The URL of the ticket's file in the instance's work repo, as regisseur's
+    /// `task` carries it, if regisseur says which repo that is.
+    task_url: Option<String>,
 }
 
 /// The ticket's conversation: the record's lines to or from its agents'
 /// endpoints (`ROLE:VM`), and those that name the ticket in their refs. A VM that's gone is
 /// no longer known to regisseur, so what is found by it is what its refs
 /// say (design, open question 6).
-async fn conversation(app: &App, id: &str) -> Result<Conversation, Box<Resp>> {
-    let shown = app
+async fn conversation(inst: &Instance, id: &str) -> Result<Conversation, Box<Resp>> {
+    let shown = inst
         .regisseur
         .call(&json!({"op": "show", "ticket": id}))
         .await
-        .map_err(|e| Box::new(tool_error(&app.regisseur, e)))?;
+        .map_err(|e| Box::new(tool_error(&inst.regisseur, e)))?;
     // mime names an agent's endpoint `ROLE:VM`.
     let agents: BTreeSet<String> = shown["ticket"]["agents"]
         .as_array()
@@ -207,7 +271,14 @@ async fn conversation(app: &App, id: &str) -> Result<Conversation, Box<Resp>> {
         .collect();
     let mut endpoints = agents.clone();
     // A finished ticket lists no agents: its task in the record names them.
-    let task_url = format!("/tickets/{id}.md");
+    // The URL is matched whole: two work repos can both have a `tickets/<id>.md`.
+    let task_url = shown["work"]
+        .as_str()
+        .map(|w| format!("{}/blob/HEAD/tickets/{id}.md", w.trim_end_matches('/')));
+    let is_task_url = |r: &Value| match (&task_url, r.as_str()) {
+        (Some(url), Some(r)) => r == url,
+        _ => false,
+    };
     let mut found = Vec::new();
     let mut after: Option<String> = None;
     let mut complete = false;
@@ -216,29 +287,27 @@ async fn conversation(app: &App, id: &str) -> Result<Conversation, Box<Resp>> {
         if let Some(a) = &after {
             req["after"] = json!(a);
         }
-        let reply = app
+        let reply = inst
             .mime
             .call(&req)
             .await
-            .map_err(|e| Box::new(tool_error(&app.mime, e)))?;
+            .map_err(|e| Box::new(tool_error(&inst.mime, e)))?;
         let lines = reply["lines"].as_array().map_or(&[][..], |l| l.as_slice());
         for m in lines {
             if m["from"] == "system"
                 && m["type"] == "task"
-                && m["refs"].as_array().is_some_and(|r| {
-                    r.iter()
-                        .any(|r| r.as_str().is_some_and(|r| r.ends_with(&task_url)))
-                })
+                && m["refs"]
+                    .as_array()
+                    .is_some_and(|r| r.iter().any(is_task_url))
                 && let Some(to) = m["to"].as_str()
             {
                 endpoints.insert(to.to_string());
             }
             // A review the lead proposed names the ticket by its URL.
             let reviews_it = m["type"] == "propose-review"
-                && m["refs"].as_array().is_some_and(|r| {
-                    r.iter()
-                        .any(|r| r.as_str().is_some_and(|r| r.ends_with(&task_url)))
-                });
+                && m["refs"]
+                    .as_array()
+                    .is_some_and(|r| r.iter().any(is_task_url));
             let related = reviews_it
                 || m["refs"]
                     .as_array()
@@ -262,11 +331,12 @@ async fn conversation(app: &App, id: &str) -> Result<Conversation, Box<Resp>> {
         agents,
         messages: found,
         complete,
+        task_url,
     })
 }
 
-async fn messages(app: &App, id: &str) -> Resp {
-    match conversation(app, id).await {
+async fn messages(inst: &Instance, id: &str) -> Resp {
+    match conversation(inst, id).await {
         Ok(c) => json_response(
             StatusCode::OK,
             &json!({"ticket": id, "messages": c.messages, "complete": c.complete}),
@@ -278,15 +348,15 @@ async fn messages(app: &App, id: &str) -> Resp {
 /// `GET /api/tickets/:id/events`: the ticket's timeline, from what the app
 /// holds (see metrics.rs); no record is read for it. regisseur is asked
 /// whether it knows the ticket: a ticket without events (a new one) is `[]`.
-async fn events(app: &App, id: &str) -> Resp {
-    if let Err(e) = app
+async fn events(inst: &Instance, id: &str) -> Resp {
+    if let Err(e) = inst
         .regisseur
         .call(&json!({"op": "show", "ticket": id}))
         .await
     {
-        return tool_error(&app.regisseur, e);
+        return tool_error(&inst.regisseur, e);
     }
-    let (loaded, held) = app.metrics.with(|s| (s.regisseur.loaded, s.timeline(id)));
+    let (loaded, held) = inst.metrics.with(|s| (s.regisseur.loaded, s.timeline(id)));
     if !loaded {
         return json_response(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -302,13 +372,13 @@ async fn events(app: &App, id: &str) -> Resp {
 
 /// `GET /api/metrics?range=1d|7d|30d` (7d by default): the dashboard's numbers,
 /// from what the app holds; no record is read for it.
-async fn metrics(app: &App, query: &[(String, String)]) -> Resp {
+async fn metrics(app: &App, inst: &Instance, query: &[(String, String)]) -> Resp {
     let range = match param(query, "range") {
         None => Some(Range::Week),
         Some(r) => Range::parse(r),
     };
     match range {
-        Some(r) => json_response(StatusCode::OK, &app.metrics.report(app, r).await),
+        Some(r) => json_response(StatusCode::OK, &inst.metrics.report(app, r).await),
         None => error_response(StatusCode::BAD_REQUEST, "range is 1d, 7d or 30d"),
     }
 }
@@ -327,13 +397,14 @@ const TOKEN_HEADER: &str = "x-csrf-token";
 /// a header, a JSON body of no more than the limit, and no unknown field.
 async fn write<'a, T, F, Fut>(
     app: &'a Arc<App>,
+    inst: &'a Instance,
     headers: &HeaderMap,
     body: Result<Bytes, StatusCode>,
     run: F,
 ) -> Resp
 where
     T: for<'de> Deserialize<'de>,
-    F: FnOnce(&'a App, T) -> Fut,
+    F: FnOnce(&'a Instance, T) -> Fut,
     Fut: Future<Output = Resp>,
 {
     let mut tokens = headers.get_all(TOKEN_HEADER).iter();
@@ -375,7 +446,7 @@ where
         Err(status) => return error_response(status, "the body is too large or unreadable"),
     };
     match serde_json::from_slice::<T>(&body) {
-        Ok(v) => run(app, v).await,
+        Ok(v) => run(inst, v).await,
         Err(e) => error_response(
             StatusCode::BAD_REQUEST,
             &format!("the body isn't right: {e}"),
@@ -439,7 +510,7 @@ fn refusal(m: String, status: StatusCode) -> Resp {
 /// `POST /api/tickets`: regisseur's `write`, a new draft or queued ticket, or
 /// the edit of a draft. The state is checked there; what it says of a used
 /// id, an unknown role or a state it won't write is what the page shows.
-async fn write_ticket(app: &App, b: TicketBody) -> Resp {
+async fn write_ticket(inst: &Instance, b: TicketBody) -> Resp {
     if !valid_ticket(&b.id) {
         return error_response(StatusCode::BAD_REQUEST, "id isn't a ticket id");
     }
@@ -452,16 +523,16 @@ async fn write_ticket(app: &App, b: TicketBody) -> Resp {
     if let Some(r) = &b.role {
         req["role"] = json!(r);
     }
-    match app.regisseur.call(&req).await {
+    match inst.regisseur.call(&req).await {
         Ok(_) => json_response(StatusCode::OK, &json!({"ticket": b.id, "state": b.state})),
         Err(Error::Refused(m)) => refusal(m, StatusCode::UNPROCESSABLE_ENTITY),
-        Err(e) => tool_error(&app.regisseur, e),
+        Err(e) => tool_error(&inst.regisseur, e),
     }
 }
 
 /// `POST /api/tickets/:id/queue` and `/discard`: a draft becomes queued, or is deleted.
-async fn change_draft(app: &App, op: &'static str, id: String) -> Resp {
-    match app.regisseur.call(&json!({"op": op, "ticket": id})).await {
+async fn change_draft(inst: &Instance, op: &'static str, id: String) -> Resp {
+    match inst.regisseur.call(&json!({"op": op, "ticket": id})).await {
         Ok(_) => {
             let state = if op == "queue" { "queued" } else { "discarded" };
             json_response(StatusCode::OK, &json!({"ticket": id, "state": state}))
@@ -470,7 +541,7 @@ async fn change_draft(app: &App, op: &'static str, id: String) -> Resp {
             error_response(StatusCode::NOT_FOUND, &m)
         }
         Err(Error::Refused(m)) => refusal(m, StatusCode::CONFLICT),
-        Err(e) => tool_error(&app.regisseur, e),
+        Err(e) => tool_error(&inst.regisseur, e),
     }
 }
 
@@ -482,7 +553,7 @@ fn accepted(m: &Value) -> bool {
 /// from one of the ticket's agents to the human, accepted, with no answer
 /// of the human's to it (by `refs`, or, with none, since). Then mime's `answer`, with the
 /// question in its refs; mime checks the channel and the schema again.
-async fn answer(app: &App, b: AnswerBody) -> Resp {
+async fn answer(inst: &Instance, b: AnswerBody) -> Resp {
     if !valid_ticket(&b.ticket) {
         return error_response(StatusCode::BAD_REQUEST, "ticket isn't a ticket id");
     }
@@ -492,7 +563,7 @@ async fn answer(app: &App, b: AnswerBody) -> Resp {
     if b.text.trim().is_empty() {
         return error_response(StatusCode::BAD_REQUEST, "the answer has no text");
     }
-    let conv = match conversation(app, &b.ticket).await {
+    let conv = match conversation(inst, &b.ticket).await {
         Ok(c) => c,
         Err(r) => return *r,
     };
@@ -536,7 +607,7 @@ async fn answer(app: &App, b: AnswerBody) -> Resp {
     if answered {
         return error_response(StatusCode::CONFLICT, "that question has an answer already");
     }
-    let sent = app
+    let sent = inst
         .mime
         .call(&json!({
             "op": "send", "type": "answer", "to": agent,
@@ -550,14 +621,14 @@ async fn answer(app: &App, b: AnswerBody) -> Resp {
             StatusCode::UNPROCESSABLE_ENTITY,
             &json!({"error": m, "tool": "mime", "available": true}),
         ),
-        Err(e) => tool_error(&app.mime, e),
+        Err(e) => tool_error(&inst.mime, e),
     }
 }
 
 /// `POST /api/note`: mime's `note` as the human to the ticket's agent, with
 /// the ticket's file URL (the one regisseur's `task` carries) in `refs`, so the
 /// note and the agent's reply are in the ticket's conversation.
-async fn note(app: &App, b: NoteBody) -> Resp {
+async fn note(inst: &Instance, b: NoteBody) -> Resp {
     if !valid_ticket(&b.ticket) {
         return error_response(StatusCode::BAD_REQUEST, "ticket isn't a ticket id");
     }
@@ -570,7 +641,7 @@ async fn note(app: &App, b: NoteBody) -> Resp {
             "the note is over 16 KiB (16384 characters)",
         );
     }
-    let conv = match conversation(app, &b.ticket).await {
+    let conv = match conversation(inst, &b.ticket).await {
         Ok(c) => c,
         Err(r) => return *r,
     };
@@ -593,37 +664,35 @@ async fn note(app: &App, b: NoteBody) -> Resp {
             );
         }
     };
-    let task_url = format!("/tickets/{}.md", b.ticket);
-    let url = conv
-        .messages
-        .iter()
-        .rev()
-        .filter(|m| m["from"] == "system" && m["type"] == "task")
-        .flat_map(|m| m["refs"].as_array().into_iter().flatten())
-        .filter_map(|r| r.as_str())
-        .find(|r| r.ends_with(&task_url));
+    let url = conv.task_url.as_deref().filter(|u| {
+        conv.messages
+            .iter()
+            .filter(|m| m["from"] == "system" && m["type"] == "task")
+            .flat_map(|m| m["refs"].as_array().into_iter().flatten())
+            .any(|r| r == u)
+    });
     let mut req = json!({
         "op": "send", "type": "note", "to": agent, "body": {"text": b.text},
     });
     if let Some(u) = url {
         req["refs"] = json!([u]);
     }
-    match app.mime.call(&req).await {
+    match inst.mime.call(&req).await {
         Ok(v) => json_response(StatusCode::OK, &json!({"id": v["id"]})),
         Err(Error::Refused(m)) => json_response(
             StatusCode::UNPROCESSABLE_ENTITY,
             &json!({"error": m, "tool": "mime", "available": true}),
         ),
-        Err(e) => tool_error(&app.mime, e),
+        Err(e) => tool_error(&inst.mime, e),
     }
 }
 
 /// `POST /api/stop`: regisseur's `stop`, which makes the ticket `cancelled`.
-async fn stop(app: &App, b: StopBody) -> Resp {
+async fn stop(inst: &Instance, b: StopBody) -> Resp {
     if !valid_ticket(&b.ticket) {
         return error_response(StatusCode::BAD_REQUEST, "ticket isn't a ticket id");
     }
-    match app
+    match inst
         .regisseur
         .call(&json!({"op": "stop", "ticket": b.ticket}))
         .await
@@ -639,7 +708,7 @@ async fn stop(app: &App, b: StopBody) -> Resp {
             StatusCode::CONFLICT,
             &json!({"error": m, "tool": "regisseur", "available": true}),
         ),
-        Err(e) => tool_error(&app.regisseur, e),
+        Err(e) => tool_error(&inst.regisseur, e),
     }
 }
 
@@ -651,7 +720,7 @@ fn last_event_id(headers: &HeaderMap) -> Option<&str> {
 /// stream a tab follows. The id of an event is the cursor after it:
 /// `r=<regisseur id>;m=<mime id>;b=<barre id>` (a part is empty until its
 /// source has sent a line).
-fn stream(app: &Arc<App>, headers: &HeaderMap) -> Resp {
+fn stream(app: &Arc<App>, inst: &Instance, headers: &HeaderMap) -> Resp {
     let mut cursor = Cursor::new();
     for part in last_event_id(headers).unwrap_or_default().split(';') {
         match part.split_once('=') {
@@ -679,18 +748,21 @@ fn stream(app: &Arc<App>, headers: &HeaderMap) -> Resp {
     let sources = vec![
         Source {
             name: "regisseur",
-            upstream: app.regisseur.clone(),
+            upstream: inst.regisseur.clone(),
             request: Box::new(|after| after_request("follow", after, None)),
+            keep: None,
         },
         Source {
             name: "mime",
-            upstream: app.mime.clone(),
+            upstream: inst.mime.clone(),
             request: Box::new(|after| after_request("follow", after, None)),
+            keep: None,
         },
         Source {
             name: "barre",
             upstream: app.barre.clone(),
             request: Box::new(|after| after_request("follow", after, None)),
+            keep: Some(barre_keep(app, inst)),
         },
     ];
     sse::response(app, sources, cursor, |c| {
@@ -703,6 +775,41 @@ fn stream(app: &Arc<App>, headers: &HeaderMap) -> Resp {
             part("b", "barre")
         )
     })
+}
+
+/// Of barre's lines, those for a VM the instance has had (see [`owned_vms`]);
+/// a line for a VM no instance has had shows in none. Judged by what the
+/// instance's own record has folded so far.
+fn barre_keep(app: &Arc<App>, inst: &Instance) -> sse::Keep {
+    let (app, name) = (app.clone(), inst.name.clone());
+    Box::new(move |l| {
+        let (Some(vm), Some(inst)) = (l["vm"].as_str(), app.instance(&name)) else {
+            return false;
+        };
+        inst.metrics.with(|s| s.owns(vm))
+    })
+}
+
+/// The VMs of the instance: those its regisseur lists now, and those its
+/// record of the last 30 days names. Best effort for the first: regisseur
+/// being down leaves the record's.
+async fn owned_vms(inst: &Instance) -> BTreeSet<String> {
+    let mut vms = inst.metrics.with(|s| s.owned_vms());
+    if let Ok(ls) = inst
+        .regisseur
+        .call(&json!({"op": "ls", "finished": 0}))
+        .await
+    {
+        vms.extend(
+            ls["tickets"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .flat_map(|t| t["agents"].as_array().into_iter().flatten())
+                .filter_map(|a| a["vm"].as_str().map(String::from)),
+        );
+    }
+    vms
 }
 
 fn after_request(op: &str, after: Option<&str>, vm: Option<&str>) -> Value {
@@ -733,25 +840,61 @@ fn vm_param(query: &[(String, String)]) -> Result<Option<String>, &'static str> 
     }
 }
 
-async fn egress(app: &App, query: &[(String, String)]) -> Resp {
+/// `vm`, if given, must be one of the instance's: another's is a 404, as an
+/// unknown one is.
+async fn check_vm(inst: &Instance, vm: Option<&str>) -> Result<BTreeSet<String>, Box<Resp>> {
+    let owned = owned_vms(inst).await;
+    match vm {
+        Some(vm) if !owned.contains(vm) => Err(Box::new(error_response(
+            StatusCode::NOT_FOUND,
+            "no such VM",
+        ))),
+        _ => Ok(owned),
+    }
+}
+
+fn of_vms(owned: &BTreeSet<String>) -> impl Fn(&Value) -> bool + '_ {
+    move |l| l["vm"].as_str().is_some_and(|vm| owned.contains(vm))
+}
+
+async fn egress(app: &App, inst: &Instance, query: &[(String, String)]) -> Resp {
     let vm = match vm_param(query) {
         Ok(vm) => vm,
         Err(e) => return error_response(StatusCode::BAD_REQUEST, e),
     };
+    let owned = match check_vm(inst, vm.as_deref()).await {
+        Ok(o) => o,
+        Err(r) => return *r,
+    };
     if param(query, "since").is_some() || param(query, "until").is_some() {
-        return egress_counts(app, vm, query).await;
+        return egress_counts(app, vm, &owned, query).await;
     }
-    let mut req = json!({"op": "recent"});
-    if let Some(vm) = vm {
-        req["vm"] = json!(vm);
-    }
+    let mut want = 200;
     if let Some(n) = param(query, "n") {
         match n.parse::<u64>() {
-            Ok(n) if (1..=EGRESS_MAX).contains(&n) => req["n"] = json!(n),
+            Ok(n) if (1..=EGRESS_MAX).contains(&n) => want = n as usize,
             _ => return error_response(StatusCode::BAD_REQUEST, "n is a number from 1 to 5000"),
         }
     }
-    tool(app.barre.call(&req), &app.barre).await
+    let mut req = json!({"op": "recent"});
+    match vm {
+        Some(vm) => {
+            req["vm"] = json!(vm);
+            req["n"] = json!(want);
+        }
+        // barre's last lines of every VM, of which this instance's last `want`.
+        None => req["n"] = json!(EGRESS_MAX),
+    }
+    let mut reply = match app.barre.call(&req).await {
+        Ok(r) => strip_ok(r),
+        Err(e) => return tool_error(&app.barre, e),
+    };
+    if let Some(lines) = reply["lines"].as_array_mut() {
+        lines.retain(of_vms(&owned));
+        let extra = lines.len().saturating_sub(want);
+        lines.drain(..extra);
+    }
+    json_response(StatusCode::OK, &reply)
 }
 
 /// The most lines of barre's record read to count a window.
@@ -762,7 +905,12 @@ const COUNT_PAGE: usize = 10_000;
 /// `GET /api/egress?since=MS&until=MS&bucket=MS[&vm=]`: the window counted by endpoint
 /// and bucket (see `egress.rs`), from barre's record, with the day before it read too,
 /// so a new endpoint can be told. `through` is the id of the last line counted.
-async fn egress_counts(app: &App, vm: Option<String>, query: &[(String, String)]) -> Resp {
+async fn egress_counts(
+    app: &App,
+    vm: Option<String>,
+    owned: &BTreeSet<String>,
+    query: &[(String, String)],
+) -> Resp {
     let num = |k: &str| {
         param(query, k)
             .and_then(|v| v.parse::<i64>().ok())
@@ -792,9 +940,9 @@ async fn egress_counts(app: &App, vm: Option<String>, query: &[(String, String)]
         "log",
         "lines",
         filter,
+        &of_vms(owned),
         ((since - day).max(0), until),
-        COUNT_ROOM,
-        COUNT_PAGE,
+        (COUNT_ROOM, COUNT_PAGE),
     )
     .await
     {
@@ -812,12 +960,23 @@ async fn egress_counts(app: &App, vm: Option<String>, query: &[(String, String)]
     json_response(StatusCode::OK, &out)
 }
 
-/// barre's `follow`, of one VM or all; the id of an event is barre's line id.
-fn egress_stream(app: &Arc<App>, query: &[(String, String)], headers: &HeaderMap) -> Resp {
+/// barre's `follow`, of one VM of the instance or all of them; the id of an
+/// event is barre's line id.
+async fn egress_stream(
+    app: &Arc<App>,
+    inst: &Instance,
+    query: &[(String, String)],
+    headers: &HeaderMap,
+) -> Resp {
     let vm = match vm_param(query) {
         Ok(vm) => vm,
         Err(e) => return error_response(StatusCode::BAD_REQUEST, e),
     };
+    if vm.is_some()
+        && let Err(r) = check_vm(inst, vm.as_deref()).await
+    {
+        return *r;
+    }
     let mut cursor = Cursor::new();
     let after = last_event_id(headers).or(param(query, "after"));
     if let Some(after) = after.filter(|a| sse::valid_id(a)) {
@@ -827,6 +986,7 @@ fn egress_stream(app: &Arc<App>, query: &[(String, String)], headers: &HeaderMap
         name: "barre",
         upstream: app.barre.clone(),
         request: Box::new(move |after| after_request("follow", after, vm.as_deref())),
+        keep: Some(barre_keep(app, inst)),
     };
     sse::response(app, vec![source], cursor, |c| c["barre"].clone())
 }
@@ -863,9 +1023,9 @@ async fn day_of_record(
     op: &str,
     key: &str,
     filter: Value,
+    keep: &(dyn Fn(&Value) -> bool + Sync),
     (start, end): (i64, i64),
-    room: usize,
-    page: usize,
+    (room, page): (usize, usize),
 ) -> Result<(Vec<Value>, bool), Error> {
     let mut out = Vec::new();
     let mut after = sse::ulid_for((start - 1).max(0) as u64);
@@ -886,7 +1046,7 @@ async fn day_of_record(
             }
             // `after` is the id just before the day, and an id in the millisecond
             // before it still sorts after: not the day's.
-            if ms < start {
+            if ms < start || !keep(l) {
                 continue;
             }
             if out.len() >= room {
@@ -913,38 +1073,38 @@ pub(crate) fn at_ms(l: &Value) -> i64 {
 /// by time (regisseur's first at a tie), at most [`HISTORY_CAP`] of them
 /// (`truncated` says if there were more); and barre's refusals of the day,
 /// from its record. Read in pages, as the metrics are.
-async fn history(app: &App, query: &[(String, String)]) -> Resp {
+async fn history(app: &App, inst: &Instance, query: &[(String, String)]) -> Resp {
     let Some(bounds) = param(query, "day").and_then(day_bounds) else {
         return error_response(StatusCode::BAD_REQUEST, "day is a date, YYYY-MM-DD");
     };
     let day = param(query, "day").unwrap_or_default();
     let reg = day_of_record(
-        &app.regisseur,
+        &inst.regisseur,
         "events",
         "events",
         json!({}),
+        &|_| true,
         bounds,
-        HISTORY_CAP,
-        DAY_PAGE,
+        (HISTORY_CAP, DAY_PAGE),
     )
     .await;
     let (reg, reg_cut) = match reg {
         Ok(r) => r,
-        Err(e) => return tool_error(&app.regisseur, e),
+        Err(e) => return tool_error(&inst.regisseur, e),
     };
     let mim = day_of_record(
-        &app.mime,
+        &inst.mime,
         "log",
         "lines",
         json!({}),
+        &|_| true,
         bounds,
-        HISTORY_CAP - reg.len(),
-        DAY_PAGE,
+        (HISTORY_CAP - reg.len(), DAY_PAGE),
     )
     .await;
     let (mim, mim_cut) = match mim {
         Ok(r) => r,
-        Err(e) => return tool_error(&app.mime, e),
+        Err(e) => return tool_error(&inst.mime, e),
     };
     let item = |source: &str, l: Value| json!({"source": source, "id": l["id"], "event": l});
     let mut lines = Vec::with_capacity(reg.len() + mim.len());
@@ -962,14 +1122,15 @@ async fn history(app: &App, query: &[(String, String)]) -> Resp {
             item("mime", b.next().unwrap_or_default())
         });
     }
+    let owned = owned_vms(inst).await;
     let barre = day_of_record(
         &app.barre,
         "log",
         "lines",
         json!({"refused": true}),
+        &of_vms(&owned),
         bounds,
-        HISTORY_CAP,
-        DAY_PAGE,
+        (HISTORY_CAP, DAY_PAGE),
     )
     .await;
     let barre = match barre {

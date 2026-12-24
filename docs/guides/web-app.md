@@ -16,6 +16,32 @@ The host). `ADDR` is the address in `listen` in `/etc/webapp/config.toml`, or a 
 `allowed_hosts`. There is no login: whoever can reach it acts as you, so don't expose that address
 anywhere else. From outside the network it doesn't answer at all.
 
+## Several instances
+
+A host can run more than one instance (a team's setup, with its own tickets, agents and
+conversation: [instances.md](../design/instances.md#several-instances)), and this is still the one app.
+With one instance nothing is different, except that the address says which: the page you opened as
+`/tickets` is now `/i/NAME/tickets`, and your old bookmarks work, as they are sent to it.
+
+With two or more, a small list of the instances' names appears at the top, before the slots.
+
+![The header with the instance list, on made-up data](../images/instances.png)
+
+- **Choosing one** shows that instance's page, and the address keeps the choice: send someone
+  `/i/NAME/tickets`, or bookmark one instance's Dashboard. Choosing another keeps you on the same page
+  (Tickets stays Tickets), but not on what belongs to the one you left: from a ticket's page you go to the other instance's tickets,
+  and the agent you had selected in the graph is not selected.
+- **Each instance's tickets, conversation, feed, dashboard and egress show only under it**, and what
+  you do (an answer, a note, queue, stop) goes only to the instance you are looking at. The
+  same ticket id in two instances is two tickets.
+- **Two tabs on two instances** each follow their own live feed. The tabs on one instance share one
+  connection, as before.
+- **Old addresses.** An address without an instance (`/tickets`) goes to the first instance in the
+  list. Someone who has `/api/tickets` in a script gets the answer with one instance and an error that names
+  `/api/i/NAME/` with several.
+- **What you won't see:** the egress of a VM that belongs to no instance, one started by hand without
+  regisseur. barre records it, and the app shows it under none of them.
+
 If the page says **403** or "reload the page" after you've left it open a long time, or after the
 app restarted, reload it: a write needs a fresh token, and the page fetches one on load.
 

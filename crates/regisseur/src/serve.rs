@@ -413,6 +413,15 @@ fn ready_of(m: &Value) -> Option<Ready> {
     })
 }
 
+/// The work repo's URL as the tickets' file URLs (a task's ref, `ls`'s `work`) are built from it:
+/// `https://github.com/OWNER/REPO` with no `.git` or trailing slash.
+fn normal_work_url(work: &str) -> String {
+    match github_repo(work) {
+        Some(r) => format!("https://github.com/{r}"),
+        None => work.trim_end_matches('/').to_string(),
+    }
+}
+
 /// The `proposed` message for what became of a proposal, and its refs:
 /// the ticket file's URL in the work repo, if it was written.
 fn proposed_body(
@@ -1531,6 +1540,7 @@ impl Regisseur {
                 }
                 json!({
                     "ok": true, "tickets": tickets,
+                    "work": self.work_url(),
                     "slots": slots,
                     "queue": queue,
                     "choices": self.choices(),
@@ -1544,7 +1554,7 @@ impl Regisseur {
             Some("show") => {
                 let id = req["ticket"].as_str().unwrap_or_default();
                 match self.listing(Some(id)).pop() {
-                    Some(t) => json!({"ok": true, "ticket": t}),
+                    Some(t) => json!({"ok": true, "ticket": t, "work": self.work_url()}),
                     None => json!({"ok": false, "error": format!("no ticket {id}")}),
                 }
             }
@@ -1719,6 +1729,12 @@ impl Regisseur {
                 (t.agents.get(role).map(String::as_str) == Some(vm)).then(|| id.clone())
             })
         })
+    }
+
+    /// The instance's work repo, `https://github.com/OWNER/REPO`: what its
+    /// tickets' file URLs (`<work>/blob/HEAD/tickets/<id>.md`) start with.
+    fn work_url(&self) -> Option<String> {
+        Some(normal_work_url(&self.instance.as_ref()?.settings().work))
     }
 
     fn listing(&self, only: Option<&str>) -> Vec<Value> {
@@ -2528,7 +2544,7 @@ impl Regisseur {
         }
         let config = inst.mime_config(&role)?;
         let rules = r.allow.clone();
-        let work_url = inst.settings().work.clone();
+        let work_url = self.work_url().unwrap_or_default();
         // What a lead reads: the repos its role lists, cloned, and the work
         // repo's tickets, through GitHub. Read only, the App's own limit too.
         let messages = inst.delivers_messages(&role);
@@ -2627,7 +2643,7 @@ impl Regisseur {
                     Some((&app, &scope, read_only)),
                 )
                 .await?;
-            let url = format!("{}/blob/HEAD/tickets/{}.md", work_url.trim_end_matches('/'), t.id);
+            let url = format!("{}/blob/HEAD/tickets/{}.md", work_url, t.id);
             if messages {
                 // Read-only clones on the default branch, one per repo, and no branch.
                 let script = "cd && for r in \"$@\"; do git clone --quiet \"https://github.com/$r\" \"repos/$r\" || exit 1; done";
@@ -2927,6 +2943,19 @@ mod lead_tests;
 mod tests {
     use super::*;
     use crate::events::Spent;
+
+    #[test]
+    fn the_work_url_is_one_definition_with_no_git_or_slash() {
+        for w in [
+            "https://github.com/o/w",
+            "https://github.com/o/w/",
+            "https://github.com/o/w.git",
+        ] {
+            assert_eq!(normal_work_url(w), "https://github.com/o/w", "{w}");
+        }
+        // Not a GitHub repo: as given, less the slash.
+        assert_eq!(normal_work_url("file:///x/work/"), "file:///x/work");
+    }
 
     fn test_agent() -> Agent {
         Agent {

@@ -1,6 +1,11 @@
 # {{ ansible_managed }}
 listen = "{{ webapp_listen }}:{{ webapp_port }}"
 allowed_hosts = {{ webapp_hosts | to_json }}
-regisseur_socket = "{{ webapp_regisseur_socket }}"
-mime_socket = "{{ webapp_mime_socket }}"
 barre_socket = "{{ webapp_barre_socket }}"
+{% for instance in md_instance_list %}
+
+[[instances]]
+name = "{{ instance.name }}"
+regisseur_socket = "/run/regisseur/{{ instance.name }}/viewer.sock"
+mime_socket = "/run/mime/{{ instance.name }}/viewer.sock"
+{% endfor %}

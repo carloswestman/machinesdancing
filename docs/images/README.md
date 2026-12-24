@@ -8,6 +8,7 @@ instance, whose tickets and repos are private.
 | `graph.png` | The generated day's replay (`web/scripts/generate-day.ts`), at 14:00 |
 | `egress/*.png` | `web/scripts/egress-lines.ts`, made-up lines of two agents; `EGRESS_SHOTS=DIR node --test scripts/egress-table.test.ts` takes them |
 | `tickets.png`, `question.png` | `web/scripts/readme-fixture.json`, a made-up team |
+| `instances.png` | `web/scripts/two-instances-fixture.json`, the same made-up team under two made-up instances, `acme` and `labs` (`node scripts/shoot.mjs /i/acme/tickets --widths 1440 --fixture scripts/two-instances-fixture.json --wait 2500 --viewport-only`) |
 
 To take them again, from `web/`, after `npm run build`, with `CHROMIUM` set to a headless
 Chromium (`playwright-core` drives it; it downloads nothing):

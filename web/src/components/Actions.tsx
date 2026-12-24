@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiError, askable, formatWait, safeUrl, type Ask, type Ticket, type Waiting } from "../model.ts";
 import { Badge, Notice, cn } from "./ui.tsx";
-import { go } from "../route.ts";
+import { go, pageHref } from "../route.ts";
 import { clearDraft, getDraft, noteKey, setDraft } from "../drafts.ts";
 
 /** `useState` for a text that is kept under `key` until it is sent (see drafts.ts). */
@@ -243,7 +243,7 @@ export function Waiting({ items }: { items: Waiting[] }) {
             <li key={w.question} className="panel glow flex flex-wrap items-center justify-between gap-2 p-3" style={{ ["--glow" as string]: "var(--c-human)" }}>
               <div className="min-w-0">
                 <a
-                  href={`/tickets/${encodeURIComponent(w.ticket)}`}
+                  href={pageHref(`/tickets/${encodeURIComponent(w.ticket)}`)}
                   onClick={(e) => {
                     if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
                     e.preventDefault();

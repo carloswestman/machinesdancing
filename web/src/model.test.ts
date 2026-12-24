@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { timelineRow, formatSeconds, turnTokens, formatWait, ulidTime, waiting, attention, bodyText, feedItem as feedItemOrNone, addFeed, timelineRows, barreTarget, endpoints, mergeMessages, visibleRefs, health, openQuestions, related, safeUrl, sortTickets, splitTickets, type Message, type Ticket } from "./model.ts";
+import { timelineRow, formatSeconds, turnTokens, formatWait, ulidTime, waiting, attention, bodyText, feedItem as feedItemOrNone, addFeed, timelineRows, barreTarget, endpoints, mergeMessages, visibleRefs, health, openQuestions, related, safeUrl, sortTickets, splitTickets, type Message, type Ticket, taskUrl } from "./model.ts";
 
 const feedItem = (...a: Parameters<typeof feedItemOrNone>) => feedItemOrNone(...a)!;
 const agent = (o: object = {}) => ({ role: "worker", vm: "vmA", status: "active", turns: 1, tokens: 10, in_turn: false, ...o });
@@ -68,7 +68,7 @@ test("a ticket's messages are found by ROLE:VM endpoints", () => {
 });
 
 test("a finished ticket's agents are found by its task in the record", () => {
-  const t: Ticket = { ticket: "t1", state: "done", agents: [] };
+  const t: Ticket = { ticket: "t1", state: "done", agents: [], work: "https://github.com/o/work" };
   const log = [
     m("1", "system", "worker:c6171bbd", "task", { refs: ["https://github.com/o/work/blob/HEAD/tickets/t1.md"] }),
     m("2", "system", "worker:other", "task", { refs: ["https://github.com/o/work/blob/HEAD/tickets/t2.md"] }),
@@ -294,4 +294,29 @@ test("a turn cut short by a restart and redone: the first row says cut short, th
   assert.equal(rows[0].title, "turn 1 · the task · cut short, regisseur restarted");
   assert.match(rows[1].title, /^turn 1 · the task · redone · 51s · /);
   assert.equal(rows[1].at, "2026-12-20T02:46:50Z");
+});
+
+test("a thread is matched by the whole URL of the ticket's file: two work repos with one ticket id don't mix", () => {
+  const mine = "https://github.com/o/work";
+  const theirs = "https://github.com/p/work";
+  const url = (work: string) => `${work}/blob/HEAD/tickets/t1.md`;
+  const t: Ticket = { ticket: "t1", state: "done", agents: [], work: mine };
+  const log = [
+    m("1", "system", "worker:mine", "task", { refs: [url(mine)] }),
+    m("2", "system", "worker:theirs", "task", { refs: [url(theirs)] }),
+    m("3", "worker:mine", "human", "question"),
+    m("4", "worker:theirs", "human", "question"),
+    m("5", "lead:v1", "human", "propose-review", { refs: [url(mine)] }),
+    m("6", "lead:v2", "human", "propose-review", { refs: [url(theirs)] }),
+  ];
+  const ends = endpoints(t, log);
+  assert.deepEqual([...ends], ["worker:mine"]);
+  assert.deepEqual(log.filter((x) => related(x, t, ends)).map((x) => x.id), ["1", "3", "5"]);
+  // The other instance's ticket of the same id finds its own.
+  const other: Ticket = { ...t, work: theirs };
+  const ends2 = endpoints(other, log);
+  assert.deepEqual(log.filter((x) => related(x, other, ends2)).map((x) => x.id), ["2", "4", "6"]);
+  // A work repo that isn't known matches no URL, whatever the ending.
+  assert.deepEqual([...endpoints({ ...t, work: undefined }, log)], []);
+  assert.equal(taskUrl(`${mine}/`, "t1"), url(mine));
 });

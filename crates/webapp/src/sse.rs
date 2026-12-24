@@ -23,11 +23,17 @@ pub type Cursor = BTreeMap<&'static str, String>;
 /// Makes a `follow` request from after an id, if there is one.
 pub type Request = Box<dyn Fn(Option<&str>) -> Value + Send + Sync>;
 
+/// Whether a line of a source is sent on.
+pub type Keep = Box<dyn Fn(&Value) -> bool + Send + Sync>;
+
 pub struct Source {
     pub name: &'static str,
     pub upstream: Upstream,
     /// The `follow` request, from after this id (if there is one).
     pub request: Request,
+    /// Lines it refuses aren't sent (barre's lines of other instances' VMs).
+    /// They still count as seen when the stream asks again.
+    pub keep: Option<Keep>,
 }
 
 enum Item {
@@ -141,6 +147,7 @@ async fn pump(source: Source, cursor: Arc<Mutex<Cursor>>, tx: mpsc::Sender<Item>
                                 line["error"].as_str().unwrap_or("failed")
                             );
                         }
+                        Ok(Some(line)) if source.keep.as_ref().is_some_and(|k| !k(&line)) => {}
                         Ok(Some(line)) => {
                             let item = Item::Event {
                                 source: source.name,

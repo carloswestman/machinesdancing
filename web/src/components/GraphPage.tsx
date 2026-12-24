@@ -8,7 +8,7 @@ import { CANT_WAKE, askable, endpoints, formatWait, isFinished, mergeMessages, r
 import { STATE_WORD, hubLabel, agentLook, same, type AgentNode, type Attention, type Edge, type GraphStore, type Hub, type Selection } from "../graph.ts";
 import { prLabel } from "../metrics.ts";
 import * as write from "../write.ts";
-import { go } from "../route.ts";
+import { go, pageHref } from "../route.ts";
 import { GraphCanvas } from "./GraphCanvas.tsx";
 import { Chat } from "./Chat.tsx";
 import { AskUnder } from "./Actions.tsx";
@@ -85,7 +85,7 @@ const NeedsList = memo(
                       <>
                         <span aria-hidden>·</span>
                         <a
-                          href={`/tickets/${encodeURIComponent(a.ticket)}`}
+                          href={pageHref(`/tickets/${encodeURIComponent(a.ticket)}`)}
                           onClick={(e) => {
                             if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
                             e.preventDefault();
@@ -287,7 +287,7 @@ function TicketPanel({ id, node, live, now }: { id: string; node?: AgentNode; li
         {d.openable && (
           <p className="mt-1 text-sm">
             <a
-              href={`/tickets/${encodeURIComponent(id)}`}
+              href={pageHref(`/tickets/${encodeURIComponent(id)}`)}
               onClick={(e) => {
                 if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
                 e.preventDefault();

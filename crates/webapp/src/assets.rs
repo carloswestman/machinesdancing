@@ -12,7 +12,7 @@ include!(concat!(env!("OUT_DIR"), "/embedded.rs"));
 const NOT_BUILT: &str = "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\
 <title>webapp</title></head><body><h1>The front end isn't built</h1>\
 <p>This webapp binary was built without <code>web/dist</code>, so it has no pages. \
-The API is up: <a href=\"/api/tickets\">/api/tickets</a>.</p></body></html>\n";
+The API is up: <a href=\"/api/instances\">/api/instances</a>.</p></body></html>\n";
 
 fn content_type(path: &str) -> &'static str {
     match path.rsplit_once('.').map(|(_, e)| e) {

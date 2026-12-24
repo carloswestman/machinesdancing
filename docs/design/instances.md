@@ -346,13 +346,14 @@ records, VMs and inboxes, and wake as before.
 `jete`. The sudoers file has one App line per instance's regisseur App and each `mime` line names its
 instance; the `jete` and `barre-vm` lines are shared. `agent-credentials` takes `--instance NAME` and
 reads that instance's Claude token (`scripts/install-claude-token --instance NAME`). The web app reads
-the first instance's `viewer.sock`; several is the web app's ticket.
+each instance's `viewer.sock`.
 
 **The web app:**
-- Its configuration lists instances, each with its regisseur and mime sockets. barre's socket stays one.
+- Its configuration lists instances (`[[instances]]`), each with its regisseur and mime sockets. barre's socket stays one.
 - Every route that reads or sends takes the instance: `/api/i/<name>/tickets`, `/api/i/<name>/stream`
   and the rest. The picker chooses, and the URL keeps the choice.
-- barre's log is filtered to the instance's VMs.
+- barre's log is filtered to the instance's VMs: those its regisseur lists and its event record of the
+  last 30 days names. A line for a VM no instance has had (one booted by hand) shows in none.
 - A ticket's thread is matched by the full URL of its work repo's ticket file, not by the ending
   `/tickets/<id>.md`, which two work repos can share.
 
@@ -364,7 +365,10 @@ the first instance's `viewer.sock`; several is the web app's ticket.
 3. ~~**regisseur per instance.**~~ Done. `regisseur@.service`, `--instance`, per-instance paths and Claude
    token, Ansible's list of instances (`md_instances`, below), `install-regisseur` and `deploy` looping
    over it, and moving the existing instance. Ships with 2 in one deploy.
-4. **The web app per instance.** Config, routes, picker, filtered egress, thread matching.
+4. ~~**The web app per instance.**~~ Done. Config, routes, picker, filtered egress, thread matching
+   ([web-app.md](web-app.md#the-api)). barre's lines show under an instance only for VMs that
+   instance has had; a VM no instance has had (booted by hand) shows in none
+   ([web-app.md](web-app.md#barres-lines-and-the-instances-vms)).
 5. **The drill.** A second instance on the host, from `scripts/new-instance`, with its own sample
    repo and Apps.
 
