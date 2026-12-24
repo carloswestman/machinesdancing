@@ -99,7 +99,8 @@ impl Fake {
 
     async fn prompt_after_wait(&self, n: usize) -> String {
         for _ in 0..200 {
-            if let Some(p) = self.prompt(n) {
+            // The file exists before its content does.
+            if let Some(p) = self.prompt(n).filter(|p| !p.is_empty()) {
                 return p;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -207,6 +208,7 @@ fn run_with(fake: &Fake, agent: Agent, parked: bool, save: bool) -> Running {
         ctl: ctl_rx,
         parked,
         hold: Default::default(),
+        clock: regisseur::clock::Clock::real(),
     };
     tokio::spawn(runner.run());
     Running {

@@ -1,7 +1,7 @@
 //! Parking and waking, through the real `Regisseur` and real runners,
-//! against the same fake host as the lead's tests. Time is faked only
-//! where it has to be: an agent's `idle_since` is set by hand, and a policy
-//! of `1s` is as short as it gets.
+//! against the same fake host as the lead's tests. Time is regisseur's
+//! test clock: a test moves it (`lab.r.clock.advance(..)`), it never sleeps
+//! to let time pass.
 
 use super::*;
 
@@ -59,11 +59,11 @@ impl Lab {
         std::fs::write(dir.join(id), note(id)).unwrap();
     }
 
-    /// Idles it, as if its last turn ended long ago, and goes through the
+    /// Asks it to park, as if its policy said so, and goes through the
     /// handshake: parked when this returns.
     async fn park(&mut self, vm: &str) {
-        self.r.agents.get_mut(vm).unwrap().idle_since = Some(1);
-        self.r.parking_pass();
+        let a = self.r.agents[vm].clone();
+        self.r.ask_to_park(&a, "in-flight");
         assert!(self.r.asking.contains_key(vm), "it wasn't asked to park");
         self.until(|r| matches!(r, Report::ParkReady { .. } | Report::Busy { .. }))
             .await;
@@ -103,15 +103,14 @@ async fn parks_after_the_duration_not_before_and_only_for_roles_with_a_policy() 
     let mut rx = lab.r.events.subscribe();
     let vm = lab.worker("w-1").await;
     lab.until_turn().await;
-    // Not idle for a second yet. The clock is ours: idle_since is a minute
-    // ahead, so a second boundary between here and the pass can't matter.
-    lab.r.agents.get_mut(&vm).unwrap().idle_since = Some(crate::epoch() + 60);
+    // Not idle for a second yet.
+    lab.r.clock.advance(Duration::from_millis(500));
     lab.r.pass().await;
     assert!(lab.r.asking.is_empty());
     assert_eq!(lab.status(&vm), Status::Active);
 
     // Idle for longer than the second: due.
-    lab.r.agents.get_mut(&vm).unwrap().idle_since = Some(crate::epoch() - 2);
+    lab.r.clock.advance(Duration::from_secs(2));
     lab.r.pass().await;
     assert_eq!(lab.r.asking.get(&vm).map(String::as_str), Some("in-flight"));
     lab.until(|r| matches!(r, Report::ParkReady { .. })).await;
@@ -137,7 +136,7 @@ async fn parks_after_the_duration_not_before_and_only_for_roles_with_a_policy() 
     // A lead has no policy: never parked, however long it idles.
     let lead = lab.lead("lead-1").await;
     lab.until_turn().await;
-    lab.r.agents.get_mut(&lead).unwrap().idle_since = Some(1);
+    lab.r.clock.advance(Duration::from_secs(86_400));
     lab.r.pass().await;
     assert!(lab.r.asking.is_empty());
     assert_eq!(lab.status(&lead), Status::Active);
@@ -155,14 +154,8 @@ async fn a_park_request_during_a_turn_is_answered_busy_and_nothing_is_stopped() 
     // Regisseur's view is stale: it thinks the agent is between turns.
     let a = lab.r.agents[&vm].clone();
     lab.r.ask_to_park(&a, "in-flight");
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    while let Ok(r) = lab.reports.try_recv() {
-        assert!(
-            !matches!(r, Report::Busy { .. } | Report::ParkReady { .. }),
-            "the runner answered mid-turn"
-        );
-        lab.r.report(r).await;
-    }
+    // The answer comes only once the turn is over (below: `turned` is set
+    // before `busy`, and no `park-ready` comes at all).
     assert!(lab.lines("stop.log").is_empty());
 
     // The turn finishes undisturbed; then the answer is `busy`.
@@ -193,7 +186,7 @@ async fn a_message_in_the_handshake_wakes_the_agent_right_after_it_is_parked() {
     let mut rx = lab.r.events.subscribe();
     let vm = lab.worker("w-1").await;
     lab.until_turn().await;
-    lab.r.agents.get_mut(&vm).unwrap().idle_since = Some(1);
+    lab.r.clock.advance(Duration::from_secs(2));
     lab.r.parking_pass();
     // park-ready arrives; regisseur hasn't acted on it yet.
     let ready = loop {
@@ -282,11 +275,11 @@ async fn with_every_slot_running_the_longest_idle_agent_is_parked_to_make_room()
     lab.park(&a).await;
     let b = lab.worker("w-2").await;
     lab.until_turn().await;
+    // b's turn ended 100 seconds ago, c's 50.
+    lab.r.clock.advance(Duration::from_secs(50));
     let c = lab.worker("w-3").await;
     lab.until_turn().await;
-    let now = crate::epoch();
-    lab.r.agents.get_mut(&b).unwrap().idle_since = Some(now - 100);
-    lab.r.agents.get_mut(&c).unwrap().idle_since = Some(now - 50);
+    lab.r.clock.advance(Duration::from_secs(50));
 
     lab.message(&a, "01N00000000000000000000001").await;
     lab.r.pass().await;
@@ -318,18 +311,10 @@ async fn nobody_is_parked_to_make_room_when_none_qualifies() {
     lab.until_turn().await;
     let c = lab.worker("w-3").await;
     lab.until_turn().await;
-    let now = crate::epoch();
     // b was woken a minute ago; c is in a turn.
-    {
-        let b = lab.r.agents.get_mut(&b).unwrap();
-        b.idle_since = Some(now - 500);
-        b.woken_at = Some(now - 60);
-    }
-    {
-        let c = lab.r.agents.get_mut(&c).unwrap();
-        c.idle_since = Some(now - 500);
-        c.in_turn = true;
-    }
+    lab.r.agents.get_mut(&b).unwrap().woken_at = Some(lab.r.clock.epoch());
+    lab.r.clock.advance(Duration::from_secs(60));
+    lab.r.agents.get_mut(&c).unwrap().in_turn = true;
     lab.message(&a, "01N00000000000000000000001").await;
     lab.r.pass().await;
     assert!(lab.r.asking.is_empty());
@@ -359,9 +344,10 @@ async fn a_wake_that_keeps_failing_is_shown_and_tried_again_until_it_wakes() {
         assert_eq!(t.0, n as u32);
         if n >= 3 {
             // After the third, every few minutes.
-            assert!(t.1 > Instant::now() + Duration::from_secs(WAKE_RETRY - 5));
+            assert!(t.1 > lab.r.clock.instant() + Duration::from_secs(WAKE_RETRY - 5));
         }
-        t.1 = Instant::now();
+        // Its next try is due.
+        lab.r.clock.advance(Duration::from_secs(WAKE_RETRY));
     }
     // Not blocked: shown, once, and the ticket goes on.
     assert_eq!(lab.state("w-1"), State::InFlight);
@@ -383,7 +369,7 @@ async fn a_wake_that_keeps_failing_is_shown_and_tried_again_until_it_wakes() {
     // barre is back, and the slot frees: it wakes, with its message.
     std::fs::remove_file(lab.dir.join("fake/fail-start")).unwrap();
     // Its next try is due (a few minutes on).
-    lab.r.wake_tries.get_mut(&a).unwrap().1 = Instant::now();
+    lab.r.clock.advance(Duration::from_secs(WAKE_RETRY));
     lab.r
         .ask(&json!({"op": "stop", "ticket": "w-2", "via": "viewer"}))
         .await;
@@ -473,7 +459,8 @@ async fn after_a_reboot_there_are_more_agents_than_slots_and_the_rest_wake_as_sl
     let c = lab.worker("w-3").await;
     lab.until_turn().await;
     // a was parked before the host booted; b and c were running.
-    lab.r.boot = crate::epoch() + 1000;
+    lab.r.clock.advance(Duration::from_secs(1));
+    lab.r.clock.reboot();
     rebooted(&lab, &[&a, &b, &c]);
     lab.r.pass().await;
     lab.r.pass().await;
@@ -505,13 +492,13 @@ async fn a_parked_agent_is_woken_after_a_reboot_only_if_it_was_parked_before_the
     lab.until_turn().await;
     lab.park(&a).await;
     // Parked after the host booted: a regisseur restart only, left alone.
-    lab.r.boot = crate::epoch() - 1000;
     lab.r.pass().await;
     lab.r.pass().await;
     assert_eq!(lab.status(&a), Status::Parked);
     assert!(lab.lines("start.log").is_empty());
     // Parked before it booted: woken, so mime knows it again.
-    lab.r.boot = crate::epoch() + 1000;
+    lab.r.clock.advance(Duration::from_secs(1));
+    lab.r.clock.reboot();
     lab.r.pass().await;
     assert_eq!(lab.status(&a), Status::Active);
     assert_eq!(lab.lines("start.log").len(), 1);
@@ -585,7 +572,7 @@ async fn below_the_disk_floor_nothing_is_parked_and_it_says_so_once() {
     let vm = lab.worker("w-1").await;
     lab.until_turn().await;
     lab.r.min_free = u64::MAX;
-    lab.r.agents.get_mut(&vm).unwrap().idle_since = Some(1);
+    lab.r.clock.advance(Duration::from_secs(2));
     lab.r.pass().await;
     lab.r.pass().await;
     assert!(lab.r.asking.is_empty());
@@ -757,9 +744,9 @@ async fn bringing_a_branch_up_waits_for_a_free_slot_and_makes_no_room() {
     let a = lab.worker("w-1").await;
     lab.until_turn().await;
     lab.park(&a).await;
-    let b = lab.worker("w-2").await;
+    // w-2 is between turns, so it could be parked to make room.
+    lab.worker("w-2").await;
     lab.until_turn().await;
-    lab.r.agents.get_mut(&b).unwrap().idle_since = Some(1);
     lab.in_review_and_main_moved(&a);
 
     lab.r.rules().await;
@@ -1008,8 +995,10 @@ async fn a_ready_in_review_is_checked_changes_no_state_and_parks_the_agent_when_
     assert_eq!(lab.commits(), commits, "no ticket.state commit");
     assert!(lab.sent("not-ready").is_empty());
 
-    // Checked, so nothing holds it: due once the policy's time has passed.
-    lab.r.agents.get_mut(&vm).unwrap().idle_since = Some(crate::epoch() - 5);
+    // Checked, so nothing holds it: due once the policy's time has passed
+    // since its last turn ended.
+    lab.until_turn().await;
+    lab.r.clock.advance(Duration::from_secs(5));
     lab.r.agents.get_mut(&vm).unwrap().in_turn = false;
     lab.r.pass().await;
     assert_eq!(lab.r.asking.get(&vm).map(String::as_str), Some("review"));
