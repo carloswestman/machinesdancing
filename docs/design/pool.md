@@ -25,7 +25,7 @@ and replaces the "two instances on one host" part of instances.md.
 
 | | Per host | Once |
 |---|---|---|
-| jete | ✓, with a daemon that takes requests over the tailnet (jete's M3, [jete.md](jete.md#milestones)) | |
+| jete | ✓, with a daemon on a Unix socket, reached from regisseur's host through SSH (jete's M3, [jete.md](jete.md#m3-second-part-the-daemon)) | |
 | barre | ✓, with the policies and credentials of the VMs on that host | |
 | mime | the relay: the host's VMs' vsock listeners, forwarding to mime | the bus: channels, schemas, inboxes, the record, the viewer socket |
 | regisseur | | one per instance, on any host |
@@ -44,8 +44,8 @@ and recorded. Relays reach mime over the tailnet with the host's identity, and n
 host: the web app merges them with mime's and regisseur's by time, and a durable record of every
 host's egress is the next step for barre ([build-order.md](../build-order.md#known-gaps)).
 
-**Talking between hosts**: only over the tailnet, and only from the tools: jete's daemon, the mime
-relays, barre's viewer socket, regisseur's. Agents still reach nothing but their own host's relay
+**Talking between hosts**: only over the tailnet, and only from the tools: jete's daemon (through
+SSH), the mime relays, barre's viewer socket, regisseur's. Agents still reach nothing but their own host's relay
 and barre.
 
 ## Adding a host
