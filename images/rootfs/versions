@@ -1,0 +1,38 @@
+# versions: what the guest image installs, at exact versions. Sourced by build
+# (shell NAME=value lines, no commands) and edited by bump. A release's image
+# is defined by this file at the release's tag: two hosts building the same
+# tag get the same versions and the same Ubuntu packages.
+#
+# Each can be overridden for one build by the environment variable of the same
+# name (CLAUDE_CODE_VERSION=latest scripts/build-rootfs); the manifest records
+# what was used. Move them on purpose with images/rootfs/bump, and commit.
+# Rust is not here: it is rust-toolchain.toml's channel.
+
+# Claude Code (downloads.claude.ai/claude-code-releases), checked against the
+# release manifest's checksum.
+CLAUDE_CODE_VERSION=2.1.352
+
+# GitHub CLI, checked against the release's checksums.
+GH_VERSION=2.108.0
+
+# Node.js (an LTS release), checked against its SHASUMS256.txt.
+NODE_VERSION=26.15.1
+
+# Zig, the C compiler for the musl target, checked against ziglang.org's
+# index.json.
+ZIG_VERSION=0.17.1
+
+# chrome-headless-shell (Chrome for Testing), the version playwright-core in
+# web/package.json drives. The publisher lists no checksums: the sha256 is of
+# a download checked by hand (curl -fsSL
+# https://storage.googleapis.com/chrome-for-testing-public/<version>/linux64/chrome-headless-shell-linux64.zip | sha256sum).
+# 159.0.8154.6's zip was downloaded twice, on a Mac and on the VM host, on
+# 2026-12-04, and the two agreed. Change both together.
+CHROMIUM_VERSION=159.0.8154.6
+CHROMIUM_SHA256=77a6442fd3c8acd3bef9e1067fc26f5ef464277d22f0e8cb58dc3e4077a3e458
+
+# The Ubuntu archive as of a moment (UTC, YYYYMMDDTHHMMSSZ), through Ubuntu's
+# snapshot service: https://snapshot.ubuntu.com/ubuntu/<timestamp>. The
+# image's packages are those of this moment: the release, its -updates and
+# its -security pockets, so bumping this takes the security fixes up to then.
+UBUNTU_SNAPSHOT=20261223T000000Z

@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# bump: moves the pins in images/rootfs/versions to what is current today.
+#
+#   bump          prints what would change, and changes nothing
+#   bump --write  writes the new values into versions
+#
+# Looks up Claude Code's stable release, the GitHub CLI's latest, Node's
+# newest LTS and the current UTC time as the Ubuntu snapshot, and checks that
+# each exists (the snapshot's InRelease is fetched). Zig and chrome-headless-
+# shell are not moved: Zig follows the version the Mac uses, and Chromium's
+# is playwright-core's and needs a sha256 checked by hand (see versions); bump
+# only checks that the pinned ones still exist. Moving pins is a commit like
+# any other change to the image: run it, review the diff, build, smoke-test.
+# Needs curl and python3; runs anywhere with network, not as root.
+
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+versions=$here/versions
+write=false
+case ${1:-} in
+  "") ;;
+  --write) write=true ;;
+  *) echo "usage: bump [--write]" >&2; exit 2 ;;
+esac
+
+claude_releases=https://downloads.claude.ai/claude-code-releases
+gh_releases=https://github.com/cli/cli/releases
+node_dist=https://nodejs.org/dist
+zig_index=https://ziglang.org/download/index.json
+chromium_dist=https://storage.googleapis.com/chrome-for-testing-public
+snapshot_base=https://snapshot.ubuntu.com/ubuntu
+suite=resolute
+
+die() { echo "bump: $*" >&2; exit 1; }
+exists() { curl -fsSIL -o /dev/null "$1" || die "$2 not found at $1"; }
+
+# The current pins, without the environment's overrides getting in.
+current() { env -i bash -c '. "$1"; printf "%s" "${!2}"' _ "$versions" "$1"; }
+
+claude=$(curl -fsS "$claude_releases/stable") || die "no Claude Code stable release"
+[[ $claude =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "unexpected Claude Code version: $claude"
+exists "$claude_releases/$claude/manifest.json" "Claude Code $claude"
+
+gh=$(curl -fsS -o /dev/null -w '%{redirect_url}' "$gh_releases/latest")
+gh=${gh##*/v}
+[[ $gh =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "unexpected gh version: $gh"
+exists "$gh_releases/download/v$gh/gh_${gh}_checksums.txt" "gh $gh"
+
+node=$(curl -fsS "$node_dist/index.json" |
+  python3 -c 'import json, sys; print(next(r["version"] for r in json.load(sys.stdin) if r["lts"]).lstrip("v"))')
+[[ $node =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "unexpected Node version: $node"
+exists "$node_dist/v$node/SHASUMS256.txt" "Node $node"
+
+snapshot=$(date -u +%Y%m%dT%H%M%SZ)
+exists "$snapshot_base/$snapshot/dists/$suite/InRelease" "Ubuntu snapshot $snapshot"
+
+# The ones bump leaves alone must still be there.
+zig=$(current ZIG_VERSION)
+curl -fsS "$zig_index" | ZIG_VERSION=$zig python3 -c '
+import json, os, sys
+json.load(sys.stdin)[os.environ["ZIG_VERSION"]]["x86_64-linux"]' ||
+  die "pinned zig $zig is not in $zig_index"
+chromium=$(current CHROMIUM_VERSION)
+exists "$chromium_dist/$chromium/linux64/chrome-headless-shell-linux64.zip" "chrome-headless-shell $chromium"
+
+changed=false
+for pin in CLAUDE_CODE_VERSION:$claude GH_VERSION:$gh NODE_VERSION:$node UBUNTU_SNAPSHOT:$snapshot; do
+  name=${pin%%:*} new=${pin#*:}
+  old=$(current "$name")
+  if [[ $old == "$new" ]]; then
+    printf '%-20s %s (unchanged)\n' "$name" "$old"
+    continue
+  fi
+  changed=true
+  printf '%-20s %s -> %s\n' "$name" "$old" "$new"
+  if $write; then
+    sed -i.bak "s/^$name=.*/$name=$new/" "$versions" && rm "$versions.bak"
+  fi
+done
+printf '%-20s %s (not moved)\n' ZIG_VERSION "$zig" CHROMIUM_VERSION "$chromium"
+if $write; then
+  echo "bump: wrote $versions; review it, build, run the smoke test, commit" >&2
+elif $changed; then
+  echo "bump: nothing written; run bump --write" >&2
+fi

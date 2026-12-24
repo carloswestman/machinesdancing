@@ -9,7 +9,7 @@ an egress gateway that lets it reach only the sites you name; and a web app wher
 ticket, watch an agent work on it, and review its pull request. [The README](../../README.md) and
 [the architecture](../architecture.md) say what each tool is; you don't need them to follow this.
 
-**The path, in about an hour** (most of it the first build, which runs on its own):
+**The path, in about an hour and a half** (most of it the first build, which runs on its own):
 
 | | You do | You get |
 |---|---|---|
@@ -168,7 +168,7 @@ before an earlier one has run, so it can't predict everything. The second applie
 `site.yml`. That sets up the VMs' routing and firewall rules, VM storage, Firecracker and the
 jailer, and the credentials directory; downloads the release's binaries (jete, barre, mime), checks
 them against the release's `SHA256SUMS`, installs them as services; downloads the guest kernel; and
-**builds the guest image on the host, which takes about 20 minutes** the first time. The
+**builds the guest image on the host, which takes about 40 minutes** the first time (most of it downloading packages from Ubuntu's snapshot service, slower than the archive; `ROOTFS_MIRROR` can point at a local caching proxy of it). The
 playbook is safe to run again: it changes only what's different.
 
 ## Smoke test
