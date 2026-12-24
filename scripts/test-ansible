@@ -64,6 +64,7 @@ echo "== regisseur.yml installs agent-credentials"
 grep -q "role: credentials" roles/regisseur/meta/main.yml && grep -q "dest: /usr/local/sbin/agent-credentials" roles/credentials/tasks/main.yml
 echo "== the sudoers template"
 ansible-playbook -i localhost, tests/sudoers.yml
+ansible-playbook -i localhost, tests/webapp_config.yml
 echo "== vm_storage"
 ansible-playbook -i localhost, tests/vm_storage.yml
 echo "== release_asset"

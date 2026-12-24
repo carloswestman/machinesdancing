@@ -12,6 +12,14 @@ export interface Answer {
 /** A fixture is an object keyed by request: `"/api/tickets?finished=20"` (the path and query as the page sends them) or `"/api/tickets"` (any query); the value is the JSON body sent with 200. */
 export type Fixture = Record<string, unknown>;
 
+/** The instance a fixture is for: the page puts it in every route (`/api/i/main/tickets`) and a fixture keys its bodies without it. */
+export const INSTANCE = "main";
+
+/** `/api/i/<name>/tickets` as `/api/tickets`, which is how a fixture and the generated day are keyed; any other path as it is. */
+export function unprefixed(pathname: string): string {
+  return pathname.replace(/^\/api\/i\/[^/]+\//, "/api/");
+}
+
 /**
  * The answer to `GET <pathname><search>` (`search` with its `?`), or null if it isn't an API path
  * (then the caller serves a file). With a fixture: the exact `path?query` key, then the path's;
@@ -20,6 +28,9 @@ export type Fixture = Record<string, unknown>;
  */
 export function answer(pathname: string, search: string, fixture?: Fixture): Answer | null {
   if (!pathname.startsWith("/api/")) return null;
+  pathname = unprefixed(pathname);
+  // The page asks which instances there are first: the one a fixture is of, unless it says.
+  if (pathname === "/api/instances" && !(fixture && Object.hasOwn(fixture, pathname))) return { status: 200, body: { instances: [INSTANCE] } };
   if (fixture) {
     for (const key of [pathname + search, pathname]) {
       if (Object.hasOwn(fixture, key)) return { status: 200, body: fixture[key] };
@@ -114,7 +125,8 @@ export function serveStatic(dist: string, pathname: string): Served {
   try {
     return { status: 200, type: TYPES[extname(file)] ?? "application/octet-stream", body: read(file) };
   } catch {
-    if (extname(file)) return { status: 404 };
+    // A directory that isn't one (`/i/main/`) is the app's page, as the real server has it.
+    if (extname(file) && !path.endsWith("/")) return { status: 404 };
     return { status: 200, type: "text/html", body: read("index.html") };
   }
 }

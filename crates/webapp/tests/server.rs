@@ -110,16 +110,38 @@ async fn start_full(
     ttl: Duration,
     metrics: bool,
 ) -> Server {
+    start_instances(name, &["main"], assets, ttl, metrics).await
+}
+
+/// Two instances, `a` and `b`, each on a pair of fake sockets.
+async fn start_two(name: &str, metrics: bool) -> Server {
+    start_instances(name, &["a", "b"], &[], webapp::session::TTL, metrics).await
+}
+
+async fn start_instances(
+    name: &str,
+    instances: &[&str],
+    assets: &'static [(&'static str, &'static [u8])],
+    ttl: Duration,
+    metrics: bool,
+) -> Server {
     let d = dir(name);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let app = App {
         guard: Guard::new(addr, &["webapp.test".to_string()]),
-        regisseur: Upstream::new("regisseur", d.join("regisseur.sock")),
-        mime: Upstream::new("mime", d.join("mime.sock")),
+        instances: instances
+            .iter()
+            .map(|i| {
+                webapp::Instance::new(
+                    i,
+                    d.join(format!("{i}-regisseur.sock")),
+                    d.join(format!("{i}-mime.sock")),
+                )
+            })
+            .collect(),
         barre: Upstream::new("barre", d.join("barre.sock")),
         sessions: Sessions::new(ttl),
-        metrics: webapp::metrics::Metrics::new(),
         assets,
         retry: Duration::from_millis(50),
     };
@@ -135,8 +157,16 @@ async fn start_full(
 }
 
 impl Server {
+    /// A tool's socket: the one instance's, or barre's.
     fn sock(&self, tool: &str) -> PathBuf {
-        self.app_dir.join(format!("{tool}.sock"))
+        self.instance_sock("main", tool)
+    }
+
+    fn instance_sock(&self, instance: &str, tool: &str) -> PathBuf {
+        match tool {
+            "barre" => self.app_dir.join("barre.sock"),
+            _ => self.app_dir.join(format!("{instance}-{tool}.sock")),
+        }
     }
 
     /// A request with the Host of the server, and these extra headers.
@@ -545,7 +575,7 @@ async fn a_finished_tickets_agents_are_found_by_its_task() {
     let s = start("finished", &[]).await;
     fake(&s.sock("regisseur"), |_| {
         Reply::Lines(vec![
-            json!({"ok": true, "ticket": {"ticket": "t1", "state": "done", "agents": []}}),
+            json!({"ok": true, "work": "https://github.com/o/work", "ticket": {"ticket": "t1", "state": "done", "agents": []}}),
         ])
     });
     let line = |id: &str, from: &str, to: &str, ty: &str, refs: Value| json!({"id": id, "from": from, "to": to, "type": ty, "refs": refs, "body": {}});
@@ -567,6 +597,15 @@ async fn a_finished_tickets_agents_are_found_by_its_task() {
         line("03", "worker:c6171bbd", "human", "question", json!([])),
         line("04", "human", "worker:c6171bbd", "answer", json!([])),
         line("05", "worker:other", "human", "question", json!([])),
+        // Another instance's work repo has a ticket of the same id, with its own agent.
+        line(
+            "06",
+            "system",
+            "worker:elsewhere",
+            "task",
+            json!(["https://github.com/p/work/blob/HEAD/tickets/t1.md"]),
+        ),
+        line("07", "worker:elsewhere", "human", "question", json!([])),
     ];
     fake(&s.sock("mime"), move |_| {
         Reply::Lines(vec![json!({"ok": true, "lines": record})])
@@ -586,7 +625,7 @@ async fn a_review_the_lead_proposed_is_in_the_conversation_of_its_ticket() {
     let s = start("proposed-review", &[]).await;
     fake(&s.sock("regisseur"), |_| {
         Reply::Lines(vec![
-            json!({"ok": true, "ticket": {"ticket": "t1", "state": "review", "agents": []}}),
+            json!({"ok": true, "work": "https://github.com/o/work", "ticket": {"ticket": "t1", "state": "review", "agents": []}}),
         ])
     });
     let line = |id: &str, ty: &str, refs: Value| json!({"id": id, "from": "lead:v1", "to": "human", "type": ty, "refs": refs, "body": {}});
@@ -608,6 +647,12 @@ async fn a_review_the_lead_proposed_is_in_the_conversation_of_its_ticket() {
             "03",
             "reply",
             json!(["https://github.com/o/work/blob/HEAD/tickets/t1.md"]),
+        ),
+        // The same ticket id in another work repo.
+        line(
+            "04",
+            "propose-review",
+            json!(["https://github.com/p/work/blob/HEAD/tickets/t1.md"]),
         ),
     ];
     fake(&s.sock("mime"), move |_| {
@@ -650,6 +695,10 @@ async fn a_missing_socket_is_said_and_the_rest_work() {
 #[tokio::test]
 async fn egress_is_barres_recent_for_a_vm() {
     let s = start("egress", &[]).await;
+    fake(&s.sock("regisseur"), |_| {
+        Reply::Lines(vec![json!({"ok": true, "tickets": [
+            {"ticket": "t1", "agents": [{"role": "worker", "vm": "vmA"}]}]})])
+    });
     let seen = Arc::new(Mutex::new(Vec::new()));
     let seen2 = seen.clone();
     fake(&s.sock("barre"), move |req| {
@@ -791,7 +840,8 @@ async fn the_stream_resumes_from_last_event_id() {
 
 #[tokio::test]
 async fn the_stream_carries_barres_lines_with_their_cursor() {
-    let s = start("stream-barre", &[]).await;
+    let s = start_with_metrics("stream-barre").await;
+    own_vms(&s, "main", &["vmA"]).await;
     let lines: Vec<Value> = (1..=2)
         .map(|i| json!({"id": format!("B{i}"), "vm": "vmA", "decision": "refuse"}))
         .collect();
@@ -815,7 +865,8 @@ async fn the_stream_carries_barres_lines_with_their_cursor() {
 
 #[tokio::test]
 async fn a_fresh_stream_starts_barre_from_the_last_hour() {
-    let s = start("stream-barre-hour", &[]).await;
+    let s = start_with_metrics("stream-barre-hour").await;
+    own_vms(&s, "main", &["vmA"]).await;
     let asked = Arc::new(Mutex::new(Vec::new()));
     let asked2 = asked.clone();
     fake(&s.sock("barre"), move |req| {
@@ -887,7 +938,8 @@ async fn the_stream_asks_again_from_its_cursor_when_a_socket_goes_and_comes_back
 
 #[tokio::test]
 async fn the_egress_stream_follows_a_vm_and_resumes() {
-    let s = start("egress-stream", &[]).await;
+    let s = start_with_metrics("egress-stream").await;
+    own_vms(&s, "main", &["vmA"]).await;
     let seen = Arc::new(Mutex::new(Vec::new()));
     let seen2 = seen.clone();
     let lines: Vec<Value> = (1..=3)
@@ -1198,7 +1250,7 @@ fn noteable(s: &Server, vms: &[&str]) -> Sent {
         .collect();
     fake(&s.sock("regisseur"), move |req| {
         Reply::Lines(vec![
-            json!({"ok": true, "ticket": {"ticket": req["ticket"], "agents": agents}}),
+            json!({"ok": true, "work": "https://github.com/o/work", "ticket": {"ticket": req["ticket"], "agents": agents}}),
         ])
     });
     let sent: Sent = Arc::default();
@@ -1394,6 +1446,43 @@ async fn an_answer_to_the_second_question_leaves_the_first_open() {
 }
 
 // ---- Metrics ----
+
+/// Makes regisseur of `instance` say, in its record and in `ls`, that it has had
+/// these VMs, and waits until the metrics have read it: the VMs barre's lines
+/// are shown for.
+async fn own_vms(s: &Server, instance: &str, vms: &[&str]) {
+    let events: Vec<Value> = vms
+        .iter()
+        .enumerate()
+        .map(|(i, vm)| {
+            event_ago(
+                &format!("7{:025}", i),
+                Duration::ZERO,
+                json!({"event": "agent.spawned", "vm": vm, "ticket": "t"}),
+            )
+        })
+        .collect();
+    let agents: Vec<Value> = vms
+        .iter()
+        .map(|vm| json!({"role": "worker", "vm": vm}))
+        .collect();
+    fake(&s.instance_sock(instance, "regisseur"), move |req| {
+        if req["op"] == "ls" {
+            return Reply::Lines(vec![
+                json!({"ok": true, "tickets": [{"ticket": "t", "agents": agents}]}),
+            ]);
+        }
+        paged(&req, &events, "events")
+    });
+    for _ in 0..200 {
+        let r = s.get(&format!("/api/i/{instance}/metrics"), &[]).await;
+        if r.json()["sources"]["regisseur"]["loaded"] == true {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("the metrics never read regisseur's record");
+}
 
 /// An event of regisseur's record `ago` before now.
 fn event_ago(id: &str, ago: Duration, mut e: Value) -> Value {
@@ -1628,6 +1717,10 @@ async fn history_is_one_utc_day_of_both_records_merged_in_pages() {
     );
     let (a1, a2, a3) = (asked_r.clone(), asked_m.clone(), asked_b.clone());
     fake(&s.sock("regisseur"), move |req| {
+        if req["op"] == "ls" {
+            return Reply::Lines(vec![json!({"ok": true, "tickets": [
+                {"ticket": "t", "agents": [{"role": "worker", "vm": "vmA"}]}]})]);
+        }
         *a1.lock().unwrap() += 1;
         paged(&req, &events, "events")
     });
@@ -1639,8 +1732,10 @@ async fn history_is_one_utc_day_of_both_records_merged_in_pages() {
     let barre_record = [
         json!({"id": "b1", "at": "2026-11-26T10:00:00Z", "decision": "refuse"}),
         json!({"id": "b2", "at": "2026-11-27T10:00:00Z", "decision": "allow"}),
-        json!({"id": "b3", "at": "2026-11-27T11:00:00Z", "decision": "refuse"}),
-        json!({"id": "d1", "at": "2026-11-27T12:00:00Z", "event": "dns", "name": "www.apple.com", "type": 1, "answer": "NXDOMAIN", "decision": "refuse", "reason": "name not allowed"}),
+        json!({"id": "b3", "at": "2026-11-27T11:00:00Z", "vm": "vmA", "decision": "refuse"}),
+        // A VM of no instance of this host: in none of them.
+        json!({"id": "b4", "at": "2026-11-27T11:30:00Z", "vm": "byhand", "decision": "refuse"}),
+        json!({"id": "d1", "at": "2026-11-27T12:00:00Z", "vm": "vmA", "event": "dns", "name": "www.apple.com", "type": 1, "answer": "NXDOMAIN", "decision": "refuse", "reason": "name not allowed"}),
         json!({"id": "d3", "at": "2026-11-27T12:00:02Z", "event": "dns", "name": "github.com", "type": 1, "answer": "198.18.0.1", "decision": "allow"}),
         json!({"id": "d5", "at": "2026-11-28T12:00:03Z", "event": "dns", "name": "tomorrow.example", "decision": "refuse"}),
     ];
@@ -2085,4 +2180,342 @@ async fn a_ticket_of_sixty_kib_reaches_regisseur() {
         sent.lock().unwrap()[0]["text"].as_str().unwrap().len(),
         text.len()
     );
+}
+
+// ---- Two instances ----
+
+/// A fake regisseur of an instance, with these tickets, and a mime with the
+/// question `Q1` of `vm` to the human; what is sent to the mime goes in the result.
+fn instance_fakes(s: &Server, name: &'static str, ticket: &'static str, vm: &'static str) -> Sent {
+    fake(&s.instance_sock(name, "regisseur"), move |req| {
+        Reply::Lines(vec![match req["op"].as_str() {
+            Some("ls") => json!({"ok": true, "tickets": [
+                {"ticket": ticket, "agents": [{"role": "worker", "vm": vm}]}]}),
+            _ => json!({"ok": true, "ticket": {"ticket": req["ticket"],
+                "agents": [{"role": "worker", "vm": vm}]}}),
+        }])
+    });
+    let sent: Sent = Arc::default();
+    let seen = sent.clone();
+    fake(&s.instance_sock(name, "mime"), move |req| {
+        if req["op"] == "send" {
+            seen.lock().unwrap().push(req);
+            return Reply::Lines(vec![json!({"ok": true, "id": "A1"})]);
+        }
+        Reply::Lines(vec![json!({"ok": true, "lines": [
+            q("Q1", &format!("worker:{vm}"), "human", "question")]})])
+    });
+    sent
+}
+
+#[tokio::test]
+async fn each_instance_shows_its_own_tickets_and_the_names_are_listed() {
+    let s = start_two("two-tickets", false).await;
+    instance_fakes(&s, "a", "ta", "vmA");
+    instance_fakes(&s, "b", "tb", "vmB");
+    let r = s.get("/api/instances", &[]).await;
+    assert_eq!(r.status, 200);
+    assert_eq!(r.json()["instances"], json!(["a", "b"]));
+    let ids = |r: Response| -> Vec<String> {
+        assert_eq!(r.status, 200);
+        r.json()["tickets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["ticket"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(ids(s.get("/api/i/a/tickets", &[]).await), ["ta"]);
+    assert_eq!(ids(s.get("/api/i/b/tickets", &[]).await), ["tb"]);
+    // The session is the app's, at the top.
+    assert_eq!(s.get("/api/session", &[]).await.status, 200);
+}
+
+#[tokio::test]
+async fn an_unknown_instance_is_a_404_that_names_none() {
+    let s = start_two("two-unknown", false).await;
+    for path in [
+        "/api/i/c/tickets",
+        "/api/i/C/tickets",
+        "/api/i/../tickets",
+        "/api/i/c/stream",
+    ] {
+        let r = s.get(path, &[]).await;
+        assert_eq!(r.status, 404, "{path}");
+        assert_eq!(r.json()["error"], "no such instance");
+        assert!(
+            !r.body.contains("\"a\"") && !r.body.contains("\"b\""),
+            "{}",
+            r.body
+        );
+        r.assert_security_headers();
+    }
+    let t = s.token().await;
+    let r = s
+        .post(
+            "/api/i/c/stop",
+            r#"{"ticket":"t1"}"#,
+            Some(&t),
+            Some(&s.own()),
+        )
+        .await;
+    assert_eq!(r.status, 404);
+    // A known instance's route that doesn't exist.
+    assert_eq!(s.get("/api/i/a/nothing", &[]).await.status, 404);
+}
+
+#[tokio::test]
+async fn a_write_reaches_only_the_instance_in_its_path() {
+    let s = start_two("two-write", false).await;
+    let sent_a = instance_fakes(&s, "a", "t1", "vmA");
+    let sent_b = instance_fakes(&s, "b", "t1", "vmB");
+    let t = s.token().await;
+    let own = s.own();
+    // b's question is from b's agent: the same ticket id and question id in a don't matter.
+    let r = s
+        .post("/api/i/b/answer", ANSWER, Some(&t), Some(&own))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(sent_a.lock().unwrap().is_empty(), "nothing reached a");
+    let b = sent_b.lock().unwrap().clone();
+    assert_eq!(b.len(), 1);
+    assert_eq!(b[0]["to"], "worker:vmB");
+    // No route takes the instance from the body or a header.
+    let with_body = r#"{"ticket":"t1","question":"Q1","text":"x","instance":"a"}"#;
+    let r = s
+        .post("/api/i/b/answer", with_body, Some(&t), Some(&own))
+        .await;
+    assert_eq!(r.status, 400);
+    let r = s
+        .request(
+            "POST",
+            "/api/i/a/stop",
+            Some(&s.addr),
+            &[("Origin", &own), ("X-Instance", "b")],
+        )
+        .await;
+    assert_eq!(
+        r.status, 403,
+        "no token: the write is refused whatever the header says"
+    );
+    assert!(sent_a.lock().unwrap().is_empty());
+    assert_eq!(sent_b.lock().unwrap().len(), 1);
+    // The checks are shared: a foreign origin or no token is refused for either.
+    for path in ["/api/i/a/answer", "/api/i/b/note"] {
+        let r = s
+            .post(path, ANSWER, Some(&t), Some("http://evil.test"))
+            .await;
+        assert_eq!(r.status, 403, "{path}");
+        let r = s.post(path, ANSWER, None, Some(&own)).await;
+        assert_eq!(r.status, 403, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn the_old_routes_are_refused_with_two_instances_and_name_none() {
+    let s = start_two("two-old", false).await;
+    instance_fakes(&s, "a", "ta", "vmA");
+    instance_fakes(&s, "b", "tb", "vmB");
+    let t = s.token().await;
+    for path in [
+        "/api/tickets",
+        "/api/tickets/t1",
+        "/api/tickets/t1/messages",
+        "/api/types",
+        "/api/metrics",
+        "/api/history?day=2026-11-27",
+        "/api/stream",
+        "/api/egress",
+        "/api/egress/stream",
+    ] {
+        let r = s.get(path, &[]).await;
+        assert_eq!(r.status, 400, "{path}");
+        assert!(
+            r.json()["error"]
+                .as_str()
+                .unwrap()
+                .contains("/api/i/<name>/")
+        );
+        assert!(
+            !r.body.contains("\"a\"") && !r.body.contains("\"b\""),
+            "{}",
+            r.body
+        );
+    }
+    let r = s
+        .post("/api/answer", ANSWER, Some(&t), Some(&s.own()))
+        .await;
+    assert_eq!(r.status, 400);
+    // Not a route at all: still a 404.
+    assert_eq!(s.get("/api/nothing", &[]).await.status, 404);
+}
+
+#[tokio::test]
+async fn the_old_routes_answer_for_the_one_instance() {
+    let s = start("one-old", &[]).await;
+    let sent = instance_fakes(&s, "main", "t1", "vmA");
+    let (old, new) = (
+        s.get("/api/tickets", &[]).await,
+        s.get("/api/i/main/tickets", &[]).await,
+    );
+    assert_eq!((old.status, new.status), (200, 200));
+    assert_eq!(old.json(), new.json());
+    assert_eq!(
+        s.get("/api/instances", &[]).await.json()["instances"],
+        json!(["main"])
+    );
+    let t = s.token().await;
+    let r = s
+        .post("/api/answer", ANSWER, Some(&t), Some(&s.own()))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(sent.lock().unwrap().len(), 1);
+}
+
+/// barre's lines: of a's VM, of b's, and of one nobody's.
+fn barre_lines() -> Vec<Value> {
+    let at = webapp::metrics::iso(webapp::metrics::now_ms() - 60_000);
+    [
+        ("B1", "vmB"),
+        ("B2", "vmA"),
+        ("B3", "byhand"),
+        ("B4", "vmB"),
+        ("B5", "vmA"),
+    ]
+    .iter()
+    .map(|(id, vm)| {
+        json!({"id": id, "at": at, "vm": vm, "decision": "refuse", "event": "dns",
+                   "name": format!("{vm}.example"), "reason": "name not allowed"})
+    })
+    .collect()
+}
+
+fn fake_barre(s: &Server) {
+    let lines = barre_lines();
+    fake(&s.sock("barre"), move |req| match req["op"].as_str() {
+        Some("recent") => {
+            let vm = req["vm"].as_str();
+            let l: Vec<&Value> = lines
+                .iter()
+                .filter(|l| vm.is_none_or(|v| l["vm"] == v))
+                .collect();
+            Reply::Lines(vec![json!({"ok": true, "lines": l})])
+        }
+        Some("follow") => {
+            let vm = req["vm"].as_str();
+            let l: Vec<Value> = lines
+                .iter()
+                .filter(|l| vm.is_none_or(|v| l["vm"] == v))
+                .cloned()
+                .collect();
+            follow(&req, &l)
+        }
+        _ => paged(&req, &lines, "lines"),
+    });
+}
+
+/// The `vm`s of the barre events of a stream, until `n` have come.
+async fn barre_vms(ev: &mut Events, n: usize) -> Vec<String> {
+    let mut got = Vec::new();
+    while got.len() < n {
+        let e = ev.next().await;
+        if e.name.as_deref() == Some("barre") {
+            got.push(e.data["event"]["vm"].as_str().unwrap().to_string());
+        }
+    }
+    got
+}
+
+#[tokio::test]
+async fn barres_lines_of_the_other_instances_vms_never_show() {
+    let s = start_two("two-barre", true).await;
+    fake_barre(&s);
+    fake(&s.instance_sock("a", "mime"), |_| {
+        Reply::Lines(vec![json!({"ok": true, "lines": []})])
+    });
+    own_vms(&s, "a", &["vmA"]).await;
+    own_vms(&s, "b", &["vmB"]).await;
+    let lines = |r: &Response| -> Vec<String> {
+        r.json()["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| l["vm"].as_str().unwrap().to_string())
+            .collect()
+    };
+    // Egress: its VMs' lines, and a VM of the other instance is a 404.
+    let r = s.get("/api/i/a/egress", &[]).await;
+    assert_eq!(lines(&r), ["vmA", "vmA"]);
+    let r = s.get("/api/i/b/egress?n=1", &[]).await;
+    assert_eq!(lines(&r), ["vmB"], "n counts the instance's lines");
+    assert_eq!(s.get("/api/i/a/egress?vm=vmA", &[]).await.status, 200);
+    for p in [
+        "/api/i/a/egress?vm=vmB",
+        "/api/i/a/egress?vm=byhand",
+        "/api/i/b/egress?vm=vmA",
+        "/api/i/a/egress/stream?vm=vmB",
+    ] {
+        assert_eq!(s.get(p, &[]).await.status, 404, "{p}");
+    }
+    // The stream, with or without a VM.
+    let mut ev = s
+        .stream("/api/i/a/stream", &[("Last-Event-ID", "b=B0")])
+        .await;
+    assert_eq!(barre_vms(&mut ev, 2).await, ["vmA", "vmA"]);
+    let mut ev = s
+        .stream("/api/i/b/egress/stream", &[("Last-Event-ID", "B0")])
+        .await;
+    assert_eq!(barre_vms(&mut ev, 2).await, ["vmB", "vmB"]);
+    // Counts.
+    let now = webapp::metrics::now_ms();
+    let counts = |inst: &str| {
+        s.get(
+            format!(
+                "/api/i/{inst}/egress?since={}&until={now}&bucket=3600000",
+                now - 7_200_000
+            )
+            .leak(),
+            &[],
+        )
+    };
+    let text = counts("a").await.body;
+    assert!(
+        text.contains("vmA.example") && !text.contains("vmB.example"),
+        "{text}"
+    );
+    assert!(!text.contains("byhand"), "{text}");
+    // Metrics: the refusals listed.
+    let mut refused = Vec::new();
+    for _ in 0..100 {
+        let r = s.get("/api/i/a/metrics", &[]).await.json();
+        refused = r["refusals"]["barre"]["list"]
+            .as_array()
+            .map(|l| {
+                l.iter()
+                    .map(|x| x["vm"].as_str().unwrap().to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !refused.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(
+        !refused.is_empty() && refused.iter().all(|v| v == "vmA"),
+        "{refused:?}"
+    );
+    // History.
+    let today = webapp::metrics::day_of(webapp::metrics::now_ms() - 60_000);
+    let h = s
+        .get(&format!("/api/i/a/history?day={today}"), &[])
+        .await
+        .json();
+    let vms: Vec<&str> = h["barre"]["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["event"]["vm"].as_str().unwrap())
+        .collect();
+    assert_eq!(vms, ["vmA", "vmA"]);
 }

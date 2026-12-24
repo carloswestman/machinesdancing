@@ -9,7 +9,7 @@ import { Chat, type Answer } from "./Chat.tsx";
 import { Notice } from "./ui.tsx";
 import { useConversation } from "./useConversation.ts";
 import { noteKey } from "../drafts.ts";
-import { go } from "../route.ts";
+import { go, pageHref } from "../route.ts";
 import { latestReview } from "../review.ts";
 import { VerdictChip } from "./Review.tsx";
 
@@ -86,7 +86,7 @@ export function LeadDrafts({ drafts, messages = [] }: { drafts: Ticket[]; slots?
             <li key={d.ticket} className="panel min-w-0 p-3 text-sm [overflow-wrap:anywhere]">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <a
-                  href={`/tickets/${encodeURIComponent(d.ticket)}`}
+                  href={pageHref(`/tickets/${encodeURIComponent(d.ticket)}`)}
                   onClick={(e) => {
                     if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
                     e.preventDefault();
@@ -116,7 +116,7 @@ function ReviewLine({ ticket, messages }: { ticket: Ticket; messages: Message[] 
       <span className="text-muted">review proposed</span>
       <VerdictChip verdict={r.verdict} />
       <a
-        href={`/tickets/${encodeURIComponent(ticket.ticket)}`}
+        href={pageHref(`/tickets/${encodeURIComponent(ticket.ticket)}`)}
         onClick={(e) => {
           if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
           e.preventDefault();

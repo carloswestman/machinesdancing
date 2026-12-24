@@ -7,7 +7,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { build } from "vite";
 import { colors } from "../src/style/tokens.ts";
 
-type R = (which: "tickets" | "down" | "chat" | "answerable" | "stop" | "actions" | "waiting" | "feed" | "now" | "charts" | "finished" | "timeline" | "markdown" | "review" | "agents" | "ticketspage" | "slots" | "agentrow", data?: unknown) => string;
+type R = (which: "tickets" | "down" | "chat" | "answerable" | "stop" | "actions" | "waiting" | "feed" | "now" | "charts" | "finished" | "timeline" | "markdown" | "review" | "agents" | "ticketspage" | "slots" | "agentrow" | "picker", data?: unknown) => string;
 let render: R;
 
 before(async () => {
@@ -454,4 +454,15 @@ test("a refused message shows its reason without mime's schema, and a long headl
   assert.match(html, /refused: body doesn&#x27;t match/);
   assert.doesNotMatch(html, /SCHEMA/);
   assert.doesNotMatch(html, /font-semibold">(<!-- -->)?word/);
+});
+
+test("the instance picker is shown for two instances or more, and adds nothing for one", () => {
+  assert.equal(render("picker", { names: ["a"], current: "a" }), "");
+  assert.equal(render("picker", { names: [], current: "" }), "");
+  const html = render("picker", { names: ["alpha", "beta"], current: "beta" });
+  assert.match(html, /aria-label="Instance"/);
+  assert.match(html, /<option value="alpha">alpha<\/option>/);
+  assert.match(html, /<option value="beta" selected="">beta<\/option>/);
+  // No help text, no icon: the control and its names.
+  assert.doesNotMatch(html, /title=|<svg|\?/);
 });

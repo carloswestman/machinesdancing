@@ -498,7 +498,7 @@ test("a pull request waiting for review is in Needs you after a question, links 
   const ag = (vm: string, wait: Agent["waiting_for_human"], extra: object = {}) => ({ role: "worker", vm, status: "active", turns: 1, tokens: 1, in_turn: false, waiting_for_human: wait, ...extra });
   g.apply(line("mime", "P1", { id: "P1", at: T(1), from: "lead:L", to: "human", type: "propose-review", outcome: "accepted", refs: [pr, "https://github.com/o/w/blob/HEAD/tickets/t-r.md"], body: {} }));
   g.syncTickets([
-    { ticket: "t-r", state: "review", pull_request: pr, agents: [ag("r", { message: R, type: "ready-for-review" })] },
+    { ticket: "t-r", work: "https://github.com/o/w", state: "review", pull_request: pr, agents: [ag("r", { message: R, type: "ready-for-review" })] },
     { ticket: "t-q", state: "in-flight", agents: [ag("q", { message: Q, type: "question" }, { waiting_for_answer: Q })] },
     { ticket: "t-b", state: "blocked", agents: [ag("b", null, { status: { blocked: { reason: "x" } } })] },
   ]);

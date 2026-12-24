@@ -76,12 +76,13 @@ if (steady) {
   for (const sc of scenarios) {
     for (const [w, h] of widths) {
       const page = await browser.newPage({ viewport: { width: w, height: h } });
-      await page.route("**/api/history?*", (route) => {
+      await page.route(/\/api\/(i\/[^/]+\/)?history\?/, (route) => {
         const day = new URL(route.request().url()).searchParams.get("day");
         const lines = generateDay({ tickets, day });
         route.fulfill({ json: { day, truncated: false, cap: 50000, count: lines.length, lines: lines.filter((l) => l.source !== "barre"), barre: { available: true, since: null, lines: lines.filter((l) => l.source === "barre") } } });
       });
-      await page.route("**/api/*stream", (route) => (sc.history && !sc.bar ? route.abort() : route.abort()));
+      await page.route("**/api/instances", (route) => route.fulfill({ json: { instances: ["demo"] } }));
+      await page.route(/\/api\/(i\/[^/]+\/)?stream/, (route) => (sc.history && !sc.bar ? route.abort() : route.abort()));
       await page.goto(`http://127.0.0.1:${port}${sc.url}`);
       if (w < 1024) await page.getByRole("button", { name: /Show the drawing/ }).click();
       await page.waitForSelector('[data-steady="frame"]');
@@ -132,13 +133,14 @@ if (seek) {
   for (let i = 0; i < runs; i++) {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     if (throttle > 1) await (await page.context().newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: throttle });
-    await page.route("**/api/history?*", (route) => {
+    await page.route(/\/api\/(i\/[^/]+\/)?history\?/, (route) => {
       const day = new URL(route.request().url()).searchParams.get("day");
       const shift = Date.parse(`${day}T00:00:00Z`) - Date.parse(`${DEFAULT_DAY}T00:00:00Z`);
       const lines = generateDay({ tickets }).map((l) => ({ ...l, event: { ...l.event, at: new Date(Date.parse(String(l.event.at)) + shift).toISOString() } }));
       route.fulfill({ json: { day, truncated: false, cap: 50000, count: lines.length, lines: lines.filter((l) => l.source !== "barre"), barre: { available: true, since: null, lines: lines.filter((l) => l.source === "barre") } } });
     });
-    await page.route("**/api/*stream", (route) => route.abort());
+    await page.route("**/api/instances", (route) => route.fulfill({ json: { instances: ["demo"] } }));
+    await page.route(/\/api\/(i\/[^/]+\/)?stream/, (route) => route.abort());
     await page.goto(`http://127.0.0.1:${port}/`);
     const bar = page.getByRole("slider");
     await bar.waitFor();

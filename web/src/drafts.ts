@@ -2,6 +2,8 @@
 // outlives the component that shows it: switching tab unmounts the box, and a reload drops the page.
 // A Map holds it, and sessionStorage, when there is one, keeps it over a reload. Sending clears it.
 
+import { getInstance } from "./instance.ts";
+
 const PREFIX = "md-draft:";
 const mem = new Map<string, string>();
 
@@ -13,7 +15,11 @@ function storage(): Storage | undefined {
   }
 }
 
+/** A key is the instance's: two instances can have a ticket of one id. */
+const own = (key: string) => (getInstance() ? `${getInstance()}|${key}` : key);
+
 export function getDraft(key: string): string {
+  key = own(key);
   const m = mem.get(key);
   if (m !== undefined) return m;
   try {
@@ -29,6 +35,7 @@ export function hasDraft(key: string): boolean {
 
 /** Keep `text` for `key`; empty text forgets it. */
 export function setDraft(key: string, text: string): void {
+  key = own(key);
   if (text === "") mem.delete(key);
   else mem.set(key, text);
   try {

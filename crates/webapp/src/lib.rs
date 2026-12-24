@@ -67,15 +67,39 @@ impl HttpBody for Body {
 
 pub type Resp = Response<Body>;
 
-pub struct App {
-    pub guard: Guard,
+/// One instance: its regisseur, its mime and what is built from their records.
+pub struct Instance {
+    pub name: String,
     pub regisseur: Upstream,
     pub mime: Upstream,
+    /// The dashboard's numbers, built from the instance's records (and barre's
+    /// lines for its VMs).
+    pub metrics: metrics::Metrics,
+}
+
+impl Instance {
+    pub fn new(
+        name: &str,
+        regisseur: impl Into<std::path::PathBuf>,
+        mime: impl Into<std::path::PathBuf>,
+    ) -> Instance {
+        Instance {
+            name: name.to_string(),
+            regisseur: Upstream::new("regisseur", regisseur),
+            mime: Upstream::new("mime", mime),
+            metrics: metrics::Metrics::new(),
+        }
+    }
+}
+
+pub struct App {
+    pub guard: Guard,
+    /// The host's instances, in the order the page lists them; one at least.
+    pub instances: Vec<Instance>,
+    /// barre is shared: its lines are filtered to an instance's VMs.
     pub barre: Upstream,
     /// The CSRF tokens made since this process started.
     pub sessions: Sessions,
-    /// The dashboard's numbers, built from the tools' records.
-    pub metrics: metrics::Metrics,
     /// The embedded front end, as `(url path, bytes)`.
     pub assets: &'static [(&'static str, &'static [u8])],
     /// How long a stream waits before it asks a tool's socket again.
@@ -83,14 +107,20 @@ pub struct App {
 }
 
 impl App {
+    pub fn instance(&self, name: &str) -> Option<&Instance> {
+        self.instances.iter().find(|i| i.name == name)
+    }
+
     pub fn new(config: &Config) -> App {
         App {
             guard: Guard::new(config.listen, &config.allowed_hosts),
-            regisseur: Upstream::new("regisseur", &config.regisseur_socket),
-            mime: Upstream::new("mime", &config.mime_socket),
+            instances: config
+                .instances
+                .iter()
+                .map(|i| Instance::new(&i.name, &i.regisseur_socket, &i.mime_socket))
+                .collect(),
             barre: Upstream::new("barre", &config.barre_socket),
             sessions: Sessions::new(session::TTL),
-            metrics: metrics::Metrics::new(),
             assets: assets::EMBEDDED,
             retry: Duration::from_secs(2),
         }

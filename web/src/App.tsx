@@ -1,7 +1,11 @@
 import { replayBanner } from "./replay.ts";
 import { useLive, useTickets } from "./hooks.ts";
 import { GraphPage } from "./components/GraphPage.tsx";
-import { useRoute, go } from "./route.ts";
+import { useEffect, useState } from "react";
+import * as api from "./api.ts";
+import { setInstance } from "./instance.ts";
+import { useRoute, go, pageHref, replace, switchPath, withInstance, type Route } from "./route.ts";
+import { Picker } from "./components/Picker.tsx";
 import { Slots, TicketsPage } from "./components/Tickets.tsx";
 import { TicketView } from "./components/TicketView.tsx";
 import { LeadPage } from "./components/Lead.tsx";
@@ -10,8 +14,53 @@ import { Badge } from "./components/ui.tsx";
 import { Now, OverTime } from "./components/Dashboard.tsx";
 import { useNow } from "./hooks.ts";
 
+/** What the host's instances are, once the app has asked. */
+type Known = { names: string[] } | { error: string } | undefined;
+
+/** The host's instances, asked once; asked again every few seconds while it can't be told. */
+function useInstances(): Known {
+  const [known, setKnown] = useState<Known>();
+  const failed = known && "error" in known;
+  useEffect(() => {
+    if (known && !failed) return;
+    const abort = new AbortController();
+    const ask = () => api.instances(abort.signal).then((r) => setKnown({ names: r.instances }), (e) => !abort.signal.aborted && setKnown({ error: e instanceof Error ? e.message : String(e) }));
+    const t = setTimeout(ask, failed ? 3000 : 0);
+    return () => {
+      abort.abort();
+      clearTimeout(t);
+    };
+  }, [known, failed]);
+  return known;
+}
+
+/**
+ * The page. The address says which instance (`/i/<name>/…`); one without a name, from before instances, is
+ * replaced by the same page under the first (the only, usually). Each instance's page is its own
+ * tree, `key`ed by the name: switching starts it afresh, with no stream, ticket or selection of the other.
+ */
 export function App() {
   const route = useRoute();
+  const known = useInstances();
+  const names = known && "names" in known ? known.names : undefined;
+  const instance = names && route.instance !== undefined && names.includes(route.instance) ? route.instance : undefined;
+  useEffect(() => {
+    if (names && names.length && instance === undefined) replace(route.instance === undefined ? withInstance(location.pathname, names[0]) + location.search + location.hash : withInstance("/", names[0]));
+  }, [names, instance, route.instance]);
+  if (names === undefined || instance === undefined) {
+    return (
+      <div className="mx-auto max-w-7xl px-4 py-4">
+        <h1 className="text-2xl font-semibold tracking-tight">machines dancing</h1>
+        {known && "error" in known ? <p role="status" className="mt-4 text-muted">The web app can't say which instances it has: {known.error}.</p> : names && names.length === 0 ? <p role="status" className="mt-4 text-muted">This host has no instance.</p> : null}
+      </div>
+    );
+  }
+  return <InstancePage key={instance} name={instance} names={names} route={route} />;
+}
+
+function InstancePage({ name, names, route }: { name: string; names: string[]; route: Route }) {
+  // Before anything below asks, so its routes are this instance's.
+  setInstance(name);
   const live = useLive();
   const list = useTickets(live.ticks.regisseur);
   const now = useNow(1000);
@@ -20,7 +69,7 @@ export function App() {
       <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold tracking-tight">
           <a
-            href="/"
+            href={pageHref("/")}
             onClick={(e) => {
               e.preventDefault();
               go("/");
@@ -31,6 +80,7 @@ export function App() {
           </a>
         </h1>
         <div className="flex flex-wrap items-center gap-2" role="status" aria-label="Connections">
+          <Picker names={names} current={name} choose={(n) => go(switchPath(route, n))} />
           <Slots list={list.data} />
           {live.connected ? (
             <LiveStatus replay={!!live.replay} past={live.past} goLive={live.time?.goLive} />
@@ -54,7 +104,7 @@ export function App() {
         {([["/", "Graph", route.page === "home"], ["/lead", "Lead", route.page === "lead"], ["/tickets", "Tickets", route.page === "tickets"], ["/dashboard", "Dashboard", route.page === "dashboard"]] as const).map(([href, label, on]) => (
           <a
             key={href}
-            href={href}
+            href={pageHref(href)}
             aria-current={on ? "page" : undefined}
             onClick={(e) => {
               if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;

@@ -24,12 +24,13 @@ const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, ar
 let bad = false;
 for (const [w, h] of [[1280, 800], [390, 800]]) {
   const page = await browser.newPage({ viewport: { width: w, height: h } });
-  await page.route("**/api/history?*", (route) => {
+  await page.route(/\/api\/(i\/[^/]+\/)?history\?/, (route) => {
     const day = new URL(route.request().url()).searchParams.get("day");
     const lines = generateDay({ tickets: 40, day });
     route.fulfill({ json: { day, truncated: false, cap: 50000, count: lines.length, lines: lines.filter((l) => l.source !== "barre"), barre: { available: true, since: "2026-11-30T04:16:41.183562547Z", lines: lines.filter((l) => l.source === "barre") } } });
   });
-  await page.route("**/api/*stream", (route) => route.abort());
+  await page.route("**/api/instances", (route) => route.fulfill({ json: { instances: ["demo"] } }));
+  await page.route(/\/api\/(i\/[^/]+\/)?stream/, (route) => route.abort());
   await page.goto(`http://127.0.0.1:${port}/${process.env.DBG ? "?dbg" : ""}`);
   if (w < 1024) await page.getByRole("button", { name: /Show the drawing/ }).click();
   await page.waitForSelector('[data-steady="timebar"]');

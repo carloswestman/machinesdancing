@@ -1,8 +1,28 @@
 import { useEffect, useState } from "react";
+import { getInstance, pagePath } from "./instance.ts";
 
-export type Route = { page: "home" } | { page: "tickets" } | { page: "lead" } | { page: "dashboard" } | { page: "ticket"; id: string };
+export type Route = ({ page: "home" } | { page: "tickets" } | { page: "lead" } | { page: "dashboard" } | { page: "ticket"; id: string }) & {
+  /** The instance in the address (`/i/<name>/…`); none in an address from before instances. */
+  instance?: string;
+};
+
+/** Splits `/i/<name>/rest` into the name and `/rest`; an address with no instance is its own rest. */
+export function split(path: string): { instance?: string; rest: string } {
+  const m = /^\/i\/([^/]+)(\/.*)?$/.exec(path);
+  if (!m) return { rest: path };
+  try {
+    return { instance: decodeURIComponent(m[1]), rest: m[2] ?? "/" };
+  } catch {
+    return { rest: path };
+  }
+}
 
 export function parse(path: string): Route {
+  const { instance, rest } = split(path);
+  return { ...parsePage(rest), ...(instance === undefined ? {} : { instance }) } as Route;
+}
+
+function parsePage(path: string): Route {
   if (/^\/tickets\/?$/.test(path)) return { page: "tickets" };
   if (/^\/lead\/?$/.test(path)) return { page: "lead" };
   if (/^\/dashboard\/?$/.test(path)) return { page: "dashboard" };
@@ -17,11 +37,48 @@ export function parse(path: string): Route {
   return { page: "home" };
 }
 
+/** The address of a page as without instances (`/tickets/t1`, `/`), without its instance. */
+export function pageOf(r: Route): string {
+  switch (r.page) {
+    case "home":
+      return "/";
+    case "ticket":
+      return `/tickets/${encodeURIComponent(r.id)}`;
+    default:
+      return `/${r.page}`;
+  }
+}
+
+/**
+ * Where choosing instance `name` goes from `from`: the same page, with what belongs to the other
+ * instance dropped. A ticket (or a selected agent) is one instance's, so a ticket's page becomes the
+ * instance's tickets.
+ */
+export function switchPath(from: Route, name: string): string {
+  const page = from.page === "ticket" ? "/tickets" : pageOf(from);
+  return pagePath(page, name);
+}
+
+/** The address an old one (from before instances) is replaced by: the same page, under instance `name`. */
+export function withInstance(path: string, name: string): string {
+  return pagePath(split(path).rest, name);
+}
+
+/** Goes to a page of the instance being shown: `go("/tickets/t1")` is `/i/<name>/tickets/t1`. An address that has an instance already is taken as it is. */
 export function go(path: string) {
-  history.pushState(null, "", path);
+  history.pushState(null, "", split(path).instance === undefined ? pagePath(path, getInstance()) : path);
   window.dispatchEvent(new PopStateEvent("popstate"));
   window.scrollTo(0, 0);
 }
+
+/** Replaces the address without a new history entry. */
+export function replace(path: string) {
+  history.replaceState(null, "", path);
+  window.dispatchEvent(new PopStateEvent("popstate"));
+}
+
+/** The `href` of a page of the instance being shown. */
+export const pageHref = (path: string): string => pagePath(path, getInstance());
 
 export function useRoute(): Route {
   const [path, setPath] = useState(location.pathname);

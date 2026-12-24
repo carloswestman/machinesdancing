@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { chromium, type BrowserContext, type Page } from "playwright-core";
-import { serveStatic } from "./shoot-routes.ts";
+import { INSTANCE, serveStatic, unprefixed } from "./shoot-routes.ts";
 
 const web = new URL("..", import.meta.url).pathname;
 const fixture = JSON.parse(readFileSync(new URL("./readme-fixture.json", import.meta.url), "utf8")) as Record<string, unknown>;
@@ -38,15 +38,18 @@ test("6 tabs of one browser share one stream", { skip: process.env.CHROMIUM ? fa
   };
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://x");
-    if (url.pathname === "/api/stream") {
+    // The page's routes are its instance's (`/api/i/main/…`); the fixture's and these are without it.
+    const path = unprefixed(url.pathname);
+    if (path === "/api/instances") return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ instances: [INSTANCE] }));
+    if (path === "/api/stream") {
       const cursor = req.headers["last-event-id"] as string | undefined;
       asked.push(cursor);
       void (gate ?? Promise.resolve()).then(() => serve(res, cursor));
       return;
     }
-    if (url.pathname.startsWith("/api/")) {
-      const key = [url.pathname + url.search, url.pathname].find((k) => Object.hasOwn(fixture, k));
-      if (url.pathname === "/api/history") return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ day: "", truncated: false, cap: 1, count: 0, lines: [], barre: { available: true, lines: [] } }));
+    if (path.startsWith("/api/")) {
+      const key = [path + url.search, path].find((k) => Object.hasOwn(fixture, k));
+      if (path === "/api/history") return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ day: "", truncated: false, cap: 1, count: 0, lines: [], barre: { available: true, lines: [] } }));
       return void res.writeHead(key ? 200 : 404, { "content-type": "application/json" }).end(JSON.stringify(key ? fixture[key] : {}));
     }
     const f = serveStatic(dist, url.pathname);

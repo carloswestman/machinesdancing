@@ -1531,6 +1531,7 @@ impl Regisseur {
                 }
                 json!({
                     "ok": true, "tickets": tickets,
+                    "work": self.work_url(),
                     "slots": slots,
                     "queue": queue,
                     "choices": self.choices(),
@@ -1544,7 +1545,7 @@ impl Regisseur {
             Some("show") => {
                 let id = req["ticket"].as_str().unwrap_or_default();
                 match self.listing(Some(id)).pop() {
-                    Some(t) => json!({"ok": true, "ticket": t}),
+                    Some(t) => json!({"ok": true, "ticket": t, "work": self.work_url()}),
                     None => json!({"ok": false, "error": format!("no ticket {id}")}),
                 }
             }
@@ -1718,6 +1719,16 @@ impl Regisseur {
                 let t = t.as_ref().ok()?;
                 (t.agents.get(role).map(String::as_str) == Some(vm)).then(|| id.clone())
             })
+        })
+    }
+
+    /// The instance's work repo, `https://github.com/OWNER/REPO`: what its
+    /// tickets' file URLs (`<work>/blob/HEAD/tickets/<id>.md`) start with.
+    fn work_url(&self) -> Option<String> {
+        let work = &self.instance.as_ref()?.settings().work;
+        Some(match github_repo(work) {
+            Some(r) => format!("https://github.com/{r}"),
+            None => work.trim_end_matches('/').to_string(),
         })
     }
 

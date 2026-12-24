@@ -3,6 +3,7 @@ import * as api from "./api.ts";
 import { ApiError, LookupRefusals, addFeed, feedItem, mergeMessages, type FeedItem, type Message, type Source, type Ticket, type TicketEvent, type TicketList, type ToolState } from "./model.ts";
 import { type StreamHandlers } from "./sse.ts";
 import { followShared } from "./shared.ts";
+import { apiPath } from "./instance.ts";
 import { load, parseReplay, playReplay, type ReplayConfig, type ReplayLine } from "./replay.ts";
 import { saveSpeed, readSpeed } from "./controls.ts";
 import { Travel, type Mark, type Speed, type TravelState, type View } from "./timebar.ts";
@@ -137,8 +138,8 @@ export function useLive(): Live {
     const done = () => clearTimeout(timer);
     if (replay === null) {
       const startLive = () => {
-        // One stream carries regisseur's, mime's and barre's lines, and the tabs of this browser share it.
-        return followShared("/api/stream", handlers);
+        // One stream carries the instance's regisseur's, mime's and barre's lines, and the tabs of this browser that show the instance share it.
+        return followShared(apiPath("/stream"), handlers);
       };
       const t = new Travel({
         speed: readSpeed(),

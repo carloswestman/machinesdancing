@@ -1,0 +1,46 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { pageOf, parse, split, switchPath, withInstance } from "./route.ts";
+import { apiPath, pagePath, setInstance } from "./instance.ts";
+
+test("pages live under /i/<name>/", () => {
+  assert.deepEqual(parse("/i/a/"), { page: "home", instance: "a" });
+  assert.deepEqual(parse("/i/a"), { page: "home", instance: "a" });
+  assert.deepEqual(parse("/i/a/tickets"), { page: "tickets", instance: "a" });
+  assert.deepEqual(parse("/i/a/tickets/t%201"), { page: "ticket", id: "t 1", instance: "a" });
+  assert.deepEqual(parse("/i/b/lead"), { page: "lead", instance: "b" });
+  assert.deepEqual(parse("/i/b/dashboard"), { page: "dashboard", instance: "b" });
+  // The old paths have no instance: the app replaces them.
+  assert.deepEqual(parse("/tickets/t1"), { page: "ticket", id: "t1" });
+  assert.deepEqual(parse("/"), { page: "home" });
+  assert.deepEqual(split("/i/a%20b/tickets"), { instance: "a b", rest: "/tickets" });
+  assert.deepEqual(split("/i/%E0%A4%A/x"), { rest: "/i/%E0%A4%A/x" });
+});
+
+test("an old address is replaced by the same page under an instance", () => {
+  assert.equal(withInstance("/", "a"), "/i/a/");
+  assert.equal(withInstance("/tickets", "a"), "/i/a/tickets");
+  assert.equal(withInstance("/tickets/t1", "b"), "/i/b/tickets/t1");
+  assert.equal(withInstance("/i/gone/lead", "a"), "/i/a/lead");
+});
+
+test("a switch keeps the page and drops what belongs to the other instance", () => {
+  assert.equal(switchPath(parse("/i/a/tickets"), "b"), "/i/b/tickets");
+  assert.equal(switchPath(parse("/i/a/"), "b"), "/i/b/");
+  assert.equal(switchPath(parse("/i/a/lead"), "b"), "/i/b/lead");
+  assert.equal(switchPath(parse("/i/a/dashboard"), "b"), "/i/b/dashboard");
+  // A ticket is one instance's: the other's tickets, not a ticket of that id.
+  assert.equal(switchPath(parse("/i/a/tickets/t1"), "b"), "/i/b/tickets");
+  assert.equal(pageOf(parse("/i/a/tickets/t1")), "/tickets/t1");
+});
+
+test("routes and addresses are under the instance shown", () => {
+  setInstance("");
+  assert.equal(apiPath("/tickets"), "/api/tickets");
+  assert.equal(pagePath("/tickets"), "/tickets");
+  setInstance("a b");
+  assert.equal(apiPath("/tickets?finished=20"), "/api/i/a%20b/tickets?finished=20");
+  assert.equal(pagePath("/"), "/i/a%20b/");
+  assert.equal(pagePath("/tickets/t1"), "/i/a%20b/tickets/t1");
+  setInstance("");
+});

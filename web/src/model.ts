@@ -41,6 +41,8 @@ export interface Ticket {
   reason?: string | null;
   agents?: Agent[];
   error?: string; // an invalid ticket file
+  /** The instance's work repo (what `taskUrl` needs), set from regisseur's `work` when the ticket is fetched. */
+  work?: string;
   repo?: string | null;
   role?: string | null;
   /** A draft's text, for Edit. */
@@ -59,6 +61,8 @@ export interface TicketList {
   tickets: Ticket[];
   slots?: { max: number | null; used: number; parked?: number; host?: { max: number; used: number } };
   queue?: string[];
+  /** The instance's work repo, `https://github.com/OWNER/REPO`: its tickets' files are `<work>/blob/HEAD/tickets/<id>.md`. */
+  work?: string;
   /** What a ticket can be written for: the roles that deliver a pull request, and their repos. */
   choices?: { roles: { role: string; repos: string[]; delivers?: string }[] };
 }
@@ -230,11 +234,24 @@ export function mergeMessages(have: Message[], more: Message[]): Message[] {
   return [...byId.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
-/** The agent a task from system names in its `to`, when its refs include a URL ending in /tickets/<id>.md. */
-export function taskAgents(log: Message[], ticketId: string): Set<string> {
+/**
+ * The URL of a ticket's file in its instance's work repo, as the messages name it in their refs. Whole,
+ * not its ending `/tickets/<id>.md`: two instances' work repos can both have a ticket of that id.
+ * None when the work repo isn't known.
+ */
+export function taskUrl(work: string | undefined, ticketId: string): string | undefined {
+  return work ? `${work.replace(/\/+$/, "")}/blob/HEAD/tickets/${ticketId}.md` : undefined;
+}
+
+/** Whether a message's refs name `url`. */
+export const refsUrl = (refs: unknown, url: string | undefined): boolean => url !== undefined && Array.isArray(refs) && refs.some((r) => r === url);
+
+/** The agent a task from system names in its `to`, when its refs include the URL of the ticket's file in the work repo. */
+export function taskAgents(log: Message[], ticketId: string, work?: string): Set<string> {
   const out = new Set<string>();
+  const url = taskUrl(work, ticketId);
   for (const m of log) {
-    if (m.from === "system" && m.type === "task" && m.to && m.refs?.some((r) => typeof r === "string" && r.endsWith(`/tickets/${ticketId}.md`))) out.add(m.to);
+    if (m.from === "system" && m.type === "task" && m.to && refsUrl(m.refs, url)) out.add(m.to);
   }
   return out;
 }
@@ -242,12 +259,12 @@ export function taskAgents(log: Message[], ticketId: string): Set<string> {
 /** The ticket's endpoints: the agents regisseur lists (mime names one ROLE:VM), and those a task in `log` names (a finished ticket has none listed). */
 export function endpoints(ticket: Ticket, ...logs: Message[][]): Set<string> {
   const ends = new Set((ticket.agents ?? []).map((a) => `${a.role}:${a.vm}`));
-  for (const log of logs) for (const e of taskAgents(log, ticket.ticket)) ends.add(e);
+  for (const log of logs) for (const e of taskAgents(log, ticket.ticket, ticket.work)) ends.add(e);
   return ends;
 }
 
 export function related(m: Message, ticket: Ticket, ends: Set<string> = endpoints(ticket)): boolean {
-  const reviews = m.type === "propose-review" && !!m.refs?.some((r) => typeof r === "string" && r.endsWith(`/tickets/${ticket.ticket}.md`));
+  const reviews = m.type === "propose-review" && refsUrl(m.refs, taskUrl(ticket.work, ticket.ticket));
   return reviews || !!m.refs?.includes(ticket.ticket) || ends.has(m.from) || (!!m.to && ends.has(m.to));
 }
 

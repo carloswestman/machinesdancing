@@ -178,12 +178,26 @@ did. The web app's own API (below) is for the SPA alone and is not a public inte
 
 JSON for reads, SSE for streams, the same origin as the app. Names are a sketch.
 
+**Instances.** The host runs one regisseur and one mime per instance
+([instances.md](instances.md#several-instances)), and the app shows all of them. Every route
+that reads or writes an instance's state is under `/api/i/<name>/`: the table's routes, from
+`tickets` to `egress/stream`, with that prefix (`GET /api/i/acme/tickets`, `POST
+/api/i/acme/answer`). The name is the one in the path and nowhere else: no route takes the
+instance from the body or a header, and a write is checked against that instance only. The
+CSRF token, the Origin and Host checks and `GET /api/session` are the app's, not an instance's,
+and stay at the top. `GET /api/instances` lists the names, `{instances: [...]}`, in the order of
+the configuration. An unknown name is `404 {error: "no such instance"}`, which lists none of
+the names. The routes without a name (`/api/tickets` and the rest) answer for the instance when
+the host has exactly one, so a tab that was open across the deploy keeps working, and with
+several are `400` naming `/api/i/<name>/`. Nothing in the table changes with the prefix except
+where it says so.
+
 | Route | Gives |
 |---|---|
-| `GET /api/tickets`, `/api/tickets/:id` | regisseur's `ls` and `show`. `/api/tickets?finished=N` (0 to 200, 20 by default) also lists the N most recently finished tickets, newest first, after the others; the tickets view shows them below, quieter, each opening its ticket view |
-| `GET /api/tickets/:id/messages` | The ticket's conversation: mime's record, for the ticket's agents and `system`/`human` messages with its refs |
+| `GET /api/tickets`, `/api/tickets/:id` | regisseur's `ls` and `show`, which also say `work`, the instance's work repo (`https://github.com/OWNER/REPO`): what a ticket's file URL, `<work>/blob/HEAD/tickets/<id>.md`, starts with. `/api/tickets?finished=N` (0 to 200, 20 by default) also lists the N most recently finished tickets, newest first, after the others; the tickets view shows them below, quieter, each opening its ticket view |
+| `GET /api/tickets/:id/messages` | The ticket's conversation: mime's record, for the ticket's agents and `system`/`human` messages with its refs. A `task` or `propose-review` is the ticket's when its refs hold the whole URL of the ticket's file in this instance's work repo, not the ending `/tickets/<id>.md`, which two work repos can share |
 | `GET /api/tickets/:id/events` | The ticket's timeline: its events from regisseur's record, oldest first, as recorded (`{ticket, events, truncated}`): `ticket.seen`, `ticket.state` (`from`, `to`, `by`, `why`, `kind`, `via`), `agent.spawned` (with its budget) and `agent.removed`, `turn.started`, `turn.ended` (seconds, tokens and their split), `not-ready` (`kind`), `review`, `conflict`, `branch.updated` and `error`. A field an event from before #84 lacks is absent, never made up. `404` for a ticket regisseur doesn't know (it is asked `show`, which reads no record); `503` while the first read of the record isn't done. Answered from the aggregates `/api/metrics` holds: each ticket keeps these events (at most 2000, newest kept, then `truncated` is `true`), added on the first read and by `follow`, dropped with the ticket when it is older than the window; a request reads no record |
-| `GET /api/stream` | SSE: regisseur's events, mime's records and barre's lines, merged, each with its source and id (the cursor, `r=…;m=…;b=…`, covers all three). The one stream a tab follows ([below](#one-stream-per-browser)) |
+| `GET /api/stream` | SSE: the instance's regisseur's events and mime's records, and barre's lines for its VMs ([below](#barres-lines-and-the-instances-vms)), merged, each with its source and id (the cursor, `r=…;m=…;b=…`, covers all three, and is the instance's: a cursor of one instance means nothing to another). The one stream a tab follows for an instance ([below](#one-stream-per-browser)) |
 | `GET /api/history?day=YYYY-MM-DD` | One UTC day of regisseur's events and mime's record, for the replay of W4 (below): `lines`, each `{source, id, event}` as `/api/stream` sends them, merged by time (regisseur's first at a tie), and `barre`, which holds barre's refusals of that day from its record (`available`, `truncated`, `lines`). Read-only, behind the same Host and Origin check. `400` for anything but a real date; `503`/`502` as the other reads when regisseur or mime can't answer (barre being down only says so in `barre`). At most 50 000 lines of regisseur's and mime's together (`cap`; `truncated` says the day had more, and what is returned is its first). Read as the dashboard reads the records: pages of 1000 from a start id made from the day's first millisecond, until a page is short or a line is past the day, so a day costs one call per 1000 lines per tool; barre is asked for its `refused` lines only, with a cap of its own |
 | `GET /api/egress?since=MS&until=MS&bucket=MS[&vm=ID]` | barre's record of the window counted by endpoint (the name barre handed out, else the address and the name asked for) and bucket: connections and lookups, refused, bytes, last seen, whether it was there the day before, and the agents. For a window with too many lines to send; `through` is the id of the last line counted, and the page adds the stream's after it |
 | `GET /api/egress?vm=ID`, `/api/egress/stream` | barre's `recent` and `follow`, per VM. `recent` reads barre's record, so an agent's whole egress shows (up to `n`, 5,000 at most), not only what barre holds in memory |
@@ -194,6 +208,30 @@ JSON for reads, SSE for streams, the same origin as the app. Names are a sketch.
 | `POST /api/stop` | `{ticket}`: regisseur's `stop`. Answers `{ticket, state: "cancelled"}`; `404` for a ticket regisseur doesn't know, `409` with regisseur's words if it refuses |
 | `POST /api/tickets` | `{id, title, text, repo?, role?, state}`: regisseur's `write`, a new ticket as a `draft` or `queued`, or the edit of an existing draft. regisseur checks it against `ticket.json` and the instance; its reason for a refusal (a used id, an unknown role, a state that isn't `draft` or `queued`) comes back as `422 {error, tool: "regisseur"}`. Answers `{ticket, state}` |
 | `POST /api/tickets/:id/queue`, `/discard` | Body `{}`. regisseur's `queue` (a draft becomes `queued`) and `discard` (a draft is deleted). `404` for a ticket it doesn't know; `409` with its words if the ticket isn't a draft |
+
+### barre's lines and the instance's VMs
+
+barre is shared: one process, with a log of every instance's VMs. Everything the app shows of it
+is filtered to the VMs of the instance in the path: the `barre` lines of
+`/api/i/<name>/stream` and of `egress` and `egress/stream`, and the refusals in `metrics` and
+`history`.
+
+A VM is an instance's when its record names it: regisseur lists it among its agents now (`ls`),
+or its event record of the last 30 days (the window the metrics read) has an event for it, or its
+mime's record has a line to or from `ROLE:VM`. The metrics keep that set as they fold the records, so a
+stream tests a line against it as the line arrives, and the REST routes add what `ls` lists at the
+moment. A request for the egress of a VM of another instance (`egress?vm=`) is `404`, as for one
+that is nobody's.
+
+**The gap.** A line for a VM that no instance has had shows in none of them: a VM booted by hand
+(`jete` without regisseur) has no instance, and its egress is in barre's log and not in the app. A
+stream decides on what it has folded so far, so the first line barre writes for a VM can come before
+regisseur's `agent.spawned` is folded; regisseur writes that event before it attaches the VM, and the
+app follows regisseur's record as it grows, so the lag is in milliseconds, but a line that loses it is
+not sent again on that stream (a reload has it, through `egress`). Nothing is filtered on the
+instance's behalf in barre: this is a view's rule, not a boundary. An instance's agents are kept
+apart from another's by credentials and egress rules ([instances.md](instances.md#two-instances-on-one-host)),
+not by what the app shows.
 
 The three ticket writes pass regisseur's answer through and have the same token and Origin checks
 as `answer` and `stop`. Each is one commit to the work repo by regisseur's App, saying it came from
@@ -212,6 +250,18 @@ The web app caches nothing beyond a short window; the tools are the truth. Histo
 the tools' records on start, so a restart of the app loses nothing.
 
 ## The views
+
+**The instance picker.** With two or more instances on the host, the header has a small control
+that lists them, plain text as the other header controls are (no help text, no icon). With one,
+nothing is added, and the page looks as it did. The URL keeps the choice: pages live under
+`/i/<name>/…` (`/i/acme/` is the graph, then `/i/acme/tickets`, `/i/acme/tickets/<id>`,
+`/i/acme/lead` and `/i/acme/dashboard`), and an address from before instances (`/tickets`) is replaced by the same
+page under the first instance, the only one when there is one. Choosing another instance keeps the
+page (tickets stay tickets) and drops what belongs to the one left: a ticket's page becomes the
+other instance's tickets, and the graph's selected agent, the open conversation, the stream and
+the unsent texts (kept per instance) are the instance's own, started afresh. An unknown name in the
+address is replaced by the first instance's home. Each instance's page is its own tree, keyed by
+its name, so nothing of one is on the screen when the other is.
 
 1. **Dashboard.** Now: agents and slots, the queue, tickets in review, blocked tickets and their
    reasons, questions waiting for the human (the first thing on the page, with how long each has
@@ -526,8 +576,14 @@ its own user.
   (source and destination both) would be dropped. The µVM network (`10.200.0.0/16`) is never let
   in, whatever range is set: an allow wins over a deny in systemd, so the role refuses a range
   that reaches it, and `webapp` itself drops a connection from it.
-- Its configuration is the listening address, the allowed host names and the three socket paths,
-  in a file Ansible writes. It reads no instance.
+- Its configuration is the listening address, the allowed host names, barre's socket path and an
+  `[[instances]]` table for each instance (`name`, `regisseur_socket`, `mime_socket`), in a file
+  Ansible writes, one entry per `md_instance_list` entry with the sockets at
+  `/run/regisseur/<name>/viewer.sock` and `/run/mime/<name>/viewer.sock`. It reads no instance. The names are
+  checked as the `instances` role checks them (lowercase letters, digits and dashes, none of the
+  tools' own file names), and two entries with one name are refused at start. A file written
+  before several instances, with `regisseur_socket` and `mime_socket` at the top, still loads, as one
+  instance named after the directory of its sockets, until the role rewrites it.
 - It starts after the tools, but doesn't need them: with a socket missing, its views for that
   tool say so and retry, and the others keep working.
 - The front end is built from a lock file with `npm ci --ignore-scripts`, with few dependencies
@@ -704,7 +760,8 @@ old code.
 - **One stream per browser** (`web/src/shared.ts`). Over plain HTTP/1.1 a browser allows 6
   connections to a server, and each tab used to hold two streams for good, so a third tab's
   fetches queued for ever. Now a tab holds none of its own: the tabs of a browser take the Web
-  Lock `machinesdancing-stream` (`navigator.locks`), and the one that has it follows `/api/stream`
+  Lock `machinesdancing-stream:/api/i/<name>/stream` (`navigator.locks`; the name of the lock, and of
+  the channel, includes the instance, so two tabs on two instances each follow their own stream), and the one that has it follows `/api/i/<name>/stream`
   (barre's lines come on it as `barre` events, so that is the only stream) and posts every event
   and the connection's state on a `BroadcastChannel` of the same name; the others show what it
   posts, "live" included. The lock goes with the tab that holds it, closed or crashed; the next

@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { chromium, type Page } from "playwright-core";
-import { serveStatic } from "./shoot-routes.ts";
+import { INSTANCE, serveStatic, unprefixed } from "./shoot-routes.ts";
 import { madeUpLines, streamLine } from "./egress-lines.ts";
 
 const web = new URL("..", import.meta.url).pathname;
@@ -22,7 +22,10 @@ test("the egress panel: endpoints, their order, a row opened", { skip: process.e
   const lines = madeUpLines(Date.now());
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://x");
-    if (url.pathname === "/api/stream") {
+    // The page's routes are its instance's (`/api/i/main/…`); the fixture's and these are without it.
+    const path = unprefixed(url.pathname);
+    if (path === "/api/instances") return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ instances: [INSTANCE] }));
+    if (path === "/api/stream") {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
       res.write(": open\n\n");
       // One line of barre's once the agents are known, so that this one has an egress to pick.
@@ -32,12 +35,12 @@ test("the egress panel: endpoints, their order, a row opened", { skip: process.e
       }, 1500);
       return;
     }
-    if (url.pathname === "/api/egress") {
+    if (path === "/api/egress") {
       const vm = url.searchParams.get("vm");
       return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ lines: lines.filter((l) => !vm || l.vm === vm) }));
     }
-    if (url.pathname.startsWith("/api/")) {
-      const key = [url.pathname + url.search, url.pathname].find((k) => Object.hasOwn(fixture, k));
+    if (path.startsWith("/api/")) {
+      const key = [path + url.search, path].find((k) => Object.hasOwn(fixture, k));
       return void res.writeHead(key ? 200 : 404, { "content-type": "application/json" }).end(JSON.stringify(key ? fixture[key] : {}));
     }
     const f = serveStatic(dist, url.pathname);

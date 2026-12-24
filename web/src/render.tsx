@@ -11,11 +11,12 @@ import { ProposedReview } from "./components/Review.tsx";
 import { latestReview } from "./review.ts";
 import { Markdown } from "./markdown.tsx";
 import { Feed } from "./components/Feed.tsx";
+import { Picker } from "./components/Picker.tsx";
 import { StopButton, Waiting } from "./components/Actions.tsx";
 import type { TicketEvent, Ticket, FeedItem, Message, TicketList, Waiting as W } from "./model.ts";
 import { ApiError } from "./model.ts";
 
-export function render(which: "tickets" | "down" | "chat" | "answerable" | "stop" | "actions" | "waiting" | "feed" | "now" | "charts" | "finished" | "timeline" | "markdown" | "review" | "agents" | "ticketspage" | "slots" | "agentrow", data?: unknown): string {
+export function render(which: "tickets" | "down" | "chat" | "answerable" | "stop" | "actions" | "waiting" | "feed" | "now" | "charts" | "finished" | "timeline" | "markdown" | "review" | "agents" | "ticketspage" | "slots" | "agentrow" | "picker", data?: unknown): string {
   switch (which) {
     case "tickets":
       return renderToString(<Tickets state={{ data: data as TicketList, loading: false }} />);
@@ -52,6 +53,10 @@ export function render(which: "tickets" | "down" | "chat" | "answerable" | "stop
       return renderToString(<TicketsPage state={{ data: data as TicketList, loading: false }} now={Date.now()} />);
     case "slots":
       return renderToString(<Slots list={data as TicketList} />);
+    case "picker": {
+      const d = data as { names: string[]; current: string };
+      return renderToString(<Picker names={d.names} current={d.current} choose={() => {}} />);
+    }
     case "agentrow":
       return renderToString(<AgentRow row={data as RowData} onSelect={() => {}} />);
     case "feed":

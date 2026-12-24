@@ -1,0 +1,58 @@
+# The webapp role's configuration: one [[instances]] entry per instance, with
+# its sockets, and barre's socket once. Run by scripts/test-ansible.
+- name: Render webapp's configuration for two instances
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    md_instance_list:
+      - { name: a }
+      - { name: b }
+    webapp_listen: 100.64.1.2
+    webapp_port: 8080
+    webapp_hosts: []
+    webapp_barre_socket: /run/barre/viewer/viewer.sock
+  tasks:
+    - name: Render it
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../roles/webapp/templates/config.toml.j2"
+        dest: /tmp/webapp-config-test
+        mode: "0600"
+      changed_when: false
+
+    - name: Render the unit
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../roles/webapp/templates/webapp.service.j2"
+        dest: /tmp/webapp-unit-test
+        mode: "0600"
+      vars:
+        webapp_client_ranges: [100.64.0.0/10]
+      changed_when: false
+
+    - name: Read them
+      ansible.builtin.slurp:
+        src: "{{ item }}"
+      register: files
+      loop: [/tmp/webapp-config-test, /tmp/webapp-unit-test]
+
+    - name: Check them
+      vars:
+        config: "{{ files.results[0].content | b64decode }}"
+        unit: "{{ files.results[1].content | b64decode }}"
+      ansible.builtin.assert:
+        that:
+          - config.count('[[instances]]') == 2
+          - "'name = \"a\"\\nregisseur_socket = \"/run/regisseur/a/viewer.sock\"\\nmime_socket = \"/run/mime/a/viewer.sock\"' in config"
+          - "'name = \"b\"\\nregisseur_socket = \"/run/regisseur/b/viewer.sock\"\\nmime_socket = \"/run/mime/b/viewer.sock\"' in config"
+          - config.count('barre_socket') == 1
+          # Top-level keys come before the tables, or TOML reads them as the last table's.
+          - config.index('barre_socket') < config.index('[[instances]]')
+          - "'regisseur@a.service mime@a.service regisseur@b.service mime@b.service barre.service' in unit"
+        quiet: true
+
+    - name: Remove them
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop: [/tmp/webapp-config-test, /tmp/webapp-unit-test]
+      changed_when: false

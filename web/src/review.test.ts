@@ -6,7 +6,7 @@ import type { Message, Ticket } from "./model.ts";
 const PR = "https://github.com/o/r/pull/3";
 const T = "https://github.com/o/work/blob/HEAD/tickets/t1.md";
 const rev = (id: string, verdict: string, text: string, refs = [PR, T]): Message => ({ id, at: "2026-12-04T10:00:00Z", from: "lead:v1", to: "human", type: "propose-review", refs, body: { pull_request: PR, verdict, text } });
-const ticket: Ticket = { ticket: "t1", state: "review", pull_request: PR };
+const ticket: Ticket = { ticket: "t1", state: "review", pull_request: PR, work: "https://github.com/o/work" };
 
 test("the latest review of a ticket in review, and none otherwise", () => {
   const log = [rev("01", "changes", "first"), rev("02", "approve", "Reviewed commit abc1234: fine"), { ...rev("03", "approve", "other", [T.replace("t1", "t2")]), body: { pull_request: "https://github.com/o/r/pull/4", verdict: "approve", text: "other" } }];

@@ -4,7 +4,7 @@
 // events, a VM's egress), so a replay never reads the live instance. Positions are in the graph's
 // CSS pixels (the graph is as wide as its container), and a node keeps its place for as long as it exists.
 
-import { barreReason, barreTarget, isDnsRefusal, isRefused, LookupRefusals, ulidTime, waitOf, wakeFailingOf, type Agent, type Message, type Ticket, type TicketEvent } from "./model.ts";
+import { barreReason, barreTarget, isDnsRefusal, isRefused, LookupRefusals, refsUrl, taskUrl, ulidTime, waitOf, wakeFailingOf, type Agent, type Message, type Ticket, type TicketEvent } from "./model.ts";
 import type { ReplayLine } from "./replay.ts";
 import { Camera, NAME_ZOOM } from "./camera.ts";
 
@@ -291,8 +291,10 @@ export class GraphStore {
   private synced = false;
   private tickets = new Map<string, TicketRec>();
   private vmTicket = new Map<string, string>();
-  /** The tickets a lead sent a `propose-review` on. */
+  /** The URLs of the ticket files a lead sent a `propose-review` on: whole, as two work repos can share a ticket id. */
   private proposedReviews = new Set<string>();
+  /** The instance's work repo, from regisseur's list: what a ticket's file URL starts with. Kept over a reset. */
+  private work?: string;
   /** The ticket a VM works on, when known (its node's, or the last one seen for it). */
   ticketOfVm(vm: string): string | undefined {
     return this.nodes.get(vm)?.ticket ?? this.vmTicket.get(vm);
@@ -780,8 +782,7 @@ export class GraphStore {
     if (m.type === "propose-review" && !isRefused(m)) {
       const refs = (m as { refs?: unknown }).refs;
       for (const r of Array.isArray(refs) ? refs : []) {
-        const t = typeof r === "string" ? /\/tickets\/([^/]+?)\.md$/.exec(r)?.[1] : undefined;
-        if (t) this.proposedReviews.add(t);
+        if (typeof r === "string" && /\/tickets\/[^/]+\.md$/.test(r)) this.proposedReviews.add(r);
       }
     }
     if (!vm) return;
@@ -830,6 +831,7 @@ export class GraphStore {
    */
   syncTickets(list: Ticket[]) {
     this.lastList = list;
+    this.work = list.find((t) => t.work)?.work ?? this.work;
     if (this.replay) return;
     const now = Date.now();
     const first = !this.synced;
@@ -937,7 +939,7 @@ export class GraphStore {
         q.push({ kind: "question", target: { node: n.id }, ticket: n.ticket, vm: n.vm, text: n.question.text, waited: n.question.at === undefined ? undefined : Math.max(0, now - n.question.at), at: n.question.at });
       } else if (n.state === "review" && n.review) {
         const pull_request = n.review.pull_request ?? this.tickets.get(n.ticket)?.pull_request;
-        rv.push({ kind: "review", target: { node: n.id }, ticket: n.ticket, vm: n.vm, text: "", waited: n.review.at === undefined ? undefined : Math.max(0, now - n.review.at), at: n.review.at, pull_request, proposed: this.proposedReviews.has(n.ticket) });
+        rv.push({ kind: "review", target: { node: n.id }, ticket: n.ticket, vm: n.vm, text: "", waited: n.review.at === undefined ? undefined : Math.max(0, now - n.review.at), at: n.review.at, pull_request, proposed: refsUrl([...this.proposedReviews], taskUrl(this.work, n.ticket)) });
       } else if (n.state === "blocked") {
         b.push({ kind: "blocked", target: { node: n.id }, ticket: n.ticket, vm: n.vm, text: n.reason ?? "blocked" });
       }
