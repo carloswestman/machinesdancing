@@ -231,7 +231,7 @@ export interface NowSummary {
   agents: number;
   inTurn: number;
   parked: number;
-  slots: { used: number; max: number | null; parked?: number } | undefined;
+  slots: { used: number; max: number | null; parked?: number; host?: { max: number; used: number } } | undefined;
   queue: string[];
   review: Ticket[];
   blocked: { ticket: string; title?: string; reason: string }[];

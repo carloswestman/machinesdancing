@@ -6,7 +6,7 @@
 //! step is safe to repeat. Passes run after every event, and every minute
 //! anyway, when the work repo, the instance and GitHub are read again.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -21,7 +21,7 @@ use crate::control::{Ask, Shared};
 use crate::events::Record;
 use crate::github::{self, GitHub, Pull, Review};
 use crate::harness::Harness;
-use crate::host::{Host, Vms};
+use crate::host::{self, Host, Vms};
 use crate::instance::{Instance, github_repo};
 use crate::lifecycle::{self, Do, Seen, Updated};
 use crate::runner::{Control, Report, Runner};
@@ -122,6 +122,13 @@ struct Regisseur {
     wake_tries: HashMap<String, (u32, Instant)>,
     /// Wakes that kept failing, still tried: since when, and the last error.
     wake_failing: HashMap<String, (String, String)>,
+    /// VMs of the host that aren't this regisseur's agents', as of the last
+    /// `jete ls`: another instance's, or started by hand.
+    host_others: usize,
+    /// The host refused a VM this pass: no more are tried until the next.
+    host_refused: bool,
+    /// Queued tickets waiting for a slot on the host, which said so once.
+    host_waiting: HashSet<String>,
     /// Parked agents woken for regisseur's own work in their VM (`needs_vm`):
     /// why, and their turn count then. Parked again at once if nothing came
     /// of it (`done_with_vm`).
@@ -259,6 +266,9 @@ pub async fn serve(config: Config, paths: Paths) -> Result<(), String> {
         asking: HashMap::new(),
         wake_tries: HashMap::new(),
         wake_failing: HashMap::new(),
+        host_others: 0,
+        host_refused: false,
+        host_waiting: HashSet::new(),
         woken_for: HashMap::new(),
         said: Default::default(),
         busy: HashMap::new(),
@@ -1039,6 +1049,20 @@ impl Regisseur {
         self.agents.values().filter(|a| a.holds_slot()).count()
     }
 
+    /// The slots the host has free for this regisseur, if jete limits them:
+    /// its `max_vms` less every VM running, others' included.
+    fn host_free(&self) -> Option<usize> {
+        self.vms
+            .host_max
+            .map(|max| max.saturating_sub(self.host_others + self.running()))
+    }
+
+    /// Whether the host has no slot for another VM, as jete said at the last
+    /// look or by refusing since.
+    fn host_full(&self) -> bool {
+        self.host_refused || self.host_free() == Some(0)
+    }
+
     /// Wakes that wait for a slot: parked agents with a message, on a ticket
     /// that goes on. A queued ticket doesn't take the slot ahead of them.
     fn waiting_wakes(&self) -> usize {
@@ -1274,7 +1298,7 @@ impl Regisseur {
             {
                 continue;
             }
-            if self.running() >= self.max_agents() {
+            if self.running() >= self.max_agents() || self.host_full() {
                 // No slot: the message waits in the inbox, and it stays
                 // parked. Only a message makes room: bringing a branch up,
                 // or a wake that keeps failing, waits for a free slot.
@@ -1286,6 +1310,12 @@ impl Regisseur {
             }
             match self.wake(&a).await {
                 Ok(()) => self.wakes.retain(|v| *v != vm),
+                // The host refused: it waits for a slot, as at max_agents.
+                // Not a failure, so no backoff and no error.
+                Err(e) if host::no_slot(&e) => {
+                    self.host_refused = true;
+                    break;
+                }
                 Err(e) => {
                     let n = self.wake_tries.get(&vm).map_or(0, |t| t.0) + 1;
                     let wait = WAKE_BACKOFF
@@ -1446,9 +1476,17 @@ impl Regisseur {
                 if let Some(n) = req["finished"].as_u64() {
                     tickets.extend(self.finished(n as usize));
                 }
+                let mut slots =
+                    json!({"max": max, "used": self.running(), "parked": self.parked()});
+                // The host's, when jete limits them: shared with any other
+                // instance on it.
+                if let Some(host_max) = self.vms.host_max {
+                    slots["host"] =
+                        json!({"max": host_max, "used": self.host_others + self.running()});
+                }
                 json!({
                     "ok": true, "tickets": tickets,
-                    "slots": {"max": max, "used": self.running(), "parked": self.parked()},
+                    "slots": slots,
                     "queue": queue,
                     "choices": self.choices(),
                 })
@@ -1684,6 +1722,9 @@ impl Regisseur {
                             "waits for {other}: one {role} ticket runs at a time"
                         ));
                     }
+                    if t.state == State::Queued && self.host_waiting.contains(id) {
+                        v["waiting"] = json!("waits for a slot on the host");
+                    }
                     // A draft's text, for the web app's Edit.
                     if t.state == State::Draft {
                         v["text"] = json!(t.text);
@@ -1713,7 +1754,19 @@ impl Regisseur {
             self.poll().await;
         }
         match self.host.vms().await {
-            Ok(v) => self.vms = v,
+            Ok(v) => {
+                let own = self.agents.values().filter(|a| v.vm_alive(&a.vm)).count();
+                self.host_others = v.host_running.saturating_sub(own);
+                self.host_refused = false;
+                self.vms = v;
+                // One that was cancelled, or went on another way, isn't waiting.
+                let tickets = &self.tickets;
+                self.host_waiting.retain(|id| {
+                    tickets
+                        .get(id)
+                        .is_some_and(|t| t.as_ref().is_ok_and(|t| t.state == State::Queued))
+                });
+            }
             Err(e) => {
                 self.event(json!({"event": "error", "error": format!("listing VMs: {e}")}));
                 return;
@@ -1750,7 +1803,11 @@ impl Regisseur {
                     self.vms.vm_alive(&a.vm) || (a.status == Status::Parked && self.vms.has(&a.vm))
                 }),
                 pull: self.pulls.get(&id).and_then(|p| p.as_ref()),
-                slot: self.running() + self.waiting_wakes() < max,
+                slot: self.running() + self.waiting_wakes() < max
+                    && !self.host_refused
+                    && self
+                        .host_free()
+                        .is_none_or(|free| free > self.waiting_wakes()),
                 held_by: held.as_ref().map(|h| h.1.as_str()),
             };
             for d in lifecycle::decide(&seen) {
@@ -2450,7 +2507,20 @@ impl Regisseur {
         // A VM that won't boot blocks the ticket, with why, rather than
         // being tried again every pass.
         let vm = match self.host.vm_run(&rules).await {
-            Ok(vm) => vm,
+            Ok(vm) => {
+                self.host_waiting.remove(&t.id);
+                vm
+            }
+            // The host runs all it may: the ticket stays queued and tries
+            // again when a slot frees, as at max_agents. It says so once.
+            Err(e) if host::no_slot(&e) => {
+                self.host_refused = true;
+                if self.host_waiting.insert(t.id.clone()) {
+                    self.event(json!({"event": "ticket.waiting-for-host", "ticket": t.id,
+                        "reason": "the host runs all the VMs it may (max_vms)"}));
+                }
+                return Ok(());
+            }
             Err(e) => {
                 let reason = format!("its VM didn't start: {e}");
                 return self.set_blocked(t, "spawn-failed", None, reason).await;
@@ -2883,6 +2953,9 @@ mod tests {
             asking: HashMap::new(),
             wake_tries: HashMap::new(),
             wake_failing: HashMap::new(),
+            host_others: 0,
+            host_refused: false,
+            host_waiting: HashSet::new(),
             woken_for: HashMap::new(),
             said: Default::default(),
             busy: HashMap::new(),
@@ -2949,6 +3022,9 @@ mod tests {
             asking: HashMap::new(),
             wake_tries: HashMap::new(),
             wake_failing: HashMap::new(),
+            host_others: 0,
+            host_refused: false,
+            host_waiting: HashSet::new(),
             woken_for: HashMap::new(),
             said: Default::default(),
             busy: HashMap::new(),
@@ -3239,6 +3315,9 @@ mod tests {
             asking: HashMap::new(),
             wake_tries: HashMap::new(),
             wake_failing: HashMap::new(),
+            host_others: 0,
+            host_refused: false,
+            host_waiting: HashSet::new(),
             woken_for: HashMap::new(),
             said: Default::default(),
             busy: HashMap::new(),

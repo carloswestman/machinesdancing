@@ -71,6 +71,19 @@ pub struct Vms {
     pub running: BTreeSet<String>,
     /// Stopped, with their disks: parked, or after a reboot.
     pub stopped: BTreeSet<String>,
+    /// The host's slots, as jete reports them: its `max_vms` (none: no limit)
+    /// and how many VMs run, whoever's they are.
+    pub host_max: Option<usize>,
+    pub host_running: usize,
+}
+
+/// What jete (through barre-vm) exits with when the host runs its `max_vms`:
+/// no slot, not a failure.
+pub const NO_SLOT: i32 = 75;
+
+/// Whether an error from `run` is a refusal for want of a slot.
+pub fn no_slot(error: &str) -> bool {
+    error.contains(&format!("exit code {NO_SLOT}"))
 }
 
 impl Vms {
@@ -198,9 +211,15 @@ impl Host {
     /// The VMs jete has, running and stopped apart (`jete ls --json`).
     pub async fn vms(&self) -> Result<Vms, String> {
         let out = self.run(&[JETE, "ls", "--json"], None).await?;
-        let list: Vec<Value> = serde_json::from_slice(&out)
+        let said: Value = serde_json::from_slice(&out)
             .map_err(|e| format!("jete ls --json printed something else: {e}"))?;
         let mut vms = Vms::default();
+        // An older jete printed the list alone.
+        let list = match said.get("vms").unwrap_or(&said) {
+            Value::Array(list) => list.clone(),
+            _ => return Err("jete ls --json printed something else".into()),
+        };
+        vms.host_max = said["max_vms"].as_u64().map(|n| n as usize);
         for v in list {
             let Some(id) = v["id"].as_str() else { continue };
             match v["state"].as_str() {
@@ -208,6 +227,9 @@ impl Host {
                 _ => vms.running.insert(id.to_string()),
             };
         }
+        vms.host_running = said["running"]
+            .as_u64()
+            .map_or(vms.running.len(), |n| n as usize);
         Ok(vms)
     }
 

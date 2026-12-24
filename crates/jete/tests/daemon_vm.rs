@@ -19,16 +19,46 @@ struct Served {
     dir: PathBuf,
     socket: PathBuf,
     daemon: Arc<Daemon>,
+    /// Roots made for this daemon, removed with it.
+    roots: Option<PathBuf>,
     task: tokio::task::JoinHandle<()>,
 }
 
 impl Served {
     fn start(name: &str) -> Served {
+        Served::start_limited(name, None)
+    }
+
+    /// A daemon that runs at most `max_vms` VMs, over a state directory of
+    /// its own, so the host's other VMs don't count.
+    fn start_limited(name: &str, max_vms: Option<usize>) -> Served {
         let dir = std::env::temp_dir().join(format!("jete-vm-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let socket = dir.join("jete.sock");
-        let daemon = Daemon::new(Host::default()).unwrap();
+        let mut roots = None;
+        let host = match max_vms {
+            None => Host::default(),
+            // Beside the real roots: the jail links the kernel and disk
+            // from /var/lib/vms/images, which needs the same filesystem.
+            Some(_) => {
+                let real = Host::default();
+                let beside = real
+                    .state_root
+                    .parent()
+                    .unwrap()
+                    .join(format!("review-{name}-{}", std::process::id()));
+                std::fs::create_dir_all(beside.join("state")).unwrap();
+                std::fs::create_dir_all(beside.join("jailer")).unwrap();
+                roots = Some(beside.clone());
+                Host {
+                    state_root: beside.join("state"),
+                    jailer_root: beside.join("jailer"),
+                    ..real
+                }
+            }
+        };
+        let daemon = Daemon::with_limit(host, max_vms).unwrap();
         let listener = daemon::bind(&socket, None).unwrap();
         let serving = daemon.clone();
         let task = tokio::spawn(async move {
@@ -38,6 +68,7 @@ impl Served {
             dir,
             socket,
             daemon,
+            roots,
             task,
         }
     }
@@ -106,6 +137,9 @@ impl Drop for Served {
     fn drop(&mut self) {
         self.task.abort();
         let _ = std::fs::remove_dir_all(&self.dir);
+        if let Some(roots) = &self.roots {
+            let _ = std::fs::remove_dir_all(roots);
+        }
     }
 }
 
@@ -179,7 +213,10 @@ async fn restarting_the_daemon_leaves_running_and_stopped_vms_as_they_were() {
 
     served.restart();
 
-    let vms: Vec<Vm> = client::call(&served.socket, DaemonOp::Ls).await.unwrap();
+    let vms = client::call::<daemon::Listing>(&served.socket, DaemonOp::Ls)
+        .await
+        .unwrap()
+        .vms;
     let state = |id: &str| {
         vms.iter()
             .find(|vm| vm.id == id)
@@ -300,4 +337,80 @@ async fn events_report_start_stop_kill_from_outside_and_remove() {
             .await
             .is_err()
     );
+}
+
+fn is_full(e: &std::io::Error) -> bool {
+    e.kind() == std::io::ErrorKind::QuotaExceeded && e.to_string().ends_with("(max_vms)")
+}
+
+#[tokio::test]
+#[ignore]
+async fn the_daemon_refuses_vms_past_max_vms_and_a_stop_frees_a_slot() {
+    let served = Served::start_limited("max-vms", Some(2));
+    let a = served.run().await;
+    let b = served.run().await;
+
+    let spec = || RunSpec {
+        kernel: None,
+        rootfs: None,
+        vcpus: 1,
+        mem_mib: 256,
+        allow: Vec::new(),
+        host_ports: Vec::new(),
+        dns: None,
+        egress_proxy: None,
+    };
+    let err = client::call::<Vm>(&served.socket, DaemonOp::Run(spec()))
+        .await
+        .unwrap_err();
+    assert!(is_full(&err), "{err}");
+
+    // Stopping frees a slot; the stopped VM doesn't count, and waking it
+    // takes one back.
+    let _: StopReply = client::call(&served.socket, DaemonOp::Stop { id: a.id.clone() })
+        .await
+        .unwrap();
+    let c = served.run().await;
+    let err = client::call::<Vm>(&served.socket, DaemonOp::Start { id: a.id.clone() })
+        .await
+        .unwrap_err();
+    assert!(is_full(&err), "{err}");
+    let ls: daemon::Listing = client::call(&served.socket, DaemonOp::Ls).await.unwrap();
+    assert_eq!((ls.max_vms, ls.running, ls.vms.len()), (Some(2), 2, 3));
+
+    served.rm(&b.id).await;
+    let _: Vm = client::call(&served.socket, DaemonOp::Start { id: a.id.clone() })
+        .await
+        .unwrap();
+    for id in [&a.id, &c.id] {
+        served.rm(id).await;
+    }
+}
+
+#[tokio::test]
+#[ignore]
+async fn two_runs_at_once_for_the_last_slot_get_one() {
+    let served = Served::start_limited("last-slot", Some(1));
+    let attempt = |served: &Served| {
+        let socket = served.socket.clone();
+        async move {
+            let spec = RunSpec {
+                kernel: None,
+                rootfs: None,
+                vcpus: 1,
+                mem_mib: 256,
+                allow: Vec::new(),
+                host_ports: Vec::new(),
+                dns: None,
+                egress_proxy: None,
+            };
+            client::call::<Vm>(&socket, DaemonOp::Run(spec)).await
+        }
+    };
+    let results = futures_join(vec![attempt(&served), attempt(&served)]).await;
+    let ok: Vec<_> = results.iter().filter_map(|r| r.as_ref().ok()).collect();
+    assert_eq!(ok.len(), 1, "{results:?}");
+    let refused = results.iter().filter_map(|r| r.as_ref().err()).next();
+    assert!(is_full(refused.unwrap()));
+    served.rm(&ok[0].id).await;
 }

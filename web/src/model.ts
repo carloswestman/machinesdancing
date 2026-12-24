@@ -57,7 +57,7 @@ export interface Ticket {
 
 export interface TicketList {
   tickets: Ticket[];
-  slots?: { max: number | null; used: number; parked?: number };
+  slots?: { max: number | null; used: number; parked?: number; host?: { max: number; used: number } };
   queue?: string[];
   /** What a ticket can be written for: the roles that deliver a pull request, and their repos. */
   choices?: { roles: { role: string; repos: string[]; delivers?: string }[] };

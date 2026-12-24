@@ -80,6 +80,11 @@ export function Now({ list }: { list?: TicketList }) {
                 slots {n.slots.used} of {n.slots.max ?? "?"}
               </p>
             )}
+            {n.slots?.host && (
+              <p className="text-muted">
+                slots {n.slots.host.used} of {n.slots.host.max} (host)
+              </p>
+            )}
           </Card>
           <Card title="Queue" value={n.queue.length} href="/tickets">
             {n.queue.slice(0, 5).map((q) => (

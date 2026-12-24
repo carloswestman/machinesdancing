@@ -31,6 +31,43 @@
     append: true
   when: jete_admin_user not in ['', 'root']
 
+- name: Create jete's configuration directory
+  ansible.builtin.file:
+    path: "{{ jete_config | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# The host's slots, only when the host sets them (see the defaults). The
+# daemon reads the file at start, so a change restarts jete (VMs keep running).
+- name: Work out the host's max_vms
+  ansible.builtin.set_fact:
+    jete_max_vms_set: >-
+      {{ jete_max_vms | int if jete_max_vms is defined
+         else (pool_memory_mib | int // (jete_vm_mem_mib | int + jete_vm_overhead_mib | int)) if pool_memory_mib is defined
+         else '' }}
+
+- name: Write jete's configuration
+  ansible.builtin.copy:
+    dest: "{{ jete_config }}"
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # {{ ansible_managed }}
+      # The most VMs the host runs at once: jete refuses `run` and `start` past it.
+      max_vms = {{ jete_max_vms_set }}
+  when: jete_max_vms_set | string != ''
+  notify: Restart jete
+
+- name: Leave the host without a limit when none is set
+  ansible.builtin.file:
+    path: "{{ jete_config }}"
+    state: absent
+  when: jete_max_vms_set | string == ''
+  notify: Restart jete
+
 - name: Install the jete service
   ansible.builtin.template:
     src: jete.service.j2
