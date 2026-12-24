@@ -23,6 +23,12 @@
     name: "{{ regisseur_viewer_group }}"
     system: true
 
+# The jete role makes it too; this keeps a run of this role alone working.
+- name: Create the group that may use jete's socket
+  ansible.builtin.group:
+    name: jete
+    system: true
+
 - name: Create the regisseur user
   ansible.builtin.user:
     name: regisseur
@@ -30,6 +36,8 @@
     shell: /usr/sbin/nologin
     home: /var/lib/regisseur
     create_home: false
+    groups: jete
+    append: true
 
 - name: Install regisseur
   ansible.builtin.copy:

@@ -64,7 +64,7 @@ Three layers. Each is usable on its own:
 | M0 ✓ | Host bootstrap | An Ansible playbook takes a fresh Ubuntu Server to "can run jailed Firecracker." |
 | M1 ✓ | One VM | `jete` boots a jailed VM from a kernel and root filesystem, and the host runs a command and opens a shell in it over vsock. |
 | M2 ✓ | Network | `jete run --allow <address>` gives a VM a network link that reaches only the addresses and host ports it is given, and nothing else: not the host, the LAN, the tailnet or other VMs. Teardown leaves nothing behind. |
-| M3 | Stop, start, and a daemon | First (**done**, see [M3, first part](#m3-first-part-stop-and-start)), for [parking](parking.md): `jete stop` keeps a VM's jail and disk, and `jete start` boots it again with the same id, user and address. Then, for [the pool](pool.md): the daemon owns VM lifecycles and takes requests over the tailnet; the CLI becomes its client. |
+| M3 | Stop, start, and a daemon | First (**done**, see [M3, first part](#m3-first-part-stop-and-start)), for [parking](parking.md): `jete stop` keeps a VM's jail and disk, and `jete start` boots it again with the same id, user and address. Then, for [the pool](pool.md): the daemon owns VM lifecycles and takes requests over a Unix socket; the CLI becomes its client. The daemon on one host is built (see [M3, second part](#m3-second-part-the-daemon)); reaching it from another host, and regisseur using the socket, are next. |
 | M4 | Speed | Snapshot and restore, plus a warm pool. Not needed by parking (an agent lives on its disk between turns); see [parking.md](parking.md#prewarming-is-a-separate-question). |
 
 M1 also delivered most of what was first planned as M2, "Many VMs": copy-on-write disks, many VMs
@@ -94,6 +94,12 @@ how long `stop` takes, and whether the clean shutdown or the fallback was used.
 
 ## M3, second part: the daemon
 
+**Status.** Built for one host: `jete serve` as `jete.service`, the socket, the protocol with all the
+requests below plus `images_prune` and `inspect`, sessions ending with their connection, `events`,
+and the CLI as a client, with regisseur unchanged (it still runs `sudo jete …`, through the daemon).
+Not done yet: another host through SSH (`jete --stdio` and the restricted key), regisseur using the
+socket, and regisseur's sudoers losing its `jete` lines. Those are marked below.
+
 For [the pool](pool.md): regisseur, on one host, runs VMs on every host. Today it runs
 `sudo jete …` as a process per call, on its own host only. This part makes jete a service that
 owns its VMs, and lets another host reach it.
@@ -119,14 +125,15 @@ and serializes it, and can say when a VM exits instead of being asked.
 | Another host | **Through SSH, to the socket.** regisseur's user reaches another host's socket with OpenSSH's forwarding of Unix sockets (`ssh -o StreamLocalForward…`, or `ssh host jete --stdio`, a mode that pipes one session over stdin and stdout), with a key allowed only that (`restrict`, a forced command). The daemon never listens on a network. This answers [open question 1](#open-questions): no new network API, no new authentication; SSH is already how the pool's hosts are managed, and the tailnet already limits who can reach SSH. |
 | What it isn't | Not barre's or mime's control: on another host, regisseur also tells that host's barre the VM's rules and credentials, and its mime relay attaches the VM. Those follow the same pattern (a Unix socket, reached through SSH) in their own designs ([pool.md](pool.md)). Not snapshots or a warm pool: that's M4. |
 
-**Done when**, on the host and with a second host:
+**Done when**, on the host and with a second host (✓ is built, with tests in `crates/jete/tests/daemon.rs`
+and `daemon_vm.rs`):
 
-- `jete` with the daemon running does everything it does now, with the same output; time-to-ready
+- ✓ `jete` with the daemon running does everything it does now, with the same output; time-to-ready
   is unchanged.
-- Restarting `jete.service` with a running and a stopped VM leaves both, listed as before, and the
+- ✓ Restarting `jete.service` with a running and a stopped VM leaves both, listed as before, and the
   running one still answers `exec`.
-- A client killed mid-`exec` leaves no process in the guest (checked with `ps` in the guest).
-- Two `jete run` at once get different ids, users and addresses, with no file lock.
+- ✓ A client killed mid-`exec` leaves no process in the guest (checked with `ps` in the guest).
+- ✓ Two `jete run` at once get different ids, users and addresses, with no file lock. (Also ✓: `jete events`.)
 - From another host, through SSH as an unprivileged user with the restricted key: `run`, `exec`
   (streaming both ways), `stop`, `start` and `rm` of a VM on the first host; the same key can't
   open a shell on that host or run anything else.

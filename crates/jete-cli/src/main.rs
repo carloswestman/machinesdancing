@@ -1,19 +1,22 @@
 //! jete: boot, use and remove jailed Firecracker VMs.
 //!
-//! Runs as root (the jailer needs it). Every command works directly on the
-//! host's state in /var/lib/vms; there is no daemon yet.
+//! `jete serve` is the daemon, run as root by `jete.service` (the jailer needs
+//! it): it owns the host's VMs and listens on a Unix socket. Every other
+//! command is a client of that socket, so it needs no root, only the socket's
+//! group.
 
 use std::io::{self, Write};
 use std::net::Ipv4Addr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use jete::agent::{self, AGENT_PORT};
-use jete::images;
-use jete::net::{Cidr, NetSpec};
-use jete::vm::{self, Host, Spec, Vm};
-use jete_protocol::{Exec, ExitStatus, WindowSize};
+use jete::net::Cidr;
+use jete::vm::{Host, Vm};
+use jete::{client, daemon, images};
+use jete_protocol::{
+    DaemonOp, Exec, ExitStatus, PruneReply, PruneSpec, RunSpec, SOCKET, StopReply, WindowSize,
+};
 use rustix::termios;
 use tokio::sync::mpsc;
 
@@ -25,12 +28,22 @@ use tokio::sync::mpsc;
     about = "Fast Firecracker VM manager"
 )]
 struct Cli {
+    /// The daemon's socket [default: $JETE_SOCKET, or /run/jete/jete.sock]
+    #[arg(long, global = true)]
+    socket: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
 }
 
 #[derive(Subcommand)]
 enum Command {
+    /// Run the daemon: own the host's VMs and serve the other commands on the
+    /// socket. Runs as root; `jete.service` does.
+    Serve {
+        /// Give the socket to this group (mode 0660)
+        #[arg(long, default_value = "jete")]
+        group: String,
+    },
     /// Boot a VM and wait until it is ready. Prints its id.
     Run {
         /// Guest kernel [default: /var/lib/vms/images/kernels/vmlinux]
@@ -70,6 +83,15 @@ enum Command {
     /// List VMs.
     Ls {
         /// Print the records as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print a VM's record as JSON.
+    Inspect { id: String },
+    /// Print a line for each change to a VM (started, stopped, exited,
+    /// removed) until interrupted.
+    Events {
+        /// One JSON object per line
         #[arg(long)]
         json: bool,
     },
@@ -115,22 +137,32 @@ enum ImagesCommand {
         #[arg(long)]
         dry_run: bool,
         /// The image directory
-        #[arg(long, default_value = "/var/lib/vms/images/rootfs")]
+        #[arg(long, default_value = images::DEFAULT_DIR)]
         dir: PathBuf,
     },
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    if !rustix::process::geteuid().is_root() {
-        eprintln!("jete: must run as root (the jailer needs it); try sudo");
+    let serving = matches!(cli.command, Command::Serve { .. });
+    if serving && !rustix::process::geteuid().is_root() {
+        eprintln!("jete: serve must run as root (the jailer needs it); try sudo");
         return ExitCode::from(1);
     }
-    let runtime = tokio::runtime::Builder::new_current_thread()
+    let mut runtime = if serving {
+        tokio::runtime::Builder::new_multi_thread()
+    } else {
+        tokio::runtime::Builder::new_current_thread()
+    };
+    let runtime = runtime
         .enable_all()
         .build()
         .expect("cannot start the async runtime");
-    match runtime.block_on(run(cli.command)) {
+    let socket = cli
+        .socket
+        .or_else(|| std::env::var_os("JETE_SOCKET").map(PathBuf::from))
+        .unwrap_or_else(|| SOCKET.into());
+    match runtime.block_on(run(socket, cli.command)) {
         // Exit right away: a read of stdin may still be blocked on a thread
         // that would otherwise hold the process open.
         Ok(code) => std::process::exit(code),
@@ -141,9 +173,33 @@ fn main() -> ExitCode {
     }
 }
 
-async fn run(command: Command) -> io::Result<i32> {
-    let host = Host::default();
+fn json<T: serde::Serialize>(value: &T) -> io::Result<()> {
+    println!(
+        "{}",
+        serde_json::to_string_pretty(value).map_err(io::Error::other)?
+    );
+    Ok(())
+}
+
+async fn serve(socket: &Path, group: &str) -> io::Result<i32> {
+    let daemon = daemon::Daemon::new(Host::default())?;
+    let listener = daemon::bind(socket, Some(group))?;
+    eprintln!("jete: serving on {}", socket.display());
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let result = tokio::select! {
+        result = daemon.serve(listener) => result.map(|()| 0),
+        _ = term.recv() => Ok(0),
+        _ = tokio::signal::ctrl_c() => Ok(0),
+    };
+    // The VMs keep running; what ends is the sessions in progress.
+    let _ = std::fs::remove_file(socket);
+    result
+}
+
+async fn run(socket: PathBuf, command: Command) -> io::Result<i32> {
+    let socket = socket.as_path();
     match command {
+        Command::Serve { group } => serve(socket, &group).await,
         Command::Run {
             kernel,
             rootfs,
@@ -153,55 +209,31 @@ async fn run(command: Command) -> io::Result<i32> {
             host_port,
             dns,
             egress_proxy,
-            json,
+            json: as_json,
         } => {
-            let network = if allow.is_empty() && host_port.is_empty() && egress_proxy.is_none() {
-                if dns.is_some() {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        "--dns needs a network: add --allow or --host-port",
-                    ));
-                }
-                None
-            } else {
-                Some(NetSpec {
-                    allow,
-                    host_ports: host_port,
-                    dns,
-                    egress_proxy,
-                })
-            };
-            let defaults = Spec::default();
-            let spec = Spec {
-                kernel: kernel.unwrap_or(defaults.kernel),
-                rootfs: rootfs.unwrap_or(defaults.rootfs),
+            let spec = RunSpec {
+                kernel: kernel.map(|p| p.to_string_lossy().into_owned()),
+                rootfs: rootfs.map(|p| p.to_string_lossy().into_owned()),
                 vcpus,
                 mem_mib: mem,
-                network,
+                allow: allow.iter().map(Cidr::to_string).collect(),
+                host_ports: host_port,
+                dns: dns.map(|d| d.to_string()),
+                egress_proxy,
             };
-            let vm = Vm::start(&host, &spec).await?;
-            if json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&vm).map_err(io::Error::other)?
-                );
+            let vm: Vm = client::call(socket, DaemonOp::Run(spec)).await?;
+            if as_json {
+                json(&vm)?;
             } else {
                 println!("{}", vm.id);
                 eprintln!("ready in {} ms", vm.ready_ms.unwrap_or_default());
             }
             Ok(0)
         }
-        Command::Ls { json } => {
-            let mut vms = vm::list(&host)?;
-            // The record says what jete last did; the process says what is.
-            for vm in &mut vms {
-                vm.state = vm.state();
-            }
-            if json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&vms).map_err(io::Error::other)?
-                );
+        Command::Ls { json: as_json } => {
+            let vms: Vec<Vm> = client::call(socket, DaemonOp::Ls).await?;
+            if as_json {
+                json(&vms)?;
                 return Ok(0);
             }
             println!(
@@ -222,33 +254,44 @@ async fn run(command: Command) -> io::Result<i32> {
             }
             Ok(0)
         }
+        Command::Inspect { id } => {
+            let vm: Vm = client::call(socket, DaemonOp::Inspect { id }).await?;
+            json(&vm)?;
+            Ok(0)
+        }
+        Command::Events { json: as_json } => {
+            client::events(socket, |event| {
+                let line = if as_json {
+                    serde_json::to_string(&event).map_err(io::Error::other)?
+                } else {
+                    format!("{} {}", event.id, event.event.as_str())
+                };
+                let mut out = io::stdout().lock();
+                writeln!(out, "{line}")?;
+                out.flush()
+            })
+            .await?;
+            Ok(0)
+        }
         Command::Stop { id } => {
-            let mut vm = Vm::load(&host, &id)?;
-            let out = vm.stop().await?;
+            let out: StopReply = client::call(socket, DaemonOp::Stop { id: id.clone() }).await?;
             for warning in &out.warnings {
                 eprintln!("jete: {id}: {warning}");
             }
             if out.already_stopped {
                 eprintln!("jete: VM {id} is already stopped");
             } else if out.clean {
-                eprintln!("shut down cleanly in {} ms", out.took.as_millis());
+                eprintln!("shut down cleanly in {} ms", out.took_ms);
             } else {
-                eprintln!(
-                    "killed after {} ms (no clean shutdown)",
-                    out.took.as_millis()
-                );
+                eprintln!("killed after {} ms (no clean shutdown)", out.took_ms);
             }
             println!("{id}");
             Ok(0)
         }
-        Command::Start { id, json } => {
-            let mut vm = Vm::load(&host, &id)?;
-            vm.restart(&host).await?;
-            if json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&vm).map_err(io::Error::other)?
-                );
+        Command::Start { id, json: as_json } => {
+            let vm: Vm = client::call(socket, DaemonOp::Start { id }).await?;
+            if as_json {
+                json(&vm)?;
             } else {
                 println!("{}", vm.id);
                 eprintln!("ready in {} ms", vm.ready_ms.unwrap_or_default());
@@ -256,17 +299,15 @@ async fn run(command: Command) -> io::Result<i32> {
             Ok(0)
         }
         Command::Exec { id, command } => {
-            let vm = running(&host, &id)?;
-            let stream = agent::connect(&vm.vsock, AGENT_PORT).await?;
             let exec = Exec {
                 argv: command,
                 env: Vec::new(),
                 cwd: None,
                 tty: None,
             };
-            let status = agent::exec(
-                stream,
-                exec,
+            let status = client::session(
+                socket,
+                DaemonOp::Exec { id, exec },
                 tokio::io::stdin(),
                 tokio::io::stdout(),
                 tokio::io::stderr(),
@@ -275,18 +316,24 @@ async fn run(command: Command) -> io::Result<i32> {
             .await?;
             Ok(exit_code(status))
         }
-        Command::Shell { id } => {
-            let vm = running(&host, &id)?;
-            shell(&vm).await
-        }
+        Command::Shell { id } => shell(socket, id).await,
         Command::Images(ImagesCommand::Prune { keep, dry_run, dir }) => {
-            prune(&host, &dir, keep, dry_run)
+            let spec = PruneSpec {
+                keep,
+                dry_run,
+                dir: Some(dir.to_string_lossy().into_owned()),
+            };
+            let reply: PruneReply = client::call(socket, DaemonOp::ImagesPrune(spec)).await?;
+            for line in reply.lines {
+                println!("{line}");
+            }
+            Ok(0)
         }
         Command::Rm { ids } => {
             let mut failed = false;
             for id in ids {
-                match Vm::load(&host, &id).and_then(|vm| vm.remove()) {
-                    Ok(()) => println!("{id}"),
+                match client::call::<String>(socket, DaemonOp::Rm { id: id.clone() }).await {
+                    Ok(_) => println!("{id}"),
                     Err(e) => {
                         eprintln!("jete: {id}: {e}");
                         failed = true;
@@ -296,46 +343,6 @@ async fn run(command: Command) -> io::Result<i32> {
             Ok(i32::from(failed))
         }
     }
-}
-
-fn prune(host: &Host, dir: &std::path::Path, keep: usize, dry_run: bool) -> io::Result<i32> {
-    let listing = images::list_dir(dir)?;
-    let used = images::in_use(host, dir)?;
-    let plan = images::plan(&listing, &used, keep);
-    if let Some(why) = &plan.refused {
-        return Err(io::Error::other(why.clone()));
-    }
-    for (name, why) in &plan.keep {
-        println!("keep    {name}  ({why})");
-    }
-    for name in &plan.remove {
-        let verb = if dry_run { "would remove" } else { "remove" };
-        println!("{verb} {name}  (and {})", images::manifest_name(name));
-    }
-    if dry_run {
-        println!(
-            "dry run: {} kept, {} would be removed",
-            plan.keep.len(),
-            plan.remove.len()
-        );
-        return Ok(0);
-    }
-    let freed = images::remove(dir, &plan)?;
-    println!(
-        "{} kept, {} removed, {:.1} GiB freed",
-        plan.keep.len(),
-        plan.remove.len(),
-        freed as f64 / (1u64 << 30) as f64
-    );
-    Ok(0)
-}
-
-fn running(host: &Host, id: &str) -> io::Result<Vm> {
-    let vm = Vm::load(host, id)?;
-    if !vm.is_running() {
-        return Err(io::Error::other(format!("VM {id} is not running")));
-    }
-    Ok(vm)
 }
 
 /// The process's exit code, or 128 plus the signal that killed it, as
@@ -348,7 +355,7 @@ fn exit_code(status: ExitStatus) -> i32 {
     }
 }
 
-async fn shell(vm: &Vm) -> io::Result<i32> {
+async fn shell(socket: &Path, id: String) -> io::Result<i32> {
     let stdin = std::io::stdin();
     if !termios::isatty(&stdin) {
         return Err(io::Error::other(
@@ -357,12 +364,7 @@ async fn shell(vm: &Vm) -> io::Result<i32> {
     }
     let size = window_size()?;
     let term = std::env::var("TERM").unwrap_or_else(|_| "xterm-256color".into());
-    let exec = Exec {
-        argv: vec!["/bin/bash".into(), "--login".into()],
-        env: vec![("TERM".into(), term)],
-        cwd: None,
-        tty: Some(size),
-    };
+    let op = DaemonOp::Shell { id, term, size };
 
     let (resize_tx, resize_rx) = mpsc::channel(4);
     let mut winch = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::window_change())?;
@@ -376,11 +378,10 @@ async fn shell(vm: &Vm) -> io::Result<i32> {
         }
     });
 
-    let stream = agent::connect(&vm.vsock, AGENT_PORT).await?;
     let raw = RawMode::enter()?;
-    let status = agent::exec(
-        stream,
-        exec,
+    let status = client::session(
+        socket,
+        op,
         tokio::io::stdin(),
         tokio::io::stdout(),
         tokio::io::sink(),

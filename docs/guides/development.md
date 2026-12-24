@@ -69,6 +69,10 @@ scripts/build-rootfs                                          # after changing j
 JETE_RUN_SUDO=1 cargo test -- --ignored --nocapture           # boots jailed VMs; prints time-to-ready
 ```
 
+The tests that boot VMs use the library directly, and `crates/jete/tests/daemon_vm.rs` runs the daemon inside
+the test on its own socket (disconnecting mid-`exec`, restarting, events, concurrent `run`s), so an installed
+`jete.service` is not disturbed. `crates/jete/tests/daemon.rs` checks the protocol's refusals with no VM.
+
 The network tests (`crates/jete/tests/net.rs`) also need IPv4 forwarding on the host (the
 `network` Ansible role) and internet access from it: a networked VM reaches `1.1.1.1`. barre's
 tests (`crates/barre/tests/vm.rs`) need the same, and `curl` in the guest image; they run barre
@@ -79,7 +83,12 @@ guest side is Python, so they don't need mime in the image. Its other tests
 
 ### Running `jete`
 
-On the host, `jete` is installed as `/usr/local/bin/jete` and runs as root:
+On the host, `jete` is installed as `/usr/local/bin/jete`, and `jete.service` runs `jete serve` as root.
+The daemon owns the VMs and listens on `/run/jete/jete.sock` (mode 0660, group `jete`); every other
+`jete` command is its client, so it needs the socket, not root: the SSH user is in the `jete` group, or use
+`sudo`. With no daemon, `jete` says so and exits 1 (`sudo systemctl status jete`, `sudo journalctl -u jete`).
+Restarting the service (an upgrade does) leaves VMs running and stopped ones stopped, and ends sessions in
+progress. `--socket PATH` or `JETE_SOCKET` points the client at another socket.
 
 ```bash
 id=$(sudo jete run)              # boots a VM; prints its id, and "ready in N ms" on stderr
@@ -90,7 +99,13 @@ sudo jete stop $id               # syncs the guest's disk, shuts it down cleanly
                                  # keeps its disk, id, user and address; the tap, rules and cgroup go
 sudo jete start $id              # boots it again from its disk; prints "ready in N ms"
 sudo jete rm $id                 # removes a running or a stopped VM
+sudo jete events                 # a line per change: "<id> started|stopped|exited|removed" (--json for objects);
+                                 # "exited" is a VM whose process ended without a stop or rm
+sudo jete inspect $id            # one VM's record, as JSON
 ```
+
+An `exec` or `shell` lasts as long as its connection: kill the client and the daemon ends the session, and
+jete-agent kills the process in the guest. `run`, `stop`, `start` and `rm` finish even if the client goes.
 
 `jete ls` shows `running` or `stopped` for each VM (`--json` too); a VM whose process is gone, as after a
 host reboot, is `stopped`, and `jete start` brings it back. Stopping a stopped VM does nothing; starting a
@@ -104,7 +119,9 @@ scripts/install-jete --check --diff   # dry run
 scripts/install-jete                  # build, then install on the VM hosts
 ```
 
-From the Mac, run your working copy on the host through the runner instead, without installing it:
+`scripts/install-jete` also installs and restarts the service. From the Mac, run your working copy on the host
+through the runner instead, without installing it (the installed daemon must be running; the `jete` command
+is its client):
 
 ```bash
 alias jete='JETE_RUN_SUDO=1 cargo run -q --bin jete --'   # in the repo; add to your shell if you like

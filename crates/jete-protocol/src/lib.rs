@@ -14,6 +14,15 @@
 //! Any failure is reported as [`Frame::Error`], after which the agent closes
 //! the connection.
 //!
+//! The same frames carry the conversation between a client and jete's
+//! daemon, on a Unix socket. There the first frame is a [`Frame::Call`]
+//! (see [`Call`] and [`DaemonOp`]) and the session ends with one
+//! [`Frame::Reply`], or [`Frame::Error`], except for the two sessions that
+//! stream: `exec` and `shell` pass the agent's frames through ([`Frame::Stdin`]
+//! and the rest, ending with [`Frame::Exit`]), and `events` sends
+//! [`Frame::Event`]s until the client goes. A client that disconnects ends its
+//! `exec` or `shell`.
+//!
 //! On the wire a frame is a 4-byte big-endian length, then one byte naming
 //! the frame kind, then the payload; the length counts the kind byte and the
 //! payload. Data frames carry raw bytes, the rest carry JSON. Frames with an
@@ -30,6 +39,13 @@ pub const AGENT_PORT: u32 = 1024;
 
 /// Protocol version. Both sides must agree exactly.
 pub const VERSION: u32 = 1;
+
+/// The daemon protocol's version. Both sides must agree exactly. It is
+/// separate from [`VERSION`]: the agent's changes only with the guest image.
+pub const DAEMON_VERSION: u32 = 1;
+
+/// Where the daemon listens.
+pub const SOCKET: &str = "/run/jete/jete.sock";
 
 /// Largest payload either side sends or accepts.
 pub const MAX_PAYLOAD: usize = 1 << 20;
@@ -48,6 +64,8 @@ pub enum Frame {
     Resize(WindowSize),
     /// Sends a signal to the process's group.
     Signal(Signal),
+    /// The first frame of every session with the daemon.
+    Call(Call),
 
     // Guest to host.
     /// Answer to a ping.
@@ -60,6 +78,11 @@ pub enum Frame {
     Exit(ExitStatus),
     /// The request failed. The last frame of the session.
     Error(String),
+    /// Daemon to client: the result of a call. The last frame of the session.
+    /// Its shape depends on the call.
+    Reply(serde_json::Value),
+    /// Daemon to client: a change to a VM, in an `events` session.
+    Event(Event),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,6 +107,140 @@ impl Request {
 pub enum Op {
     Ping,
     Exec(Exec),
+}
+
+/// A request to the daemon.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Call {
+    /// Must equal [`DAEMON_VERSION`].
+    pub version: u32,
+    pub op: DaemonOp,
+}
+
+impl Call {
+    pub fn new(op: DaemonOp) -> Self {
+        Call {
+            version: DAEMON_VERSION,
+            op,
+        }
+    }
+}
+
+/// What a client asks the daemon for. Replies: `run` and `start` the VM's
+/// record; `ls` the list of records; `inspect` one record; `stop` a
+/// [`StopReply`]; `rm` the id; `images_prune` a [`PruneReply`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum DaemonOp {
+    Run(RunSpec),
+    Ls,
+    Inspect {
+        id: String,
+    },
+    /// Streams like an agent session; see [`Op::Exec`].
+    Exec {
+        id: String,
+        exec: Exec,
+    },
+    /// An interactive login shell on a terminal of this size.
+    Shell {
+        id: String,
+        term: String,
+        size: WindowSize,
+    },
+    Stop {
+        id: String,
+    },
+    Start {
+        id: String,
+    },
+    Rm {
+        id: String,
+    },
+    Events,
+    ImagesPrune(PruneSpec),
+}
+
+/// What to boot. Unset fields take the daemon's defaults.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunSpec {
+    #[serde(default)]
+    pub kernel: Option<String>,
+    #[serde(default)]
+    pub rootfs: Option<String>,
+    pub vcpus: u8,
+    pub mem_mib: u32,
+    /// IPv4 addresses or CIDR blocks.
+    #[serde(default)]
+    pub allow: Vec<String>,
+    #[serde(default)]
+    pub host_ports: Vec<u16>,
+    #[serde(default)]
+    pub dns: Option<String>,
+    #[serde(default)]
+    pub egress_proxy: Option<u16>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PruneSpec {
+    pub keep: usize,
+    pub dry_run: bool,
+    /// The image directory; the daemon's default if unset.
+    #[serde(default)]
+    pub dir: Option<String>,
+}
+
+/// The reply to a `stop`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StopReply {
+    pub already_stopped: bool,
+    /// The guest shut itself down; if false, it was killed.
+    pub clean: bool,
+    pub warnings: Vec<String>,
+    pub took_ms: u64,
+}
+
+/// The reply to an `images_prune`: what it would print.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PruneReply {
+    pub lines: Vec<String>,
+}
+
+/// A change to a VM.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Event {
+    pub id: String,
+    pub event: EventKind,
+    pub unix_ms: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EventKind {
+    /// Booted, by `run` or `start`.
+    Started,
+    /// Stopped, by `stop`.
+    Stopped,
+    /// Its process ended and nobody asked it to.
+    Exited,
+    Removed,
+}
+
+impl EventKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            EventKind::Started => "started",
+            EventKind::Stopped => "stopped",
+            EventKind::Exited => "exited",
+            EventKind::Removed => "removed",
+        }
+    }
 }
 
 /// A process to run in the guest, as root.
@@ -156,11 +313,14 @@ mod kind {
     pub const STDIN_EOF: u8 = 3;
     pub const RESIZE: u8 = 4;
     pub const SIGNAL: u8 = 5;
+    pub const CALL: u8 = 6;
     pub const READY: u8 = 16;
     pub const STDOUT: u8 = 17;
     pub const STDERR: u8 = 18;
     pub const EXIT: u8 = 19;
     pub const ERROR: u8 = 20;
+    pub const REPLY: u8 = 21;
+    pub const EVENT: u8 = 22;
 }
 
 fn invalid(msg: impl Into<String>) -> io::Error {
@@ -188,6 +348,9 @@ impl Frame {
             Frame::Stderr(b) => (kind::STDERR, b.clone()),
             Frame::Exit(e) => (kind::EXIT, to_json(e)),
             Frame::Error(m) => (kind::ERROR, to_json(m)),
+            Frame::Call(c) => (kind::CALL, to_json(c)),
+            Frame::Reply(v) => (kind::REPLY, to_json(v)),
+            Frame::Event(e) => (kind::EVENT, to_json(e)),
         }
     }
 
@@ -203,6 +366,9 @@ impl Frame {
             kind::STDERR => Frame::Stderr(payload),
             kind::EXIT => Frame::Exit(from_json(&payload)?),
             kind::ERROR => Frame::Error(from_json(&payload)?),
+            kind::CALL => Frame::Call(from_json(&payload)?),
+            kind::REPLY => Frame::Reply(from_json(&payload)?),
+            kind::EVENT => Frame::Event(from_json(&payload)?),
             _ => return Err(invalid(format!("unknown frame kind {kind}"))),
         })
     }
@@ -288,6 +454,32 @@ mod tests {
                 signal: None,
             }),
             Frame::Error("no such file".into()),
+            Frame::Call(Call::new(DaemonOp::Ls)),
+            Frame::Call(Call::new(DaemonOp::Exec {
+                id: "0000000a".into(),
+                exec: Exec {
+                    argv: vec!["true".into()],
+                    env: Vec::new(),
+                    cwd: None,
+                    tty: None,
+                },
+            })),
+            Frame::Call(Call::new(DaemonOp::Run(RunSpec {
+                kernel: None,
+                rootfs: None,
+                vcpus: 2,
+                mem_mib: 512,
+                allow: vec!["1.1.1.1".into()],
+                host_ports: vec![443],
+                dns: None,
+                egress_proxy: None,
+            }))),
+            Frame::Reply(serde_json::json!({"id": "0000000a"})),
+            Frame::Event(Event {
+                id: "0000000a".into(),
+                event: EventKind::Exited,
+                unix_ms: 5,
+            }),
         ];
         for frame in frames {
             assert_eq!(roundtrip(frame.clone()).await, frame);
@@ -330,6 +522,20 @@ mod tests {
         buf.push(kind::REQUEST);
         buf.extend_from_slice(payload);
         assert!(read_frame(&mut buf.as_slice()).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn rejects_unknown_fields_and_ops_in_a_call() {
+        for payload in [
+            &br#"{"version":1,"op":"ls","sudo":true}"#[..],
+            &br#"{"version":1,"op":"reboot"}"#[..],
+            &br#"{"version":1,"op":{"stop":{"id":"0000000a","force":true}}}"#[..],
+        ] {
+            let mut buf = ((payload.len() + 1) as u32).to_be_bytes().to_vec();
+            buf.push(kind::CALL);
+            buf.extend_from_slice(payload);
+            assert!(read_frame(&mut buf.as_slice()).await.is_err());
+        }
     }
 
     #[tokio::test]
