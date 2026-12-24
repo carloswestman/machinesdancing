@@ -8,6 +8,7 @@
 //! pull requests, messages) in step with a reconcile loop.
 
 pub mod author;
+pub mod clock;
 pub mod control;
 pub mod events;
 pub mod github;
@@ -24,9 +25,6 @@ pub mod state;
 pub mod ticket;
 pub mod work;
 
-use time::OffsetDateTime;
-use time::format_description::well_known::Rfc3339;
-
 /// Where regisseur keeps its state: clones and agents.
 pub const STATE_DIR: &str = "/var/lib/regisseur";
 /// Where its control socket is.
@@ -36,22 +34,6 @@ pub const CONTROL: &str = "control.sock";
 pub const VIEWER: &str = "viewer.sock";
 /// Its own configuration, from Ansible: which instance, which App.
 pub const CONFIG: &str = "/etc/regisseur/config.toml";
-
-/// The time now, as regisseur writes it.
-pub fn now() -> String {
-    OffsetDateTime::now_utc()
-        .replace_nanosecond(0)
-        .unwrap()
-        .format(&Rfc3339)
-        .unwrap()
-}
-
-/// Seconds since the epoch.
-pub fn epoch() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
-}
 
 /// Whether `s` is a ticket id or a role name: lowercase letters, digits and
 /// dashes, starting with a letter or digit.

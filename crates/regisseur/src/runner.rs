@@ -12,6 +12,7 @@ use serde_json::Value;
 use tokio::io::AsyncReadExt;
 use tokio::sync::{mpsc, watch};
 
+use crate::clock::Clock;
 use crate::harness::{Harness, Outcome};
 use crate::host::Host;
 use crate::instance::Budget;
@@ -124,6 +125,7 @@ pub struct Runner {
     /// still waited on.
     pub parked: bool,
     pub hold: Hold,
+    pub clock: Clock,
 }
 
 /// The types of the messages, in order, without repeats.
@@ -282,9 +284,9 @@ impl Runner {
                 let _ = self.reports.send(Report::Redo { vm: vm.clone() });
             }
             self.progress();
-            let began = std::time::Instant::now();
+            let began = self.clock.instant();
             let ran = self.turn(&prompt).await;
-            let seconds = began.elapsed().as_secs();
+            let seconds = self.clock.since(began).as_secs();
             self.agent.in_turn = !matches!(ran, Turn::Ran(_) | Turn::TimedOut);
             // A turn cut short isn't counted: it's redone as the same turn,
             // as it is when regisseur was killed before it could count it.
