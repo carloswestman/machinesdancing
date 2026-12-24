@@ -3429,8 +3429,11 @@ mod tests {
     async fn a_ready_for_review_is_acknowledged_once_handled_and_read_again_if_not() {
         let (mut r, _sub, dir) = waiting_lab("system-ack");
         let script = dir.join("sudo");
+        // Written aside and renamed into place: a script exec'd right after
+        // being written can meet ETXTBSY while another test thread forks.
+        let aside = dir.join("sudo.new");
         std::fs::write(
-            &script,
+            &aside,
             format!(
                 "#!/bin/bash\necho \"$*\" >> {}/calls\nexit 0\n",
                 dir.display()
@@ -3438,7 +3441,8 @@ mod tests {
         )
         .unwrap();
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&aside, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::rename(&aside, &script).unwrap();
         r.host = Host {
             sudo: vec![script.to_string_lossy().into_owned()],
             instance: "test".into(),

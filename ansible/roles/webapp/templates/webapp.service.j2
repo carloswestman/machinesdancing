@@ -3,7 +3,7 @@
 Description=webapp, the web app's server: the human's view of the agents
 # After the tools and the tailnet, but it doesn't need them: with a socket
 # missing, its views for that tool say so and the others work.
-After=network-online.target tailscaled.service regisseur.service mime@{{ md_instance_list[0].name }}.service barre.service
+After=network-online.target tailscaled.service regisseur@{{ md_instance_list[0].name }}.service mime@{{ md_instance_list[0].name }}.service barre.service
 Wants=network-online.target
 
 [Service]

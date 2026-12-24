@@ -15,8 +15,8 @@ GitHub owner, the repos the roles work on and the work repo, and makes a git rep
 passes `regisseur check` as it is, and a test keeps it so. Then, once:
 
 1. **The Claude token on the host.** regisseur starts agents on the host, so the token has to be
-   there: `scripts/install-claude-token` copies it from the Mac, over ssh's stdin, to
-   `/etc/machinesdancing/credentials/claude/token`, root only. regisseur never reads it:
+   there: `scripts/install-claude-token --instance NAME` copies it from the Mac, over ssh's stdin, to
+   `/etc/machinesdancing/credentials/NAME/claude/token`, root only (each instance has its own). regisseur never reads it:
    `agent-credentials` gives it to barre for each VM.
 2. **A work repo**, private, for the tickets: `tickets/<id>.md`, one file each.
 3. **regisseur's App.** Its own GitHub identity, so its commits are its own

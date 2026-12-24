@@ -3,9 +3,11 @@
 # else (docs/design/regisseur.md#running-it). sudo-rs, Ubuntu's sudo, allows
 # `*` only as the last argument, for any further ones. regisseur sends on the
 # bus as system only: `--as system` comes first, and mime refuses `--as`
-# twice. Each mime call names the instance's own mime, right after the
-# subcommand: regisseur can use only its own (`sudo` drops the environment, so
-# it's an option, not a variable).
+# twice. Each mime call names an instance's own mime, right after the
+# subcommand (`sudo` drops the environment, so it's an option, not a variable),
+# and each instance's regisseur App has its lines. The regisseurs share the
+# user, so each could use the others' lines: accepted for now, as are the
+# shared barre-vm and jete lines (docs/design/instances.md).
 regisseur ALL=(root) NOPASSWD: \
   /usr/local/bin/barre-vm run *, \
   /usr/local/bin/barre-vm rm *, \
@@ -13,13 +15,15 @@ regisseur ALL=(root) NOPASSWD: \
   /usr/local/bin/barre-vm start *, \
   /usr/local/bin/jete ls --json, \
   /usr/local/bin/jete exec *, \
-  /usr/local/bin/mime attach --instance {{ regisseur_name }} *, \
-  /usr/local/bin/mime send --instance {{ regisseur_name }} --as system *, \
-  /usr/local/bin/mime inbox --instance {{ regisseur_name }} --for *, \
-  /usr/local/bin/mime wait --instance {{ regisseur_name }} --for *, \
-  /usr/local/bin/mime ack --instance {{ regisseur_name }} --for *, \
-  /usr/local/bin/mime ls --instance {{ regisseur_name }}, \
-  /usr/local/bin/mime log --instance {{ regisseur_name }} *, \
-  /usr/local/sbin/github-token --contents {{ regisseur_app }} *, \
-  /usr/local/sbin/github-token --read {{ regisseur_app }} *, \
+{% for i in md_instance_list %}
+  /usr/local/bin/mime attach --instance {{ i.name }} *, \
+  /usr/local/bin/mime send --instance {{ i.name }} --as system *, \
+  /usr/local/bin/mime inbox --instance {{ i.name }} --for *, \
+  /usr/local/bin/mime wait --instance {{ i.name }} --for *, \
+  /usr/local/bin/mime ack --instance {{ i.name }} --for *, \
+  /usr/local/bin/mime ls --instance {{ i.name }}, \
+  /usr/local/bin/mime log --instance {{ i.name }} *, \
+  /usr/local/sbin/github-token --contents {{ i.github_app }} *, \
+  /usr/local/sbin/github-token --read {{ i.github_app }} *, \
+{% endfor %}
   /usr/local/sbin/agent-credentials *

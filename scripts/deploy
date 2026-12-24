@@ -21,7 +21,8 @@
 # The inventory is MD_INVENTORY, or else the path in
 # ~/.config/machinesdancing/inventory, the same way.
 #
-# The instance regisseur runs is MD_INSTANCE, or else the path in
+# The instances regisseur runs are the inventory's md_instances (each restarted),
+# or else the one MD_INSTANCE is a checkout of, or else the path in
 # ~/.config/machinesdancing/instance. Nothing about it is written here.
 #
 # Not done here, only pointed out: rebuilding the guest image
@@ -118,7 +119,7 @@ else
         crates/barre/*|ansible/barre.yml|ansible/roles/barre/*|scripts/install-barre) add barre ;;
         # regisseur too: it's restarted to attach every agent's VM to the new mime
         crates/mime/*|ansible/mime.yml|ansible/roles/mime/*|ansible/roles/instances/*|scripts/install-mime|scripts/instance-name) add mime regisseur ;;
-        crates/regisseur/*|ansible/regisseur.yml|ansible/roles/regisseur/*|scripts/install-regisseur) add regisseur ;;
+        crates/regisseur/*|ansible/regisseur.yml|ansible/roles/regisseur/*|ansible/roles/credentials/*|scripts/install-regisseur) add regisseur ;;
         crates/webapp/*|web/*|ansible/webapp.yml|ansible/roles/webapp/*|scripts/install-webapp) add webapp ;;
       esac
     done <<<"$changed"
@@ -133,7 +134,7 @@ for c in "${order[@]}"; do [[ " ${want[*]-} " == *" $c "* ]] && plan+=("$c"); do
 if [[ -n $since ]]; then
   grep -qE '^(images/|crates/jete-agent/)' <<<"$changed" &&
     say "the guest image changed (images/ or jete-agent): rebuild it with scripts/build-rootfs"
-  grep -qE '^(ansible/site\.yml|ansible/roles/(network|vm_storage|firecracker|guest_images|credentials)/)' <<<"$changed" &&
+  grep -qE '^(ansible/site\.yml|ansible/roles/(network|vm_storage|firecracker|guest_images)/)' <<<"$changed" &&
     say "host setup changed: run scripts/md-ansible site.yml"
 fi
 
@@ -156,7 +157,8 @@ if [[ " ${plan[*]} " == *" regisseur "* || " ${plan[*]} " == *" jete "* ]]; then
   restarting=()
   for c in regisseur jete; do [[ " ${plan[*]} " == *" $c "* ]] && restarting+=("$c"); done
   restarting=${restarting[*]}
-  turning=$(on_hosts "regisseur ls --json 2>/dev/null | python3 -c 'import json,sys; print(\" \".join(t[\"ticket\"] for t in json.load(sys.stdin) for a in t.get(\"agents\",[]) if a.get(\"in_turn\")))' || true" | cut -f2 | xargs)
+  # Each instance's regisseur is asked on its own socket (regisseur@NAME); a host not moved yet has the one old socket.
+  turning=$(on_hosts "for s in /run/regisseur/control.sock /run/regisseur/*/control.sock; do [ -S \$s ] && REGISSEUR_SOCKET=\$s regisseur ls --json 2>/dev/null | python3 -c 'import json,sys; print(\" \".join(t[\"ticket\"] for t in json.load(sys.stdin) for a in t.get(\"agents\",[]) if a.get(\"in_turn\")))'; done; true" | cut -f2 | xargs)
   if [[ -n $turning && $yes -eq 0 ]]; then
     say "in a turn now: $turning. Restarting ${restarting// / and } cuts the turn short; the agent is told and carries on."
     read -r -p "deploy: restart ${restarting// / and } anyway? [y/N] " ok

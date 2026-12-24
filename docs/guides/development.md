@@ -216,11 +216,13 @@ build does) keeps VMs attached.
 
 ### Running regisseur
 
-regisseur, the control plane ([regisseur.md](../design/regisseur.md)), runs on the host as the
-`regisseur` service, under its own user, installed with `scripts/install-regisseur`, which needs
+regisseur, the control plane ([regisseur.md](../design/regisseur.md)), runs on the host as a `regisseur@NAME` service per instance, under its own user, installed with `scripts/install-regisseur`, which needs
 `MD_INSTANCE`: it reads the instance's repo and regisseur's App from it, for this run only. It keeps
-its clones and its agents' state in `/var/lib/regisseur`, and its control socket in
-`/run/regisseur`. What it may run as root is in `/etc/sudoers.d/regisseur`. Setting it up, and
+its clones and its agents' state in `/var/lib/regisseur/NAME`, and its sockets in
+`/run/regisseur/NAME`; its configuration is `/etc/regisseur/NAME.toml`. `regisseur ls`, `show`, `stop` and
+`follow` take `--instance NAME`, which may be left out while the host has one. A second instance is another
+entry in `md_instances` (name, repo, github_app) in the inventory; its setup in full is a guide of its own
+to come. What it may run as root is in `/etc/sudoers.d/regisseur`. Setting it up, and
 running tickets with it: [regisseur.md](regisseur.md).
 
 ```bash
@@ -247,7 +249,7 @@ with `{"ok": false, "error": ...}` and noted in the tool's journal.
 |---|---|---|
 | mime | `/run/mime/NAME/viewer.sock` | `log`, `follow`, `ls`, and `send` of type `answer` only, as `human` whatever the request says (recorded with `"via": "viewer"`) |
 | barre | `/run/barre/viewer/viewer.sock` | `recent`, `log` and `follow` of its log; nothing else |
-| regisseur | `/run/regisseur/viewer.sock` | `ls`, `show`, `follow`, `events` and `stop`; nothing else |
+| regisseur | `/run/regisseur/NAME/viewer.sock` | `ls`, `show`, `follow`, `events` and `stop`; nothing else |
 
 To check on the host that a member of the group can do what it should and nothing else, run a
 client as `nobody` with group `webapp`, so it has the group's access and no other. There's no
@@ -276,8 +278,8 @@ vq /run/mime/NAME/viewer.sock '{"op":"ls"}'                 # {"ok":true,"vms":[
 vq /run/mime/NAME/viewer.sock '{"op":"inbox"}'              # {"ok":false,"error":...}: refused
 vq /run/barre/viewer/viewer.sock '{"op":"recent","n":3}' 3   # up to 3 log lines
 vq /run/barre/viewer/viewer.sock '{"op":"allow"}'      # {"ok":false,"error":"the viewer socket may only: recent, log, follow"}
-vq /run/regisseur/viewer.sock '{"op":"ls"}'            # the tickets, slots and queue
-vq /run/regisseur/viewer.sock '{"op":"pause"}'         # {"ok":false,"error":"... may only ..."}
+vq /run/regisseur/NAME/viewer.sock '{"op":"ls"}'            # the tickets, slots and queue
+vq /run/regisseur/NAME/viewer.sock '{"op":"pause"}'         # {"ok":false,"error":"... may only ..."}
 ```
 
 To check mime's one write, answer a question an attached VM has asked (find it with
@@ -303,7 +305,7 @@ sudo -u nobody python3 -I -c 'import socket; socket.socket(socket.AF_UNIX).conne
 ```
 
 Do the same for the other two sockets. The group itself shows with `ls -l /run/mime/NAME/viewer.sock
-/run/barre/viewer/viewer.sock /run/regisseur/viewer.sock`: `srw-rw----`, owned by the tool's user,
+/run/barre/viewer/viewer.sock /run/regisseur/NAME/viewer.sock`: `srw-rw----`, owned by the tool's user,
 group `webapp`.
 
 ### Running the web app
@@ -366,7 +368,7 @@ It runs as `webapp serve --config FILE`, with a TOML file:
 ```toml
 listen = "100.64.1.2:8080"            # the one address; never loopback, 0.0.0.0 or 10.200.0.0/16
 allowed_hosts = ["host.example.ts.net"]   # names besides the address; any other Host is refused
-regisseur_socket = "/run/regisseur/viewer.sock"
+regisseur_socket = "/run/regisseur/NAME/viewer.sock"
 mime_socket = "/run/mime/NAME/viewer.sock"
 barre_socket = "/run/barre/viewer/viewer.sock"
 ```

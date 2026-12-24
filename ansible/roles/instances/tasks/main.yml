@@ -49,7 +49,7 @@
     - md_instances is not defined
     - md_instance_name is skipped
   ansible.builtin.shell: |
-    [ -e /etc/regisseur/config.toml ] && echo regisseur
+    ls /etc/regisseur/*.toml >/dev/null 2>&1 && echo regisseur
     for d in /var/lib/mime/*/; do
       n=${d%/}; n=${n##*/}
       case $n in default|record|inbox|'*') ;; *) echo "$n" ;; esac
@@ -84,9 +84,9 @@
       - md_instance_list is defined
       - md_instance_list | length > 0
       - md_instance_list | map(attribute='name') | select('match', '^[a-z0-9][a-z0-9-]*$') | list | length == md_instance_list | length
-      - "'vms' not in (md_instance_list | map(attribute='name') | list)"
+      - md_instance_list | map(attribute='name') | select('in', ['vms', 'agents', 'events', 'instance', 'work', 'system-after', 'tickets', 'record', 'inbox', 'claude']) | list | length == 0
     fail_msg: >-
       The instances' names aren't valid: lowercase letters, digits and dashes,
-      and not `vms`. Set md_instances in the inventory (entries with a `name`),
+      and none of the names of the tools' own files (vms, agents, events, instance, work, tickets, claude, ...). Set md_instances in the inventory (entries with a `name`),
       or MD_INSTANCE to the checkout of the instance, whose instance.toml has it.
     quiet: true

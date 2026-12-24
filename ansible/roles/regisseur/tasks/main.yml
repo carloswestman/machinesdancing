@@ -1,10 +1,18 @@
 # Installs regisseur, the control plane, from the release or from a build on the Mac, and runs it
-# as a service. site.yml installs it for a
+# as a service per instance (regisseur@NAME, docs/design/instances.md), each with its own
+# configuration, state, sockets and Claude token. site.yml installs it for a
 # release; a build on the Mac goes through regisseur.yml (scripts/install-regisseur).
-- name: Require the instance and its App
+#
+# All of them run as the one `regisseur` user, and the sudoers file is shared:
+# the design accepts, for this step, that one instance's regisseur can reach
+# another's files and VMs. A user per instance comes later.
+- name: Require each instance's repo and App
   ansible.builtin.fail:
-    msg: "The instance's repo and regisseur App aren't set. Run scripts/install-regisseur, which reads them from MD_INSTANCE, or set md_instances (name, repo, github_app) or regisseur_instance and regisseur_github_app."
-  when: regisseur_repo | length == 0 or regisseur_app | length == 0
+    msg: "The instance {{ item.name }} has no repo or regisseur App. Run scripts/install-regisseur, which reads them from MD_INSTANCE, or set md_instances (name, repo, github_app) or regisseur_instance and regisseur_github_app."
+  when: (item.repo | default('') | length == 0) or (item.github_app | default('') | length == 0)
+  loop: "{{ md_instance_list }}"
+  loop_control:
+    label: "{{ item.name }}"
 
 - name: Get regisseur, from the release or the build
   ansible.builtin.include_role:
@@ -58,13 +66,55 @@
     group: root
     mode: "0755"
 
-- name: Configure it
+# ---- Moving from the one regisseur.service ----
+# Its state (/var/lib/regisseur), its configuration (config.toml) and the
+# Claude token go to the first instance's places, with the service stopped.
+# Running agents are cut short and redone, as on any restart; parked agents
+# stay parked, with their records. A second run finds nothing to move.
+- name: Look for the old regisseur.service
+  ansible.builtin.stat:
+    path: /etc/systemd/system/regisseur.service
+  register: regisseur_old_unit
+
+- name: Stop the old regisseur.service
+  when: regisseur_old_unit.stat.exists
+  ansible.builtin.systemd_service:
+    name: regisseur
+    state: stopped
+    enabled: false
+
+- name: Move the old regisseur's state, configuration and token to the instance's
+  ansible.builtin.script:
+    cmd: >-
+      move-state.sh {{ 'old' if regisseur_old_unit.stat.exists else 'token' }}
+      /var/lib/regisseur /etc/regisseur /etc/machinesdancing/credentials
+      {{ md_instance_list | map(attribute='name') | join(' ') }}
+  register: regisseur_moved
+  changed_when: "'moved' in regisseur_moved.stdout"
+
+- name: Remove the old regisseur.service
+  when: regisseur_old_unit.stat.exists
+  ansible.builtin.file:
+    path: /etc/systemd/system/regisseur.service
+    state: absent
+  register: regisseur_old_unit_removed
+
+- name: Clear the old regisseur's runtime files
+  ansible.builtin.file:
+    path: "/run/regisseur/{{ item }}"
+    state: absent
+  loop: [control.sock, viewer.sock]
+
+- name: Configure each instance's regisseur
   ansible.builtin.template:
     src: config.toml.j2
-    dest: /etc/regisseur/config.toml
+    dest: "/etc/regisseur/{{ item.name }}.toml"
     owner: root
     group: root
     mode: "0644"
+  loop: "{{ md_instance_list }}"
+  loop_control:
+    label: "{{ item.name }}"
   notify: Restart regisseur
 
 - name: Let it run the tools' commands as root, and nothing else
@@ -78,19 +128,27 @@
 
 - name: Install the regisseur service
   ansible.builtin.template:
-    src: regisseur.service.j2
-    dest: /etc/systemd/system/regisseur.service
+    src: regisseur@.service.j2
+    dest: /etc/systemd/system/regisseur@.service
     owner: root
     group: root
     mode: "0644"
   register: regisseur_unit
   notify: Restart regisseur
 
+- name: Reload systemd after the unit changes
+  when: regisseur_old_unit_removed is changed or regisseur_unit is changed
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
 # A dry run of a first install has no unit to start.
-- name: Run regisseur
+- name: Run regisseur, one per instance
   when: not (ansible_check_mode and regisseur_unit is changed)
   ansible.builtin.systemd_service:
-    name: regisseur
+    name: "regisseur@{{ item.name }}"
     enabled: true
     state: started
     daemon_reload: true
+  loop: "{{ md_instance_list }}"
+  loop_control:
+    label: "{{ item.name }}"

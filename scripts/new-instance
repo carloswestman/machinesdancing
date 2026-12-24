@@ -110,10 +110,13 @@ Next, as docs/guides/getting-started.md says from "Your first instance" on:
                                                          install on: {work}, {a.dir.name} and {code}
      regisseur needs {code} too: it reads the pull requests there.
   3. Put their keys and the Claude token on the host: scripts/install-github-app NAME, for each;
-     scripts/install-claude-token.
-  4. In your inventory, add regisseur and webapp to machinesdancing_components, set
-     regisseur_instance: https://github.com/{owner}/{a.dir.name} and
-     regisseur_github_app: {name}-regisseur, and run ansible-playbook host.yml.
+     scripts/install-claude-token --instance {name}.
+  4. In your inventory, add regisseur and webapp to machinesdancing_components, add this
+     entry to md_instances (it starts regisseur@{name} and mime@{name}), and run
+     ansible-playbook host.yml:
+       - name: {name}
+         repo: https://github.com/{owner}/{a.dir.name}
+         github_app: {name}-regisseur
   5. Queue a first ticket in the web app: see {a.dir}/README.md.
 
 Edit roles/lead.md and roles/worker.md to say how your team works, whenever you're ready.
