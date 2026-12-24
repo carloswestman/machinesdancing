@@ -42,6 +42,35 @@
            | combine({'repo': regisseur_instance} if regisseur_instance is defined else {})
            | combine({'github_app': regisseur_github_app} if regisseur_github_app is defined else {}) ] }}
 
+# `default` is for a host that has no instance at all. One that has
+# (regisseur installed, or a mime of another name) must say which.
+- name: Look for an instance on the host
+  when:
+    - md_instances is not defined
+    - md_instance_name is skipped
+  ansible.builtin.shell: |
+    [ -e /etc/regisseur/config.toml ] && echo regisseur
+    for d in /var/lib/mime/*/; do
+      n=${d%/}; n=${n##*/}
+      case $n in default|record|inbox|'*') ;; *) echo "$n" ;; esac
+    done
+    exit 0
+  register: md_instance_found
+  changed_when: false
+  check_mode: false
+
+- name: Refuse to guess the name of a host that has an instance
+  when:
+    - md_instances is not defined
+    - md_instance_name is skipped
+    - md_instance_found.stdout | trim | length > 0
+  ansible.builtin.fail:
+    msg: >-
+      This host has an instance already ({{ md_instance_found.stdout_lines | join(', ') }})
+      but its name isn't known here. Set MD_INSTANCE to the instance's checkout
+      (or ~/.config/machinesdancing/instance), or md_instances in the inventory.
+      Otherwise mime would start as `default` beside the instance's.
+
 - name: Name the mime of a host with no instance yet
   when:
     - md_instances is not defined
