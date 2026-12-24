@@ -265,6 +265,7 @@ impl Lab {
         let (events, _) = broadcast::channel(256);
         let inst_dir = dir.join("instance");
         let inst = instance(&inst_dir, turns, rule, extra, max).unwrap();
+        let clock = Clock::fake();
         let mut r = Regisseur {
             gh: GitHub::new("app", host.clone()),
             host: host.clone(),
@@ -293,16 +294,16 @@ impl Lab {
             skipped: HashMap::new(),
             vm_dir: dir.clone(),
             min_free: 0,
-            boot: 0,
+            clock: clock.clone(),
             refreshed: HashMap::new(),
             bots: HashMap::new(),
             // Nothing to poll: GitHub isn't there.
-            polled: Some(Instant::now()),
+            polled: Some(clock.instant()),
             dirty: false,
             notices: Default::default(),
             reports: reports_tx,
             events,
-            record: Arc::new(Record::open(&dir.join("events")).unwrap()),
+            record: Arc::new(Record::open(&dir.join("events"), clock.clone()).unwrap()),
             state_dir: dir.clone(),
         };
         for app in ["app", "example-lead", "example-worker"] {

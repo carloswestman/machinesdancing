@@ -264,7 +264,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("regisseur-control-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let record = Arc::new(Record::open(&dir.join("events")).unwrap());
+        let clock = crate::clock::Clock::fake();
+        let record = Arc::new(Record::open(&dir.join("events"), clock.clone()).unwrap());
         let (asks, mut asks_rx) = mpsc::unbounded_channel::<Ask>();
         let (events, _) = broadcast::channel(16);
         let shared = Shared {
@@ -294,7 +295,7 @@ mod tests {
 
         // Events, as the loop would record and stream them.
         let emit = |n: u64| {
-            let mut e = json!({"at": crate::now(), "event": "test", "n": n});
+            let mut e = json!({"at": clock.now(), "event": "test", "n": n});
             record.append(&mut e).unwrap();
             let _ = events.send(e.clone());
             e

@@ -11,9 +11,10 @@ use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
+
+use crate::clock::Clock;
 
 /// The version of an event's shape, in each line as `v`.
 pub const VERSION: u64 = 1;
@@ -31,14 +32,16 @@ pub struct Record {
     dir: PathBuf,
     /// The last id's time and random part, so ids only grow.
     last: Mutex<(u64, u128)>,
+    clock: Clock,
 }
 
 impl Record {
-    pub fn open(dir: &Path) -> io::Result<Record> {
+    pub fn open(dir: &Path, clock: Clock) -> io::Result<Record> {
         fs::create_dir_all(dir)?;
         Ok(Record {
             dir: dir.to_path_buf(),
             last: Mutex::new((0, 0)),
+            clock,
         })
     }
 
@@ -127,9 +130,7 @@ impl Record {
 
     /// A ULID, later than every one made before it here.
     fn new_id(&self) -> String {
-        let ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis() as u64);
+        let ms = self.clock.millis();
         let mut last = self.last.lock().unwrap();
         let next = if ms > last.0 {
             let mut bytes = [0u8; 16];
@@ -180,10 +181,11 @@ mod tests {
     fn appends_and_reads_after_an_id() {
         let dir = std::env::temp_dir().join(format!("regisseur-events-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        let r = Record::open(&dir).unwrap();
+        let clock = Clock::fake();
+        let r = Record::open(&dir, clock.clone()).unwrap();
         let mut ids = Vec::new();
         for i in 0..4 {
-            let mut e = json!({"at": crate::now(), "event": "test", "n": i});
+            let mut e = json!({"at": clock.now(), "event": "test", "n": i});
             r.append(&mut e).unwrap();
             assert_eq!(e["v"], VERSION);
             ids.push(e["id"].as_str().unwrap().to_string());
@@ -197,7 +199,7 @@ mod tests {
         assert_eq!(n(r.read_after(None, 100).unwrap()), [0, 1, 2, 3]);
         assert_eq!(n(r.read_after(Some(&ids[1]), 100).unwrap()), [2, 3]);
         assert_eq!(n(r.read_after(None, 3).unwrap()), [0, 1, 2]);
-        assert_eq!(ulid_day(&ids[0]).as_deref(), Some(&crate::now()[..10]));
+        assert_eq!(ulid_day(&ids[0]).as_deref(), Some(&clock.now()[..10]));
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -205,7 +207,8 @@ mod tests {
     fn sums_what_a_ticket_spent() {
         let dir = std::env::temp_dir().join(format!("regisseur-spent-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        let r = Record::open(&dir).unwrap();
+        let clock = Clock::fake();
+        let r = Record::open(&dir, clock.clone()).unwrap();
         let at = "2026-01-02T03:04:05Z";
         for mut e in [
             json!({"at": at, "event": "turn.ended", "ticket": "a", "tokens": 10}),

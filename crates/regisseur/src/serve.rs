@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc, watch};
 
 use crate::author::{self, Op, Proposal};
+use crate::clock::Clock;
 use crate::control::{Ask, Shared};
 use crate::events::Record;
 use crate::github::{self, GitHub, Pull, Review};
@@ -132,9 +133,6 @@ struct Regisseur {
     /// Where the VMs' disks are, and the least free space parking needs.
     vm_dir: PathBuf,
     min_free: u64,
-    /// When the host booted, in epoch seconds: a VM stopped before it was
-    /// stopped by the reboot, and mime forgot it (its attachments are in /run).
-    boot: u64,
     refreshed: HashMap<String, Instant>,
     bots: HashMap<String, u64>,
     polled: Option<Instant>,
@@ -147,6 +145,10 @@ struct Regisseur {
     /// Every event, kept: the history behind follow.
     record: Arc<Record>,
     state_dir: PathBuf,
+    /// Where every decision by time reads it: the host's boot (a VM stopped
+    /// before it was stopped by the reboot, and mime forgot it: its
+    /// attachments are in /run) and the rest.
+    clock: Clock,
 }
 
 pub async fn serve(config: Config, paths: Paths) -> Result<(), String> {
@@ -157,8 +159,9 @@ pub async fn serve(config: Config, paths: Paths) -> Result<(), String> {
     let (reports, mut reports_rx) = mpsc::unbounded_channel::<Report>();
     let (asks, mut asks_rx) = mpsc::unbounded_channel::<Ask>();
     let (events, _) = broadcast::channel(1024);
+    let clock = Clock::real();
     let record = Arc::new(
-        Record::open(&paths.state.join("events"))
+        Record::open(&paths.state.join("events"), clock.clone())
             .map_err(|e| format!("{}/events: {e}", paths.state.display()))?,
     );
 
@@ -259,7 +262,7 @@ pub async fn serve(config: Config, paths: Paths) -> Result<(), String> {
         skipped: HashMap::new(),
         vm_dir: PathBuf::from(crate::parking::VM_DIR),
         min_free: crate::parking::MIN_FREE_BYTES,
-        boot: crate::parking::boot_time(),
+        clock: clock.clone(),
         refreshed: HashMap::new(),
         bots: HashMap::new(),
         polled: None,
@@ -430,7 +433,7 @@ impl Regisseur {
         if e["event"] == "error" && !self.first_said(&e) {
             return;
         }
-        e["at"] = json!(crate::now());
+        e["at"] = json!(self.clock.now());
         self.notice(&e);
         if let Err(err) = self.record.append(&mut e) {
             eprintln!("regisseur: couldn't record an event: {err}");
@@ -444,11 +447,11 @@ impl Regisseur {
     fn first_said(&self, e: &Value) -> bool {
         let key = format!("{}|{}|{}|{}", e["vm"], e["ticket"], e["repo"], e["error"]);
         let mut said = self.said.lock().unwrap();
-        if said.get(&key).is_some_and(|t| t.elapsed() < QUIET) {
+        if said.get(&key).is_some_and(|t| self.clock.since(*t) < QUIET) {
             return false;
         }
-        said.retain(|_, t| t.elapsed() < QUIET);
-        said.insert(key, Instant::now());
+        said.retain(|_, t| self.clock.since(*t) < QUIET);
+        said.insert(key, self.clock.instant());
         true
     }
 
@@ -670,7 +673,7 @@ impl Regisseur {
                 if nudge {
                     a.nudges += 1;
                 }
-                a.idle_since = Some(crate::epoch());
+                a.idle_since = Some(self.clock.epoch());
                 let (nudges, ticket, role, turn) =
                     (a.nudges, a.ticket.clone(), a.role.clone(), a.turns);
                 self.save(&vm);
@@ -729,7 +732,7 @@ impl Regisseur {
             }
             Report::Busy { vm } => {
                 self.asking.remove(&vm);
-                self.busy.insert(vm, Instant::now());
+                self.busy.insert(vm, self.clock.instant());
             }
             Report::WakeNeeded { vm } => {
                 match self.agents.get(&vm).map(|a| a.status.clone()) {
@@ -997,9 +1000,9 @@ impl Regisseur {
         let due = self
             .skipped
             .get(&a.vm)
-            .is_none_or(|t| t.elapsed() >= Duration::from_secs(600));
+            .is_none_or(|t| self.clock.since(*t) >= Duration::from_secs(600));
         if due {
-            self.skipped.insert(a.vm.clone(), Instant::now());
+            self.skipped.insert(a.vm.clone(), self.clock.instant());
             self.event(
                 json!({"event": "parking.skipped", "vm": a.vm, "ticket": a.ticket,
                 "role": a.role, "why": why, "reason": reason}),
@@ -1033,7 +1036,7 @@ impl Regisseur {
         };
         if let Err(e) = self.host.vm_stop(vm).await {
             self.event(json!({"event": "error", "vm": vm, "ticket": a.ticket, "error": format!("parking it: {e}")}));
-            self.busy.insert(vm.to_string(), Instant::now());
+            self.busy.insert(vm.to_string(), self.clock.instant());
             self.tell(vm, Control::Go);
             return;
         }
@@ -1049,9 +1052,9 @@ impl Regisseur {
             return;
         };
         a.status = Status::Parked;
-        a.parked_since = Some(crate::now());
+        a.parked_since = Some(self.clock.now());
         a.parked_reason = Some(why.to_string());
-        a.parked_at = Some(crate::epoch());
+        a.parked_at = Some(self.clock.epoch());
         let (ticket, role) = (a.ticket.clone(), a.role.clone());
         self.save(vm);
         self.event(json!({"event": "agent.parked", "vm": vm, "ticket": ticket, "role": role, "reason": why}));
@@ -1108,7 +1111,7 @@ impl Regisseur {
             }
             return Err(e);
         }
-        self.refreshed.insert(vm.to_string(), Instant::now());
+        self.refreshed.insert(vm.to_string(), self.clock.instant());
         let Some(agent) = self.agents.get_mut(vm) else {
             return Ok(());
         };
@@ -1116,9 +1119,9 @@ impl Regisseur {
         agent.parked_since = None;
         agent.parked_at = None;
         agent.status = Status::Active;
-        agent.woken_at = Some(crate::epoch());
+        agent.woken_at = Some(self.clock.epoch());
         // Idle from now: one woken for nothing parks again by its policy.
-        agent.idle_since = Some(crate::epoch());
+        agent.idle_since = Some(self.clock.epoch());
         let (ticket, role) = (agent.ticket.clone(), agent.role.clone());
         self.save(vm);
         self.wake_tries.remove(vm);
@@ -1170,7 +1173,7 @@ impl Regisseur {
             if self
                 .wake_tries
                 .get(&vm)
-                .is_some_and(|(_, not_before)| Instant::now() < *not_before)
+                .is_some_and(|(_, not_before)| self.clock.instant() < *not_before)
             {
                 continue;
             }
@@ -1194,11 +1197,11 @@ impl Regisseur {
                         .unwrap_or(WAKE_RETRY);
                     let wait = Duration::from_secs(wait);
                     self.wake_tries
-                        .insert(vm.clone(), (n, Instant::now() + wait));
+                        .insert(vm.clone(), (n, self.clock.instant() + wait));
                     if n == WAKE_TRIES {
                         // Not given up on: tried again, and shown to the human.
                         self.wake_failing
-                            .insert(vm.clone(), (crate::now(), e.clone()));
+                            .insert(vm.clone(), (self.clock.now(), e.clone()));
                         self.event(
                             json!({"event": "agent.wake-failing", "vm": vm, "ticket": a.ticket,
                             "error": e, "retry_seconds": WAKE_RETRY}),
@@ -1252,7 +1255,7 @@ impl Regisseur {
                 has_policy: inst.roles.get(&a.role).is_some_and(|r| r.parking.any()),
             })
             .collect();
-        if let Some(a) = crate::parking::to_make_room(&cands, crate::epoch()).cloned() {
+        if let Some(a) = crate::parking::to_make_room(&cands, self.clock.epoch()).cloned() {
             self.ask_to_park(&a, crate::parking::MAKING_ROOM);
         }
     }
@@ -1262,7 +1265,7 @@ impl Regisseur {
         let Some(inst) = self.instance.as_ref() else {
             return;
         };
-        let now = crate::epoch();
+        let now = self.clock.epoch();
         let due: Vec<(Agent, &'static str)> = self
             .agents
             .values()
@@ -1271,7 +1274,7 @@ impl Regisseur {
             .filter(|a| {
                 self.busy
                     .get(&a.vm)
-                    .is_none_or(|t| t.elapsed() >= Duration::from_secs(30))
+                    .is_none_or(|t| self.clock.since(*t) >= Duration::from_secs(30))
             })
             .filter_map(|a| {
                 let policy = &inst.roles.get(&a.role)?.parking;
@@ -1306,7 +1309,7 @@ impl Regisseur {
                 }
                 Status::Parked if stopped => {
                     let rebooted = a.parked_reason.as_deref() == Some(crate::parking::HOST_RESTART)
-                        || a.parked_at.is_none_or(|t| t < self.boot);
+                        || a.parked_at.is_none_or(|t| t < self.clock.boot());
                     if rebooted && !self.wakes.iter().any(|v| v == vm) {
                         self.wakes.push(vm.to_string());
                     }
@@ -1473,7 +1476,10 @@ impl Regisseur {
         if let Ok(t) = ticket::parse(&id, &content) {
             self.tickets.insert(id.clone(), Ok(t));
         }
-        let first_seen = self.known.get(&id).map_or(crate::epoch(), |k| k.first_seen);
+        let first_seen = self
+            .known
+            .get(&id)
+            .map_or(self.clock.epoch(), |k| k.first_seen);
         self.known.insert(
             id.clone(),
             Known {
@@ -1605,8 +1611,8 @@ impl Regisseur {
     }
 
     async fn reconcile(&mut self) {
-        if self.polled.is_none_or(|p| p.elapsed() >= POLL) {
-            self.polled = Some(Instant::now());
+        if self.polled.is_none_or(|p| self.clock.since(p) >= POLL) {
+            self.polled = Some(self.clock.instant());
             self.poll().await;
         }
         match self.host.vms().await {
@@ -1949,7 +1955,7 @@ impl Regisseur {
     /// The human may queue, hold back or cancel a ticket; any other change
     /// to its state is put back, with why.
     async fn check_human_changes(&mut self) {
-        let now = crate::epoch();
+        let now = self.clock.epoch();
         let ids: Vec<String> = self.tickets.keys().cloned().collect();
         for id in ids {
             let Some(Ok(t)) = self.tickets.get(&id).cloned() else {
@@ -2069,7 +2075,7 @@ impl Regisseur {
                 // Looking again after GitHub's lag: not before it's time.
                 let looked = self.lag.get(&a.vm).cloned();
                 if looked.as_ref().is_some_and(|(id, _, at)| {
-                    *id == ready.id && at.elapsed() < lifecycle::LOOK_EVERY
+                    *id == ready.id && self.clock.since(*at) < lifecycle::LOOK_EVERY
                 }) {
                     return Ok(());
                 }
@@ -2081,7 +2087,7 @@ impl Regisseur {
                         lifecycle::Verdict::Wait => {
                             // The rest of the pass goes on; a timer wakes the loop.
                             self.lag
-                                .insert(a.vm.clone(), (ready.id.clone(), n, Instant::now()));
+                                .insert(a.vm.clone(), (ready.id.clone(), n, self.clock.instant()));
                             let tick = self.wake.clone();
                             tokio::spawn(async move {
                                 tokio::time::sleep(lifecycle::LOOK_EVERY).await;
@@ -2264,7 +2270,7 @@ impl Regisseur {
         let first_seen = self
             .known
             .get(&t.id)
-            .map_or(crate::epoch(), |k| k.first_seen);
+            .map_or(self.clock.epoch(), |k| k.first_seen);
         let from = self
             .known
             .insert(t.id.clone(), Known { state, first_seen })
@@ -2392,7 +2398,7 @@ impl Regisseur {
             parked_at: None,
             idle_since: None,
             woken_at: None,
-            started: crate::now(),
+            started: self.clock.now(),
         };
         self.agents.insert(vm.clone(), agent);
         self.save(&vm);
@@ -2458,7 +2464,7 @@ impl Regisseur {
             self.block(&vm, "spawn-failed", reason.clone());
             return self.set_blocked(t, "spawn-failed", None, reason).await;
         }
-        self.refreshed.insert(vm.clone(), Instant::now());
+        self.refreshed.insert(vm.clone(), self.clock.instant());
         self.start_runner(&vm).await?;
         self.set(
             t,
@@ -2547,6 +2553,7 @@ impl Regisseur {
             ctl,
             parked,
             hold: Default::default(),
+            clock: self.clock.clone(),
         };
         self.runners.insert(vm.to_string(), stop);
         self.ctls.insert(vm.to_string(), ctl_tx);
@@ -2581,7 +2588,7 @@ impl Regisseur {
                 && self
                     .refreshed
                     .get(&a.vm)
-                    .is_none_or(|t| t.elapsed() >= REFRESH);
+                    .is_none_or(|t| self.clock.since(*t) >= REFRESH);
             if due {
                 let first = !self.refreshed.contains_key(&a.vm);
                 let app = match self.role_app(&a.role) {
@@ -2597,7 +2604,7 @@ impl Regisseur {
                     .await
                 {
                     Ok(()) => {
-                        self.refreshed.insert(a.vm.clone(), Instant::now());
+                        self.refreshed.insert(a.vm.clone(), self.clock.instant());
                     }
                     Err(e) => self.event(json!({"event": "error", "vm": a.vm, "error": format!("refreshing its credentials: {e}")})),
                 }
@@ -2753,6 +2760,7 @@ mod tests {
         let (tx, _rx) = mpsc::unbounded_channel::<Event>();
         let (reports, _rr) = mpsc::unbounded_channel::<Report>();
         let (events, _) = broadcast::channel(16);
+        let clock = Clock::fake();
         let mut r = Regisseur {
             gh: GitHub::new("app", host.clone()),
             host,
@@ -2781,7 +2789,7 @@ mod tests {
             skipped: HashMap::new(),
             vm_dir: PathBuf::from(crate::parking::VM_DIR),
             min_free: crate::parking::MIN_FREE_BYTES,
-            boot: 0,
+            clock: clock.clone(),
             refreshed: HashMap::new(),
             bots: HashMap::new(),
             polled: None,
@@ -2789,7 +2797,7 @@ mod tests {
             notices: Default::default(),
             reports,
             events,
-            record: Arc::new(Record::open(&dir.join("events")).unwrap()),
+            record: Arc::new(Record::open(&dir.join("events"), clock.clone()).unwrap()),
             state_dir: dir.clone(),
         };
         let file = dir.join("d.md");
@@ -2817,6 +2825,7 @@ mod tests {
         let (tx, _rx) = mpsc::unbounded_channel::<Event>();
         let (reports, _rr) = mpsc::unbounded_channel::<Report>();
         let (events, mut sub) = broadcast::channel(16);
+        let clock = Clock::fake();
         let mut r = Regisseur {
             gh: GitHub::new("app", host.clone()),
             host,
@@ -2845,7 +2854,7 @@ mod tests {
             skipped: HashMap::new(),
             vm_dir: PathBuf::from(crate::parking::VM_DIR),
             min_free: crate::parking::MIN_FREE_BYTES,
-            boot: 0,
+            clock: clock.clone(),
             refreshed: HashMap::new(),
             bots: HashMap::new(),
             polled: None,
@@ -2853,7 +2862,7 @@ mod tests {
             notices: Default::default(),
             reports,
             events,
-            record: Arc::new(Record::open(&dir.join("events")).unwrap()),
+            record: Arc::new(Record::open(&dir.join("events"), clock.clone()).unwrap()),
             state_dir: dir.clone(),
         };
         let a = Agent {
@@ -3104,6 +3113,7 @@ mod tests {
         let (tx, _rx) = mpsc::unbounded_channel::<Event>();
         let (reports, _rr) = mpsc::unbounded_channel::<Report>();
         let (events, sub) = broadcast::channel(64);
+        let clock = Clock::fake();
         let mut r = Regisseur {
             gh: GitHub::new("app", host.clone()),
             host,
@@ -3132,7 +3142,7 @@ mod tests {
             skipped: HashMap::new(),
             vm_dir: PathBuf::from(crate::parking::VM_DIR),
             min_free: crate::parking::MIN_FREE_BYTES,
-            boot: 0,
+            clock: clock.clone(),
             refreshed: HashMap::new(),
             bots: HashMap::new(),
             polled: None,
@@ -3140,7 +3150,7 @@ mod tests {
             notices: Default::default(),
             reports,
             events,
-            record: Arc::new(Record::open(&dir.join("events")).unwrap()),
+            record: Arc::new(Record::open(&dir.join("events"), clock.clone()).unwrap()),
             state_dir: dir.clone(),
         };
         r.agents.insert("v".into(), test_agent());
