@@ -225,9 +225,9 @@ the design left open:
   `github.com:443` and `api.github.com:443`, and no Claude credential, so regisseur would block the
   ticket (`role lead's allow rules give no credential claude`). They are the worker's, with the
   `@claude`, `@github-git` and `@github-api` credentials (`delivers = "messages"` doesn't change
-  what the harness needs). The channels are as designed. `answer` and `progress` aren't regisseur's
-  own types: the instance defines them in `[mime.types]`, and `notify-proposer` sends `progress`
-  with a body of `{"text": "..."}`, so the instance's schema for it must accept that.
+  what the harness needs). The channels are as designed. `question`, `answer` and `progress` are
+  regisseur's own types, with fixed schemas (`text` required): an instance names them in channels
+  and can't define them.
 - **What it needs to load.** A `messages` role needs `system → lead: task`, and nothing of the
   pull request's channels (`not-ready`, `ready-for-review`). An instance that enables
   `notify-proposer` needs `system → <role>: progress` for each role that may propose (that has
@@ -386,8 +386,7 @@ types = ["task", "proposed", "progress"]
 ```
 
 and `notify-proposer` among `[regisseur]`'s rules. Instance configuration lives outside this repo,
-as always; this is the shape, not a file to copy. `answer` and `progress` are the instance's own
-types, in `[mime.types]`, as for any role.
+as always; this is the shape, not a file to copy. `answer` and `progress` are regisseur's own types, named in channels as for any role.
 
 ### regisseur
 

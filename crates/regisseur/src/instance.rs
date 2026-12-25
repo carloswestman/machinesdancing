@@ -19,6 +19,9 @@ pub const BUILTIN: &[(&str, &str)] = &[
     ("not-ready", include_str!("../types/not-ready.json")),
     ("review", include_str!("../types/review.json")),
     ("note", include_str!("../types/note.json")),
+    ("question", include_str!("../types/question.json")),
+    ("answer", include_str!("../types/answer.json")),
+    ("progress", include_str!("../types/progress.json")),
     ("reply", include_str!("../types/reply.json")),
     ("conflict", include_str!("../types/conflict.json")),
     (
@@ -31,6 +34,9 @@ pub const BUILTIN: &[(&str, &str)] = &[
         include_str!("../types/propose-review.json"),
     ),
 ];
+
+/// Role names the platform keeps for itself: they are mime's own parties.
+pub const RESERVED_ROLES: &[&str] = &["human", "system", "barre"];
 
 /// The rules there are: an event, and the built-in action it may trigger,
 /// with the message type the action sends to the role
@@ -332,7 +338,51 @@ impl Instance {
         Ok(inst)
     }
 
+    /// Everything wrong with the instance that needs no files: platform
+    /// types an instance defines, reserved role names, and credentials a
+    /// role's `allow` lacks. All of them, so `regisseur check` reports the lot.
+    fn setup_problems(&self) -> Vec<String> {
+        let mut out = vec![];
+        if let Some(mime) = &self.mime {
+            for t in mime.types.keys() {
+                if BUILTIN.iter().any(|(b, _)| b == t) {
+                    out.push(format!("{t} is a platform type; remove it from mime/types"));
+                }
+            }
+        }
+        for (name, role) in &self.roles {
+            if RESERVED_ROLES.contains(&name.as_str()) {
+                out.push(format!(
+                    "role name {name} is reserved ({}): rename the role",
+                    RESERVED_ROLES.join(", ")
+                ));
+            }
+            let mut needs: Vec<String> = match crate::harness::Harness::get(&role.harness) {
+                Ok(h) => h.credentials,
+                Err(e) => {
+                    out.push(format!("role {name}: {e}"));
+                    vec![]
+                }
+            };
+            if role.delivers == "pull-request" {
+                needs.extend(["github-git".into(), "github-api".into()]);
+            }
+            for c in needs {
+                if !role.allow.iter().any(|a| a.ends_with(&format!("@{c}"))) {
+                    out.push(format!(
+                        "role {name}'s allow rules give no credential {c} (NAME@{c})"
+                    ));
+                }
+            }
+        }
+        out
+    }
+
     fn check(&self) -> Result<(), String> {
+        let problems = self.setup_problems();
+        if !problems.is_empty() {
+            return Err(problems.join("\n"));
+        }
         let settings = self
             .regisseur
             .as_ref()
@@ -369,13 +419,6 @@ impl Instance {
             .mime
             .as_ref()
             .ok_or("no [mime] section: regisseur's agents are on the bus")?;
-        for t in mime.types.keys() {
-            if BUILTIN.iter().any(|(b, _)| b == t) {
-                return Err(format!(
-                    "[mime.types] defines {t}, which is regisseur's own: name it in channels only"
-                ));
-            }
-        }
         for (name, role) in &self.roles {
             if !crate::is_name(name) {
                 return Err(format!("bad role name: {name}"));
@@ -752,7 +795,7 @@ mod tests {
     pub fn sample(dir: &Path, types: &str, extra: &str) -> Result<Instance, String> {
         std::fs::create_dir_all(dir.join("mime")).unwrap();
         std::fs::write(
-            dir.join("mime/question.json"),
+            dir.join("mime/ask.json"),
             r#"{"type": "object", "required": ["text"]}"#,
         )
         .unwrap();
@@ -764,7 +807,7 @@ name = "example"
 
 [roles.worker]
 github_app = "example-worker"
-allow = ["api.anthropic.com@claude"]
+allow = ["api.anthropic.com@claude", "github.com@github-git", "api.github.com@github-api"]
 
 [[repos]]
 url = "https://github.com/o/r"
@@ -775,13 +818,13 @@ work = "https://github.com/o/work"
 github_app = "example-regisseur"
 
 [mime.types]
-question = "mime/question.json"
+ask = "mime/ask.json"
 {types}
 
 [[mime.channels]]
 from = "worker"
 to = "human"
-types = ["question"]
+types = ["ask"]
 {extra}
 "#
             ),
@@ -832,7 +875,7 @@ types = ["ready-for-review"]
         assert_eq!(w["drafts"], 3);
         assert!(w["instructions"].as_str().unwrap().len() > 10);
         assert_eq!(v["channels"][0]["from"], "worker");
-        assert_eq!(v["types"], json!(["question"]));
+        assert_eq!(v["types"], json!(["ask"]));
         assert!(v["warnings"].is_array());
         // The credential is named; no host path is anywhere in it.
         let text = v.to_string();
@@ -872,17 +915,17 @@ types = ["ready-for-review"]
         let inst = sample(&dir, "", SYSTEM).unwrap();
         assert!(inst.description_warnings().is_empty());
         std::fs::write(
-            dir.join("mime/question.json"),
+            dir.join("mime/ask.json"),
             r#"{"type": "object", "properties": {"text": {"type": "string"}, "ok": {"description": "d", "type": "string"}}}"#,
         )
         .unwrap();
         let w = Instance::load(&dir).unwrap().description_warnings();
         assert_eq!(w.len(), 1, "{w:?}");
         assert!(
-            w[0].contains("type question") && w[0].contains("field text"),
+            w[0].contains("type ask") && w[0].contains("field text"),
             "{w:?}"
         );
-        assert!(w[0].contains("question.json"), "{w:?}");
+        assert!(w[0].contains("ask.json"), "{w:?}");
     }
 
     #[test]
@@ -902,28 +945,28 @@ types = ["ready-for-review"]
         let inst = sample(&dir, "", SYSTEM).unwrap();
         let w = inst.headline_warnings();
         assert!(
-            w.iter().any(|w| w.contains("type question: no x-headline")),
+            w.iter().any(|w| w.contains("type ask: no x-headline")),
             "{w:?}"
         );
         std::fs::write(
-            dir.join("mime/question.json"),
+            dir.join("mime/ask.json"),
             r#"{"x-headline": "nope", "type": "object", "properties": {"text": {"type": "string"}}}"#,
         )
         .unwrap();
         let w = Instance::load(&dir).unwrap().headline_warnings();
         assert!(
             w.iter()
-                .any(|w| w.contains("type question") && w.contains("not a field")),
+                .any(|w| w.contains("type ask") && w.contains("not a field")),
             "{w:?}"
         );
         std::fs::write(
-            dir.join("mime/question.json"),
+            dir.join("mime/ask.json"),
             r#"{"x-headline": "text", "type": "object", "properties": {"text": {"type": "string"}}}"#,
         )
         .unwrap();
         let inst = Instance::load(&dir).unwrap();
         assert!(inst.headline_warnings().is_empty());
-        assert!(inst.all_types().unwrap()["question"].is_object());
+        assert!(inst.all_types().unwrap()["ask"].is_object());
     }
 
     #[test]
@@ -988,7 +1031,7 @@ types = ["ready-for-review"]
         assert_eq!(inst.roles["worker"].budget.turns, 30);
         let c = inst.mime_config("worker").unwrap();
         assert_eq!(c["channels"].as_array().unwrap().len(), 3);
-        assert_eq!(c["types"]["question"]["required"][0], "text");
+        assert_eq!(c["types"]["ask"]["required"][0], "text");
         assert_eq!(c["types"]["task"]["title"], "task");
         assert_eq!(
             inst.assign(None, None).unwrap(),
@@ -1000,9 +1043,17 @@ types = ["ready-for-review"]
         // A missing channel is named.
         let e = sample(&dir, "", "").unwrap_err();
         assert!(e.contains("from system to worker carrying task"), "{e}");
-        // regisseur's own types can't be redefined.
-        let e = sample(&dir, "task = \"mime/question.json\"", SYSTEM).unwrap_err();
-        assert!(e.contains("regisseur's own"), "{e}");
+        // regisseur's own types can't be redefined, the ones agents talk
+        // with (question, answer, progress) included.
+        for t in ["task", "question", "answer", "progress"] {
+            let e = sample(&dir, &format!("{t} = \"mime/ask.json\""), SYSTEM).unwrap_err();
+            assert!(
+                e.contains(&format!(
+                    "{t} is a platform type; remove it from mime/types"
+                )),
+                "{e}"
+            );
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1026,7 +1077,7 @@ types = ["ready-for-review"]
 [roles.lead]
 delivers = "messages"
 github_app = "example-lead"
-allow = ["api.anthropic.com@claude"]
+allow = ["api.anthropic.com@claude", "github.com@github-git", "api.github.com@github-api"]
 drafts = 20
 
 [[mime.channels]]
@@ -1047,13 +1098,8 @@ types = ["propose-ticket"]
     #[test]
     fn a_role_that_delivers_messages_needs_its_task_and_no_pull_request_channels() {
         let dir = std::env::temp_dir().join(format!("regisseur-lead-{}", std::process::id()));
-        let with = |lead: &str, rules: &str| {
-            sample(
-                &dir,
-                "progress = \"mime/question.json\"",
-                &format!("{SYSTEM}{LEAD}{lead}{rules}"),
-            )
-        };
+        let with =
+            |lead: &str, rules: &str| sample(&dir, "", &format!("{SYSTEM}{LEAD}{lead}{rules}"));
         // Its task and what it's told of its proposals: loads, with no
         // not-ready or ready-for-review channel.
         let inst = with(&to_lead("\"task\", \"proposed\""), "").unwrap();
@@ -1112,7 +1158,7 @@ types = ["propose-ticket"]
         let with = |worker: &str, lead: &str| {
             sample(
                 &dir,
-                "progress = \"mime/question.json\"",
+                "",
                 &format!(
                     "{SYSTEM}{LEAD}{ALL_RULES}{}{}",
                     to_worker(worker),
@@ -1144,6 +1190,56 @@ types = ["propose-ticket"]
             ),
             "{e}"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_role_must_have_what_it_needs_and_a_name_that_is_free() {
+        let dir = std::env::temp_dir().join(format!("regisseur-needs-{}", std::process::id()));
+        // The sample's worker has everything; take its credentials away.
+        let bare = |a: &str| {
+            let _ = sample(&dir, "", SYSTEM);
+            let t = std::fs::read_to_string(dir.join("instance.toml")).unwrap();
+            let t = t.replace(
+                r#"allow = ["api.anthropic.com@claude", "github.com@github-git", "api.github.com@github-api"]"#,
+                a,
+            );
+            std::fs::write(dir.join("instance.toml"), t).unwrap();
+            Instance::load(&dir)
+        };
+        let e = bare(r#"allow = ["api.anthropic.com@claude", "api.github.com@github-api"]"#)
+            .unwrap_err();
+        assert!(e.contains("role worker") && e.contains("github-git"), "{e}");
+        let e =
+            bare(r#"allow = ["github.com@github-git", "api.github.com@github-api"]"#).unwrap_err();
+        assert!(e.contains("role worker") && e.contains("claude"), "{e}");
+        // Every missing one is reported, not the first only.
+        let e = bare("allow = []").unwrap_err();
+        assert!(
+            e.contains("claude") && e.contains("github-git") && e.contains("github-api"),
+            "{e}"
+        );
+        // A role that delivers messages needs no GitHub credentials.
+        let lead = LEAD.replace(
+            r#", "github.com@github-git", "api.github.com@github-api""#,
+            "",
+        );
+        let inst = sample(
+            &dir,
+            "",
+            &format!("{SYSTEM}{lead}{}", to_lead("\"task\", \"proposed\"")),
+        );
+        assert!(inst.is_ok(), "{inst:?}");
+        let t = std::fs::read_to_string(dir.join("instance.toml")).unwrap();
+        for name in RESERVED_ROLES {
+            std::fs::write(
+                dir.join("instance.toml"),
+                t.replace("[roles.lead]", &format!("[roles.{name}]")),
+            )
+            .unwrap();
+            let e = Instance::load(&dir).unwrap_err();
+            assert!(e.contains(&format!("role name {name} is reserved")), "{e}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

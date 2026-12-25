@@ -151,9 +151,6 @@ github_app = "example-regisseur"
 max_agents = MAX
 RULE
 [mime.types]
-question = "mime/q.json"
-progress = "mime/q.json"
-answer = "mime/q.json"
 
 [[mime.channels]]
 from = "worker"

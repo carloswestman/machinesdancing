@@ -2941,14 +2941,7 @@ impl Regisseur {
         let harness = Harness::get(&r.harness)?;
         let budget = r.budget.clone();
         let app = r.github_app.clone().unwrap();
-        let mut needs: Vec<String> = harness.credentials.clone();
-        needs.extend(["github-git".into(), "github-api".into()]);
-        for c in &needs {
-            if !r.allow.iter().any(|a| a.ends_with(&format!("@{c}"))) {
-                let e = format!("role {role}'s allow rules give no credential {c} (NAME@{c})");
-                return self.set_blocked(t, "spawn-failed", None, e).await;
-            }
-        }
+        // The credentials the role needs were checked when the instance loaded.
         let config = inst.mime_config(&role)?;
         let rules = r.allow.clone();
         let work_url = self.work_url().unwrap_or_default();

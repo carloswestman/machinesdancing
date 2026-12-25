@@ -68,7 +68,7 @@ const HINTS: Record<string, string> = {
 };
 
 /** What's wrong with the fields, by field, against `$defs/authored` of ticket.json; empty if nothing. An empty repo or role is left out, so it isn't checked. */
-export function problems(f: Fields): Problems {
+export function problems(f: Fields, c?: Choices): Problems {
   const out: Problems = {};
   const set = (k: keyof Fields, m: string | undefined) => {
     if (m) out[k] = m;
@@ -78,6 +78,7 @@ export function problems(f: Fields): Problems {
   if (f.title.trim() === "" && !out.title) out.title = "the title is required";
   if (f.repo !== "") set("repo", check("repo", f.repo, HINTS.repo));
   if (f.role !== "") set("role", check("role", f.role, HINTS.role));
+  else if (roleChoices(c).pick) out.role = "the role is required: pick one";
   if (new TextEncoder().encode(f.text).length > MAX_TEXT) out.text = `the text is over ${MAX_TEXT / 1024} KiB`;
   return out;
 }
@@ -110,15 +111,32 @@ export function render(f: Fields, state: "draft" | "queued", origin?: string | n
   return out;
 }
 
-/** The repos a role works on, or all the instance's if no role is chosen. */
+/** The roles a ticket form can write for: those that deliver a pull request. A role that delivers messages is started from the Lead tab. */
+export function ticketRoles(c: Choices | undefined): Choices["roles"] {
+  return (c?.roles ?? []).filter((r) => r.delivers !== "messages");
+}
+
+/**
+ * What the form offers for the role. `form`: whether there is a ticket form at all (not when every role
+ * delivers messages). `roles`: the roles to pick from. `any`: whether "any (regisseur picks)" is offered,
+ * which works only with exactly one role that delivers a pull request; with several, one must be picked.
+ */
+export function roleChoices(c: Choices | undefined): { form: boolean; roles: string[]; any: boolean; pick: boolean } {
+  if (!c) return { form: true, roles: [], any: true, pick: false };
+  const roles = ticketRoles(c).map((r) => r.role);
+  return { form: roles.length > 0, roles, any: roles.length === 1, pick: roles.length > 1 };
+}
+
+/** The repos a role works on, or all those of the roles a ticket can go to if no role is chosen. */
 export function reposFor(c: Choices | undefined, role: string): string[] {
-  const roles = (c?.roles ?? []).filter((r) => !role || r.role === role);
+  const roles = (c?.roles ?? []).filter((r) => (role ? r.role === role : r.delivers !== "messages"));
   return [...new Set(roles.flatMap((r) => r.repos))];
 }
 
-/** Whether the form asks for repo and role: only an instance with more than one of either. */
+/** Whether the form asks for repo and role: a role when several deliver a pull request (it must be picked) or the instance has others, a repo when the chosen role, or the only one, has several. */
 export function asksWhere(c: Choices | undefined): { role: boolean; repo: boolean } {
-  const roles = c?.roles ?? [];
   const repos = reposFor(c, "");
-  return { role: roles.length > 1, repo: repos.length > 1 };
+  const r = roleChoices(c);
+  // With one such role the form still shows the choice when the instance has other roles, as it always did.
+  return { role: r.pick || (r.any && (c?.roles.length ?? 0) > 1), repo: repos.length > 1 };
 }

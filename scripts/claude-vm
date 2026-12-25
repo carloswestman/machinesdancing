@@ -89,9 +89,9 @@ read -ra extra <<<"${CLAUDE_VM_ALLOW:-}"
 app="" mime_config="" wait_after=()
 if [[ -n ${MD_INSTANCE:-} ]]; then
   # The instance's choice of role, repo, App and rules, as shell assignments.
-  chosen=$(python3 - "$MD_INSTANCE/instance.toml" "$role" "$repo" <<'EOF'
+  chosen=$(python3 - "$MD_INSTANCE/instance.toml" "$role" "$repo" "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" <<'EOF'
 import json, os, shlex, sys, tomllib
-path, role, repo = sys.argv[1:]
+path, role, repo, root = sys.argv[1:]
 def fail(msg):
     sys.exit(f"claude-vm: {path}: {msg}")
 try:
@@ -139,9 +139,15 @@ if bus:
     ]
     schemas = {}
     for t in sorted({t for c in channels for t in c["types"]}):
-        if t not in types:
+        # The platform's own types (question, answer, progress, note, ...) are
+        # regisseur's: their schemas are in this repo, not the instance's.
+        own = os.path.join(root, "crates", "regisseur", "types", t + ".json")
+        if t in types:
+            file = os.path.join(os.path.dirname(os.path.abspath(path)), types[t])
+        elif os.path.exists(own):
+            file = own
+        else:
             fail(f"a mime channel carries {t}, which isn't in [mime.types]")
-        file = os.path.join(os.path.dirname(os.path.abspath(path)), types[t])
         try:
             with open(file) as f:
                 schemas[t] = json.load(f)

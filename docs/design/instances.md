@@ -54,6 +54,17 @@ roles = ["worker"]
 
 - `roles.<name>.allow` is a list of barre rules, in barre's syntax (`name[:ports][@credential]`):
   `@credential` names a credential barre sets on that name's requests, which the host supplies.
+- A role is checked when the instance loads (`regisseur check` reports every problem, not the
+  first): its `allow` must give the credentials it needs (`@claude` for the claude-code harness;
+  `@github-git` and `@github-api` for a role that delivers a pull request), and its name can't be
+  `human`, `system` or `barre`, which are mime's own parties.
+- `question`, `answer` and `progress` are platform types, like `note`: named in channels, with
+  schemas fixed by regisseur (`text` required; `question` may also carry `options`). Defining one in
+  `[mime.types]` is an error: "question is a platform type; remove it from mime/types".
+- The web app takes roles as the instance has them: a role that delivers `messages` gets a panel in
+  the Lead tab (the tab is hidden with none) and is drawn as a lead in the graph, tagged with its own
+  name; the New ticket form offers the roles that deliver a pull request, with "any" only when there
+  is exactly one.
 - `roles.<name>.github_app` names the GitHub App the role acts as.
 - `repos` lists the repos the instance works on, and which roles may work on each.
 
@@ -65,8 +76,7 @@ in the instance, and the channels between roles, `human` and `system`:
 wait_after = ["question"]            # optional; claude-vm waits for an answer after these
 
 [mime.types]
-question = "mime/question.json"
-answer = "mime/answer.json"
+# only the instance's own types; question, answer and progress are regisseur's
 
 [[mime.channels]]
 from = "worker"
@@ -100,7 +110,7 @@ schemas of the types they carry. Without a `[mime]` section, VMs aren't on the b
 
 For regisseur ([regisseur.md](regisseur.md#configuration)), the work repo, regisseur's App, and
 channels with `system`, which carry regisseur's own types (`task`, `not-ready`,
-`ready-for-review`, `propose-ticket`, `propose-review`, `proposed`, and `note` and `reply` above): they're named in channels, never in `[mime.types]`. `claude-vm` leaves
+`ready-for-review`, `propose-ticket`, `propose-review`, `proposed`, and `note` and `reply` above), and those agents talk with the human in: `question`, `answer` and `progress`. They're named in channels, never in `[mime.types]`. `claude-vm` leaves
 channels with `system` out, since nothing answers there without regisseur.
 
 ```toml

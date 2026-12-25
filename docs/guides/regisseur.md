@@ -123,13 +123,13 @@ types = ["task", "not-ready", "review", "conflict"]
 request), done, blocked, cancelled, or a draft discarded, the agent still running gets a `progress`
 from `system`, a sentence with the ticket's file and pull request in `refs`. It needs a channel
 `system → ROLE` carrying `progress` for each role that can propose, and the instance doesn't load
-without it. `progress` is the instance's own type; its schema has to accept `{"text": "..."}`.
+without it. `progress` is regisseur's own type, with a required `text`.
 
 ## Message types and their schemas
 
 Each message type's schema is the one place its fields are described. regisseur's own types
 (`task`, `ready-for-review`, `note`, ...) live in `crates/regisseur/types/`; the instance's own
-(like `progress`) are the files named in its `[mime.types]`. **Every field needs a `description`**:
+(none are needed to start) are the files named in its `[mime.types]`. **Every field needs a `description`**:
 agents read it, with `mime types TYPE` and in the error of a refused message, and the worker
 preamble's list of `ready-for-review`'s fields is generated from it. `regisseur check` warns, naming
 the type, the field and the file, for each field of a type a channel carries that has none; it's a

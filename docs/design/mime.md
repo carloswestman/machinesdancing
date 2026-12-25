@@ -131,10 +131,10 @@ An endpoint is a sender or recipient: an agent (by its VM id, in a role), `human
 ```toml
 # In instance.toml, given to mime per VM when it's set up.
 [mime.types]
-question = "mime/question.json"            # JSON Schema files, in the instance repo
-answer = "mime/answer.json"
-progress = "mime/progress.json"
-ready-for-review = "mime/ready-for-review.json"
+# JSON Schema files, in the instance repo, for the instance's own types.
+# (What mime serves for question, answer, progress, ready-for-review ... is
+# regisseur's: it adds those types, with fixed schemas, to the config.)
+handoff = "mime/handoff.json"
 
 [[mime.channels]]
 from = "worker"

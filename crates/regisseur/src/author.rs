@@ -381,11 +381,11 @@ name = "example"
 
 [roles.worker]
 github_app = "example-worker"
-allow = ["api.anthropic.com@claude"]
+allow = ["api.anthropic.com@claude", "github.com@github-git", "api.github.com@github-api"]
 
 [roles.other]
 github_app = "example-other"
-allow = ["api.anthropic.com@claude"]
+allow = ["api.anthropic.com@claude", "github.com@github-git", "api.github.com@github-api"]
 
 [[repos]]
 url = "https://github.com/o/r"
@@ -400,7 +400,6 @@ work = "https://github.com/o/work"
 github_app = "example-regisseur"
 
 [mime.types]
-question = "mime/q.json"
 
 [[mime.channels]]
 from = "worker"

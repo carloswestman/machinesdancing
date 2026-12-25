@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { leadProposed, leadId, leadLine, leadRole, leadStatus, isLeadTicket, runningLead, slotLine, startBody, withoutRunningLead } from "./lead.ts";
+import { leadRoles, hasLeadTab, runningLeads, leadProposed, leadId, leadLine, leadRole, leadStatus, isLeadTicket, runningLead, slotLine, startBody, withoutRunningLead } from "./lead.ts";
 import type { Agent, Ticket } from "./model.ts";
 
 const choices = { roles: [{ role: "worker", repos: ["o/r"], delivers: "pull-request" }, { role: "lead", repos: ["o/r"], delivers: "messages" }] };
@@ -70,4 +70,27 @@ test("the slot line: the slot it holds, the queue, and the hint only when someth
   assert.equal(slotLine({ max: null, used: 1 }, []), "holds 1 slot");
   assert.equal(slotLine({ max: 2, used: 2 }, ["a"]), "holds 1 of 2 slots · 1 ticket queued · Close the lead to free its slot");
   assert.equal(slotLine({ max: 2, used: 2 }, ["a", "b", "c"]), "holds 1 of 2 slots · 3 tickets queued · Close the lead to free its slot");
+});
+
+const two = { roles: [{ role: "builder", repos: ["o/r"], delivers: "pull-request" }, { role: "coordinator", repos: ["o/r"], delivers: "messages" }, { role: "planner", repos: ["o/r"], delivers: "messages" }] };
+
+test("every role that delivers messages has its own lead, by what it delivers and not by name", () => {
+  assert.deepEqual(leadRoles(two), ["coordinator", "planner"]);
+  assert.deepEqual(leadRoles(undefined), []);
+  const list = [lead({ ticket: "c1", role: "coordinator" }), lead({ ticket: "p1", role: "planner" }), work({ role: "builder" }), lead({ ticket: "old", role: "planner", state: "done" })];
+  assert.deepEqual(runningLeads(list, two).map((t) => t.ticket), ["c1", "p1"]);
+  assert.equal(runningLead(list, two, "planner")?.ticket, "p1");
+  assert.equal(runningLead(list, two, "coordinator")?.ticket, "c1");
+  assert.deepEqual(withoutRunningLead(list, two).map((t) => t.ticket), ["w1", "old"]);
+  assert.equal(isLeadTicket(lead({ role: "lead" }), { roles: [...two.roles, { role: "lead", repos: [], delivers: "pull-request" }] }), false, "a role called lead that delivers a pull request");
+  // Start is for the role asked.
+  assert.equal(startBody("hi", two, new Date(Date.UTC(2026, 11, 3, 20, 31)), "planner")?.role, "planner");
+  assert.equal(startBody("hi", two, new Date(Date.UTC(2026, 11, 3, 20, 31)), "planner")?.id, "planner-1203-2031");
+  assert.equal(startBody("hi", choices, new Date(Date.UTC(2026, 11, 3, 20, 31)))?.id, "lead-1203-2031");
+});
+
+test("the Lead tab is hidden only when the instance is known to have no messages role", () => {
+  assert.equal(hasLeadTab(undefined), true);
+  assert.equal(hasLeadTab(two), true);
+  assert.equal(hasLeadTab({ roles: [{ role: "builder", repos: [] }] }), false);
 });
