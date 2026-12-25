@@ -153,6 +153,14 @@ host, jete, barre, the relay and the guest image, and no regisseur, mime service
 reach the other by the name in `md_ssh_host` (default `ansible_host`). Run `site.yml` for both hosts in one
 play, so the keys one host makes are there for the other. Design: `docs/design/pool.md`.
 
+**Names and addresses.** The home host must resolve each other host's `md_ssh_host` (default `ansible_host`)
+to an IPv4 address when you deploy, with whatever resolver it uses (systemd-resolved, dnsmasq, `/etc/hosts`,
+Tailscale's MagicDNS). Or set `md_ssh_host` to the address. The deploy looks each one up once, on the home host,
+and fails naming the host if it can't. Nothing looks names up while the system runs. The web app's unit
+does no DNS: it connects to those addresses, and `known_hosts` pins each host's key under its name and its
+address. So if a host's address changes (a DHCP lease, say; tailnet addresses don't change on their own),
+deploy again. IPv6-only pools aren't supported: the lookup and the web app's unit are IPv4.
+
 If your hosts' sshd restricts who may log in (`AllowUsers`, `AllowGroups`), it has to admit `regisseur` and
 `agent-credentials` on each remote host and `mime-relay` on the home host. The pool role adds a drop-in on
 each remote host (`ClientAliveInterval 5`, `ClientAliveCountMax 3` for `regisseur`) so a dead link ends the
