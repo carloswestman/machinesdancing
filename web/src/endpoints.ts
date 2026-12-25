@@ -9,9 +9,9 @@ const HOUR = 3600_000;
 const DAY = 24 * HOUR;
 
 export const WINDOWS = [
-  { id: "1h", label: "Last hour", ms: HOUR, bucket: 60_000 },
-  { id: "24h", label: "24 hours", ms: DAY, bucket: 30 * 60_000 },
-  { id: "7d", label: "7 days", ms: 7 * DAY, bucket: 3 * HOUR },
+  { id: "1h", label: "1 h", ms: HOUR, bucket: 60_000 },
+  { id: "24h", label: "24 h", ms: DAY, bucket: 30 * 60_000 },
+  { id: "7d", label: "7 d", ms: 7 * DAY, bucket: 3 * HOUR },
 ] as const;
 export type WindowId = (typeof WINDOWS)[number]["id"];
 export const windowById = (id: WindowId) => WINDOWS.find((w) => w.id === id) ?? WINDOWS[0];
@@ -244,4 +244,17 @@ export function coversWindow(lines: BarreLine[], from: number): boolean {
   if (lines.length < RECENT_LINES) return true;
   const oldest = Math.min(...lines.map(lineTime).filter((t) => !Number.isNaN(t)));
   return oldest <= from - DAY;
+}
+
+/** Rows shown before "Show all". */
+export const TOP_ROWS = 5;
+
+/** The header's line: the sums of the rows of the window, the same rows the table draws. */
+export function totals(rows: Row[]): { connections: number; refused: number } {
+  return { connections: rows.reduce((s, r) => s + r.connections, 0), refused: rows.reduce((s, r) => s + r.refusals, 0) };
+}
+
+/** The rows to draw: the first `TOP_ROWS` of the sorted ones, or all when expanded. */
+export function visibleRows(sorted: Row[], expanded: boolean): Row[] {
+  return expanded ? sorted : sorted.slice(0, TOP_ROWS);
 }

@@ -4,7 +4,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useEgress, useEgressCounts, useGraphVersion, type Live } from "../hooks.ts";
-import { DEFAULT_SORT, Tally, showHosts, WINDOWS, bytesWord, clickSort, coversWindow, linesOf, sortRows, sparkPoints, windowById, type Row, type Sort, type SortKey, type WindowId } from "../endpoints.ts";
+import { DEFAULT_SORT, Tally, showHosts, WINDOWS, clickSort, coversWindow, linesOf, TOP_ROWS, sortRows, sparkPoints, totals, visibleRows, windowById, type Row, type Sort, type SortKey, type WindowId } from "../endpoints.ts";
 import { isBarreRefusal, type BarreLine } from "../graph.ts";
 import { barreReason, barreTarget } from "../model.ts";
 import { chart } from "../style/tokens.ts";
@@ -39,26 +39,27 @@ export function EgressList({ lines, empty }: { lines: BarreLine[]; empty: string
   );
 }
 
-const SW = 36;
+const SW = 80;
 const SH = 22;
 
 /** Connections over the window as a line, the refused ones in the refused colour on the same line, on one scale. */
-export function Sparkline({ conn, refused, label }: { conn: number[]; refused: number[]; label: string }) {
+export function Sparkline({ conn, refused, label, fluid }: { conn: number[]; refused: number[]; label: string; fluid?: boolean }) {
   const max = Math.max(...conn, 1);
+  // `fluid`: the width of its cell (a phone), the line's weight kept.
+  const fit = fluid ? { width: "100%", preserveAspectRatio: "none" as const } : { width: SW };
   return (
-    <svg role="img" aria-label={label} width={SW} height={SH} viewBox={`0 0 ${SW} ${SH}`} className="block">
-      <polyline points={sparkPoints(conn, max, SW, SH)} fill="none" stroke={chart.agent} strokeWidth={1.5} strokeLinejoin="round" />
-      {refused.some((v) => v > 0) && <polyline points={sparkPoints(refused, max, SW, SH)} fill="none" stroke={chart.refused} strokeWidth={1.5} strokeLinejoin="round" />}
+    <svg role="img" aria-label={label} height={SH} viewBox={`0 0 ${SW} ${SH}`} className="block" {...fit}>
+      <polyline points={sparkPoints(conn, max, SW, SH)} fill="none" stroke={chart.agent} strokeWidth={1.5} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+      {refused.some((v) => v > 0) && <polyline points={sparkPoints(refused, max, SW, SH)} fill="none" stroke={chart.refused} strokeWidth={1.5} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />}
     </svg>
   );
 }
 
 const HEADS: { key: SortKey | null; label: string; right?: boolean }[] = [
   { key: "name", label: "Endpoint" },
-  { key: null, label: "Window" },
+  { key: null, label: "Trend" },
   { key: "volume", label: "Connections", right: true },
   { key: "refused", label: "Refused", right: true },
-  { key: null, label: "Bytes", right: true },
   { key: "last", label: "Last seen", right: true },
 ];
 
@@ -66,10 +67,11 @@ const HEADS: { key: SortKey | null; label: string; right?: boolean }[] = [
 export function EndpointTable({ rows, lines, now, hub, empty }: { rows: Row[]; lines: BarreLine[]; now: number; hub: boolean; empty: string }) {
   const [sort, setSort] = useState<Sort>(DEFAULT_SORT);
   const [open, setOpen] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(false);
   const sorted = useMemo(() => sortRows(rows, sort), [rows, sort]);
+  const shown = visibleRows(sorted, expanded);
   if (rows.length === 0) return <p className="text-sm text-muted">{empty}</p>;
-  const bytes = rows.some((r) => r.bytes !== undefined);
-  const heads = HEADS.filter((h) => bytes || h.label !== "Bytes");
+  const heads = HEADS;
   const withHosts = showHosts(rows);
   const cols = heads.length + (hub ? 1 : 0) + (withHosts ? 1 : 0);
   return (
@@ -78,13 +80,13 @@ export function EndpointTable({ rows, lines, now, hub, empty }: { rows: Row[]; l
         <thead>
           <tr className="border-b border-line text-left text-xs text-muted">
             {heads.map((h) => (
-              <th key={h.label} scope="col" className={cn("px-1 py-1.5 font-medium align-bottom", h.right && "text-right")} aria-sort={h.key && h.key === sort.key ? (sort.desc ? "descending" : "ascending") : undefined}>
+              <th key={h.label} scope="col" className={cn("px-0.5 py-1.5 font-medium align-bottom", h.right && "text-right", h.label === "Trend" && "hidden sm:table-cell")} aria-sort={h.key && h.key === sort.key ? (sort.desc ? "descending" : "ascending") : undefined}>
                 {h.key ? (
                   <button type="button" className="hover:text-fg" onClick={() => setSort(clickSort(sort, h.key!))}>
                     {h.label}
                     {h.key === sort.key && <span aria-hidden> {sort.desc ? "↓" : "↑"}</span>}
                   </button>
-                ) : h.label === "Window" ? (
+                ) : h.label === "Trend" ? (
                   <span className="sr-only">{h.label}</span>
                 ) : (
                   h.label
@@ -92,25 +94,25 @@ export function EndpointTable({ rows, lines, now, hub, empty }: { rows: Row[]; l
               </th>
             ))}
             {withHosts && (
-              <th scope="col" className="px-1 py-1.5 text-left font-medium">
+              <th scope="col" className="px-0.5 py-1.5 text-left font-medium">
                 Host
               </th>
             )}
             {hub && (
-              <th scope="col" className="px-1 py-1.5 text-right font-medium">
+              <th scope="col" className="px-0.5 py-1.5 text-right font-medium">
                 Agents
               </th>
             )}
           </tr>
         </thead>
         <tbody className="divide-y divide-line/60">
-          {sorted.map((r) => {
+          {shown.map((r) => {
             const isOpen = open === r.key;
             const label = `${r.connections} connections${r.refusals ? `, ${r.refusals} refused` : ""} over the window`;
             return (
               <FragmentRows key={r.key}>
                 <tr className="align-top">
-                  <td className="min-w-[4rem] max-w-[18rem] px-1 py-1.5 [overflow-wrap:break-word]">
+                  <td className="min-w-[4rem] max-w-[18rem] px-0.5 py-1.5 [overflow-wrap:normal]">
                     <button type="button" aria-expanded={isOpen} aria-label={`${r.key}: ${isOpen ? "close" : "open"} its lines`} className="text-left" onClick={() => setOpen(isOpen ? null : r.key)}>
                       <span aria-hidden className="text-muted">
                         {isOpen ? "▾ " : "▸ "}
@@ -126,16 +128,18 @@ export function EndpointTable({ rows, lines, now, hub, empty }: { rows: Row[]; l
                         <span aria-hidden>✕ </span>refused{r.reason ? <span className="text-muted"> · {r.reason}</span> : null}
                       </span>
                     )}
+                    <div className="mt-1 sm:hidden">
+                      <Sparkline conn={r.conn} refused={r.refused} label={label} fluid />
+                    </div>
                   </td>
-                  <td className="px-1 py-1.5">
+                  <td className="hidden px-0.5 py-1.5 sm:table-cell">
                     <Sparkline conn={r.conn} refused={r.refused} label={label} />
                   </td>
-                  <td className="px-1 py-1.5 text-right font-mono">{r.connections}</td>
-                  <td className={cn("px-1 py-1.5 text-right font-mono", r.refusals > 0 && MEANING.refused.text)}>{r.refusals}</td>
-                  {bytes && <td className="px-1 py-1.5 text-right font-mono">{r.bytes === undefined ? <span className="text-muted">–</span> : bytesWord(r.bytes)}</td>}
+                  <td className="px-0.5 py-1.5 text-right font-mono">{r.connections}</td>
+                  <td className={cn("px-0.5 py-1.5 text-right font-mono", r.refusals > 0 && MEANING.refused.text)}>{r.refusals}</td>
                   <td className="whitespace-nowrap px-1 py-1.5 text-right text-xs text-muted"><Moment at={r.last} now={now} /></td>
-                  {withHosts && <td className="px-1 py-1.5 font-mono text-xs">{r.hosts.join(", ")}</td>}
-                  {hub && <td className="px-1 py-1.5 text-right font-mono">{r.agents.length}</td>}
+                  {withHosts && <td className="px-0.5 py-1.5 font-mono text-xs">{r.hosts.join(", ")}</td>}
+                  {hub && <td className="px-0.5 py-1.5 text-right font-mono">{r.agents.length}</td>}
                 </tr>
                 {isOpen && (
                   <tr>
@@ -150,6 +154,11 @@ export function EndpointTable({ rows, lines, now, hub, empty }: { rows: Row[]; l
           })}
         </tbody>
       </table>
+      {rows.length > TOP_ROWS && (
+        <button type="button" className="w-full px-1 py-1.5 text-left text-sm underline" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {expanded ? `Show top ${TOP_ROWS}` : `Show all ${rows.length} endpoints`}
+        </button>
+      )}
     </div>
   );
 }
@@ -220,6 +229,14 @@ export function EgressTable({ vm, live }: { vm?: string; live: Live }) {
           </button>
         ))}
       </div>
+      {!waiting && (() => {
+        const t = totals(rows);
+        return (
+          <p className="text-sm">
+            <span className="font-mono">{t.connections}</span> connections · <span className={cn("font-mono", t.refused > 0 && MEANING.refused.text)}>{t.refused}</span> <span className={cn(t.refused > 0 && MEANING.refused.text)}>refused</span>
+          </p>
+        );
+      })()}
       {error && <Notice kind="refused" title={`barre: ${error.message}`}>Showing what this page has seen.</Notice>}
       {counts.data?.truncated && needCounts && <p className="text-xs text-muted">The window is longer than what was read: the oldest part is missing.</p>}
       {waiting ? <p className="text-sm text-muted">Loading…</p> : <EndpointTable rows={rows} lines={lines} now={at} hub={vm === undefined} empty={vm ? "barre has logged nothing for this VM in the window." : "barre has logged nothing in the window."} />}

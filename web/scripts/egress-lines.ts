@@ -29,6 +29,12 @@ export function madeUpLines(now: number): BarreLine[] {
   // B's refusals: two lines.
   add(35 * MIN, B, { event: "connect", name: "evil.example", port: 443, decision: "refuse", reason: "name not allowed" });
   add(25 * MIN, B, { event: "dns", name: "evil.example", decision: "refuse", reason: "name not allowed" });
+  // Quieter ones, for more than five rows: all seen the day before too, so not new.
+  for (const [name, ago] of [["cdn.example.org", 1.5], ["pypi.org", 2], ["files.pythonhosted.org", 2.5], ["telemetry.example.net", 3]] as const) {
+    add(30 * HOUR, A, { event: "connect", name, port: 443, decision: "allow" });
+    add(ago * HOUR + 600_000, A, { event: "connect", name, port: 443, decision: "allow" });
+    add(ago * HOUR, A, { event: "connect", name, port: 443, decision: "allow" });
+  }
   // New: first seen a minute ago.
   add(1 * MIN, A, { event: "connect", name: "new.dev", port: 443, decision: "allow" });
   return out.sort((a, b) => String(a.at).localeCompare(String(b.at)));

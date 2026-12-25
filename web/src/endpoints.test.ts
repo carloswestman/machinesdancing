@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { BarreLine } from "./graph.ts";
-import { DEFAULT_SORT, RECENT_LINES, Tally, bytesWord, clickSort, coversWindow, linesOf, sortRows, sparkPoints, type Counted } from "./endpoints.ts";
+import { DEFAULT_SORT, RECENT_LINES, Tally, bytesWord, clickSort, coversWindow, linesOf, sortRows, sparkPoints, totals, visibleRows, TOP_ROWS, WINDOWS, type Counted } from "./endpoints.ts";
 
 const H = 3600_000;
 const NOW = Date.UTC(2026, 0, 15, 12);
@@ -143,4 +143,38 @@ test("the Host column is there with two hosts and absent with one", async () => 
   const t = new Tally(NOW - H, NOW, 60_000);
   t.addCounts({ since: NOW - H, until: NOW, bucket: 60_000, buckets: 60, endpoints: [{ key: "x.io", ports: [443], conn: [1], refused: [0], bytes: null, last: NOW - 1000, before: false, reason: "", agents: ["a"], hosts: ["host-b"] }] });
   assert.deepEqual(t.rows()[0].hosts, ["host-b"]);
+});
+
+test("the header's totals are the table's sums, in every window, from the same rows", () => {
+  const lines: BarreLine[] = [];
+  for (let e = 0; e < 8; e++) {
+    for (let i = 0; i <= e; i++) lines.push(L(i * 20 * 60_000 + 60_000, { event: "connect", name: `e${e}.example`, port: 443, decision: i === 0 && e % 2 ? "refuse" : "allow" }));
+  }
+  lines.push(L(3 * 24 * H, { event: "connect", name: "old.example", port: 443, decision: "refuse" }));
+  for (const w of WINDOWS) {
+    const t = new Tally(NOW - w.ms, NOW, w.bucket);
+    t.addAll(lines);
+    const rows = t.rows();
+    const head = totals(rows);
+    assert.equal(head.connections, rows.reduce((s, r) => s + r.conn.reduce((a, b) => a + b, 0), 0), `${w.id} connections`);
+    assert.equal(head.refused, rows.reduce((s, r) => s + r.refused.reduce((a, b) => a + b, 0), 0), `${w.id} refused`);
+    // What the table draws, all rows expanded, adds up to the header: there is no second count.
+    const shown = visibleRows(sortRows(rows, DEFAULT_SORT), true);
+    assert.equal(shown.reduce((s, r) => s + r.connections, 0), head.connections);
+    assert.equal(shown.reduce((s, r) => s + r.refusals, 0), head.refused);
+  }
+  const day = new Tally(NOW - H, NOW, 60_000);
+  day.addAll(lines);
+  assert.ok(totals(day.rows()).connections < totals((() => { const t = new Tally(NOW - 7 * 24 * H, NOW, 3 * H); t.addAll(lines); return t.rows(); })()).connections, "a longer window has more");
+});
+
+test("the table has the top five rows in the sort, and all of them when expanded", () => {
+  const lines = Array.from({ length: 8 }, (_, e) => L(e * 60_000 + 1000, { event: "connect", name: `e${e}.example`, port: 443, decision: "allow" }));
+  const rows = tally(lines);
+  const sorted = sortRows(rows, DEFAULT_SORT);
+  assert.equal(rows.length, 8);
+  assert.deepEqual(visibleRows(sorted, false).map((r) => r.key), sorted.slice(0, TOP_ROWS).map((r) => r.key));
+  assert.equal(visibleRows(sorted, false).length, 5);
+  assert.equal(visibleRows(sorted, true).length, 8);
+  assert.deepEqual(visibleRows(sorted, true).slice(0, 5), visibleRows(sorted, false), "expanding adds rows to the same list");
 });
