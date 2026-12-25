@@ -37,12 +37,8 @@
 
 # What the hosts call each other: md_ssh_host (host_vars) if set, else the
 # name Ansible reaches the host by.
-- name: Work out which host this is, the others, and their names for SSH
-  ansible.builtin.set_fact:
-    md_ssh_names: >-
-      {% set d = {} %}{% for h in groups['vm_hosts'] %}{% set _ = d.update({h: hostvars[h].md_ssh_host | default(hostvars[h].ansible_host | default(h))}) %}{% endfor %}{{ d | to_json }}
-    md_is_home: "{{ inventory_hostname == md_home_name }}"
-    md_remote_hosts: "{{ groups['vm_hosts'] | difference([md_home_name]) | sort }}"
+- name: Work out the hosts' names and which is this one
+  ansible.builtin.include_tasks: facts.yml
 
 # Done here: with one host, nothing below runs.
 - name: The pool's SSH, for a host with others
@@ -302,11 +298,10 @@
   ansible.builtin.set_fact:
     mime_home_host: "{{ md_home_name }}"
 
+# One entry per remote host: its name and each instance's relay key there.
 - name: Say which relays may connect to the home host
   when: md_remote_hosts | length > 0 and md_is_home
-  ansible.builtin.set_fact:
-    mime_relay_hosts: >-
-      {% set out = [] %}{% for r in md_remote_hosts %}{% set keys = {} %}{% for x in pool_relay_pub.results if x.item.0 == r %}{% set _ = keys.update({x.item.1.name: (x.content | b64decode | trim)}) %}{% endfor %}{% set _ = out.append({'name': r, 'public_keys': keys}) %}{% endfor %}{{ out | to_json }}
+  ansible.builtin.include_tasks: relay_hosts.yml
 
 - name: Say how this host's relays connect to the home host
   when: md_remote_hosts | length > 0 and not md_is_home

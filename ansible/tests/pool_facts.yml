@@ -1,0 +1,41 @@
+# The pool role's facts with two hosts, as Ansible builds them: real dicts and
+# lists, not JSON strings (Ansible 2.19 and later keep a string a string).
+# Run by scripts/test-ansible with an inventory of two local hosts.
+- name: Build the pool's facts for two hosts
+  hosts: vm_hosts
+  connection: local
+  gather_facts: false
+  vars:
+    md_home_name: host-a
+  tasks:
+    - name: Build them
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../roles/pool/tasks/facts.yml"
+
+    - name: Check them
+      ansible.builtin.assert:
+        that:
+          - md_ssh_names is mapping
+          - md_ssh_names['host-a'] == 'host-a.example.invalid'
+          - md_ssh_names['host-b'] == 'host-b.example.invalid:2222'
+          - md_remote_hosts == ['host-b']
+          - md_is_home == (inventory_hostname == 'host-a')
+        quiet: true
+
+    - name: Build the relays' list on the home host
+      when: md_is_home
+      vars:
+        pool_relay_pub:
+          results:
+            - { item: [host-b, { name: alpha }], content: "{{ 'ssh-ed25519 AAAA alpha@b\n' | b64encode }}" }
+            - { item: [host-b, { name: beta }], content: "{{ 'ssh-ed25519 BBBB beta@b\n' | b64encode }}" }
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../roles/pool/tasks/relay_hosts.yml"
+
+    - name: Check it
+      when: md_is_home
+      ansible.builtin.assert:
+        that:
+          - mime_relay_hosts is sequence and mime_relay_hosts is not string
+          - mime_relay_hosts | length == 1
+          - mime_relay_hosts[0].name == 'host-b'
+          - "mime_relay_hosts[0].public_keys == {'alpha': 'ssh-ed25519 AAAA alpha@b', 'beta': 'ssh-ed25519 BBBB beta@b'}"
+        quiet: true
