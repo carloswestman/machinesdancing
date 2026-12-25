@@ -135,10 +135,21 @@ export interface Edge {
   hub: Hub;
   /** Times (ms) of the messages in the recent window. */
   times: number[];
+  /** Times (ms) of the refused ones among them: the same window. */
+  refusedTimes: number[];
   lastRefusal?: Refusal;
   /** How much traffic there is right now (it decays with the motion clock), for the edge's glow. */
   heat: number;
   heatAt: number;
+}
+
+/**
+ * What an edge says of its recent messages: those that went through, then the refusals (only while
+ * the refusal's mark lasts), as "11 · ✕1". `allRefused`: none went through, so the line may be red.
+ */
+export function edgeParts(passed: number, refused: number, marked: boolean): { passed: string; refused: string; allRefused: boolean } {
+  const r = marked && refused > 0;
+  return { passed: String(passed), refused: r ? ` · ✕${refused}` : "", allRefused: r && passed === 0 };
 }
 
 export const NODE_W = 132;
@@ -579,7 +590,7 @@ export class GraphStore {
     const k = edgeId(vm, hub);
     let e = this.edges.get(k);
     if (!e) {
-      this.edges.set(k, (e = { id: k, vm, hub, times: [], heat: 0, heatAt: 0 }));
+      this.edges.set(k, (e = { id: k, vm, hub, times: [], refusedTimes: [], heat: 0, heatAt: 0 }));
       this.structure++;
     }
     return e;
@@ -595,6 +606,13 @@ export class GraphStore {
     let n = 0;
     for (const t of e.times) if (t > now - EDGE_WINDOW_MS) n++;
     return n;
+  }
+
+  /** Recent messages on an edge, apart: what went through, and what was refused (the same window as `count`). */
+  counts(e: Edge, now = this.now()): { passed: number; refused: number } {
+    let refused = 0;
+    for (const t of e.refusedTimes) if (t > now - EDGE_WINDOW_MS) refused++;
+    return { passed: Math.max(0, this.count(e, now) - refused), refused };
   }
 
   /** The refusal still worth marking on an edge or node: recent. */
@@ -617,7 +635,11 @@ export class GraphStore {
     if (fly) this.fly(e, fly, refusal ? REFUSED_AT : undefined);
     e.times.push(at);
     while (e.times.length && e.times[0] <= at - EDGE_WINDOW_MS) e.times.shift();
-    if (refusal) e.lastRefusal = refusal;
+    if (refusal) {
+      e.refusedTimes.push(at);
+      e.lastRefusal = refusal;
+    }
+    while (e.refusedTimes.length && e.refusedTimes[0] <= at - EDGE_WINDOW_MS) e.refusedTimes.shift();
   }
 
   /** One line, from the stream or a replay. */

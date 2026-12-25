@@ -138,6 +138,35 @@ function hhmm(at: string): string {
   return Number.isNaN(d.getTime()) ? at : d.toISOString().slice(11, 16);
 }
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/**
+ * A moment, as the reader wants it: "just now" under a minute, "N min ago" under an hour, then the time
+ * of day ("14:03") on the day of `now`, and "Dec 23, 14:03" before it (UTC). `now` is the moment watched,
+ * not necessarily the wall clock. `clock` says the text is a time of day (so it may be followed by "UTC").
+ */
+export function momentParts(at: string | number, now: number): { text: string; clock: boolean } {
+  const t = typeof at === "number" ? at : Date.parse(at);
+  if (Number.isNaN(t)) return { text: "", clock: false };
+  const ms = now - t;
+  if (ms < 60_000) return { text: "just now", clock: false };
+  if (ms < 3_600_000) return { text: `${Math.floor(ms / 60_000)} min ago`, clock: false };
+  const d = new Date(t).toISOString();
+  const hm = d.slice(11, 16);
+  if (d.slice(0, 10) === new Date(now).toISOString().slice(0, 10)) return { text: hm, clock: true };
+  return { text: `${MONTHS[Number(d.slice(5, 7)) - 1]} ${Number(d.slice(8, 10))}, ${hm}`, clock: true };
+}
+
+export function moment(at: string | number, now: number): string {
+  return momentParts(at, now).text;
+}
+
+/** The full date and time (UTC) of a moment, for its `title`: "2026-12-23 14:03:05 UTC". */
+export function fullTime(at: string | number): string {
+  const t = typeof at === "number" ? at : Date.parse(at);
+  return Number.isNaN(t) ? "" : `${new Date(t).toISOString().slice(0, 19).replace("T", " ")} UTC`;
+}
+
 /** "can't wake" beside the agent's state. */
 export const CANT_WAKE = "can't wake";
 

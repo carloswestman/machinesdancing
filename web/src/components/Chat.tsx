@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { bodyText, endpointTitle, isRefused, openQuestions, visibleRefs, type Message } from "../model.ts";
-import { Link, Scroll, MEANING, cn, time } from "./ui.tsx";
+import { Link, Scroll, MEANING, Moment, cn } from "./ui.tsx";
 import { answerKey } from "../drafts.ts";
 import { AnswerBox } from "./Actions.tsx";
 import { read, shortReason, type Read, type Schemas, type Value } from "../fields.ts";
@@ -120,7 +120,7 @@ export function Bubble({ m, open, answer, note, ticket, types }: { m: Message; o
               <span aria-hidden>✕ </span>{`refused${m.reason ? `: ${shortReason(m.reason)}` : ""}`}
             </span>
           )}
-          <span className="ml-auto font-mono">{time(m.at)}</span>
+          <Moment at={m.at} className="ml-auto font-mono" />
         </header>
         {/* Agent text, as text: no markup, no style. */}
         {fields && (fields.headline || fields.rows.length > 0) ? <Fields r={fields} /> : <p className="mt-1 whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{bodyText(m)}</p>}

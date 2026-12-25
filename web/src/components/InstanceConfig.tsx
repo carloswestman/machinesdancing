@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { useDayOfEgress, useInstance } from "../hooks.ts";
 import type { TicketList } from "../model.ts";
-import { Badge, Notice, time } from "./ui.tsx";
+import { Badge, Moment, Notice } from "./ui.tsx";
 import {
   commitUrl,
   fileUrl,
@@ -149,7 +149,7 @@ export function InstanceView({ info, refusals, stale }: { info: InstanceInfo; re
           ) : (
             "unknown commit"
           )}
-          , loaded <time dateTime={info.loaded_at}>{info.loaded_at.slice(0, 10)} {time(info.loaded_at)} UTC</time>
+          , loaded <Moment at={info.loaded_at} utc />
           {toml && (
             <>
               {" "}

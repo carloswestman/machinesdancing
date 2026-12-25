@@ -10,7 +10,7 @@ import { Slots, TicketsPage } from "./components/Tickets.tsx";
 import { TicketView } from "./components/TicketView.tsx";
 import { LeadPage } from "./components/Lead.tsx";
 import { Health, LiveStatus } from "./components/LiveStatus.tsx";
-import { Badge } from "./components/ui.tsx";
+import { Badge, WatchedNow } from "./components/ui.tsx";
 import { Now, OverTime } from "./components/Dashboard.tsx";
 import { InstanceConfig } from "./components/InstanceConfig.tsx";
 import { useNow } from "./hooks.ts";
@@ -65,8 +65,12 @@ function InstancePage({ name, names, route }: { name: string; names: string[]; r
   const live = useLive();
   const list = useTickets(live.ticks.regisseur);
   const now = useNow(1000);
+  const wall = useNow(30_000);
+  // The moment watched: the replay's or the time bar's, else the wall clock; to the half minute, so times redraw calmly.
+  const watched = Math.floor((live.past ? live.time?.state.at ?? live.graph.now() : wall) / 30_000) * 30_000;
   const pending = usePending(names, name, live.ticks.regisseur);
   return (
+    <WatchedNow.Provider value={watched}>
     <div className="mx-auto max-w-7xl overflow-x-clip px-4 py-4">
       <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold tracking-tight">
@@ -138,5 +142,6 @@ function InstancePage({ name, names, route }: { name: string; names: string[]; r
         )}
       </main>
     </div>
+    </WatchedNow.Provider>
   );
 }

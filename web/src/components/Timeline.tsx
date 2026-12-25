@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { timelineRows, type TicketEvent } from "../model.ts";
+import { fullTime, timelineRows, type TicketEvent } from "../model.ts";
 import { prLabel } from "../metrics.ts";
 import { MEANING, Link, cn, time } from "./ui.tsx";
 
@@ -33,7 +33,7 @@ export function Timeline({ events, pullRequest, truncated, finished }: { events:
                 </span>
                 {newDay && r.at && <p className="mb-0.5 font-mono text-xs text-muted">{day(r.at)} UTC</p>}
                 <p className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-                  <span className="font-mono text-xs text-muted">{time(r.at)}</span>
+                  <time dateTime={r.at} title={r.at ? fullTime(r.at) : undefined} className="font-mono text-xs text-muted">{time(r.at)}</time>
                   <span className={cn("min-w-0 [overflow-wrap:anywhere]", r.kind !== "plain" && cn("font-semibold", m.text))}>
                     {r.kind === "blocked" && <span className="sr-only">blocked: </span>}
                     {r.url ? <Link href={r.url}>{r.title}</Link> : r.title}

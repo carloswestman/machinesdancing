@@ -14,7 +14,7 @@
 import { accents, lines as lineColours, surfaces, text } from "./style/tokens.ts";
 import { CANT_WAKE, formatWait } from "./model.ts";
 import { detailAt, type Cam } from "./camera.ts";
-import { agentLook, hubLabel, hubLines, FADE_MS, FLIGHT_MS, HEAT_HALF_MS, HUB_H, HUB_W, NODE_H, NODE_W, REFUSAL_WINDOW_MS, REFUSED_AT, STATE_WORD, TRANSITION_MS, agentRect, centre, edgeEnds, hubRect, type AgentNode, type AgentState, type GraphStore, type Hub, type Selection } from "./graph.ts";
+import { edgeParts, agentLook, hubLabel, hubLines, FADE_MS, FLIGHT_MS, HEAT_HALF_MS, HUB_H, HUB_W, NODE_H, NODE_W, REFUSAL_WINDOW_MS, REFUSED_AT, STATE_WORD, TRANSITION_MS, agentRect, centre, edgeEnds, hubRect, type AgentNode, type AgentState, type GraphStore, type Hub, type Selection } from "./graph.ts";
 
 const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
 const SANS = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
@@ -338,7 +338,7 @@ export function drawGraph(ctx: Ctx, g: GraphStore, sel: Selection | undefined, f
   type Seg = [number, number, number, number];
   type Style = { stroke: string; w: number; dash: number[]; path: Seg[] };
   const styles = new Map<string, Style>();
-  const labels: { x: number; y: number; label: string; refused: boolean }[] = [];
+  const labels: { x: number; y: number; passed: string; refused: string }[] = [];
   const marks: { x: number; y: number }[] = [];
   // The glow of an edge follows its recent traffic: three levels, a stroke each.
   const heated: Seg[][] = [[], [], []];
@@ -352,9 +352,12 @@ export function drawGraph(ctx: Ctx, g: GraphStore, sel: Selection | undefined, f
       const h = e.heat * 0.5 ** ((clock - e.heatAt) / HEAT_HALF_MS);
       if (h >= 0.3) heated[h < 1 ? 0 : h < 2.5 ? 1 : 2].push(seg);
     }
-    const n = g.count(e, now);
+    const c = g.counts(e, now);
+    const n = c.passed + c.refused;
     const refused = g.marked(e.lastRefusal, now);
-    const stroke = e.id === selEdge ? accents.active : refused ? accents.refused : n > 0 ? "#5d718c" : lineColours.line;
+    const parts = edgeParts(c.passed, c.refused, refused);
+    const allRefused = parts.allRefused;
+    const stroke = e.id === selEdge ? accents.active : allRefused ? accents.refused : n > 0 ? "#5d718c" : lineColours.line;
     const w = lw(e.id === selEdge ? 3 : 1 + Math.min(2.5, Math.log2(n + 1) * 0.6));
     const key = `${stroke}|${w.toFixed(1)}|${e.hub === "barre"}`;
     let st = styles.get(key);
@@ -365,9 +368,9 @@ export function drawGraph(ctx: Ctx, g: GraphStore, sel: Selection | undefined, f
       marks.push({ x: px(m.x), y: py(m.y) });
     }
     // A count is said where it can be read: not when the nodes are dots (a refusal's ✕ still is).
-    if ((n > 0 || refused) && (k >= 0.5 || refused)) {
+    if (n > 0 && (k >= 0.5 || refused)) {
       const t = e.hub === "system" ? 0.3 : 0.42;
-      labels.push({ x: seg[0] + (seg[2] - seg[0]) * t, y: seg[1] + (seg[3] - seg[1]) * t, label: `${refused ? "✕ " : ""}${n}`, refused });
+      labels.push({ x: seg[0] + (seg[2] - seg[0]) * t, y: seg[1] + (seg[3] - seg[1]) * t, passed: parts.passed, refused: parts.refused });
     }
   }
   heated.forEach((path, i) => {
@@ -414,15 +417,24 @@ export function drawGraph(ctx: Ctx, g: GraphStore, sel: Selection | undefined, f
   ctx.textAlign = "center";
   ctx.lineWidth = 1;
   for (const l of labels) {
-    const w = width(ctx, LABEL, l.label) + 10 * fs;
+    const wp = width(ctx, LABEL, l.passed);
+    const wr = l.refused ? width(ctx, LABEL, l.refused) : 0;
+    const w = wp + wr + 10 * fs;
+    const allRefused = l.passed === "0" && !!l.refused;
     ctx.fillStyle = surfaces.raised;
-    ctx.strokeStyle = l.refused ? accents.refused : lineColours.line;
+    ctx.strokeStyle = allRefused ? accents.refused : lineColours.line;
     ctx.beginPath();
     ctx.roundRect(l.x - w / 2, l.y - 9 * fs, w, 18 * fs, 9 * fs);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = l.refused ? accents.refused : text.fg;
-    ctx.fillText(l.label, l.x, l.y);
+    ctx.textAlign = "left";
+    ctx.fillStyle = allRefused ? accents.refused : text.fg;
+    ctx.fillText(l.passed, l.x - w / 2 + 5 * fs, l.y);
+    if (l.refused) {
+      ctx.fillStyle = accents.refused;
+      ctx.fillText(l.refused, l.x - w / 2 + 5 * fs + wp, l.y);
+    }
+    ctx.textAlign = "center";
   }
   // Hubs: they keep a size you can read (at 70% of theirs at least), and a rectangle centred where they are.
   const hs = Math.max(k, 0.7);
