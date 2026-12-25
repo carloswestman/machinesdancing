@@ -1,5 +1,7 @@
 dependencies:
   - role: instances
+  # The pool's names and keys (md_home_name, md_remote_hosts, the SSH files).
+  - role: pool
   # agent-credentials, which this regisseur calls with --instance, and the
   # token's directory: they must arrive in the same play as the regisseur.
   - role: credentials

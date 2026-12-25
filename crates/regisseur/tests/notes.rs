@@ -89,6 +89,7 @@ impl Fake {
             name: "home".into(),
             sudo: vec![self.dir.join("sudo").to_string_lossy().into_owned()],
             instance: "test".into(),
+            remote: None,
         }
     }
 

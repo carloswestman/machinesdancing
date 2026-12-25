@@ -25,9 +25,13 @@ mime_relay_hosts: []
 mime_relay_to: ""
 mime_relay_keys: {}
 mime_relay_known_hosts: ""
+# The instances whose relay runs here. Their keys are in mime_relay_keys, or
+# are already in /etc/mime-relay/NAME.key (the `pool` role makes them there,
+# and sets all of these from the inventory).
+mime_relay_instances: "{{ mime_relay_keys.keys() | list }}"
 
-# This host's name, as `mime attach --host` names it. It must be the name the
-# instances' regisseurs call this host (their `[[hosts]]` name, the inventory
-# hostname): an attach naming it binds the VM here; any other name is taken as
-# another host's.
-mime_home_host: "{{ inventory_hostname }}"
+# The home host's name, as `mime attach --host` names it: the name the
+# instances' regisseurs give the home host in their `[[hosts]]` (the `pool`
+# role's md_home_name, one variable for both): an attach naming it binds the
+# VM here; any other name is taken as another host's.
+mime_home_host: "{{ md_home_name | default(inventory_hostname) }}"

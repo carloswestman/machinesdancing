@@ -35,6 +35,7 @@
           - "'mime send --instance b --as system *' in text"
           - text.count('mime ls --instance') == 2
           - text.count('mime attach --instance') == 2
+          - text.count('mime detach --instance') == 2
           - text.rstrip().endswith('agent-credentials *')
         quiet: true
 

@@ -100,7 +100,9 @@ would mean copying every instance's App keys to every host. Instead:
   `barre credential VM NAME` runs there and reads the value from stdin, as it does now.
 - The Claude token is the exception: it is long-lived, and the VM's host's barre must hold it while
   the VM runs. It reaches that host the same way, only into `/run/barre/credentials`, and goes when the
-  VM goes. It never sits in `/etc` on a remote host.
+  VM goes. It never sits in `/etc` on a remote host. (barre has always kept every credential in `/run`;
+  `barre credential-serve`, the forced command of the `agent-credentials` user there, writes the same
+  files as `barre credential`.)
 - The long-lived App keys stay in `/etc/machinesdancing/credentials` on the home host only.
 
 So a remote host holds the credentials of the VMs it runs, while they run, and nothing more: the
@@ -155,7 +157,7 @@ Each leaves the pool working with whatever hosts it has; with one host, nothing 
 1. **pool-hosts** ✓: `[[hosts]]` in regisseur's configuration, a `Host` per entry (the home host only, until
    2), the agent's host recorded, `slots.hosts` in `ls`, placement by free slots, and an unreachable host
    counted as 0. Tests with two fake hosts.
-2. **pool-ssh**: the SSH transport. The `regisseur` key and users, the pinned host keys, `ControlMaster`,
+2. **pool-ssh** ✓: the SSH transport. The `regisseur` key and users, the pinned host keys, `ControlMaster`,
    exit 255 as unreachable, and the same sudoers on every host. `agent-credentials` splits into minting on
    the home host and `barre credential` on the VM's host. A test against a second `sshd` on the same machine.
 3. **mime-relay** (done): `mime relay` and `mime relay-serve`, the `mime-relay` user with its forced command,

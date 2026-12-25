@@ -39,7 +39,7 @@ case "$cmd" in
     case "$1" in
       log) exit 0 ;;
       ack) echo "$*" >> "$d/ack.log"; exit 0 ;;
-      attach) echo "$4" >> "$d/attached"; cat > "$d/attach/$(next)"; exit 0 ;;
+      attach) echo "$*" >> "$d/attach.log"; echo "$4" >> "$d/attached"; cat > "$d/attach/$(next)"; exit 0 ;;
       ls) echo "VM  ROLE"; sed 's/$/  worker/' "$d/attached" 2>/dev/null; exit 0 ;;
       send)
         shift 5; ty="$1"; shift; to=""; refs=""
@@ -83,6 +83,8 @@ case "$cmd" in
     # Not the last argument: a turn's prompt, which may say anything.
     case " ${*:1:$#-1} " in
       # The skills: a tar on standard input, to the directory after "skills".
+      # Ending the old turn before a redo.
+      *"kill -TERM"*) echo "$2" >> "$d/end-turn.log"; if [ -e "$d/end-fails" ]; then echo "turn is still there" >&2; exit 1; fi; exit 0 ;;
       *" skills "*) echo "$*" >> "$d/skills.log"; mkdir -p "$d/skills/$2"; tar -x -C "$d/skills/$2"; exit $? ;;
       *" prepare "*) echo "$*" >> "$d/prepare.log"; exit 0 ;;
       # Bringing a branch up to main (lifecycle::UPDATE); its script says rev-parse too.
@@ -251,6 +253,7 @@ impl Lab {
             name: "home".into(),
             sudo: vec![script.to_string_lossy().into_owned()],
             instance: "test".into(),
+            remote: None,
         };
 
         // The work repo: a bare one, which `https://github.com/o/work` is

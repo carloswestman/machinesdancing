@@ -7,4 +7,5 @@
   hosts: vm_hosts
   become: true
   roles:
-    - webapp
+    - pool
+    - { role: webapp, when: md_is_home }

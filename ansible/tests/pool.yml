@@ -1,0 +1,67 @@
+# The regisseur configuration with one host (as before) and with a second,
+# remote one, and the home host's name taken from one variable. Run by
+# scripts/test-ansible.
+- name: Render regisseur's configuration for one host and for two
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    pool_ssh_dir: /etc/machinesdancing/ssh
+    item: { name: alpha, repo: "https://github.com/o/a", github_app: a-regisseur }
+  tasks:
+    - name: Render it with one host
+      vars:
+        md_home_name: host-a
+        md_remote_hosts: []
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../roles/regisseur/templates/config.toml.j2"
+        dest: /tmp/regisseur-pool-test-one
+        mode: "0600"
+      changed_when: false
+
+    - name: Render it with two
+      vars:
+        md_home_name: host-a
+        md_remote_hosts: [host-b]
+        md_ssh_names: { host-a: host-a.example.invalid, host-b: host-b.example.invalid }
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../roles/regisseur/templates/config.toml.j2"
+        dest: /tmp/regisseur-pool-test-two
+        mode: "0600"
+      changed_when: false
+
+    - name: Read them
+      ansible.builtin.slurp:
+        src: "/tmp/regisseur-pool-test-{{ item_file }}"
+      loop: [one, two]
+      loop_control:
+        loop_var: item_file
+      register: configs
+
+    - name: Check them
+      vars:
+        one: "{{ configs.results[0].content | b64decode }}"
+        two: "{{ configs.results[1].content | b64decode }}"
+      ansible.builtin.assert:
+        that:
+          - one.count('[[hosts]]') == 1
+          - "'name = \"host-a\"' in one"
+          - "'ssh =' not in one"
+          - "'ssh_key' not in one"
+          - two.count('[[hosts]]') == 2
+          - "'name = \"host-a\"' in two"
+          - "'ssh = \"regisseur@host-b.example.invalid\"' in two"
+          - "'ssh_key = \"/etc/machinesdancing/ssh/regisseur\"' in two"
+          - "'ssh_known_hosts = \"/etc/machinesdancing/ssh/known_hosts\"' in two"
+          # The top-level keys come before the first [[hosts]].
+          - two.index('ssh_key') < two.index('[[hosts]]')
+        quiet: true
+
+    - name: Remove them
+      ansible.builtin.file:
+        path: "/tmp/regisseur-pool-test-{{ item_file }}"
+        state: absent
+      loop: [one, two]
+      loop_control:
+        loop_var: item_file
+      changed_when: false

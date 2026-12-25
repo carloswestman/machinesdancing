@@ -21,7 +21,7 @@ use crate::rules::is_credential_name;
 pub const DIR: &str = "/run/barre/credentials";
 
 /// The most a credential file may hold.
-const LIMIT: usize = 16 * 1024;
+pub const LIMIT: usize = 16 * 1024;
 
 fn vm_dir(dir: &Path, addr: Ipv4Addr) -> PathBuf {
     dir.join(addr.to_string())

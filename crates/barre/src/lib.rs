@@ -12,6 +12,7 @@
 //! each request, so the VM never holds it.
 
 pub mod ca;
+pub mod credential_serve;
 pub mod credentials;
 pub mod dns;
 pub mod intercept;

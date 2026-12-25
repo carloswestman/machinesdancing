@@ -5,9 +5,21 @@ name = "{{ item.name }}"
 instance = "{{ item.repo }}"
 github_app = "{{ item.github_app }}"
 
-# The hosts VMs run on: this one only, the home host, named as the inventory
-# names it. Remote hosts (`ssh = "regisseur@HOST"`) are written here by the
-# SSH transport ticket (pool-ssh), from the other hosts in vm_hosts; until
-# then a host with ssh is refused at load, so none is written.
+{% if md_remote_hosts | default([]) | length > 0 %}
+# How the other hosts are reached: regisseur's key, and the host keys the
+# `pool` role pinned (no trust on first use).
+ssh_key = "{{ pool_ssh_dir }}/regisseur"
+ssh_known_hosts = "{{ pool_ssh_dir }}/known_hosts"
+{% endif %}
+
+# The hosts VMs run on: the home host, named as `mime --home-host` names it
+# (md_home_name, one variable for both), then each other host of vm_hosts,
+# reached over ssh as the regisseur user there.
 [[hosts]]
-name = "{{ inventory_hostname }}"
+name = "{{ md_home_name | default(inventory_hostname) }}"
+{% for r in md_remote_hosts | default([]) %}
+
+[[hosts]]
+name = "{{ r }}"
+ssh = "{{ 'ssh://' if ':' in md_ssh_names[r] else '' }}regisseur@{{ md_ssh_names[r] }}"
+{% endfor %}
