@@ -51,6 +51,24 @@ impl Default for Paths {
     }
 }
 
+/// What `mime serve` takes beyond [`Paths`].
+#[derive(Default)]
+pub struct Options {
+    /// The group of the relay socket, by id; without one, only mime's own
+    /// user can use it.
+    pub relay_group: Option<u32>,
+    /// This host's name, as `ls` shows it for local VMs, and as `attach
+    /// --host` finds them local. Default: the machine's hostname.
+    pub home_host: Option<String>,
+}
+
+/// This machine's hostname.
+pub fn hostname() -> String {
+    fs::read_to_string("/proc/sys/kernel/hostname")
+        .map(|h| h.trim().to_string())
+        .unwrap_or_default()
+}
+
 /// Binds `path` afresh, for its owner and `group`, read and write.
 fn bind(path: &std::path::Path, mode: u32, group: Option<u32>) -> io::Result<UnixListener> {
     match fs::remove_file(path) {
@@ -67,7 +85,12 @@ fn bind(path: &std::path::Path, mode: u32, group: Option<u32>) -> io::Result<Uni
 
 /// Runs the service until it fails.
 pub async fn serve(paths: Paths) -> io::Result<()> {
-    let bus = Bus::new(&paths)?;
+    serve_with(paths, Options::default()).await
+}
+
+/// Runs the service, with its options, until it fails.
+pub async fn serve_with(paths: Paths, options: Options) -> io::Result<()> {
+    let bus = Bus::with_home(&paths, options.home_host.unwrap_or_else(hostname))?;
     for (name, fd) in fd::from_systemd() {
         match bus.restore(&name, fd) {
             Ok(()) => eprintln!("mime: {name} attached again"),
@@ -77,8 +100,31 @@ pub async fn serve(paths: Paths) -> io::Result<()> {
             }
         }
     }
+    bus.restore_remote();
     let control = paths.run.join(crate::CONTROL);
     let listener = bind(&control, 0o600, None)?;
+    let relay = paths.run.join(crate::RELAY);
+    let relays = match options.relay_group {
+        Some(g) => bind(&relay, 0o660, Some(g))?,
+        None => bind(&relay, 0o600, None)?,
+    };
+    {
+        let bus = bus.clone();
+        tokio::spawn(async move {
+            loop {
+                match relays.accept().await {
+                    Ok((stream, _)) => {
+                        let bus = bus.clone();
+                        tokio::spawn(async move { bus.relay_connection(stream).await });
+                    }
+                    Err(e) => {
+                        eprintln!("mime: relay socket: accept: {e}");
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
+                }
+            }
+        });
+    }
     if let Some(group) = paths.viewer_group {
         let viewer = paths.run.join(crate::VIEWER);
         let viewers = bind(&viewer, 0o660, Some(group))?;
@@ -149,13 +195,45 @@ struct Party {
 
 struct Attached {
     config: Arc<Compiled>,
-    task: AbortHandle,
+    /// The host it runs on, if not this one.
+    host: Option<String>,
+    /// Its listener's task; a remote VM has none.
+    task: Option<AbortHandle>,
+}
+
+/// A remote VM's attachment, as kept in `/run/mime/NAME/vms`.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct RemoteFile {
+    host: String,
+    config: Config,
+}
+
+/// One of a VM's open connections through the relay socket.
+struct RemoteConn {
+    bus: Arc<Bus>,
+    vm: String,
+}
+
+impl Drop for RemoteConn {
+    fn drop(&mut self) {
+        let mut conns = self.bus.remote_conns.lock().unwrap();
+        if let Some(n) = conns.get_mut(&self.vm) {
+            *n -= 1;
+            if *n == 0 {
+                conns.remove(&self.vm);
+            }
+        }
+    }
 }
 
 pub struct Bus {
     store: Store,
     vms_dir: PathBuf,
     vms: Mutex<HashMap<String, Attached>>,
+    /// This host's name.
+    home: String,
+    /// Open connections through the relay socket, by VM.
+    remote_conns: Mutex<HashMap<String, usize>>,
     /// Woken when a message reaches the inbox of the endpoint they're for.
     waiters: Mutex<HashMap<String, Arc<Notify>>>,
     /// Inboxes are read and written one at a time.
@@ -166,12 +244,18 @@ pub struct Bus {
 
 impl Bus {
     pub fn new(paths: &Paths) -> io::Result<Arc<Bus>> {
+        Bus::with_home(paths, hostname())
+    }
+
+    pub fn with_home(paths: &Paths, home: String) -> io::Result<Arc<Bus>> {
         let vms_dir = paths.run.join("vms");
         fs::create_dir_all(&vms_dir)?;
         Ok(Arc::new(Bus {
             store: Store::open(&paths.state)?,
             vms_dir,
             vms: Mutex::new(HashMap::new()),
+            home,
+            remote_conns: Mutex::new(HashMap::new()),
             waiters: Mutex::new(HashMap::new()),
             inboxes: Mutex::new(()),
             records: broadcast::channel(1024).0,
@@ -327,6 +411,17 @@ impl Bus {
                     _ => proto::error("attach takes the VM's listening socket, alone"),
                 }
             }
+            Request::AttachRemote { vm, host, config } => {
+                if !fds.is_empty() {
+                    proto::error("attaching a VM on another host takes no socket")
+                } else {
+                    match self.attach_remote(&vm, &host, config) {
+                        Ok(()) => proto::ok(json!({})),
+                        Err(e) => proto::error(e.to_string()),
+                    }
+                }
+            }
+            Request::Open { .. } => proto::error("open is for the relay socket"),
             Request::Detach { vm } => proto::ok(json!({ "attached": self.detach(&vm) })),
             Request::Log { after, limit } => {
                 let limit = limit.unwrap_or(LOG_DEFAULT).min(LOG_LIMIT);
@@ -340,10 +435,17 @@ impl Bus {
                 let vms = self.vms.lock().unwrap();
                 let mut list: Vec<Value> = vms
                     .iter()
-                    .map(|(id, a)| json!({ "vm": id, "role": a.config.role() }))
+                    .map(|(id, a)| {
+                        let mut v = json!({ "vm": id, "role": a.config.role() });
+                        // A local VM's host is `home`, below.
+                        if let Some(h) = &a.host {
+                            v["host"] = json!(h);
+                        }
+                        v
+                    })
                     .collect();
                 list.sort_by(|a, b| a["vm"].as_str().cmp(&b["vm"].as_str()));
-                proto::ok(json!({ "vms": list }))
+                proto::ok(json!({ "vms": list, "home": self.home }))
             }
         }
     }
@@ -367,6 +469,7 @@ impl Bus {
         let tmp = self.vms_dir.join(format!(".{vm}.tmp"));
         fs::write(&tmp, serde_json::to_vec(&config)?)?;
         fs::rename(tmp, path)?;
+        let _ = fs::remove_file(self.vms_dir.join(format!("{vm}.remote.json")));
         if keep {
             fd::store(vm, listener.as_fd())?;
         }
@@ -396,14 +499,151 @@ impl Bus {
             vm.to_string(),
             Attached {
                 config: compiled,
-                task,
+                host: None,
+                task: Some(task),
             },
         );
-        if let Some(old) = old {
-            old.task.abort();
+        if let Some(task) = old.and_then(|o| o.task) {
+            task.abort();
         }
         eprintln!("mime: attached {vm} as {}", config.role);
         Ok(())
+    }
+
+    /// Records that `vm` runs on `host`, with `config`, replacing what it
+    /// had. It's reached through that host's relay; nothing listens for it
+    /// here.
+    pub fn attach_remote(&self, vm: &str, host: &str, config: Config) -> io::Result<()> {
+        let invalid = |e: String| io::Error::new(io::ErrorKind::InvalidInput, e);
+        if !config::is_vm_id(vm) {
+            return Err(invalid(format!("bad VM id {vm:?}")));
+        }
+        if !config::is_host(host) {
+            return Err(invalid(format!("bad host name {host:?}")));
+        }
+        let compiled = Arc::new(Compiled::new(config.clone()).map_err(invalid)?);
+        let file = RemoteFile {
+            host: host.into(),
+            config,
+        };
+        let tmp = self.vms_dir.join(format!(".{vm}.tmp"));
+        fs::write(&tmp, serde_json::to_vec(&file)?)?;
+        fs::rename(tmp, self.vms_dir.join(format!("{vm}.remote.json")))?;
+        // It's not here any more, if it was.
+        let _ = fs::remove_file(self.vms_dir.join(format!("{vm}.json")));
+        let _ = fd::unstore(vm);
+        let old = self.vms.lock().unwrap().insert(
+            vm.to_string(),
+            Attached {
+                config: compiled,
+                host: Some(host.into()),
+                task: None,
+            },
+        );
+        if let Some(task) = old.and_then(|o| o.task) {
+            task.abort();
+        }
+        eprintln!("mime: attached {vm} on {host} as {}", file.config.role);
+        Ok(())
+    }
+
+    /// Attaches again, after a restart, the VMs on other hosts: their
+    /// attachments are files, with nothing to listen on.
+    fn restore_remote(&self) {
+        for e in fs::read_dir(&self.vms_dir).into_iter().flatten().flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let Some(vm) = name.strip_suffix(".remote.json") else {
+                continue;
+            };
+            let r = fs::read(e.path())
+                .and_then(|b| serde_json::from_slice::<RemoteFile>(&b).map_err(io::Error::from))
+                .and_then(|f| self.attach_remote(vm, &f.host, f.config));
+            if let Err(e) = r {
+                eprintln!("mime: couldn't attach {vm} again: {e}");
+            }
+        }
+    }
+
+    /// Takes a connection from a relay: on `host`'s say-so, for `vm`, which
+    /// must be attached on that host, and have room for another.
+    fn open_remote(self: &Arc<Self>, vm: &str, host: &str) -> Result<RemoteConn, String> {
+        let verdict = (|| {
+            if !config::is_vm_id(vm) {
+                return Err(format!("bad VM id {vm:?}"));
+            }
+            let vms = self.vms.lock().unwrap();
+            match vms.get(vm) {
+                Some(a) if a.host.as_deref() == Some(host) => {}
+                Some(_) => return Err(format!("{vm} isn't attached on {host}")),
+                None => return Err(format!("{vm} isn't attached")),
+            }
+            let mut conns = self.remote_conns.lock().unwrap();
+            let n = conns.entry(vm.to_string()).or_default();
+            if *n >= crate::RELAY_CONNS_PER_VM {
+                return Err(format!(
+                    "{vm} has {} connections open; the most is {}",
+                    *n,
+                    crate::RELAY_CONNS_PER_VM
+                ));
+            }
+            *n += 1;
+            Ok(())
+        })();
+        match verdict {
+            Ok(()) => Ok(RemoteConn {
+                bus: self.clone(),
+                vm: vm.into(),
+            }),
+            Err(reason) => {
+                let short = |s: &str| s.chars().take(64).collect::<String>();
+                let line = json!({
+                    "id": self.store.new_id(),
+                    "at": Store::now(),
+                    "from": format!("relay:{}", short(host)),
+                    "to": "mime",
+                    "type": "open",
+                    "refs": [],
+                    "body": { "vm": short(vm) },
+                    "outcome": "refused",
+                    "reason": reason,
+                    "host": short(host),
+                    "via": "relay",
+                });
+                if let Err(e) = self.store.record(&line) {
+                    eprintln!("mime: couldn't record a refused open: {e}");
+                }
+                let _ = self.records.send(line);
+                Err(reason)
+            }
+        }
+    }
+
+    /// A connection on the relay socket: one `open`, then, if it's allowed,
+    /// the VM's own connection.
+    async fn relay_connection(self: Arc<Self>, mut stream: UnixStream) {
+        let response = match fd::read_line_with_fds(&stream, 1024).await {
+            Ok(None) => return,
+            Err(e) => proto::error(format!("bad request: {e}")),
+            Ok(Some((line, _))) => match serde_json::from_slice::<Request>(&line) {
+                Err(e) => proto::error(format!("bad request: {e}")),
+                Ok(Request::Open { vm, host }) => match self.open_remote(&vm, &host) {
+                    Ok(conn) => {
+                        if send_line(&mut stream, &proto::ok(json!({}))).await.is_ok() {
+                            self.clone().connection(stream, Caller::Vm(vm)).await;
+                        }
+                        drop(conn);
+                        return;
+                    }
+                    Err(reason) => proto::error(reason),
+                },
+                Ok(_) => {
+                    eprintln!("mime: relay socket: refused a request it may not make");
+                    proto::error("the relay socket only opens connections")
+                }
+            },
+        };
+        let _ = send_line(&mut stream, &response).await;
+        let _ = stream.shutdown().await;
     }
 
     /// Stops listening for `vm`. Its messages stay in the record, and in its
@@ -414,9 +654,14 @@ impl Bus {
             let _ = fs::remove_file(self.vms_dir.join(format!("{vm}.json")));
             let _ = fd::unstore(vm);
         }
+        if config::is_vm_id(vm) {
+            let _ = fs::remove_file(self.vms_dir.join(format!("{vm}.remote.json")));
+        }
         match old {
             Some(a) => {
-                a.task.abort();
+                if let Some(t) = a.task {
+                    t.abort();
+                }
                 eprintln!("mime: detached {vm}");
                 true
             }
@@ -747,7 +992,7 @@ impl Bus {
     }
 }
 
-async fn send_line(w: &mut (impl AsyncWriteExt + Unpin), v: &Value) -> io::Result<()> {
+pub(crate) async fn send_line(w: &mut (impl AsyncWriteExt + Unpin), v: &Value) -> io::Result<()> {
     let mut bytes = serde_json::to_vec(v)?;
     bytes.push(b'\n');
     w.write_all(&bytes).await
@@ -780,7 +1025,7 @@ impl Party {
 
 /// Resolves when the peer has closed its side, or sent more than its one
 /// request.
-async fn closed(stream: &UnixStream) {
+pub(crate) async fn closed(stream: &UnixStream) {
     let mut buf = [0u8; 64];
     loop {
         if stream.readable().await.is_err() {

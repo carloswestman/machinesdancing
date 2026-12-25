@@ -94,9 +94,24 @@ enum Command {
         vm: String,
         #[arg(long = "as", value_name = "ROLE")]
         role: String,
+        /// The host the VM runs on. Without it, or with this host's name, the
+        /// VM is here and its socket is bound here; with another's, nothing is
+        /// bound: the instance's mime is told the VM is on that host, and
+        /// accepts it through that host's relay only
+        #[arg(long, value_name = "HOST", conflicts_with = "relay")]
+        host: Option<String>,
+        /// On a host with no mime of the instance: bind the VM's socket and
+        /// hand it to `mime relay` (control socket under /run/mime-relay)
+        #[arg(long)]
+        relay: bool,
     },
     /// On the host, as root: stop listening for VM ID. Its messages stay
-    Detach { vm: String },
+    Detach {
+        vm: String,
+        /// Stop `mime relay` listening for it, here, instead
+        #[arg(long)]
+        relay: bool,
+    },
     /// On the host: the attached VMs
     Ls,
     /// On the host, as root: the record, one JSON line per message, accepted
@@ -128,6 +143,44 @@ enum Command {
         /// record and sends answers and notes as the human, and nothing else
         #[arg(long, value_name = "GROUP")]
         viewer_group: Option<String>,
+        /// Also let this group use the relay socket (`relay.sock`): it can
+        /// open connections for VMs attached on a host, and nothing else
+        #[arg(long, value_name = "GROUP")]
+        relay_group: Option<String>,
+        /// This host's name, for `ls` and `attach --host` (default: its hostname)
+        #[arg(long, value_name = "HOST")]
+        home_host: Option<String>,
+    },
+    /// On a host that isn't the instance's home: carry its VMs' connections
+    /// to the instance's mime, over `ssh -T` to the `mime-relay` user there
+    /// (`mime relay-serve` is its forced command). Run as the mime user; `mime
+    /// attach --relay` hands it each VM's socket
+    Relay {
+        /// The SSH destination: mime-relay@home
+        #[arg(long, value_name = "DEST")]
+        to: String,
+        /// The relay's private key
+        #[arg(long, value_name = "FILE")]
+        key: Option<PathBuf>,
+        /// The ssh program
+        #[arg(long, default_value = "ssh")]
+        ssh: String,
+        /// An ssh option, as `-o` takes it: KEY=VALUE. Repeatable
+        #[arg(long, value_name = "OPTION")]
+        ssh_option: Vec<String>,
+        /// Where the control socket goes: DIR/NAME/control.sock
+        #[arg(long, default_value = mime::RELAY_RUN_DIR)]
+        run: PathBuf,
+    },
+    /// The forced command of a remote host's key: serve that host's relay
+    /// over standard input and output, for VMs attached on it
+    RelayServe {
+        /// The host, as the key's `authorized_keys` line fixes it
+        #[arg(long, value_name = "HOST")]
+        host: String,
+        /// Where the instance's relay socket is: DIR/NAME/relay.sock
+        #[arg(long, default_value = mime::RUN_DIR)]
+        run: PathBuf,
     },
 }
 
@@ -209,16 +262,30 @@ async fn run(cli: Cli) -> io::Result<ExitCode> {
                 return Ok(ExitCode::FAILURE);
             }
         }
-        Command::Attach { vm, role } => attach(instance, &vm, role)?,
-        Command::Detach { vm } => mime::client::detach(&control(instance)?, &vm)?,
+        Command::Attach {
+            vm,
+            role,
+            host,
+            relay,
+        } => attach(instance, &vm, role, host, relay).await?,
+        Command::Detach { vm, relay } => {
+            let path = if relay {
+                relay_control(instance)?
+            } else {
+                control(instance)?
+            };
+            mime::client::detach(&path, &vm)?
+        }
         Command::Ls => {
             let r = call(instance, &Request::Ls).await?;
-            println!("{:<10}  ROLE", "VM");
+            println!("{:<10}  {:<10}  HOST", "VM", "ROLE");
+            let home = r["home"].as_str().unwrap_or("");
             for v in r["vms"].as_array().into_iter().flatten() {
                 println!(
-                    "{:<10}  {}",
+                    "{:<10}  {:<10}  {}",
                     v["vm"].as_str().unwrap_or(""),
-                    v["role"].as_str().unwrap_or("")
+                    v["role"].as_str().unwrap_or(""),
+                    v["host"].as_str().unwrap_or(home)
                 );
             }
         }
@@ -239,6 +306,8 @@ async fn run(cli: Cli) -> io::Result<ExitCode> {
             state,
             run,
             viewer_group,
+            relay_group,
+            home_host,
         } => {
             if instance.is_some() {
                 return Err(io::Error::new(
@@ -247,15 +316,66 @@ async fn run(cli: Cli) -> io::Result<ExitCode> {
                 ));
             }
             let viewer_group = viewer_group.map(|g| group_id(&g)).transpose()?;
+            let relay_group = relay_group.map(|g| group_id(&g)).transpose()?;
             let paths = mime::serve::Paths {
                 state,
                 run,
                 viewer_group,
             };
             tokio::select! {
-                r = mime::serve::serve(paths) => r?,
+                r = mime::serve::serve_with(paths, mime::serve::Options { relay_group, home_host }) => r?,
                 _ = tokio::signal::ctrl_c() => {}
             }
+        }
+        Command::Relay {
+            to,
+            key,
+            ssh,
+            ssh_option,
+            run,
+        } => {
+            let name = mime::client::instance_name(Path::new(mime::RELAY_RUN_DIR), instance);
+            // The directory may not exist yet, on a first start: the name
+            // then has to be given.
+            let name = match (instance, name) {
+                (Some(n), _) => n.to_string(),
+                (None, Ok(n)) => n,
+                (None, Err(e)) => return Err(io::Error::new(io::ErrorKind::InvalidInput, e)),
+            };
+            let opts = mime::relay::Options {
+                run: run.join(&name),
+                instance: name,
+                to,
+                key,
+                ssh,
+                ssh_options: ssh_option,
+            };
+            tokio::select! {
+                r = mime::relay::relay(opts) => r?,
+                _ = tokio::signal::ctrl_c() => {}
+            }
+        }
+        Command::RelayServe { host, run } => {
+            let name = instance.ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "relay-serve takes --instance NAME",
+                )
+            })?;
+            if name.is_empty() || name.starts_with('.') || name.contains('/') {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("{name:?} isn't an instance's name"),
+                ));
+            }
+            if !mime::config::is_host(&host) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("{host:?} isn't a host's name"),
+                ));
+            }
+            let socket = run.join(name).join(mime::RELAY);
+            mime::relay::relay_serve(tokio::io::stdin(), tokio::io::stdout(), socket, host).await?
         }
     }
     Ok(ExitCode::SUCCESS)
@@ -390,8 +510,28 @@ struct Channels {
     closed: std::collections::BTreeMap<String, String>,
 }
 
-/// Attaches VM `vm` as `role`, with the channels on standard input.
-fn attach(instance: Option<&str>, vm: &str, role: String) -> io::Result<()> {
+/// The control socket of `mime relay` on this host, for the instance.
+fn relay_control(instance: Option<&str>) -> io::Result<PathBuf> {
+    mime::client::control_socket(Path::new(mime::RELAY_RUN_DIR), instance)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?
+        .ok_or_else(|| {
+            io::Error::other(format!(
+                "no relay runs here ({} doesn't exist)",
+                mime::RELAY_RUN_DIR
+            ))
+        })
+}
+
+/// Attaches VM `vm` as `role`, with the channels on standard input: here,
+/// to the instance's mime; to `mime relay` with `relay`; or, with a `host`
+/// that isn't this one, only as a record that it runs there.
+async fn attach(
+    instance: Option<&str>,
+    vm: &str,
+    role: String,
+    host: Option<String>,
+    relay: bool,
+) -> io::Result<()> {
     let mut text = String::new();
     io::stdin()
         .take(proto::CONTROL_LINE_LIMIT as u64)
@@ -412,8 +552,25 @@ fn attach(instance: Option<&str>, vm: &str, role: String) -> io::Result<()> {
         channels,
         closed,
     };
+    if let Some(host) = host {
+        // The service knows which host is its own.
+        let r = call(instance, &Request::Ls).await?;
+        if r["home"].as_str() != Some(host.as_str()) {
+            let req = Request::AttachRemote {
+                vm: vm.into(),
+                host,
+                config,
+            };
+            return mime::client::attach_remote(&control(instance)?, &req);
+        }
+    }
+    let path = if relay {
+        relay_control(instance)?
+    } else {
+        control(instance)?
+    };
     let vm = jete::vm::Vm::load(&jete::vm::Host::default(), vm)?;
-    mime::client::attach(&control(instance)?, &vm, config)
+    mime::client::attach(&path, &vm, config)
 }
 
 /// Whether `endpoint`, as the record names it (`role:id`, `human`), is the

@@ -5,3 +5,27 @@ mime_binary: "{{ playbook_dir }}/../target/x86_64-unknown-linux-musl/release/mim
 # The group whose members may use mime's viewer socket: the web app's
 # (docs/design/web-app.md).
 mime_viewer_group: webapp
+
+# ---- The relay (docs/design/pool.md, "The mime relay") ----
+# With one host, none of this is set and nothing new runs.
+#
+# On the home host: the remote hosts whose VMs speak to this host's mimes, each
+# with its relay's public key per instance. Each key gets one line in the
+# mime-relay user's authorized_keys that forces `mime relay-serve` for that
+# instance and host, with `restrict`:
+#   mime_relay_hosts:
+#     - name: b
+#       public_keys: { default: "ssh-ed25519 AAAA... relay@b" }
+mime_relay_hosts: []
+
+# On a host that isn't the instance's home: where its relay connects
+# (mime-relay@home), the relay's private key per instance, and the home host's
+# host key line(s) for known_hosts, so nothing is trusted on first use. The
+# relay (mime-relay@NAME) runs for each instance that has a key here.
+mime_relay_to: ""
+mime_relay_keys: {}
+mime_relay_known_hosts: ""
+
+# This host's name, as the instances' regisseurs call it, if it isn't its
+# hostname (`mime serve --home-host`).
+mime_home_host: ""

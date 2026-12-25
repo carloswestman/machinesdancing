@@ -156,6 +156,13 @@ pub fn attach(control: &Path, vm: &Vm, config: Config) -> io::Result<()> {
     }
 }
 
+/// Tells the service at `control` that a VM runs on another host, as
+/// `req` (an `AttachRemote`) says. Binds nothing.
+pub fn attach_remote(control: &Path, req: &Request) -> io::Result<()> {
+    check(request(control, req, None)?, "attach")?;
+    Ok(())
+}
+
 /// Tells the service at `control` to stop listening for VM `id`, and removes
 /// the VM's socket if it's still there. Run as root.
 pub fn detach(control: &Path, id: &str) -> io::Result<()> {

@@ -20,6 +20,54 @@
     shell: /usr/sbin/nologin
     create_home: false
 
+# The relay socket's group, and the user the remote hosts' keys log in as. Made
+# on every host, so the socket's group always exists; its keys only where
+# mime_relay_hosts lists hosts. The shell is for sshd to run the forced command
+# with; `restrict` and the command are what limit it.
+- name: Create the mime-relay group
+  ansible.builtin.group:
+    name: mime-relay
+    system: true
+
+- name: Create the mime-relay user
+  ansible.builtin.user:
+    name: mime-relay
+    group: mime-relay
+    system: true
+    shell: /bin/sh
+    home: /var/lib/mime-relay
+    password: "*"
+    create_home: false
+
+- name: Create the mime-relay user's home
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - { path: /var/lib/mime-relay }
+    - { path: /var/lib/mime-relay/.ssh }
+  loop_control:
+    label: "{{ item.path }}"
+
+# One line per host and instance: the forced command fixes both, so the host
+# is what sshd authenticated, not anything the relay says. Owned by root so the
+# user can't change it. Empty without hosts.
+- name: Let the remote hosts' relays in, each for its own instance and host
+  ansible.builtin.copy:
+    dest: /var/lib/mime-relay/.ssh/authorized_keys
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      {% for h in mime_relay_hosts %}
+      {% for inst in md_instance_list if inst.name in h.public_keys %}
+      restrict,command="/usr/local/bin/mime relay-serve --instance {{ inst.name }} --host {{ h.name }}" {{ h.public_keys[inst.name] }}
+      {% endfor %}
+      {% endfor %}
+
 - name: Install mime
   ansible.builtin.copy:
     src: "{{ release_asset_path }}"
@@ -116,3 +164,63 @@
   loop: "{{ md_instance_list }}"
   loop_control:
     label: "{{ item.name }}"
+
+# ---- The relay, on a host that isn't the home host ----
+# Nothing here runs unless mime_relay_to and a key per instance are set.
+- name: Install the mime relay's files
+  when: mime_relay_to != '' and mime_relay_keys | length > 0
+  block:
+    - name: Create the relay's directory
+      ansible.builtin.file:
+        path: /etc/mime-relay
+        state: directory
+        owner: root
+        group: mime
+        mode: "0750"
+
+    - name: Install the relay's keys
+      ansible.builtin.copy:
+        dest: "/etc/mime-relay/{{ item.name }}.key"
+        content: "{{ mime_relay_keys[item.name] | trim }}\n"
+        owner: mime
+        group: mime
+        mode: "0400"
+      loop: "{{ md_instance_list | selectattr('name', 'in', mime_relay_keys.keys() | list) | list }}"
+      loop_control:
+        label: "{{ item.name }}"
+      no_log: true
+      notify: Restart mime relay
+
+    - name: Pin the home host's key
+      ansible.builtin.copy:
+        dest: /etc/mime-relay/known_hosts
+        content: "{{ mime_relay_known_hosts | trim }}\n"
+        owner: root
+        group: mime
+        mode: "0640"
+      notify: Restart mime relay
+
+    - name: Install the mime relay service
+      ansible.builtin.template:
+        src: mime-relay@.service.j2
+        dest: /etc/systemd/system/mime-relay@.service
+        owner: root
+        group: root
+        mode: "0644"
+      register: mime_relay_unit
+      notify: Restart mime relay
+
+    - name: Reload systemd after the relay unit changes
+      when: mime_relay_unit is changed
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+
+    - name: Run the mime relay, one per instance with a key
+      when: not (ansible_check_mode and mime_relay_unit is changed)
+      ansible.builtin.systemd_service:
+        name: "mime-relay@{{ item.name }}"
+        enabled: true
+        state: started
+      loop: "{{ md_instance_list | selectattr('name', 'in', mime_relay_keys.keys() | list) | list }}"
+      loop_control:
+        label: "{{ item.name }}"

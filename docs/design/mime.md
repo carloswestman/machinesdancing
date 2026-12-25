@@ -323,6 +323,40 @@ budget is spent.
 Anything else is refused; a refused `send` is recorded like any other. `log` and `follow` work
 on the control socket too.
 
+## The relay
+
+On a host without the instance's mime (a second host, [pool.md](pool.md#the-mime-relay)), a VM's
+socket goes to a relay instead of `mime@NAME`:
+
+- **`mime attach VM --as ROLE --host HOST`**, on the home host, without `--host` or with the home
+  host's name, is as before. With another host it binds nothing (the VM isn't here) and sends
+  `AttachRemote { vm, host, config }` with no socket: mime records that VM is attached on HOST, in
+  `/run/mime/NAME/vms/<id>.remote.json`, so it survives a restart and goes at reboot. `ls` shows each
+  remote VM's host (the first column set is VM, ROLE, HOST); `detach` works for both. `mime serve
+  --home-host NAME` says what the home host is called (default: its hostname).
+- **`relay.sock`**, `/run/mime/NAME/relay.sock`, mode 0660, for the group of `mime serve
+  --relay-group`, takes one request, `{"op": "open", "vm": V, "host": H}`. mime answers `{"ok":
+  true}` if V is attached on H and has fewer than 16 connections open, and the stream is then V's own
+  connection: one request line, one response line, with V's configuration, channels and checks. Any
+  other request, or an open for a VM not attached on H, gets an error; an open is recorded as
+  `outcome: refused`, with `host`. H comes from the caller, `relay-serve`, which gets it from
+  `--host`.
+- **`mime relay-serve --instance NAME --host HOST`** is the forced command of a remote host's SSH
+  key. On stdin and stdout it speaks newline-delimited JSON frames: `{"op": "open", "conn", "vm"}`,
+  `{"op": "data", "conn", "line"}` and `{"op": "close", "conn"}`, each way. Each `open` makes one
+  connection to `relay.sock`, naming its fixed HOST. A request line over the usual limit, or a 17th
+  open connection for a VM, is answered with the error as the response. It exits when stdin closes.
+- **`mime relay --instance NAME --to mime-relay@home --key FILE`**, on the VM's host as user
+  `mime` (the unit `mime-relay@NAME`), keeps `ssh -T` to the home host up, reconnecting with backoff,
+  and takes the VMs' connections on the sockets `mime attach VM --relay` hands it, through a control
+  socket `/run/mime-relay/NAME/control.sock` shaped like mime's (attach, detach; the sockets
+  are kept in systemd's store). For each connection it opens a conn on the link and passes the lines
+  both ways. When the link drops, every open connection is dropped, and the agent retries as it does
+  when mime restarts; nothing is kept on disk. With no link, a VM gets an error saying so.
+
+Nothing runs on a host unless its Ansible variables name remote hosts (`mime_relay_hosts` on the home
+host, `mime_relay_to` and `mime_relay_keys` on a remote one).
+
 ## Running it
 
 Like barre: a static binary installed by Ansible (`scripts/install-mime`), `mime serve` as a

@@ -10,8 +10,12 @@ Group=mime
 # The viewer socket is for the group viewers run in (the web app's): it reads
 # the record and sends answers as the human, nothing else. mime is in the
 # group so it can give the socket to it.
-SupplementaryGroups={{ mime_viewer_group }}
-ExecStart=/usr/local/bin/mime serve --state /var/lib/mime/%i --run /run/mime/%i --viewer-group {{ mime_viewer_group }}
+# The relay socket is for the mime-relay group: the forced command of the
+# remote hosts' keys. It opens connections for VMs attached on a host, nothing
+# else. Same for it.
+SupplementaryGroups={{ mime_viewer_group }} mime-relay
+ExecStart=/usr/local/bin/mime serve --state /var/lib/mime/%i --run /run/mime/%i --viewer-group {{ mime_viewer_group }} --relay-group mime-relay{% if mime_home_host != '' %} --home-host {{ mime_home_host }}{% endif %}
+
 Restart=on-failure
 
 # The record and the inboxes: /var/lib/mime/NAME, kept. The control socket and
@@ -20,7 +24,7 @@ Restart=on-failure
 StateDirectory=mime/%i
 StateDirectoryMode=0750
 RuntimeDirectory=mime/%i
-# 0711: the viewer group can reach viewer.sock; the control socket (0600) and
+# 0711: the viewer group can reach viewer.sock, and mime-relay relay.sock; the control socket (0600) and
 # vms/ (0700) stay mime's.
 RuntimeDirectoryMode=0711
 RuntimeDirectoryPreserve=yes
@@ -55,7 +59,7 @@ MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallFilter=~@privileged @resources
-# Back, from @privileged: giving the viewer socket to the viewers' group,
+# Back, from @privileged: giving the viewer and relay sockets to their groups,
 # which the service is a member of (no capability needed).
 SystemCallFilter=@chown
 UMask=0077
