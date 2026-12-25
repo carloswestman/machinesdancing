@@ -89,7 +89,9 @@
           - "'ssh_run_dir' not in config"
           # One host: no extra allow. Two: the other's address is let through.
           - unit.splitlines() | select('match', '^IPAddressAllow=') | list | length == 2
-          - pool_unit.splitlines() | select('match', '^IPAddressAllow=') | list | length == 4
+          - pool_unit.splitlines() | select('match', '^IPAddressAllow=') | list | length == 5
+          - "'IPAddressAllow=127.0.0.53' in pool_unit"
+          - "'127.0.0.53' not in unit"
           - "'IPAddressAllow=100.64.9.9' in pool_unit"
           - "'IPAddressAllow=100.64.9.10' in pool_unit"
         quiet: true
