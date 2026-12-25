@@ -573,7 +573,7 @@ for the tests.
     call is an error that says "host unreachable" (`host::unreachable`), which `jete ls` at each pass turns
     into the state above. Any other exit is the command's. During a turn (`jete exec`), ssh's 255 leaves the
     agent as it is: the turn isn't counted, isn't a failure and is no step toward a limit; it is redone, as
-    a turn cut short, once the host's `jete ls` answers again (every 10 s).
+    a turn cut short, once the host's `jete ls` answers again (asked every 10 s) and at least 30 s after the cut: the far sshd ends a dead session only by its keepalives (the `pool` role sets `ClientAliveInterval 5` x 3 for the `regisseur` user, 15 s), and only then does jete's hangup stop the first harness, which must not run beside its redo in the same workspace.
   - **The timeout.** A call that doesn't return in `CALL_TIMEOUT` (5 minutes) is given up on and the host is
     unreachable: a link that stays up while the far side doesn't answer (a dead link before the TCP timeout)
     would otherwise stall every call of a turn, and regisseur with it. 5 minutes is longer than anything

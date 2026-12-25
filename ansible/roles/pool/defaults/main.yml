@@ -12,6 +12,8 @@
 # Set it per host (host_vars) if the name Ansible uses doesn't resolve from
 # the home host.
 # md_ssh_host: host-b.example.net
+# A remote host may have a port (host-b.example.net:2222); the home host's
+# name takes none.
 
 # Where the home host keeps the SSH identities of the pool and the pinned
 # host keys: regisseur's key (owned by regisseur), root's agent-credentials

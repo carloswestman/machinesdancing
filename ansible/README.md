@@ -152,3 +152,8 @@ host, with `restrict` and, for credentials, a forced `barre credential-serve`; t
 host, jete, barre, the relay and the guest image, and no regisseur, mime service or web app. Each host must
 reach the other by the name in `md_ssh_host` (default `ansible_host`). Run `site.yml` for both hosts in one
 play, so the keys one host makes are there for the other. Design: `docs/design/pool.md`.
+
+If your hosts' sshd restricts who may log in (`AllowUsers`, `AllowGroups`), it has to admit `regisseur` and
+`agent-credentials` on each remote host and `mime-relay` on the home host. The pool role adds a drop-in on
+each remote host (`ClientAliveInterval 5`, `ClientAliveCountMax 3` for `regisseur`) so a dead link ends the
+session there and a cut turn doesn't go on beside its redo.

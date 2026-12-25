@@ -115,7 +115,7 @@
         mode: "0644"
         content: |
           {% for r in pool_host_keys.results %}
-          {{ md_ssh_names[r.item] }} {{ (r.content | b64decode).split()[0:2] | join(' ') }}
+          {{ ('[' ~ md_ssh_names[r.item].split(':')[0] ~ ']:' ~ md_ssh_names[r.item].split(':')[1]) if ':' in md_ssh_names[r.item] else md_ssh_names[r.item] }} {{ (r.content | b64decode).split()[0:2] | join(' ') }}
           {% endfor %}
 
     - name: Read the home host's public keys
@@ -218,6 +218,24 @@
         group: root
         mode: "0440"
         validate: /usr/sbin/visudo -cf %s
+
+    # A dead link must end the session on this side too: sshd notices a dead
+    # client only through its own keepalives, and stock Ubuntu has none. The
+    # session's `sudo jete exec` then gets its hangup and jete-agent kills what
+    # it ran, so a turn cut by the link doesn't go on beside its redo. The same
+    # 15 s as ssh's ServerAlive on the other end.
+    - name: End the regisseur user's dead sessions
+      when: not md_is_home
+      ansible.builtin.copy:
+        dest: /etc/ssh/sshd_config.d/50-machinesdancing-regisseur.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          Match User regisseur
+              ClientAliveInterval 5
+              ClientAliveCountMax 3
+      notify: Reload sshd
 
     # barre credential-serve writes under /run/barre/credentials, which is
     # root's: it runs as root, and gets what the forced command was told

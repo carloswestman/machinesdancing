@@ -26,6 +26,12 @@ const PROMPT_LIMIT: usize = 100 << 10;
 /// How long to wait before trying again when mime's record couldn't be read.
 const RETRY: u64 = 300;
 /// How often an unreachable host is asked whether it answers again.
+/// How long after a link was cut a redo waits at least: sshd's 15 s of
+/// keepalives, and 15 s more.
+#[cfg(not(test))]
+const SESSION_GRACE: Duration = Duration::from_secs(30);
+#[cfg(test)]
+const SESSION_GRACE: Duration = Duration::from_millis(100);
 #[cfg(not(test))]
 const HOST_POLL: Duration = Duration::from_secs(10);
 #[cfg(test)]
@@ -335,8 +341,22 @@ impl Runner {
                 // limit. The agent stays in its turn, as saved, and the same
                 // turn is redone when the host answers.
                 redo = Some(self.redo_prompt("the link to its host dropped"));
+                let cut = tokio::time::Instant::now();
                 if !self.await_host().await {
                     return;
+                }
+                // The first turn may still be running in the VM: the far
+                // sshd ends a dead session only by its own keepalives
+                // (`ClientAliveInterval 5` x 3, which the pool role sets for
+                // the regisseur user: 15 s), and then jete's hangup stops the
+                // harness. A second one started before that would edit the
+                // same workspace and branch, so the redo waits out the
+                // keepalive and a margin, counted from the cut. (jete has no
+                // way to list an exec's processes to ask instead.)
+                let mut stop = self.stop.clone();
+                tokio::select! {
+                    _ = tokio::time::sleep_until(cut + SESSION_GRACE) => {}
+                    _ = stopping(&mut stop) => return,
                 }
                 continue;
             }

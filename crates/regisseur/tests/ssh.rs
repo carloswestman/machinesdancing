@@ -48,7 +48,14 @@ shift
 f=$(mktemp "$d/calls/XXXXXX")
 {{ printf '%s\n' "$SSH_CLIENT"; for a in "$@"; do printf '%s\0' "$a"; done; }} > "$f"
 case "$1" in
-  */jete) echo '{{"max_vms":3,"running":1,"vms":[{{"id":"aaaa0000","state":"running"}}]}}' ;;
+  */jete)
+    if [ "$2" = exec ]; then
+      # A turn: runs until its output goes away (SIGPIPE), as jete-agent's
+      # program ends when its session does.
+      echo $$ > "$d/turn.pid"
+      while :; do echo tick; sleep 0.2; done
+    fi
+    echo '{{"max_vms":3,"running":1,"vms":[{{"id":"aaaa0000","state":"running"}}]}}' ;;
   cat-it) cat ;;
   hang) sleep 60 ;;
   exit-7) exit 7 ;;
@@ -252,9 +259,140 @@ async fn a_hung_call_hits_its_timeout_and_the_host_is_unreachable() {
 
 // ---- against a real sshd ----
 
+/// A TCP proxy in front of sshd, which the tests can cut or freeze: sshd's
+/// own sessions outlive its listener (each is in its own session and
+/// process group), so killing sshd doesn't cut a link; this does.
+struct Proxy {
+    port: u16,
+    target: u16,
+    frozen: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    cut: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    conns: std::sync::Arc<std::sync::Mutex<Vec<std::net::TcpStream>>>,
+    accepting: Option<(
+        std::sync::Arc<std::sync::atomic::AtomicBool>,
+        std::thread::JoinHandle<()>,
+    )>,
+}
+
+impl Proxy {
+    fn start(target: u16) -> Proxy {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let mut p = Proxy {
+            port,
+            target,
+            frozen: Default::default(),
+            cut: Default::default(),
+            conns: Default::default(),
+            accepting: None,
+        };
+        p.up();
+        p
+    }
+
+    /// Listens (again) on the same port.
+    fn up(&mut self) {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.cut.store(false, SeqCst);
+        let listener = loop {
+            match std::net::TcpListener::bind(("127.0.0.1", self.port)) {
+                Ok(l) => break l,
+                Err(_) => std::thread::sleep(Duration::from_millis(50)),
+            }
+        };
+        listener.set_nonblocking(true).unwrap();
+        let quit: std::sync::Arc<std::sync::atomic::AtomicBool> = Default::default();
+        let (q, frozen, cut, conns, target) = (
+            quit.clone(),
+            self.frozen.clone(),
+            self.cut.clone(),
+            self.conns.clone(),
+            self.target,
+        );
+        let handle = std::thread::spawn(move || {
+            while !q.load(SeqCst) {
+                match listener.accept() {
+                    Ok((client, _)) => {
+                        let Ok(server) = std::net::TcpStream::connect(("127.0.0.1", target)) else {
+                            continue;
+                        };
+                        let _ = client.set_nonblocking(false);
+                        for (from, to) in [
+                            (client.try_clone().unwrap(), server.try_clone().unwrap()),
+                            (server.try_clone().unwrap(), client.try_clone().unwrap()),
+                        ] {
+                            let (frozen, cut) = (frozen.clone(), cut.clone());
+                            std::thread::spawn(move || pump(from, to, frozen, cut));
+                        }
+                        conns.lock().unwrap().extend([client, server]);
+                    }
+                    Err(_) => std::thread::sleep(Duration::from_millis(20)),
+                }
+            }
+        });
+        self.accepting = Some((quit, handle));
+    }
+
+    /// Stops listening and drops every connection: the link is gone.
+    fn down(&mut self) {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.cut.store(true, SeqCst);
+        if let Some((quit, handle)) = self.accepting.take() {
+            quit.store(true, SeqCst);
+            let _ = handle.join();
+        }
+        for c in self.conns.lock().unwrap().drain(..) {
+            let _ = c.shutdown(std::net::Shutdown::Both);
+        }
+    }
+
+    /// Carries nothing either way, and drops nothing: the link hangs.
+    fn freeze(&self, on: bool) {
+        self.frozen.store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+fn pump(
+    mut from: std::net::TcpStream,
+    mut to: std::net::TcpStream,
+    frozen: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    cut: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) {
+    use std::io::{Read, Write};
+    use std::sync::atomic::Ordering::SeqCst;
+    let _ = from.set_read_timeout(Some(Duration::from_millis(50)));
+    let mut buf = [0u8; 16384];
+    while !cut.load(SeqCst) {
+        if frozen.load(SeqCst) {
+            std::thread::sleep(Duration::from_millis(20));
+            continue;
+        }
+        match from.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                if to.write_all(&buf[..n]).is_err() {
+                    break;
+                }
+            }
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) => {}
+            Err(_) => break,
+        }
+    }
+    let _ = to.shutdown(std::net::Shutdown::Both);
+}
+
 struct Sshd {
     dir: PathBuf,
+    /// sshd's own port, and the proxy's, which the clients use.
     port: u16,
+    proxy: Proxy,
     child: Option<Child>,
 }
 
@@ -322,7 +460,8 @@ impl Sshd {
             .unwrap()
             .port();
         let host_pub = std::fs::read_to_string(dir.join("host.pub")).unwrap();
-        let known = format!("[127.0.0.1]:{port} {}", host_pub.trim());
+        let proxy = Proxy::start(port);
+        let known = format!("[127.0.0.1]:{} {}", proxy.port, host_pub.trim());
         std::fs::write(dir.join("known_hosts"), format!("{known}\n")).unwrap();
         std::fs::write(
             dir.join("sshd_config"),
@@ -330,7 +469,8 @@ impl Sshd {
                 "Port {port}\nListenAddress 127.0.0.1\nHostKey {d}/host\nPidFile {d}/pid\n\
                  AuthorizedKeysFile {d}/authorized_keys\nStrictModes no\nUsePAM no\n\
                  PasswordAuthentication no\nKbdInteractiveAuthentication no\n\
-                 PubkeyAuthentication yes\nLogLevel ERROR\n",
+                 PubkeyAuthentication yes\nLogLevel ERROR\n\
+                 ClientAliveInterval 1\nClientAliveCountMax 3\n",
                 d = dir.display()
             ),
         )
@@ -338,6 +478,7 @@ impl Sshd {
         let mut s = Sshd {
             dir,
             port,
+            proxy,
             child: None,
         };
         s.up();
@@ -346,6 +487,9 @@ impl Sshd {
 
     fn up(&mut self) {
         use std::os::unix::process::CommandExt;
+        if self.child.is_none() && self.proxy.accepting.is_none() {
+            self.proxy.up();
+        }
         // Its own process group: stopping it takes its connections too.
         let child = Command::new(tool("sshd").unwrap())
             .arg("-D")
@@ -371,7 +515,10 @@ impl Sshd {
         }
     }
 
+    /// Takes sshd and the link away: the proxy drops every connection, which
+    /// ends the sessions at both ends, as a dead link does.
     fn down(&mut self) {
+        self.proxy.down();
         self.signal("KILL");
         if let Some(mut c) = self.child.take() {
             let _ = c.wait();
@@ -379,7 +526,7 @@ impl Sshd {
     }
 
     fn dest(&self) -> String {
-        format!("ssh://{}@127.0.0.1:{}", whoami(), self.port)
+        format!("ssh://{}@127.0.0.1:{}", whoami(), self.proxy.port)
     }
 
     /// A remote host reached through this sshd, with the pinned key.
@@ -471,11 +618,11 @@ async fn over_a_real_sshd_a_frozen_link_hits_the_timeout() {
     let sudo = fake_sudo(&sshd.dir);
     let h = sshd.host(&sudo, Duration::from_secs(3));
     h.vms().await.unwrap();
-    // sshd and its sessions stop answering, with the connection up.
-    sshd.signal("STOP");
+    // The link hangs with the connection up: nothing arrives, nothing drops.
+    sshd.proxy.freeze(true);
     let began = Instant::now();
     let e = h.vms().await.unwrap_err();
-    sshd.signal("CONT");
+    sshd.proxy.freeze(false);
     assert!(host::unreachable(&e), "{e}");
     assert!(
         began.elapsed() < Duration::from_secs(15),
@@ -486,9 +633,14 @@ async fn over_a_real_sshd_a_frozen_link_hits_the_timeout() {
 
 // ---- agent-credentials --to ----
 
-fn agent_credentials() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../ansible/roles/credentials/files/agent-credentials")
+/// The script, embedded: the tests run on a host that has only their binary.
+const AGENT_CREDENTIALS: &str =
+    include_str!("../../../ansible/roles/credentials/files/agent-credentials");
+
+fn agent_credentials(dir: &Path) -> PathBuf {
+    let path = dir.join("agent-credentials-under-test");
+    script(&path, AGENT_CREDENTIALS);
+    path
 }
 
 #[test]
@@ -538,9 +690,9 @@ sleep 1
 
     let run = |vm: &str| {
         Command::new("bash")
-            .arg(agent_credentials())
+            .arg(agent_credentials(&sshd.dir))
             .args([vm, "--instance", "alpha", "--to"])
-            .arg(format!("127.0.0.1:{}", sshd.port))
+            .arg(format!("127.0.0.1:{}", sshd.proxy.port))
             .args(["--claude", "--github", "app", "o/r"])
             .env("MD_CREDENTIALS", sshd.dir.join("creds"))
             .env("MD_SSH_DIR", &keys)
@@ -596,4 +748,43 @@ sleep 1
     assert!(String::from_utf8_lossy(&out.stderr).contains("isn't running here"));
     assert!(!probe.join("value-claude-bbbb1111").exists());
     let _ = std::fs::remove_dir_all(&probe);
+}
+
+#[tokio::test]
+async fn over_a_real_sshd_a_turn_cut_by_a_dead_link_ends_on_the_far_side_too() {
+    if !have_sshd() {
+        return;
+    }
+    let sshd = Sshd::start("sshd-cut", None);
+    let sudo = fake_sudo(&sshd.dir);
+    let h = sshd.host(&sudo, Duration::from_secs(20));
+    let mut child = h.spawn_exec("aaaa0000", &["x".to_string()]).unwrap();
+    let pidfile = sshd.dir.join("turn.pid");
+    let until = Instant::now() + Duration::from_secs(10);
+    while !pidfile.exists() {
+        assert!(Instant::now() < until, "the turn didn't start");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let pid = std::fs::read_to_string(&pidfile)
+        .unwrap()
+        .trim()
+        .to_string();
+    // The link goes silent, with the connection up: ssh's keepalives end the
+    // call with 255 on this side, and the sshd's (the test's config says
+    // what the pool role's drop-in does for the regisseur user) end the
+    // session on the far side, where the turn gets its hangup.
+    sshd.proxy.freeze(true);
+    let status = tokio::time::timeout(Duration::from_secs(40), child.wait())
+        .await
+        .expect("ssh didn't give up on the dead link")
+        .unwrap();
+    assert_eq!(status.code(), Some(host::SSH_FAILED));
+    let until = Instant::now() + Duration::from_secs(15);
+    while Path::new(&format!("/proc/{pid}")).exists() {
+        assert!(
+            Instant::now() < until,
+            "the turn (pid {pid}) is still running there"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 }
