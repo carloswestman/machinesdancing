@@ -2,6 +2,7 @@
 // summary of what was selected (glance, check; the ticket's page is where to read). In a replay the panel reads the replay's lines (the graph's own store),
 // never the live instance, so the page doesn't mix the two.
 
+import { Rail, RailRow } from "./Rail.tsx";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useEvents, useGraphVersion, useMessages, useTicket, type Live, type Loaded } from "../hooks.ts";
 import { CANT_WAKE, askable, endpoints, formatWait, isFinished, mergeMessages, openQuestions, related, safeUrl, type Message, type Milestone, type TicketEvent, type TicketList } from "../model.ts";
@@ -140,17 +141,18 @@ const Recent = memo(
         {items.length === 0 ? (
           <p className="text-sm text-muted">Nothing in the last day.</p>
         ) : (
-          <ul className="space-y-0.5">
-            {items.map((m) => (
-              <li key={m.key}>
-                <button type="button" onClick={() => onOpen(m)} className="flex w-full min-w-0 items-baseline gap-2 rounded px-1 py-0.5 text-left text-sm hover:bg-line/30">
-                  <span className="shrink-0 font-mono">{m.ticket}</span>
-                  <span className="min-w-0 flex-1 truncate">{m.what}</span>
-                  <Moment at={m.at} className="shrink-0 font-mono text-xs text-muted" />
-                </button>
-              </li>
-            ))}
-          </ul>
+          <div className="panel p-3">
+            <Rail label="Recent">
+              {items.map((m, i) => (
+                <RailRow key={m.key} kind={m.meaning} at={new Date(m.at).toISOString()} prevAt={i > 0 ? new Date(items[i - 1].at).toISOString() : undefined} detail={m.detail}>
+                  <button type="button" onClick={() => onOpen(m)} className="min-w-0 rounded text-left hover:bg-line/30">
+                    <span className="mr-2 font-mono font-normal text-fg">{m.ticket}</span>{" "}
+                    {m.what}
+                  </button>
+                </RailRow>
+              ))}
+            </Rail>
+          </div>
         )}
       </section>
     );

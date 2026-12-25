@@ -7,7 +7,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { build } from "vite";
 import { colors } from "../src/style/tokens.ts";
 
-type R = (which: "tickets" | "down" | "chat" | "answerable" | "stop" | "actions" | "waiting" | "now" | "charts" | "finished" | "timeline" | "markdown" | "review" | "agents" | "ticketspage" | "slots" | "agentrow" | "picker", data?: unknown) => string;
+type R = (which: "tickets" | "down" | "chat" | "answerable" | "stop" | "actions" | "waiting" | "now" | "charts" | "finished" | "timeline" | "markdown" | "review" | "agents" | "ticketspage" | "slots" | "agentrow" | "picker" | "rail", data?: unknown) => string;
 let render: R;
 
 before(async () => {
@@ -488,4 +488,16 @@ test("the picker shows how many things wait for you in each other instance, and 
   // Nothing waits elsewhere (the current one's own don't count): no mark.
   assert.doesNotMatch(render("picker", { names: ["alpha", "beta"], current: "alpha", pending: { alpha: 5 } }), /picker-mark|\(5\)/);
   assert.doesNotMatch(render("picker", { names: ["alpha", "beta"], current: "alpha" }), /picker-mark/);
+});
+
+test("a rail row has the meaning's glyph and colour, and only a meaning that isn't quiet is bold", async () => {
+  const MEANING = { blocked: { glyph: "■", text: "text-blocked" }, fault: { glyph: "!", text: "text-muted" }, told: { glyph: "›", text: "text-muted" }, question: { glyph: "?", text: "text-human" }, quiet: { glyph: "·", text: "text-muted" } };
+  for (const kind of ["blocked", "fault", "told", "question", "quiet"] as const) {
+    const html = render("rail", [{ kind, text: `a ${kind} thing`, detail: "why" }]);
+    const m = MEANING[kind];
+    assert.match(html, new RegExp(`data-meaning="${kind}"[^>]*class="[^"]*${m.text}[^"]*"|class="[^"]*${m.text}[^"]*"[^>]*data-meaning="${kind}"`), kind);
+    assert.ok(html.includes(`>${kind === "quiet" ? "·" : m.glyph}</span>`), `${kind}: glyph`);
+    assert.equal(html.includes("font-semibold"), kind !== "quiet", `${kind}: bold`);
+    assert.ok(html.includes("why"), "detail");
+  }
 });

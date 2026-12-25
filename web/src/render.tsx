@@ -6,6 +6,7 @@ import { TicketActions, TicketAgents } from "./components/TicketView.tsx";
 import { Finished, Slots, Tickets, TicketsPage } from "./components/Tickets.tsx";
 import { AgentRow, type RowData } from "./components/AgentRow.tsx";
 import { Chat } from "./components/Chat.tsx";
+import { Rail, RailRow, type RailKind } from "./components/Rail.tsx";
 import { Timeline } from "./components/Timeline.tsx";
 import { ProposedReview } from "./components/Review.tsx";
 import { latestReview } from "./review.ts";
@@ -16,7 +17,7 @@ import type { TicketEvent, Ticket, Message, TicketList, Waiting as W } from "./m
 import { setInstance } from "./instance.ts";
 import { ApiError } from "./model.ts";
 
-export function render(which: "tickets" | "down" | "chat" | "answerable" | "stop" | "actions" | "waiting" | "now" | "charts" | "finished" | "timeline" | "markdown" | "review" | "agents" | "ticketspage" | "slots" | "agentrow" | "picker", data?: unknown): string {
+export function render(which: "tickets" | "down" | "chat" | "answerable" | "stop" | "actions" | "waiting" | "now" | "charts" | "finished" | "timeline" | "markdown" | "review" | "agents" | "ticketspage" | "slots" | "agentrow" | "picker" | "rail", data?: unknown): string {
   switch (which) {
     case "tickets":
       if ((data as { instance?: string }).instance) setInstance((data as { instance: string }).instance);
@@ -41,6 +42,16 @@ export function render(which: "tickets" | "down" | "chat" | "answerable" | "stop
       return renderToString(<Finished tickets={data as Ticket[]} />);
     case "timeline":
       return renderToString(<Timeline {...(data as { events: TicketEvent[]; pullRequest?: string })} />);
+    case "rail":
+      return renderToString(
+        <Rail label="Rail">
+          {(data as { kind: RailKind; at?: string; text: string; detail?: string }[]).map((r) => (
+            <RailRow key={r.text} kind={r.kind} at={r.at} detail={r.detail}>
+              {r.text}
+            </RailRow>
+          ))}
+        </Rail>,
+      );
     case "markdown":
       return renderToString(<Markdown text={data as string} />);
     case "review": {

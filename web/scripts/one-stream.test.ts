@@ -75,7 +75,7 @@ test("6 tabs of one browser share one stream", { skip: process.env.CHROMIUM ? fa
       await p.goto(base + "/", { waitUntil: "domcontentloaded" });
       pages.push(p);
     }
-    const count = (p: Page, text: string) => p.evaluate((t) => ((document.body.textContent ?? "").match(new RegExp(t, "g")) ?? []).length, text);
+    const count = (p: Page, text: string) => p.evaluate((t) => { const b = document.body.cloneNode(true) as HTMLElement; b.querySelector("section[aria-labelledby=recent-h]")?.remove(); return ((b.textContent ?? "").match(new RegExp(t, "g")) ?? []).length; }, text); // Recent tells a blocked ticket's reason again: not counted
     const until = async (what: string, ok: () => Promise<boolean>, ms = 10_000) => {
       const end = Date.now() + ms;
       while (!(await ok())) {
