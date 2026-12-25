@@ -40,6 +40,10 @@ test("an edge says passed and refused apart; a summary's times say how long ago"
       return;
     }
     if (path === "/api/tickets/dark-mode/events") return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ events }));
+    if (path === "/api/tickets/dark-mode/messages") {
+      const m = { id: "01MAK3Q7ZT0000000000000009", at: iso(5 * 60_000), from: "system", to: "worker:9b20d5e3", type: "task", body: { ticket: "dark-mode", title: "Dark mode", text: "Do it." } };
+      return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ messages: [m] }));
+    }
     if (path.startsWith("/api/")) {
       const key = [path + url.search, path].find((k) => Object.hasOwn(fixture, k));
       return void res.writeHead(key ? 200 : 404, { "content-type": "application/json" }).end(JSON.stringify(key ? fixture[key] : {}));
@@ -65,6 +69,14 @@ test("an edge says passed and refused apart; a summary's times say how long ago"
     await last.waitFor();
     assert.equal(await last.getAttribute("title"), `${iso(5 * 60_000).slice(0, 19).replace("T", " ")} UTC`);
     assert.equal(await last.getAttribute("datetime"), iso(5 * 60_000));
+    // The ticket page: the Conversation and the Timeline tell the recent event the same way.
+    await page.goto(base + "/tickets/dark-mode", { waitUntil: "domcontentloaded" });
+    const rows = page.getByRole("list", { name: "Timeline" }).locator("time", { hasText: "5 min ago" });
+    await rows.first().waitFor({ timeout: 15_000 });
+    assert.equal(await rows.first().getAttribute("title"), `${iso(5 * 60_000).slice(0, 19).replace("T", " ")} UTC`);
+    const title = `${iso(5 * 60_000).slice(0, 19).replace("T", " ")} UTC`;
+    const inConversation = page.locator("time", { hasText: "5 min ago" }).and(page.locator(`[title="${title}"]`));
+    assert.ok((await inConversation.count()) >= 2, "the Conversation and the Timeline both say 5 min ago");
     await page.screenshot({ path: process.env.TIMES_COUNTS_SHOT ?? "/tmp/times-counts.png" });
   } finally {
     await browser.close();
