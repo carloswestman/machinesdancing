@@ -51,7 +51,7 @@ roles = ["lead", "worker"]
 # --- Messages ---------------------------------------------------------------
 # Your own types are the files named in [mime.types]; regisseur's own (task,
 # note, reply, question, answer, progress, ready-for-review, ...) are only named
-# in channels. Defining one of them here is an error.
+# in channels. Defining one of them here is ignored, with a warning.
 [mime]
 wait_after = ["question"]            # an agent waits for your answer after a question
 

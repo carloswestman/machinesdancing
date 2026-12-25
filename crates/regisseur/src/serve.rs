@@ -228,6 +228,8 @@ struct Regisseur {
     instance: Option<Instance>,
     /// The `instance` op's answer, built when the instance loads.
     described: Option<Value>,
+    /// Warnings about the instance already said as an event, so each is said once.
+    warned: std::collections::BTreeSet<String>,
     tickets: BTreeMap<String, Result<Ticket, String>>,
     known: BTreeMap<String, Known>,
     agents: BTreeMap<String, Agent>,
@@ -410,6 +412,7 @@ pub async fn serve(config: Config, paths: Paths) -> Result<(), String> {
         work: None,
         instance: None,
         described: None,
+        warned: Default::default(),
         tickets: BTreeMap::new(),
         known,
         agents,
@@ -2301,6 +2304,11 @@ impl Regisseur {
                     self.work = Some(Checkout::new(&url, &self.state_dir.join("work")));
                 }
                 let head = self.instance_repo.head().await;
+                for w in inst.platform_type_warnings() {
+                    if self.warned.insert(w.clone()) {
+                        self.event(json!({"event": "instance.warning", "warning": w}));
+                    }
+                }
                 self.described = Some(inst.describe(
                     &self.instance_repo.url,
                     head.as_deref(),
@@ -3485,6 +3493,7 @@ mod tests {
             work: None,
             instance: None,
             described: None,
+            warned: Default::default(),
             tickets: BTreeMap::new(),
             known: BTreeMap::new(),
             agents: BTreeMap::new(),
@@ -3552,6 +3561,7 @@ mod tests {
             work: None,
             instance: None,
             described: None,
+            warned: Default::default(),
             tickets: BTreeMap::new(),
             known: BTreeMap::new(),
             agents: BTreeMap::new(),
@@ -3844,6 +3854,7 @@ mod tests {
             work: None,
             instance: None,
             described: None,
+            warned: Default::default(),
             tickets: BTreeMap::new(),
             known: BTreeMap::new(),
             agents: BTreeMap::new(),

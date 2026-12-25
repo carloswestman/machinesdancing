@@ -59,8 +59,11 @@ roles = ["worker"]
   `@github-git` and `@github-api` for a role that delivers a pull request), and its name can't be
   `human`, `system` or `barre`, which are mime's own parties.
 - `question`, `answer` and `progress` are platform types, like `note`: named in channels, with
-  schemas fixed by regisseur (`text` required; `question` may also carry `options`). Defining one in
-  `[mime.types]` is an error: "question is a platform type; remove it from mime/types".
+  schemas fixed by regisseur (`text` required; `question` may also carry `options`). An instance
+  that still defines one in `[mime.types]` loads, with a warning (from `regisseur check`, and one
+  `instance.warning` event at load): "question is a platform type: its definition here is ignored;
+  remove it from mime/types". The built-in schema is used. This is to become an error, in a later
+  change, once the instance repos are clean.
 - The web app takes roles as the instance has them: a role that delivers `messages` gets a panel in
   the Lead tab (the tab is hidden with none) and is drawn as a lead in the graph, tagged with its own
   name; the New ticket form offers the roles that deliver a pull request, with "any" only when there

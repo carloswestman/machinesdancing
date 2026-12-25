@@ -338,18 +338,29 @@ impl Instance {
         Ok(inst)
     }
 
-    /// Everything wrong with the instance that needs no files: platform
-    /// types an instance defines, reserved role names, and credentials a
+    /// The platform types the instance still defines in `[mime.types]`. For
+    /// now a warning: the definition is ignored, the built-in schema is used.
+    /// It is to become an error once the instance repos are clean.
+    pub fn platform_type_warnings(&self) -> Vec<String> {
+        let Some(mime) = &self.mime else {
+            return vec![];
+        };
+        mime.types
+            .keys()
+            .filter(|t| BUILTIN.iter().any(|(b, _)| b == *t))
+            .map(|t| {
+                format!(
+                    "{t} is a platform type: its definition here is ignored; remove it from mime/types"
+                )
+            })
+            .collect()
+    }
+
+    /// Everything wrong with the instance that needs no files: reserved
+    /// role names, and credentials a
     /// role's `allow` lacks. All of them, so `regisseur check` reports the lot.
     fn setup_problems(&self) -> Vec<String> {
         let mut out = vec![];
-        if let Some(mime) = &self.mime {
-            for t in mime.types.keys() {
-                if BUILTIN.iter().any(|(b, _)| b == t) {
-                    out.push(format!("{t} is a platform type; remove it from mime/types"));
-                }
-            }
-        }
         for (name, role) in &self.roles {
             if RESERVED_ROLES.contains(&name.as_str()) {
                 out.push(format!(
@@ -499,7 +510,8 @@ impl Instance {
 
     /// Every warning `regisseur check` prints for a loaded instance.
     pub fn warnings(&self) -> Vec<String> {
-        let mut w = self.description_warnings();
+        let mut w = self.platform_type_warnings();
+        w.extend(self.description_warnings());
         w.extend(self.headline_warnings());
         for r in self.roles.keys() {
             w.extend(crate::instructions::check_role(self, r).1);
@@ -1043,16 +1055,21 @@ types = ["ready-for-review"]
         // A missing channel is named.
         let e = sample(&dir, "", "").unwrap_err();
         assert!(e.contains("from system to worker carrying task"), "{e}");
-        // regisseur's own types can't be redefined, the ones agents talk
-        // with (question, answer, progress) included.
+        // regisseur's own types can't be redefined, the ones agents talk with
+        // (question, answer, progress) included: for now the definition is
+        // ignored, with a warning, and the built-in schema is used.
         for t in ["task", "question", "answer", "progress"] {
-            let e = sample(&dir, &format!("{t} = \"mime/ask.json\""), SYSTEM).unwrap_err();
+            let inst = sample(&dir, &format!("{t} = \"mime/ask.json\""), SYSTEM).unwrap();
+            let w = inst.warnings();
             assert!(
-                e.contains(&format!(
-                    "{t} is a platform type; remove it from mime/types"
-                )),
-                "{e}"
+                w.iter().any(|w| w.contains(&format!(
+                    "{t} is a platform type: its definition here is ignored; remove it from mime/types"
+                ))),
+                "{w:?}"
             );
+            let own: Value =
+                serde_json::from_str(BUILTIN.iter().find(|(b, _)| *b == t).unwrap().1).unwrap();
+            assert_eq!(inst.type_schema(t).unwrap(), own);
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }

@@ -285,6 +285,7 @@ impl Lab {
             store: Store::new(&dir.join("state")).unwrap(),
             instance_repo: Checkout::new("https://github.com/o/i", &dir.join("instance-clone")),
             work: Some(work),
+            warned: Default::default(),
             described: Some(inst.describe(
                 "https://github.com/o/i",
                 Some("abcdef0123"),

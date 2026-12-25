@@ -1175,10 +1175,14 @@ async fn an_answer_goes_to_the_agent_with_the_question_in_refs() {
 /// the question it answers is shaped as the question's requires.
 #[tokio::test]
 async fn an_answer_fits_the_built_in_types() {
-    let types = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../regisseur/types");
+    // Compiled in: the test may run on another machine than the one that built it.
     let schema = |n: &str| -> Value {
-        serde_json::from_str(&std::fs::read_to_string(types.join(format!("{n}.json"))).unwrap())
-            .unwrap()
+        serde_json::from_str(match n {
+            "answer" => include_str!("../../regisseur/types/answer.json"),
+            "question" => include_str!("../../regisseur/types/question.json"),
+            _ => include_str!("../../regisseur/types/progress.json"),
+        })
+        .unwrap()
     };
     let (answer, question) = (schema("answer"), schema("question"));
     let s = start("answer-builtin", &[]).await;
