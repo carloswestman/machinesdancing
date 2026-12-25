@@ -224,14 +224,17 @@ all of them: egress, the stream and the metrics' refusals take lines from every 
   parses nothing. A `[[barre_hosts]]` table (`name`, `ssh`) names each other host, and `home` the
   home host (the machine's hostname by default; Ansible sets both from `md_home_name`). With no
   `[[barre_hosts]]` nothing here is used.
-- **One session per connection, no `ControlMaster`.** A `follow` is one long-lived session,
-  asked again with backoff (the stream's retry, doubled up to 30 s) when it drops, from the last id
-  it saw. A request (`recent`, `log`) opens its own session and closes it with the reply. A shared
-  master would save a handshake per request (`egress` counts a window in pages, so up to 40 of
-  them), but it is state that goes stale: a control socket to keep in the service's one writable
-  directory, a master that outlives a dead link until its keepalives say so, and a host that is down
-  failing late. Per-session, a host that can't be reached fails inside `ConnectTimeout` (5 s), nothing
-  is left to clean up, and a dead link ends the session by `ServerAliveInterval`.
+- **One session per request, over one connection per host.** A `follow` is one long-lived session,
+  asked again with backoff (the stream's retry, doubled up to 30 s) when it drops, from the last id it
+  saw. A request (`recent`, `log`) opens its own session and closes it with the reply. All of them go
+  through one multiplexed connection per host (`ControlMaster=auto`, `ControlPersist=60`, the socket in
+  the service's `RuntimeDirectory`, `/run/webapp`, as regisseur does), so a request costs a channel and
+  not a handshake: `egress` counts a window in up to 40 pages. A dead link ends by
+  `ServerAliveInterval` (15 s), and a stale socket is replaced. The viewer protocol takes one request
+  per connection, which is why a session per request and not one session per host.
+- **The unit lets the ssh out.** `IPAddressDeny=any` covers the whole unit, so the role adds an
+  `IPAddressAllow=` per other host: systemd takes addresses, so the role resolves each host's SSH name
+  on the home host at deploy time and fails, saying which, if it has no IPv4 address.
 - **Tagging and merging.** With more than one host every barre line carries `pool_host`, the host's
   name (the home host's too); with one, nothing is added. (Not `host`: a barre line's own `host` is
   the name the VM asked for.) `egress` merges the hosts' lines by their time, as the stream orders

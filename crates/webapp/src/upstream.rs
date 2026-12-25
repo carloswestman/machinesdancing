@@ -30,10 +30,11 @@ pub const HOST_FIELD: &str = "pool_host";
 /// How a remote host's barre viewer is reached: `ssh -T DEST`, as the
 /// `webapp` user there, whose forced command is `barre viewer-proxy`. The
 /// session's standard input and output are the viewer protocol, exactly as
-/// over the socket. One session per connection: a `follow` keeps its own, and
-/// a request opens one and closes it with its reply (no `ControlMaster`:
-/// nothing to keep alive, no control socket to go stale, and a host that
-/// can't be reached fails in `ConnectTimeout`).
+/// over the socket. One session per connection (a `follow` keeps its own),
+/// all over one multiplexed connection per host when `control_dir` is set
+/// (`ControlMaster=auto`, as regisseur does): a request then costs a channel,
+/// not a handshake, and a counted window's many pages stay quick. A dead link
+/// ends through `ServerAliveInterval`, and a stale control socket is replaced.
 #[derive(Clone, Debug)]
 pub struct Ssh {
     pub program: String,
@@ -42,6 +43,8 @@ pub struct Ssh {
     /// The private key, and the pinned host keys (no trust on first use).
     pub key: Option<PathBuf>,
     pub known_hosts: Option<PathBuf>,
+    /// Where the multiplexed connection's socket goes: the service's run directory.
+    pub control_dir: Option<PathBuf>,
 }
 
 impl Ssh {
@@ -54,8 +57,17 @@ impl Ssh {
             c.args(["-o", &s]);
         };
         o("BatchMode=yes".into());
-        o("ControlMaster=no".into());
-        o("ControlPath=none".into());
+        match &self.control_dir {
+            Some(d) => {
+                o("ControlMaster=auto".into());
+                o(format!("ControlPath={}/ssh-%C", d.display()));
+                o("ControlPersist=60".into());
+            }
+            None => {
+                o("ControlMaster=no".into());
+                o("ControlPath=none".into());
+            }
+        }
         o(format!("ConnectTimeout={SSH_CONNECT}"));
         o(format!("ServerAliveInterval={SSH_ALIVE}"));
         o("ServerAliveCountMax=3".into());

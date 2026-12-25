@@ -78,6 +78,8 @@ struct Raw {
     home: Option<String>,
     ssh_key: Option<PathBuf>,
     ssh_known_hosts: Option<PathBuf>,
+    /// Where the multiplexed SSH connections' sockets go (the service's run directory).
+    ssh_run_dir: Option<PathBuf>,
     #[serde(default)]
     barre_hosts: Vec<BarreHostConfig>,
 }
@@ -96,6 +98,7 @@ pub struct Config {
     /// The key the other hosts' barre is read with, and the pinned host keys.
     pub ssh_key: Option<PathBuf>,
     pub ssh_known_hosts: Option<PathBuf>,
+    pub ssh_run_dir: Option<PathBuf>,
     /// The hosts other than the home host, whose barre is read over SSH.
     pub barre_hosts: Vec<BarreHostConfig>,
 }
@@ -149,6 +152,7 @@ impl Config {
             home: raw.home.unwrap_or_else(hostname),
             ssh_key: raw.ssh_key,
             ssh_known_hosts: raw.ssh_known_hosts,
+            ssh_run_dir: raw.ssh_run_dir,
             barre_hosts: raw.barre_hosts,
         })
     }
@@ -279,6 +283,7 @@ mod tests {
             home: "host-a".into(),
             ssh_key: None,
             ssh_known_hosts: None,
+            ssh_run_dir: None,
             barre_hosts: vec![],
         }
     }

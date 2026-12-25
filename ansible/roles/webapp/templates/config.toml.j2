@@ -8,6 +8,8 @@ barre_socket = "{{ webapp_barre_socket }}"
 home = "{{ md_home_name }}"
 ssh_key = "{{ pool_ssh_dir }}/webapp"
 ssh_known_hosts = "{{ pool_ssh_dir }}/known_hosts"
+# The multiplexed connections' sockets: the unit's RuntimeDirectory.
+ssh_run_dir = "/run/webapp"
 {% endif %}
 {% for instance in md_instance_list %}
 

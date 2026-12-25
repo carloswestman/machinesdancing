@@ -176,6 +176,7 @@ async fn start(name: &str) -> Pool {
                         dest: "webapp@far".into(),
                         key: None,
                         known_hosts: None,
+                        control_dir: None,
                     },
                 ),
             ),
@@ -607,6 +608,9 @@ impl Sshd {
             format!("[127.0.0.1]:{} {}\n", self.port, key.trim()),
         )
         .unwrap();
+        // A control socket each: a connection pinned to one host key must not serve the other.
+        let control = self.dir.join(format!("ctl-{pinned}"));
+        std::fs::create_dir_all(&control).unwrap();
         let user = String::from_utf8(
             std::process::Command::new("id")
                 .arg("-un")
@@ -622,6 +626,7 @@ impl Sshd {
                 dest: format!("ssh://{}@127.0.0.1:{}", user.trim(), self.port),
                 key: Some(self.dir.join("client")),
                 known_hosts: Some(known),
+                control_dir: Some(control),
             },
         )
         .tagged("far")

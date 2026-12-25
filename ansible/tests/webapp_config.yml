@@ -41,17 +41,28 @@
         webapp_client_ranges: [100.64.0.0/10]
       changed_when: false
 
+    - name: Render the unit with a second host
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../roles/webapp/templates/webapp.service.j2"
+        dest: /tmp/webapp-unit-test-pool
+        mode: "0600"
+      vars:
+        webapp_client_ranges: [100.64.0.0/10]
+        webapp_remote_ips: [100.64.9.9, 100.64.9.10]
+      changed_when: false
+
     - name: Read them
       ansible.builtin.slurp:
         src: "{{ item }}"
       register: files
-      loop: [/tmp/webapp-config-test, /tmp/webapp-unit-test, /tmp/webapp-config-test-pool]
+      loop: [/tmp/webapp-config-test, /tmp/webapp-unit-test, /tmp/webapp-config-test-pool, /tmp/webapp-unit-test-pool]
 
     - name: Check them
       vars:
         config: "{{ files.results[0].content | b64decode }}"
         unit: "{{ files.results[1].content | b64decode }}"
         pool: "{{ files.results[2].content | b64decode }}"
+        pool_unit: "{{ files.results[3].content | b64decode }}"
       ansible.builtin.assert:
         that:
           - config.count('[[instances]]') == 2
@@ -74,11 +85,18 @@
           - "'name = \"host-c\"\nssh = \"ssh://webapp@host-c.example.invalid:2222\"' in pool"
           - pool.index('ssh_known_hosts') < pool.index('[[instances]]')
           - pool.index('home =') < pool.index('[[barre_hosts]]')
+          - "'ssh_run_dir = \"/run/webapp\"' in pool"
+          - "'ssh_run_dir' not in config"
+          # One host: no extra allow. Two: the other's address is let through.
+          - unit.splitlines() | select('match', '^IPAddressAllow=') | list | length == 2
+          - pool_unit.splitlines() | select('match', '^IPAddressAllow=') | list | length == 4
+          - "'IPAddressAllow=100.64.9.9' in pool_unit"
+          - "'IPAddressAllow=100.64.9.10' in pool_unit"
         quiet: true
 
     - name: Remove them
       ansible.builtin.file:
         path: "{{ item }}"
         state: absent
-      loop: [/tmp/webapp-config-test, /tmp/webapp-unit-test, /tmp/webapp-config-test-pool]
+      loop: [/tmp/webapp-config-test, /tmp/webapp-unit-test, /tmp/webapp-config-test-pool, /tmp/webapp-unit-test-pool]
       changed_when: false

@@ -46,6 +46,34 @@
     last: "{{ (first | int) + 2 ** (32 - (bits | int)) - 1 }}"
   loop: "{{ webapp_client_ranges }}"
 
+# systemd's IP filter covers the whole unit, so the ssh it runs to the other
+# hosts' barre needs their addresses allowed, and only addresses are taken:
+# a name is resolved here, on the home host, now. (An address, or a name with
+# an address on the tailnet, is what md_ssh_names has; a port is dropped.)
+- name: Find the other hosts' addresses
+  when: md_remote_hosts | default([]) | length > 0
+  ansible.builtin.command: "getent ahostsv4 {{ (md_ssh_names[item].split(':')[0]) }}"
+  loop: "{{ md_remote_hosts }}"
+  register: webapp_remote_lookup
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Require an address for each
+  when: md_remote_hosts | default([]) | length > 0
+  ansible.builtin.assert:
+    that: item.rc == 0 and item.stdout_lines | length > 0
+    fail_msg: "{{ item.item }} ({{ md_ssh_names[item.item] }}) doesn't resolve to an IPv4 address from {{ inventory_hostname }}: the web app's unit can only allow an address. Set md_ssh_host to one that does."
+    quiet: true
+  loop: "{{ webapp_remote_lookup.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Allow the unit to reach them
+  when: md_remote_hosts | default([]) | length > 0
+  ansible.builtin.set_fact:
+    webapp_remote_ips: "{{ webapp_remote_lookup.results | map(attribute='stdout_lines') | map('first') | map('regex_replace', '\\s.*$', '') | list | unique }}"
+
 - name: Create the viewers' group
   ansible.builtin.group:
     name: "{{ webapp_group }}"

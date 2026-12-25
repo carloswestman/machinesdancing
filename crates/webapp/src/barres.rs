@@ -72,6 +72,7 @@ impl Barres {
                         dest: h.ssh.clone(),
                         key: config.ssh_key.clone(),
                         known_hosts: config.ssh_known_hosts.clone(),
+                        control_dir: config.ssh_run_dir.clone(),
                     },
                 ),
             ));
