@@ -735,6 +735,7 @@ export function health(tools: Record<Source, ToolState>): { down: Source[]; text
 
 /** The slots used and the total, summed over the hosts a regisseur reports (one today, a pool later). Undefined with no host numbers. */
 export function slotCount(slots: TicketList["slots"] | undefined): { used: number; total: number } | undefined {
+  // A host with no limit adds nothing to the total, so with one the chip reads low: rare, and fine for now.
   const hosts = slots?.hosts ?? (slots?.host ? [slots.host] : []);
   if (hosts.length === 0) return undefined;
   return { used: hosts.reduce((n, h) => n + h.used, 0), total: hosts.reduce((n, h) => n + (h.max ?? 0), 0) };

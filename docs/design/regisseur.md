@@ -558,6 +558,10 @@ name = "home-box"           # no ssh: the home host, where regisseur runs
   answers. A wake due on it leaves the agent parked with `wake_failing` "host unreachable", and it wakes
   when the host is back. With one host, a failed look is as it always was: an `error` event, and the pass
   stops there.
+- **An agent on a host the configuration doesn't list** (removed or renamed) is on an unknown host: it is
+  treated as unreachable, nothing is called for it, one `host.unlisted` event names the host and its
+  agents, and `slots.hosts` shows the host as not reachable. Only an agent with no host recorded is the home
+  host's. Host names are letters, digits, `.`, `_`, `-`, up to 64, not starting with `.`, as mime takes them.
 - **`ls`**: `slots.hosts` is one entry per host, `{"name", "max", "used", "reachable"}`: `max` is null when
   jete sets no limit, `used` counts every VM running there, others' included. `slots.host` (the home
   host's) stays one more release for the web app's older reading. A queued ticket's `waits` is `"slots"`

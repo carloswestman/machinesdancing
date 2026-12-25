@@ -328,3 +328,34 @@ async fn making_room_parks_an_agent_on_the_host_the_wake_needs() {
     );
     assert!(!lab.r.asking.contains_key(&h));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_on_a_host_the_configuration_doesnt_list_is_left_alone() {
+    let mut lab = Lab::with("pool-unlisted", 60, false, LONG, 5).await;
+    let mut rx = lab.r.events.subscribe();
+    let a = lab.worker("w-1").await;
+    lab.until_turn().await;
+    // Recorded on "b", which the configuration (home only) doesn't list; home's
+    // jete knows nothing of it.
+    lab.r.agents.get_mut(&a).unwrap().host = Some("b".into());
+    std::fs::write(lab.dir.join("fake/vms"), "").unwrap();
+    events(&mut rx);
+    lab.r.adopt_unlisted();
+    passes(&mut lab, 3).await;
+
+    assert_eq!(lab.status(&a), Status::Active);
+    assert!(lab.r.agents.contains_key(&a));
+    for f in ["stop.log", "rm.log", "start.log"] {
+        assert!(!lab.fake(f).contains(&a), "{f}");
+    }
+    let es = events(&mut rx);
+    assert_eq!(count(&es, "host.unlisted"), 1, "{es:?}");
+    assert_eq!(
+        es.iter().find(|e| e["event"] == "host.unlisted").unwrap()["host"],
+        "b"
+    );
+    // Ending its ticket doesn't forget it or call anything either.
+    lab.r.remove(&a).await;
+    assert!(lab.r.agents.contains_key(&a));
+    assert!(!lab.fake("rm.log").contains(&a));
+}

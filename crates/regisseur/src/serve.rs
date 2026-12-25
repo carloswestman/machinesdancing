@@ -103,8 +103,19 @@ impl Config {
         }
         let mut names = HashSet::new();
         for h in &self.hosts {
-            if h.name.is_empty() {
-                return Err("a host has no name".into());
+            // As mime takes a host's name: it goes on a command line and into its record.
+            if h.name.is_empty()
+                || h.name.len() > 64
+                || h.name.starts_with('.')
+                || !h
+                    .name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+            {
+                return Err(format!(
+                    "host name {:?}: letters, digits, '.', '_' and '-', up to 64, not starting with '.'",
+                    h.name
+                ));
             }
             if !names.insert(h.name.as_str()) {
                 return Err(format!("host {:?} is listed twice", h.name));
@@ -176,6 +187,8 @@ struct Pooled {
     /// Whether the last look at it worked. A failed look is not "the VMs are
     /// gone": nothing is concluded about its agents.
     reachable: bool,
+    /// Not in the configuration: only agents recorded on it. Never looked at.
+    unlisted: bool,
 }
 
 impl Pooled {
@@ -186,14 +199,14 @@ impl Pooled {
             others: 0,
             refused: false,
             reachable: true,
+            unlisted: false,
         }
     }
 }
 
 struct Regisseur {
-    /// The home host: mime, the credentials and GitHub tokens are its.
-    host: Host,
-    /// Every host, the home host first (`hosts[0].host` is `host`).
+    /// Every host, the home host first: mime, the credentials and GitHub
+    /// tokens are the home host's (`home()`).
     hosts: Vec<Pooled>,
     gh: GitHub,
     store: Store,
@@ -353,7 +366,6 @@ pub async fn serve(config: Config, paths: Paths) -> Result<(), String> {
     let known = store.known();
     let mut r = Regisseur {
         gh: GitHub::new(&config.github_app, host.clone()),
-        host,
         store,
         instance_repo: Checkout::new(&config.instance, &paths.state.join("instance")),
         work: None,
@@ -393,6 +405,7 @@ pub async fn serve(config: Config, paths: Paths) -> Result<(), String> {
         record,
         state_dir: paths.state.clone(),
     };
+    r.adopt_unlisted();
     eprintln!("regisseur: started, with {} agents", r.agents.len());
     while let Some(event) = rx.recv().await {
         match event {
@@ -610,7 +623,7 @@ impl Regisseur {
             eprintln!("regisseur: saving system's place: {e}");
             return;
         }
-        if let Err(e) = self.host.ack("system", id).await {
+        if let Err(e) = self.home().ack("system", id).await {
             // Skipped by the place meanwhile; the next ack removes it.
             eprintln!("regisseur: acknowledging {id}: {e}");
         }
@@ -676,7 +689,7 @@ impl Regisseur {
         if let Err(e) = &result {
             self.event(json!({"event": "proposal.refused", "ticket": id, "vm": vm, "reason": e}));
         }
-        if let Err(e) = self.host.send("proposed", vm, &refs, &body).await {
+        if let Err(e) = self.home().send("proposed", vm, &refs, &body).await {
             self.event(
                 json!({"event": "error", "vm": vm, "error": format!("sending proposed: {e}")}),
             );
@@ -852,7 +865,7 @@ impl Regisseur {
                     let reason = "You ended your turn without asking a question or sending ready-for-review. Carry on with the task, ask the human if you're blocked, or, when the pull request is open and pushed, send ready-for-review to system.";
                     self.event(not_ready_event(&ticket, &vm, reason, "nudge"));
                     let body = json!({"reason": reason});
-                    if let Err(e) = self.host.send("not-ready", &vm, &[], &body).await {
+                    if let Err(e) = self.home().send("not-ready", &vm, &[], &body).await {
                         self.event(json!({"event": "error", "vm": vm, "error": format!("sending not-ready: {e}")}));
                     }
                 }
@@ -930,7 +943,7 @@ impl Regisseur {
         };
         let place = crate::inbox::place(a);
         let inbox = crate::inbox::Inbox::start(
-            self.host.clone(),
+            self.home().clone(),
             self.reports.clone(),
             vm.to_string(),
             place,
@@ -977,7 +990,7 @@ impl Regisseur {
         let attached = match config {
             Ok(mut c) => {
                 c["closed"] = json!({"note": reason});
-                self.host.attach(&vm, &role, &c).await
+                self.home().attach(&vm, &role, &c).await
             }
             Err(e) => Err(e),
         };
@@ -1096,7 +1109,7 @@ impl Regisseur {
             }
             refs.extend(pr);
             match self
-                .host
+                .home()
                 .send("progress", vm, &refs, &json!({"text": text}))
                 .await
             {
@@ -1163,6 +1176,39 @@ impl Regisseur {
     /// Agents whose VMs run: what slots count.
     fn running(&self) -> usize {
         self.agents.values().filter(|a| a.holds_slot()).count()
+    }
+
+    /// The home host.
+    fn home(&self) -> &Host {
+        &self.hosts[0].host
+    }
+
+    /// An agent saved on a host the configuration no longer lists (removed,
+    /// or renamed) is on an unknown host: it gets a place-holder that is
+    /// never reachable, so nothing is concluded about it and nothing is
+    /// called for it. One event names each such host and its agents.
+    fn adopt_unlisted(&mut self) {
+        let mut unlisted: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for a in self.agents.values() {
+            if let Some(h) = &a.host
+                && !self.hosts.iter().any(|p| p.host.name == *h)
+            {
+                unlisted.entry(h.clone()).or_default().push(a.vm.clone());
+            }
+        }
+        for (name, vms) in unlisted {
+            let mut p = Pooled::new(Host {
+                name: name.clone(),
+                // Never run: the host is never reachable.
+                sudo: vec!["/bin/false".into()],
+                instance: self.home().instance.clone(),
+            });
+            p.reachable = false;
+            p.unlisted = true;
+            self.hosts.push(p);
+            self.event(json!({"event": "host.unlisted", "host": name, "vms": vms,
+                "error": "agents are recorded on a host the configuration doesn't list; nothing is done for them"}));
+        }
     }
 
     /// The index of the host an agent's VM is on: the home host's (0) for an
@@ -1422,7 +1468,7 @@ impl Regisseur {
         self.host_of(vm).vm_start(vm, &rules).await?;
         self.mark_running(vm);
         let ready = async {
-            self.host
+            self.home()
                 .credentials(vm, claude, Some((&app, &scope, read_only)))
                 .await?;
             self.host_of(vm).attach(vm, &a.role, &config).await
@@ -1704,7 +1750,7 @@ impl Regisseur {
     /// woken the usual way (`needs_vm`) and parked again once it is
     /// attached.
     async fn ensure_attached(&mut self) {
-        let attached = match self.host.attached().await {
+        let attached = match self.home().attached().await {
             Ok(a) => a,
             Err(e) => {
                 self.event(json!({"event": "error", "error": format!("listing mime's VMs: {e}")}));
@@ -2084,14 +2130,21 @@ impl Regisseur {
             .hosts
             .iter()
             .map(|h| {
-                let host = h.host.clone();
-                tokio::spawn(async move { host.vms().await })
+                let (host, unlisted) = (h.host.clone(), h.unlisted);
+                tokio::spawn(async move {
+                    if unlisted {
+                        Err("not in the configuration".to_string())
+                    } else {
+                        host.vms().await
+                    }
+                })
             })
             .collect();
         let mut looks = Vec::new();
         for t in tasks {
             looks.push(t.await.unwrap_or_else(|e| Err(format!("looking: {e}"))));
         }
+        let listed = self.hosts.iter().filter(|h| !h.unlisted).count();
         for (i, look) in looks.into_iter().enumerate() {
             let name = self.hosts[i].host.name.clone();
             match look {
@@ -2107,14 +2160,14 @@ impl Regisseur {
                     h.vms = v;
                     if !h.reachable {
                         h.reachable = true;
-                        if self.hosts.len() > 1 {
+                        if listed > 1 {
                             self.event(json!({"event": "host.reachable", "host": name}));
                         }
                     }
                 }
                 Err(e) => {
                     let was = std::mem::replace(&mut self.hosts[i].reachable, false);
-                    if self.hosts.len() == 1 {
+                    if listed == 1 {
                         self.event(json!({"event": "error", "error": format!("listing VMs: {e}")}));
                         return false;
                     }
@@ -2395,7 +2448,7 @@ impl Regisseur {
                 let body =
                     json!({"pull_request": p.url, "review": r.url, "state": state, "by": r.author});
                 let id = self
-                    .host
+                    .home()
                     .send("review", &a.vm, std::slice::from_ref(&p.url), &body)
                     .await?;
                 if let Some(ag) = self.agents.get_mut(&a.vm) {
@@ -2465,7 +2518,7 @@ impl Regisseur {
                 // It has a turn to take: not parked again.
                 self.woken_for.remove(&a.vm);
                 let body = json!({"pull_request": p.url, "main": head, "files": files});
-                self.host
+                self.home()
                     .send("conflict", &a.vm, std::slice::from_ref(&p.url), &body)
                     .await?;
                 self.event(
@@ -2649,7 +2702,7 @@ impl Regisseur {
                     }
                     Err(why) => {
                         self.event(not_ready_event(&t.id, &a.vm, &why, "check"));
-                        self.host
+                        self.home()
                             .send(
                                 "not-ready",
                                 &a.vm,
@@ -2959,7 +3012,7 @@ impl Regisseur {
 
         let prepared = async {
             self.host_of(&vm).attach(&vm, &role, &config).await?;
-            self.host
+            self.home()
                 .credentials(
                     &vm,
                     harness.credentials.iter().any(|c| c == "claude"),
@@ -2986,7 +3039,7 @@ impl Regisseur {
                     "ticket": t.id, "title": t.title, "text": t.text,
                     "repos": clones, "workspace": workspace,
                 });
-                return self.host.send("task", &vm, &[url], &body).await.map(drop);
+                return self.home().send("task", &vm, &[url], &body).await.map(drop);
             }
             // Its clone, on the ticket's branch: from the remote if it was
             // pushed before.
@@ -3009,7 +3062,7 @@ impl Regisseur {
                 "ticket": t.id, "title": t.title, "text": t.text, "repo": repo,
                 "branch": t.branch(), "workspace": workspace,
             });
-            self.host.send("task", &vm, &[url], &body).await.map(drop)
+            self.home().send("task", &vm, &[url], &body).await.map(drop)
         }
         .await;
         if let Err(e) = prepared {
@@ -3094,7 +3147,7 @@ impl Regisseur {
         let (ctl_tx, ctl) = mpsc::unbounded_channel();
         let parked = a.status == Status::Parked;
         let runner = Runner {
-            host: self.host.clone(),
+            host: self.home().clone(),
             vm_host: self.host_of(vm).clone(),
             author: (format!("{} (µVM {})", a.role, a.vm), email),
             agent: a,
@@ -3154,7 +3207,7 @@ impl Regisseur {
                 // (it keeps credentials in memory, under /run).
                 let (scope, read_only) = self.github_scope(&a.role, &a.repo);
                 match self
-                    .host
+                    .home()
                     .credentials(&a.vm, first, Some((&app, &scope, read_only)))
                     .await
                 {
@@ -3204,6 +3257,12 @@ impl Regisseur {
         self.wake_tries.remove(vm);
         self.wake_failing.remove(vm);
         self.woken_for.remove(vm);
+        // Its host can't be asked: the VM stays, and so does the agent.
+        if !self.reachable(vm) {
+            let host = self.host_of(vm).name.clone();
+            self.event(json!({"event": "error", "vm": vm, "error": format!("removing it: host {host} is unreachable")}));
+            return;
+        }
         if self.vms_of(vm).has(vm)
             && let Err(e) = self.host_of(vm).vm_rm(vm).await
         {
@@ -3291,6 +3350,15 @@ mod tests {
     fn one_home_host_among_the_entries_is_enough() {
         let hosts = config("[[hosts]]\nname = \"a\"\n").unwrap();
         assert_eq!(hosts, ["a"]);
+    }
+
+    #[test]
+    fn a_host_name_is_checked_as_mime_checks_it() {
+        for bad in ["a b", ".a", "a/b", "é", &"x".repeat(65)] {
+            let e = config(&format!("[[hosts]]\nname = \"{bad}\"\n")).unwrap_err();
+            assert!(e.contains("host name"), "{bad}: {e}");
+        }
+        assert!(config("[[hosts]]\nname = \"box-1.lan_x\"\n").is_ok());
     }
 
     #[test]
@@ -3383,8 +3451,7 @@ mod tests {
         let clock = Clock::fake();
         let mut r = Regisseur {
             gh: GitHub::fake("app", host.clone()),
-            hosts: vec![Pooled::new(host.clone())],
-            host,
+            hosts: vec![Pooled::new(host)],
             store: Store::new(&dir.join("state")).unwrap(),
             instance_repo: Checkout::new("https://github.com/o/i", &dir.join("instance")),
             work: None,
@@ -3451,8 +3518,7 @@ mod tests {
         let clock = Clock::fake();
         let mut r = Regisseur {
             gh: GitHub::fake("app", host.clone()),
-            hosts: vec![Pooled::new(host.clone())],
-            host,
+            hosts: vec![Pooled::new(host)],
             store: Store::new(&dir.join("state")).unwrap(),
             instance_repo: Checkout::new("https://github.com/o/i", &dir.join("instance")),
             work: None,
@@ -3744,8 +3810,7 @@ mod tests {
         let clock = Clock::fake();
         let mut r = Regisseur {
             gh: GitHub::fake("app", host.clone()),
-            hosts: vec![Pooled::new(host.clone())],
-            host,
+            hosts: vec![Pooled::new(host)],
             store: Store::new(&dir.join("state")).unwrap(),
             instance_repo: Checkout::new("https://github.com/o/i", &dir.join("instance")),
             work: None,
@@ -3846,7 +3911,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&aside, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::rename(&aside, &script).unwrap();
-        r.host = Host {
+        r.hosts[0].host = Host {
             name: "home".into(),
             sudo: vec![script.to_string_lossy().into_owned()],
             instance: "test".into(),
