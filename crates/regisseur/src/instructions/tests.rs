@@ -401,3 +401,50 @@ fn the_lead_is_told_to_propose_each_ticket_not_only_outside_work() {
     let w = contract(&inst, "worker", &facts("worker", &[]));
     assert!(w.contains("work outside your own ticket, propose it with `propose-ticket` rather than doing it in this pull request"), "{w}");
 }
+
+#[test]
+fn the_contract_names_the_roles_allow_list_without_credentials() {
+    let d = dir("allow");
+    let inst = instance(
+        &d,
+        "allow = [\"github.com@github-git\", \"registry.npmjs.org:443\"]",
+        "allow = [\"api.anthropic.com\"]",
+        CHANNELS,
+    )
+    .unwrap();
+    let w = contract(&inst, "worker", &facts("worker", &[]));
+    assert!(
+        w.contains("Your VM may reach: github.com, registry.npmjs.org:443. Everything else is refused by policy."),
+        "{w}"
+    );
+    assert!(
+        !w.contains("github-git") && !w.contains("api.anthropic.com"),
+        "{w}"
+    );
+    for s in [
+        "isn't an outage: don't retry it or look for a way around it",
+        "first use what's there",
+        "ask once with `question`: the name, what for, and what you'd do without it",
+        "Otherwise, don't ask: say in the pull request what you couldn't run or check, and why",
+        "Don't ask twice for the same site in one ticket",
+    ] {
+        assert!(w.contains(s), "{s}: {w}");
+    }
+    let (q, e) = (
+        w.find("ask with `question`").unwrap(),
+        w.find("Your VM may reach").unwrap(),
+    );
+    assert!(q < e);
+    let l = contract(&inst, "lead", &facts("lead", &[]));
+    assert!(l.contains("Your VM may reach: api.anthropic.com."), "{l}");
+    assert!(!l.contains("github.com"), "{l}");
+}
+
+#[test]
+fn a_role_with_an_empty_allow_reaches_nothing_outside() {
+    let d = dir("empty");
+    let inst = instance(&d, "", "", CHANNELS).unwrap();
+    let w = contract(&inst, "worker", &facts("worker", &[]));
+    assert!(w.contains("Your VM may reach nothing outside."), "{w}");
+    assert!(!w.contains("Your VM may reach:"), "{w}");
+}

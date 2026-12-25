@@ -201,6 +201,46 @@ fn types_on<'a>(
         .collect()
 }
 
+/// The role's allow names, as written but without `@credential`: names
+/// only, no secret. Generated from the instance, so it can't drift.
+fn allow_names(inst: &Instance, role: &str) -> Vec<String> {
+    inst.roles.get(role).map_or(vec![], |r| {
+        r.allow
+            .iter()
+            .map(|a| a.split_once('@').map_or(a.as_str(), |(n, _)| n).to_string())
+            .collect()
+    })
+}
+
+/// What the VM may reach, and, for a role that can ask, what to do when
+/// something else is needed.
+fn egress(inst: &Instance, role: &str, can_ask: bool) -> Vec<String> {
+    let names = allow_names(inst, role);
+    let mut out = vec![if names.is_empty() {
+        "Your VM may reach nothing outside. Everything is refused by policy. A refused connection \
+         isn't an outage: don't retry it or look for a way around it."
+            .to_string()
+    } else {
+        format!(
+            "Your VM may reach: {}. Everything else is refused by policy. A refused connection \
+             isn't an outage: don't retry it or look for a way around it.",
+            names.join(", ")
+        )
+    }];
+    if can_ask {
+        out.push(
+            "When something you need isn't on the list: first use what's there, since the guest \
+             image's packages and the registries on the list may already cover it. If the task \
+             truly can't be done or checked without a site, ask once with `question`: the name, \
+             what for, and what you'd do without it; then go on with what you can while you wait, \
+             if there's anything. Otherwise, don't ask: say in the pull request what you couldn't \
+             run or check, and why. Don't ask twice for the same site in one ticket."
+                .into(),
+        );
+    }
+    out
+}
+
 /// The contract: the lifecycle's sentences, then one for each type the
 /// role has a channel for, then the pointer to the task.
 pub fn contract(inst: &Instance, role: &str, f: &Facts) -> String {
@@ -240,6 +280,7 @@ pub fn contract(inst: &Instance, role: &str, f: &Facts) -> String {
             .into(),
     );
     let sends = types_on(inst, role, |c| c.from == role);
+    let can_ask = sends.contains("question");
     let receives = types_on(inst, role, |c| c.to == role);
     for (t, dir, sentence) in SENTENCES {
         let on = if *dir == Dir::Send { &sends } else { &receives };
@@ -254,6 +295,12 @@ pub fn contract(inst: &Instance, role: &str, f: &Facts) -> String {
             );
         }
         lines.push(sentence.replace("{fields}", &instance::required_fields("ready-for-review")));
+        if *t == "question" {
+            lines.extend(egress(inst, role, true));
+        }
+    }
+    if !can_ask {
+        lines.extend(egress(inst, role, false));
     }
     if messages {
         lines.push(
