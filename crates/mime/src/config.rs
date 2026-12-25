@@ -21,6 +21,15 @@ pub fn is_name(s: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
+/// A host's name, as regisseur's configuration gives it.
+pub fn is_host(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 64
+        && !s.starts_with('.')
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+}
+
 /// A jete VM id: lowercase hex, as jete makes them.
 pub fn is_vm_id(s: &str) -> bool {
     !s.is_empty()

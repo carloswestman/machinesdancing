@@ -15,7 +15,7 @@ rustix = { workspace = true, features = ["net"] }
 serde.workspace = true
 serde_json.workspace = true
 time = { version = "0.3.55", default-features = false, features = ["std", "formatting"] }
-tokio = { workspace = true, features = ["rt-multi-thread", "signal"] }
+tokio = { workspace = true, features = ["io-std", "rt-multi-thread", "signal"] }
 tokio-vsock.workspace = true
 
 [dev-dependencies]

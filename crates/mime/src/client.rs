@@ -156,6 +156,20 @@ pub fn attach(control: &Path, vm: &Vm, config: Config) -> io::Result<()> {
     }
 }
 
+/// Whether `host` is the service's own host (the name it was given with
+/// `mime serve --home-host`): its VMs are attached here, not remotely.
+pub fn is_home(control: &Path, host: &str) -> io::Result<bool> {
+    let r = check(request(control, &Request::Ls, None)?, "ls")?;
+    Ok(r["home"].as_str() == Some(host))
+}
+
+/// Tells the service at `control` that a VM runs on another host, as
+/// `req` (an `AttachRemote`) says. Binds nothing.
+pub fn attach_remote(control: &Path, req: &Request) -> io::Result<()> {
+    check(request(control, req, None)?, "attach")?;
+    Ok(())
+}
+
 /// Tells the service at `control` to stop listening for VM `id`, and removes
 /// the VM's socket if it's still there. Run as root.
 pub fn detach(control: &Path, id: &str) -> io::Result<()> {

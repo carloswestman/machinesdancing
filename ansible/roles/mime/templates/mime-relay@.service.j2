@@ -1,0 +1,48 @@
+# {{ ansible_managed }}
+[Unit]
+Description=mime relay, the link of the instance %i's VMs on this host to its mime on {{ mime_relay_to }}
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=notify
+User=mime
+Group=mime
+ExecStart=/usr/local/bin/mime relay --instance %i --to {{ mime_relay_to }} --key /etc/mime-relay/%i.key --ssh-option UserKnownHostsFile=/etc/mime-relay/known_hosts --ssh-option StrictHostKeyChecking=yes
+Restart=on-failure
+
+# The VMs' listening sockets, which only root can make (mime attach --relay),
+# are kept here, so a restarted relay still has them. The control socket is
+# in /run/mime-relay/NAME, gone at reboot like the VMs.
+FileDescriptorStoreMax=4096
+FileDescriptorStorePreserve=yes
+RuntimeDirectory=mime-relay/%i
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+
+# It runs ssh to the home host, and listens on Unix sockets; nothing else.
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

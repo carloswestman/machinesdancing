@@ -158,7 +158,7 @@ Each leaves the pool working with whatever hosts it has; with one host, nothing 
 2. **pool-ssh**: the SSH transport. The `regisseur` key and users, the pinned host keys, `ControlMaster`,
    exit 255 as unreachable, and the same sudoers on every host. `agent-credentials` splits into minting on
    the home host and `barre credential` on the VM's host. A test against a second `sshd` on the same machine.
-3. **mime-relay**: `mime relay` and `mime relay-serve`, the `mime-relay` user with its forced command,
+3. **mime-relay** (done): `mime relay` and `mime relay-serve`, the `mime-relay` user with its forced command,
    attach naming the host, and the refusal of a line for a VM on another host. Tests with two hosts' relays
    faked on one machine.
 4. **webapp-pool**: each host's barre viewer through SSH, lines tagged with their host, per-host lines on
