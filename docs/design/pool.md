@@ -56,6 +56,121 @@ and barre.
 3. regisseur and the web app pick the host up from the pool's configuration; its slots appear in
    the slot line.
 
+## P1 in detail: a second host
+
+What the first step needs, now that each instance has its own regisseur and mime on one host
+([instances.md](instances.md#two-instances-on-one-host)) and the host's slots are jete's. One host
+stays the **home host**: it runs every regisseur, every instance's mime and the web app, as now.
+Other hosts run only what is per host: jete, barre, a mime relay and the guest image.
+
+### regisseur reaches a host the way it reaches its own
+
+regisseur already runs every tool through a prefix (`Host.sudo`, `/usr/bin/sudo -n`) and the
+sudoers lines its role writes. A remote host is the same `Host` with another prefix:
+`ssh -T regisseur@<host> sudo -n`, so every call it makes today (`barre-vm run|start|stop|rm`,
+`jete ls --json`, `jete exec`, `mime attach`) runs on that host unchanged.
+
+| Part | Decision | Why |
+|---|---|---|
+| The hosts | regisseur's configuration lists them: `[[hosts]]` with `name`, and `ssh` (absent for the home host). Ansible writes it from the inventory's `vm_hosts`, for every instance's regisseur. | One list, from the place that already knows the hosts. |
+| The transport | SSH, as user `regisseur` on each host, with a key that lives only on the home host. Each host's `authorized_keys` accepts that key for that user only, and its host key is pinned in the home host's `known_hosts` by Ansible (no trust on first use). | SSH is already how the owner reaches every host, its identities are files Ansible manages, and a remote `sudo` keeps the sudoers lines as the one list of what regisseur may do. |
+| What it may do there | The same sudoers lines as on the home host, written by the same role on every host, for every instance on the pool. | One definition. A host runs any instance's agents. |
+| A dead link | A call that fails because SSH can't connect (exit 255) is "the host is unreachable": the host's free slots count as 0, its agents keep their state, and the call is retried as a call to a down host is today. One event when a host goes unreachable, one when it comes back. | A host going away mustn't block the rest, or wrongly end agents that may still be running. |
+| Connections | One multiplexed SSH connection per host (`ControlMaster`, `ControlPersist`), kept open by regisseur. | A turn makes several calls. A new handshake each time would add a second to each. |
+
+### Slots and placement
+
+- regisseur asks each host's jete for `max_vms` and `running` (`jete ls --json`), as it asks its own now,
+  and reports them as `slots.hosts` in `ls`, one entry per host with its name. The web app's chip
+  already sums that list.
+- A new agent goes to the reachable host with the most free slots, under the instance's own cap
+  (`max_agents`). A tie goes to the home host. A refusal from jete (exit 75) moves on to the next
+  host before the ticket waits.
+- An agent stays on its host for its life. regisseur records the host with the agent, and parked, it
+  wakes there, since its disk is there. A host that is unreachable when a wake is due leaves the agent
+  parked, with "host unreachable" as its wake failure.
+
+### Credentials stay on the home host
+
+`agent-credentials` today reads the long-lived keys on the host it runs on. On a remote host that
+would mean copying every instance's App keys to every host. Instead:
+
+- It runs on the home host, mints what a VM needs there (the GitHub tokens, which last an hour), and
+  hands each value to the VM's host through the same SSH link, on standard input:
+  `barre credential VM NAME` runs there and reads the value from stdin, as it does now.
+- The Claude token is the exception: it is long-lived, and the VM's host's barre must hold it while
+  the VM runs. It reaches that host the same way, only into `/run/barre/credentials`, and goes when the
+  VM goes. It never sits in `/etc` on a remote host.
+- The long-lived App keys stay in `/etc/machinesdancing/credentials` on the home host only.
+
+So a remote host holds the credentials of the VMs it runs, while they run, and nothing more: the
+promise in "Credentials" above, now with the mechanism.
+
+### The mime relay
+
+An agent reaches mime over vsock: its VM's vsock connections arrive on a Unix socket in its jail, which
+`mime attach` binds and hands to the mime service. On a remote host there is no mime service. There:
+
+- **`mime relay`** runs on every host other than the home host, as user `mime`. `mime attach`, run there
+  by regisseur, binds the VM's socket as now and hands it to the relay instead of a local service.
+- **The relay's link to the instance's mime** is SSH too: for each instance with VMs on the host, the
+  relay keeps one connection to the home host as a dedicated user, `mime-relay`, whose
+  `authorized_keys` line forces one command, `mime relay-serve --instance NAME --host HOST`, and allows
+  no shell, no forwarding and no other command. The forced command names the host, so mime knows which
+  host is speaking from sshd's own authentication, not from anything the relay says. Each host has its
+  own key.
+- **Over that link**, the relay forwards each VM's lines, tagged with the VM, and carries mime's answers
+  back. Same protocol, one more field. Messages are few, so one connection per instance per host is plenty.
+- **Who is speaking:** mime accepts a line from host H for VM V only if regisseur attached V on H
+  (`mime attach` from regisseur now names the host). Anything else is refused and recorded, as the
+  decisions table says.
+- **When the link drops,** the relay reconnects. A VM's send waits or fails as it would if mime were
+  restarting: the agent retries, as it does now.
+- The home host's VMs keep reaching their mime directly. A relay there would add a hop and change a
+  path that works.
+
+### barre, the images and the web app
+
+- **barre** runs on every host, as now. `barre-vm` there loads the VM's policy. Its record is that host's.
+- **The guest image** is built on each host (`scripts/build-rootfs` with `MD_HOST`), with the same pins.
+  The manifest says which image a VM booted, so two hosts' images can be compared.
+- **The web app** reads each remote host's barre viewer through SSH, as user `webapp`, with a
+  forced-command key (`barre viewer-proxy`, read-only, the viewer socket's own operations). It merges
+  them into egress, the stream and metrics, each line tagged with its host. The Dashboard's Agents card
+  gains a line per host (used of max, reachable or not).
+
+### What adding a host takes
+
+1. Ubuntu Server, on the tailnet, in the inventory's `vm_hosts` with `pool_memory_mib`.
+2. The site playbook. It installs jete, barre, the relay, the `regisseur`, `mime` and `webapp` users with
+   their `authorized_keys`, and the sudoers. On the home host, it adds the remote host's key to
+   `known_hosts` and the relay's key to `mime-relay`'s `authorized_keys`.
+3. `scripts/build-rootfs` for the host.
+4. `scripts/deploy`, which restarts the regisseurs with the new host in their `[[hosts]]`.
+
+### Tickets, in order
+
+Each leaves the pool working with whatever hosts it has; with one host, nothing changes.
+
+1. **pool-hosts**: `[[hosts]]` in regisseur's configuration, a `Host` per entry (the home host only, until
+   2), the agent's host recorded, `slots.hosts` in `ls`, placement by free slots, and an unreachable host
+   counted as 0. Tests with two fake hosts.
+2. **pool-ssh**: the SSH transport. The `regisseur` key and users, the pinned host keys, `ControlMaster`,
+   exit 255 as unreachable, and the same sudoers on every host. `agent-credentials` splits into minting on
+   the home host and `barre credential` on the VM's host. A test against a second `sshd` on the same machine.
+3. **mime-relay**: `mime relay` and `mime relay-serve`, the `mime-relay` user with its forced command,
+   attach naming the host, and the refusal of a line for a VM on another host. Tests with two hosts' relays
+   faked on one machine.
+4. **webapp-pool**: each host's barre viewer through SSH, lines tagged with their host, per-host lines on
+   the Dashboard.
+5. **pool-drill**: the second host joins.
+   - A ticket runs there while the home host is full.
+   - Its messages go through its relay, and a relay speaking for another host's VM is refused.
+   - It parks and wakes there.
+   - Its egress shows in the web app.
+   - Taking the second host off the tailnet makes its slots 0 and its agents "host unreachable", and the
+     rest carry on.
+
 ## Local models, later
 
 A host can serve a model to agents: the second machine runs llama.cpp's server (Qwen) on its GPU.
@@ -72,6 +187,7 @@ Two things are needed, neither of them now:
 
 | | Goal | Done when |
 |---|---|---|
+| P0 ✓ | Two instances on one host | Built ([instances.md](instances.md#two-instances-on-one-host)): one regisseur and one mime per instance, the host's slots kept by jete, one web app with a picker, and a drill that checks the separation. |
 | P1 | A second host | The second machine is in the pool with its budget. A ticket queued while the host's slots are full runs on it: its VM is there (`jete ls` there), its messages reach the human and `system` through its host's relay, a relay speaking for a VM it doesn't host is refused, its pull request is reviewed and merged as any other, and the web app shows it with the rest. Parking and waking work on it. |
 | P2 | Two instances on the pool | Two instances, each with its regisseur, place agents on both hosts; the web app's picker shows each; neither sees the other's tickets, messages or credentials. |
 
