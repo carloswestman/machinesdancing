@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { generateDay } from "../scripts/generate-day.ts";
 import { barreReason, collapseLookups, type Agent } from "./model.ts";
-import { GraphStore, isBarreRefusal, hit, hubRect, nodeId, walk, edgeId, type Selection } from "./graph.ts";
+import { GraphStore, edgeParts, isBarreRefusal, hit, hubRect, nodeId, walk, edgeId, type Selection } from "./graph.ts";
 import type { ReplayLine } from "./replay.ts";
 import { parseReplay } from "./replay.ts";
 import { parse } from "./route.ts";
@@ -614,4 +614,28 @@ test("a parked node whose wake keeps failing says so and is not drawn quiet, wit
   assert.equal(quiet(f), false);
   assert.equal(nodeWord(r, now), "? review · parked · can't wake");
   assert.equal(quiet(r), false);
+});
+
+test("an edge counts what went through and what was refused apart, over the window", () => {
+  const g = new GraphStore(true);
+  g.apply(spawn("a", "t-a"));
+  for (let i = 0; i < 11; i++) g.apply(line("barre", `ok${i}`, { at: T(1), vm: "a", name: "ok.example", port: 443, decision: "allow" }));
+  g.apply(line("barre", "no", { at: T(2), vm: "a", name: "evil.example", port: 443, decision: "deny" }));
+  const e = g.edges.get(edgeId("a", "barre"))!;
+  const now = Date.parse(T(3));
+  assert.deepEqual(g.counts(e, now), { passed: 11, refused: 1 });
+  assert.equal(g.count(e, now), 12);
+  const c = g.counts(e, now);
+  assert.deepEqual(edgeParts(c.passed, c.refused, g.marked(e.lastRefusal, now)), { passed: "11", refused: " · ✕1", allRefused: false });
+  // The refusal leaves the window (10 min) after the others: 11 remain, none refused.
+  assert.deepEqual(g.counts(e, Date.parse(T(2)) + 10 * 60_000 + 1), { passed: 0, refused: 0 });
+  assert.deepEqual(g.counts(e, Date.parse(T(1)) + 10 * 60_000 + 1), { passed: 0, refused: 1 });
+});
+
+test("an edge label: no refusals, some, all", () => {
+  assert.deepEqual(edgeParts(12, 0, false), { passed: "12", refused: "", allRefused: false });
+  assert.deepEqual(edgeParts(11, 1, true), { passed: "11", refused: " · ✕1", allRefused: false });
+  assert.deepEqual(edgeParts(0, 3, true), { passed: "0", refused: " · ✕3", allRefused: true });
+  // The refused count goes with the mark.
+  assert.deepEqual(edgeParts(5, 2, false), { passed: "5", refused: "", allRefused: false });
 });

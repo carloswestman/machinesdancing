@@ -1,5 +1,5 @@
 import { memo } from "react";
-import { STATE_WORD, type AgentState, type Hub, type Selection } from "../graph.ts";
+import { STATE_WORD, edgeParts, type AgentState, type Hub, type Selection } from "../graph.ts";
 import { CANT_WAKE } from "../model.ts";
 import { MEANING, cn } from "./ui.tsx";
 
@@ -16,7 +16,7 @@ export interface RowData {
   wakeFailing?: string;
   /** Set while its VM is parked: "12m", how long, and why. Beside its state. */
   parked?: { since?: string; reason?: string };
-  edges: { id: string; vm: string; hub: Hub; count: number; refused: boolean }[];
+  edges: { id: string; vm: string; hub: Hub; passed: number; refused: number; marked: boolean }[];
   /** "node", or the id of the selected edge of this row. */
   selected?: string;
 }
@@ -52,10 +52,9 @@ export const AgentRow = memo(
         {row.edges.length > 0 && (
           <div className="flex flex-wrap gap-2 text-xs">
             {row.edges.map((e) => (
-              <button key={e.id} type="button" className={cn("chip", e.refused && "text-refused")} aria-pressed={row.selected === e.id} onClick={() => onSelect({ edge: e.id, vm: e.vm, hub: e.hub, ticket: row.ticket })}>
-                {e.refused && <span aria-hidden>✕</span>}
-                {e.hub === "barre" ? "egress" : `with ${e.hub}`} {e.count}
-                {e.refused && <span className="font-semibold"> refused</span>}
+              <button key={e.id} type="button" className="chip" aria-pressed={row.selected === e.id} onClick={() => onSelect({ edge: e.id, vm: e.vm, hub: e.hub, ticket: row.ticket })}>
+                {e.hub === "barre" ? "egress" : `with ${e.hub}`} {edgeParts(e.passed, e.refused, e.marked).passed}
+                {e.marked && e.refused > 0 && <span className="text-refused">{edgeParts(e.passed, e.refused, true).refused}</span>}
               </button>
             ))}
           </div>

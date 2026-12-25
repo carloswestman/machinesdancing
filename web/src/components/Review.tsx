@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Markdown } from "../markdown.tsx";
-import { Badge, time } from "./ui.tsx";
+import { Badge, Moment } from "./ui.tsx";
 import { GITHUB_CHOICE, VERDICT_WORDS, copyAndOpen, copyText, type Hands, type Review } from "../review.ts";
 
 const KIND = { approve: "allowed", changes: "refused", comment: "told" } as const;
@@ -44,7 +44,7 @@ export function ProposedReview({ review, hands = browser }: { review: Review; ha
         </h3>
         <VerdictChip verdict={review.verdict} />
         <span className="text-xs text-muted">
-          sent {time(review.at) ? `at ${time(review.at)} UTC` : ""}
+          sent <Moment at={review.at} utc />
           {review.commit && (
             <>
               {" "}
