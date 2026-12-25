@@ -637,10 +637,17 @@ async fn slots_count_running_agents_and_an_ended_ticket_removes_a_parked_vm() {
     let b = lab.worker("w-2").await;
     lab.until_turn().await;
     let ls = lab.ask(json!({"op": "ls"})).await;
-    assert_eq!(ls["slots"], json!({"max": 2, "used": 2, "parked": 0}));
+    // `slots.hosts` is new: one entry for the one host.
+    assert_eq!(ls["slots"]["hosts"].as_array().unwrap().len(), 1);
+    assert_eq!(ls["slots"]["hosts"][0]["max"], Value::Null);
+    assert_eq!(ls["slots"]["hosts"][0]["reachable"], true);
+    assert_eq!(ls["slots"]["max"], 2);
+    assert_eq!(ls["slots"]["used"], 2);
+    assert_eq!(ls["slots"]["parked"], 0);
     lab.park(&a).await;
     let ls = lab.ask(json!({"op": "ls"})).await;
-    assert_eq!(ls["slots"], json!({"max": 2, "used": 1, "parked": 1}));
+    assert_eq!(ls["slots"]["used"], 1);
+    assert_eq!(ls["slots"]["parked"], 1);
     let t = ls["tickets"]
         .as_array()
         .unwrap()

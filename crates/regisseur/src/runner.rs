@@ -142,7 +142,10 @@ pub struct Hold {
 }
 
 pub struct Runner {
+    /// The home host: mime is its.
     pub host: Host,
+    /// The host the agent's VM is on: `jete exec` goes there.
+    pub vm_host: Host,
     pub agent: Agent,
     pub harness: Harness,
     pub budget: Budget,
@@ -436,7 +439,7 @@ impl Runner {
         .iter()
         .map(|s| s.to_string())
         .collect();
-        let out = self.host.exec(&self.agent.vm, &argv).await.ok()?;
+        let out = self.vm_host.exec(&self.agent.vm, &argv).await.ok()?;
         let head = String::from_utf8_lossy(&out.stdout).trim().to_string();
         (out.code == Some(0) && !head.is_empty()).then_some(head)
     }
@@ -606,7 +609,7 @@ impl Runner {
         }
         argv.extend(h.argv(prompt, self.agent.session.as_deref()));
 
-        let mut child = match self.host.spawn_exec(&self.agent.vm, &argv) {
+        let mut child = match self.vm_host.spawn_exec(&self.agent.vm, &argv) {
             Ok(c) => c,
             Err(e) => {
                 eprintln!("regisseur: {}: {e}", self.agent.vm);

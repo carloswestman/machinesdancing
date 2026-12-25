@@ -152,7 +152,7 @@ An agent reaches mime over vsock: its VM's vsock connections arrive on a Unix so
 
 Each leaves the pool working with whatever hosts it has; with one host, nothing changes.
 
-1. **pool-hosts**: `[[hosts]]` in regisseur's configuration, a `Host` per entry (the home host only, until
+1. **pool-hosts** ✓: `[[hosts]]` in regisseur's configuration, a `Host` per entry (the home host only, until
    2), the agent's host recorded, `slots.hosts` in `ls`, placement by free slots, and an unreachable host
    counted as 0. Tests with two fake hosts.
 2. **pool-ssh**: the SSH transport. The `regisseur` key and users, the pinned host keys, `ControlMaster`,

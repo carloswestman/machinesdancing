@@ -21,6 +21,8 @@ export interface Agent {
   parked_reason?: string | null;
   /** Set while its wake keeps failing (after the third try): since when (RFC 3339) and the last error. Gone when it wakes. */
   wake_failing?: { since?: string | null; error?: string | null } | null;
+  /** The name of the host its VM is on; absent from a regisseur that doesn't list hosts. */
+  host?: string;
   /** What it waits on the human for: its question, or its pull request for review. */
   waiting_for_human?: { message: string; type: "question" | "ready-for-review" | string } | null;
 }
@@ -61,13 +63,17 @@ export interface Ticket {
 
 /** One host's slots: how many it may run, and how many run (every instance's agents on it). */
 export interface HostSlots {
-  max: number;
+  /** Null when jete sets no limit on that host. */
+  max: number | null;
   used: number;
+  name?: string;
+  /** False when regisseur couldn't ask the host at its last look; its free slots count 0. */
+  reachable?: boolean;
 }
 
 export interface TicketList {
   tickets: Ticket[];
-  slots?: { max: number | null; used: number; parked?: number; host?: HostSlots; hosts?: HostSlots[] };
+  slots?: { max: number | null; used: number; parked?: number; host?: { max: number; used: number }; hosts?: HostSlots[] };
   queue?: string[];
   /** The instance's work repo, `https://github.com/OWNER/REPO`: its tickets' files are `<work>/blob/HEAD/tickets/<id>.md`. */
   work?: string;
@@ -731,7 +737,7 @@ export function health(tools: Record<Source, ToolState>): { down: Source[]; text
 export function slotCount(slots: TicketList["slots"] | undefined): { used: number; total: number } | undefined {
   const hosts = slots?.hosts ?? (slots?.host ? [slots.host] : []);
   if (hosts.length === 0) return undefined;
-  return { used: hosts.reduce((n, h) => n + h.used, 0), total: hosts.reduce((n, h) => n + h.max, 0) };
+  return { used: hosts.reduce((n, h) => n + h.used, 0), total: hosts.reduce((n, h) => n + (h.max ?? 0), 0) };
 }
 
 /** What a queued ticket waits for, in words; undefined when regisseur doesn't say. */

@@ -45,7 +45,7 @@ export function TicketActions({ ticket, choices }: { ticket: Ticket; choices?: C
 }
 
 /** The agents of a ticket, as a section under its Timeline; nothing when it has none. */
-export function TicketAgents({ ticket }: { ticket?: Ticket }) {
+export function TicketAgents({ ticket, hosts = 1 }: { ticket?: Ticket; hosts?: number }) {
   const agents = ticket?.agents ?? [];
   if (agents.length === 0) return null;
   return (
@@ -54,7 +54,7 @@ export function TicketAgents({ ticket }: { ticket?: Ticket }) {
         Agents
       </h3>
       {agents.map((a) => (
-        <AgentLine key={a.vm} a={a} />
+        <AgentLine key={a.vm} a={a} showHost={hosts > 1} />
       ))}
       {agents.some((a) => waitOf(a)?.kind === "question") && <Badge kind="question" />}
       {!agents.some((a) => waitOf(a)?.kind === "question") && agents.some((a) => waitOf(a)?.kind === "review") && <Badge kind="review" />}
@@ -62,7 +62,7 @@ export function TicketAgents({ ticket }: { ticket?: Ticket }) {
   );
 }
 
-export function TicketView({ id, live, choices, cap }: { id: string; live: Live; choices?: Choices; cap?: number | null }) {
+export function TicketView({ id, live, choices, cap, hosts = 1 }: { id: string; live: Live; choices?: Choices; cap?: number | null; hosts?: number }) {
   const t = useTicket(id, live.ticks.regisseur);
   const timeline = useEvents(id, live.ticks.regisseur);
   const ticket = t.data?.ticket;
@@ -141,7 +141,7 @@ export function TicketView({ id, live, choices, cap }: { id: string; live: Live;
           {timeline.loading && !timeline.data && <p className="text-muted">Loading…</p>}
           {timeline.data && <Timeline events={timeline.data.events} pullRequest={ticket?.pull_request} finished={ticket ? isFinished(ticket) : false} truncated={timeline.data.truncated} />}
         </section>
-        <TicketAgents ticket={ticket} />
+        <TicketAgents ticket={ticket} hosts={hosts} />
         </div>
       </div>
     </div>

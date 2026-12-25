@@ -299,6 +299,7 @@ mod tests {
             workspace: "/home/agent/r".into(),
             harness: "claude-code".into(),
             status,
+            host: None,
             session: None,
             seen: None,
             pending: vec![],
