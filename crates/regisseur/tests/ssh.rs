@@ -1,0 +1,599 @@
+//! regisseur's remote `Host` (docs/design/pool.md, "regisseur reaches a host
+//! the way it reaches its own"): the quoting of the far side's shell line,
+//! standard input, exit 255 as "unreachable", the call timeout, the
+//! multiplexed connection, and `agent-credentials --to`.
+//!
+//! Two kinds of test:
+//! - against a fake `ssh` (a script that runs the command line through `sh
+//!   -c` as sshd does): always run;
+//! - against a real, unprivileged `sshd` on a high port, run as the current
+//!   user with a fake `sudo` that records its argv: run where `sshd`,
+//!   `ssh` and `ssh-keygen` exist (the host). Where they don't they say so
+//!   and pass, unless MD_REQUIRE_SSHD=1, which makes missing ones fail.
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use regisseur::host::{self, Host, Ssh};
+
+fn lab(tag: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("rgs-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(d.join("calls")).unwrap();
+    d
+}
+
+fn script(path: &Path, text: &str) {
+    // Written aside and renamed: a script exec'd right after being written can
+    // meet ETXTBSY while another test thread forks.
+    let aside = path.with_extension("new");
+    std::fs::write(&aside, text).unwrap();
+    std::fs::set_permissions(&aside, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::rename(&aside, path).unwrap();
+}
+
+/// The far side's `sudo -n CMD...`: records what it was given, one file per
+/// call (the connection it came over, then each argument ended by a NUL), and
+/// answers the few commands the tests make.
+fn fake_sudo(dir: &Path) -> PathBuf {
+    let path = dir.join("sudo");
+    script(
+        &path,
+        &format!(
+            r#"#!/bin/bash
+d={}
+shift
+f=$(mktemp "$d/calls/XXXXXX")
+{{ printf '%s\n' "$SSH_CLIENT"; for a in "$@"; do printf '%s\0' "$a"; done; }} > "$f"
+case "$1" in
+  */jete) echo '{{"max_vms":3,"running":1,"vms":[{{"id":"aaaa0000","state":"running"}}]}}' ;;
+  cat-it) cat ;;
+  hang) sleep 60 ;;
+  exit-7) exit 7 ;;
+esac
+"#,
+            dir.display()
+        ),
+    );
+    path
+}
+
+/// What the fake sudo was given, call by call, oldest first: the connection
+/// and the argv.
+fn calls(dir: &Path) -> Vec<(String, Vec<String>)> {
+    let mut files: Vec<_> = std::fs::read_dir(dir.join("calls"))
+        .unwrap()
+        .map(|e| e.unwrap())
+        .collect();
+    files.sort_by_key(|e| e.metadata().unwrap().modified().unwrap());
+    files
+        .iter()
+        .map(|e| {
+            let text = std::fs::read(e.path()).unwrap();
+            let text = String::from_utf8(text).unwrap();
+            let (client, rest) = text.split_once('\n').unwrap();
+            let args = rest
+                .split('\0')
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .collect();
+            (client.to_string(), args)
+        })
+        .collect()
+}
+
+/// The awkward words: spaces, quotes, `;`, `$`, a backslash, a newline, an
+/// empty one, a glob, and a leading dash.
+fn awkward() -> Vec<&'static str> {
+    vec![
+        "plain",
+        "two words",
+        "it's",
+        "say \"hi\"",
+        "a;b && c | d",
+        "$HOME `id` $(id)",
+        "back\\slash",
+        "line one\nline two",
+        "",
+        "*",
+        "-n",
+        "'",
+        "µ",
+    ]
+}
+
+fn host_over(ssh: &Path, sudo: &Path, dest: &str, run: &Path, timeout: Duration) -> Host {
+    let home = Host::named("home", "test");
+    Host::remote(
+        "second",
+        "test",
+        Ssh {
+            program: ssh.to_string_lossy().into_owned(),
+            dest: dest.into(),
+            run_dir: run.to_path_buf(),
+            key: None,
+            known_hosts: None,
+            timeout,
+            sudo: sudo.to_string_lossy().into_owned(),
+        },
+        &home,
+    )
+}
+
+// ---- against a fake ssh ----
+
+/// ssh's way: skips its options, then the destination, and gives the rest,
+/// joined by spaces, to a shell. `$dir/down` makes it fail to connect.
+fn fake_ssh(dir: &Path) -> PathBuf {
+    let path = dir.join("ssh");
+    script(
+        &path,
+        &format!(
+            r#"#!/bin/sh
+while [ $# -gt 0 ]; do case "$1" in -T) shift ;; -o|-i) shift 2 ;; *) break ;; esac; done
+shift
+if [ -e {0}/down ]; then echo "ssh: connect to host second port 22: Connection refused" >&2; exit 255; fi
+exec sh -c "$*"
+"#,
+            dir.display()
+        ),
+    );
+    path
+}
+
+#[tokio::test]
+async fn a_remote_hosts_argv_arrives_whole_whatever_its_quoting() {
+    let d = lab("quote");
+    let h = host_over(
+        &fake_ssh(&d),
+        &fake_sudo(&d),
+        "u@h",
+        &d,
+        Duration::from_secs(20),
+    );
+    let mut argv = vec!["/usr/local/bin/tool"];
+    argv.extend(awkward());
+    h.run(&argv, None).await.unwrap();
+    let got = calls(&d);
+    assert_eq!(got.len(), 1);
+    // The empty word is kept (the fake's record drops empty entries: count it).
+    let want: Vec<String> = argv
+        .iter()
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .collect();
+    assert_eq!(got[0].1, want);
+    let _ = std::fs::remove_dir_all(d);
+}
+
+#[test]
+fn quoting_is_posix_shell_quoting() {
+    assert_eq!(
+        host::shell_quote("abc-1_2.3/x:y=z,@%+"),
+        "abc-1_2.3/x:y=z,@%+"
+    );
+    assert_eq!(host::shell_quote(""), "''");
+    assert_eq!(host::shell_quote("a b"), "'a b'");
+    assert_eq!(host::shell_quote("it's"), "'it'\\''s'");
+    // A shell reads each back as it was.
+    for w in awkward() {
+        let out = Command::new("sh")
+            .arg("-c")
+            .arg(format!("printf %s {}", host::shell_quote(w)))
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), w);
+    }
+}
+
+#[tokio::test]
+async fn standard_input_passes_through_and_the_commands_own_exit_is_its_own() {
+    let d = lab("stdin");
+    let h = host_over(
+        &fake_ssh(&d),
+        &fake_sudo(&d),
+        "u@h",
+        &d,
+        Duration::from_secs(20),
+    );
+    let big = vec![b'x'; 300_000];
+    let out = h.run(&["cat-it"], Some(&big)).await.unwrap();
+    assert_eq!(out, big);
+    let out = h.raw(&["exit-7"], None).await.unwrap();
+    assert_eq!(out.code, Some(7));
+    let _ = std::fs::remove_dir_all(d);
+}
+
+#[tokio::test]
+async fn exit_255_is_unreachable_and_not_the_commands_failure() {
+    let d = lab("255");
+    let h = host_over(
+        &fake_ssh(&d),
+        &fake_sudo(&d),
+        "u@h",
+        &d,
+        Duration::from_secs(20),
+    );
+    std::fs::write(d.join("down"), "").unwrap();
+    let e = h
+        .run(&["/usr/local/bin/jete", "ls", "--json"], None)
+        .await
+        .unwrap_err();
+    assert!(host::unreachable(&e), "{e}");
+    assert!(e.contains("Connection refused"), "{e}");
+    let e = h.vms().await.unwrap_err();
+    assert!(host::unreachable(&e), "{e}");
+    let e = h.raw(&["x"], None).await.unwrap_err();
+    assert!(host::unreachable(&e), "{e}");
+    std::fs::remove_file(d.join("down")).unwrap();
+    assert_eq!(h.vms().await.unwrap().host_max, Some(3));
+    let _ = std::fs::remove_dir_all(d);
+}
+
+#[tokio::test]
+async fn a_hung_call_hits_its_timeout_and_the_host_is_unreachable() {
+    let d = lab("hang");
+    let h = host_over(
+        &fake_ssh(&d),
+        &fake_sudo(&d),
+        "u@h",
+        &d,
+        Duration::from_secs(1),
+    );
+    let began = Instant::now();
+    let e = h.run(&["hang"], None).await.unwrap_err();
+    assert!(host::unreachable(&e), "{e}");
+    assert!(e.contains("took more than 1 s"), "{e}");
+    assert!(began.elapsed() < Duration::from_secs(10));
+    let _ = std::fs::remove_dir_all(d);
+}
+
+// ---- against a real sshd ----
+
+struct Sshd {
+    dir: PathBuf,
+    port: u16,
+    child: Option<Child>,
+}
+
+fn tool(name: &str) -> Option<PathBuf> {
+    [
+        "/usr/sbin",
+        "/usr/bin",
+        "/usr/local/sbin",
+        "/usr/local/bin",
+        "/sbin",
+        "/bin",
+    ]
+    .iter()
+    .map(|d| Path::new(d).join(name))
+    .find(|p| p.exists())
+}
+
+/// Whether the real-sshd tests can run here; says why not.
+fn have_sshd() -> bool {
+    let missing: Vec<&str> = ["sshd", "ssh", "ssh-keygen"]
+        .into_iter()
+        .filter(|t| tool(t).is_none())
+        .collect();
+    if missing.is_empty() {
+        return true;
+    }
+    assert!(
+        std::env::var("MD_REQUIRE_SSHD").is_err(),
+        "MD_REQUIRE_SSHD is set, and {missing:?} isn't here"
+    );
+    eprintln!("skipped: needs {missing:?}, which this machine doesn't have");
+    false
+}
+
+impl Sshd {
+    /// Starts an sshd as this user, on a free port of 127.0.0.1. Its
+    /// authorized key is `authorized` with the client's public key after it
+    /// (`restrict,command="..."` for a forced command).
+    fn start(tag: &str, forced: Option<&str>) -> Sshd {
+        let dir = lab(tag);
+        let keygen = |file: &str| {
+            let s = Command::new(tool("ssh-keygen").unwrap())
+                .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+                .arg(dir.join(file))
+                .status()
+                .unwrap();
+            assert!(s.success());
+        };
+        keygen("host");
+        keygen("client");
+        let public = std::fs::read_to_string(dir.join("client.pub")).unwrap();
+        let line = match forced {
+            Some(cmd) => format!("restrict,command=\"{cmd}\" {public}"),
+            None => public,
+        };
+        std::fs::write(dir.join("authorized_keys"), line).unwrap();
+        std::fs::set_permissions(
+            dir.join("authorized_keys"),
+            std::fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let host_pub = std::fs::read_to_string(dir.join("host.pub")).unwrap();
+        let known = format!("[127.0.0.1]:{port} {}", host_pub.trim());
+        std::fs::write(dir.join("known_hosts"), format!("{known}\n")).unwrap();
+        std::fs::write(
+            dir.join("sshd_config"),
+            format!(
+                "Port {port}\nListenAddress 127.0.0.1\nHostKey {d}/host\nPidFile {d}/pid\n\
+                 AuthorizedKeysFile {d}/authorized_keys\nStrictModes no\nUsePAM no\n\
+                 PasswordAuthentication no\nKbdInteractiveAuthentication no\n\
+                 PubkeyAuthentication yes\nLogLevel ERROR\n",
+                d = dir.display()
+            ),
+        )
+        .unwrap();
+        let mut s = Sshd {
+            dir,
+            port,
+            child: None,
+        };
+        s.up();
+        s
+    }
+
+    fn up(&mut self) {
+        use std::os::unix::process::CommandExt;
+        // Its own process group: stopping it takes its connections too.
+        let child = Command::new(tool("sshd").unwrap())
+            .arg("-D")
+            .arg("-f")
+            .arg(self.dir.join("sshd_config"))
+            .process_group(0)
+            .stdin(Stdio::null())
+            .spawn()
+            .unwrap();
+        self.child = Some(child);
+        let until = Instant::now() + Duration::from_secs(10);
+        while std::net::TcpStream::connect(("127.0.0.1", self.port)).is_err() {
+            assert!(Instant::now() < until, "sshd didn't listen");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    fn signal(&self, sig: &str) {
+        if let Some(c) = &self.child {
+            let _ = Command::new("kill")
+                .args([&format!("-{sig}"), &format!("-{}", c.id())])
+                .status();
+        }
+    }
+
+    fn down(&mut self) {
+        self.signal("KILL");
+        if let Some(mut c) = self.child.take() {
+            let _ = c.wait();
+        }
+    }
+
+    fn dest(&self) -> String {
+        format!("ssh://{}@127.0.0.1:{}", whoami(), self.port)
+    }
+
+    /// A remote host reached through this sshd, with the pinned key.
+    fn host(&self, sudo: &Path, timeout: Duration) -> Host {
+        let home = Host::named("home", "test");
+        let run = self.dir.join("run");
+        std::fs::create_dir_all(&run).unwrap();
+        Host::remote(
+            "second",
+            "test",
+            Ssh {
+                program: tool("ssh").unwrap().to_string_lossy().into_owned(),
+                dest: self.dest(),
+                run_dir: run,
+                key: Some(self.dir.join("client")),
+                known_hosts: Some(self.dir.join("known_hosts")),
+                timeout,
+                sudo: sudo.to_string_lossy().into_owned(),
+            },
+            &home,
+        )
+    }
+}
+
+impl Drop for Sshd {
+    fn drop(&mut self) {
+        self.down();
+        // The multiplexed connections' masters.
+        let _ = Command::new("pkill")
+            .args(["-f", &format!("ControlPath={}", self.dir.display())])
+            .status();
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn whoami() -> String {
+    let out = Command::new("id").arg("-un").output().unwrap();
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
+#[tokio::test]
+async fn over_a_real_sshd_calls_arrive_whole_share_one_connection_and_a_dead_sshd_is_255() {
+    if !have_sshd() {
+        return;
+    }
+    let sshd_dir = "sshd-calls";
+    let mut sshd = Sshd::start(sshd_dir, None);
+    let sudo = fake_sudo(&sshd.dir);
+    let h = sshd.host(&sudo, Duration::from_secs(20));
+
+    // The argv, awkward words and all.
+    let mut argv = vec!["/usr/local/bin/tool"];
+    argv.extend(awkward());
+    h.run(&argv, None).await.unwrap();
+    // Standard input.
+    let input = vec![b'y'; 200_000];
+    assert_eq!(h.run(&["cat-it"], Some(&input)).await.unwrap(), input);
+    // The command's own exit.
+    assert_eq!(h.raw(&["exit-7"], None).await.unwrap().code, Some(7));
+    // Several calls, one connection: the same client port at the far end.
+    for _ in 0..3 {
+        h.vms().await.unwrap();
+    }
+    let got = calls(&sshd.dir);
+    let want: Vec<String> = argv
+        .iter()
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .collect();
+    assert_eq!(got[0].1, want);
+    let clients: std::collections::BTreeSet<&String> = got.iter().map(|c| &c.0).collect();
+    assert_eq!(clients.len(), 1, "one connection expected: {got:?}");
+
+    // sshd stops: the next call is a 255, which is "unreachable".
+    sshd.down();
+    let e = h.vms().await.unwrap_err();
+    assert!(host::unreachable(&e), "{e}");
+    // And it answers again once sshd does.
+    sshd.up();
+    assert_eq!(h.vms().await.unwrap().host_max, Some(3));
+}
+
+#[tokio::test]
+async fn over_a_real_sshd_a_frozen_link_hits_the_timeout() {
+    if !have_sshd() {
+        return;
+    }
+    let sshd = Sshd::start("sshd-hang", None);
+    let sudo = fake_sudo(&sshd.dir);
+    let h = sshd.host(&sudo, Duration::from_secs(3));
+    h.vms().await.unwrap();
+    // sshd and its sessions stop answering, with the connection up.
+    sshd.signal("STOP");
+    let began = Instant::now();
+    let e = h.vms().await.unwrap_err();
+    sshd.signal("CONT");
+    assert!(host::unreachable(&e), "{e}");
+    assert!(
+        began.elapsed() < Duration::from_secs(15),
+        "{:?}",
+        began.elapsed()
+    );
+}
+
+// ---- agent-credentials --to ----
+
+fn agent_credentials() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../ansible/roles/credentials/files/agent-credentials")
+}
+
+#[test]
+fn agent_credentials_to_a_host_delivers_the_value_on_stdin_only() {
+    if !have_sshd() {
+        return;
+    }
+    // The far side's forced command, standing in for `barre credential-serve`:
+    // takes VM NAME from SSH_ORIGINAL_COMMAND, refuses a VM that isn't in
+    // `running`, and keeps the value, and what it was started with.
+    let probe = std::env::temp_dir().join(format!("rgs-cred-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&probe);
+    std::fs::create_dir_all(&probe).unwrap();
+    let serve = probe.join("credential-serve");
+    script(
+        &serve,
+        &format!(
+            r#"#!/bin/bash
+d={0}
+set -- $SSH_ORIGINAL_COMMAND
+grep -qx "$1" "$d/running" || {{ echo "credential-serve: $1 isn't running here" >&2; exit 1; }}
+cat > "$d/value-$2"
+echo "$SSH_ORIGINAL_COMMAND" >> "$d/asked"
+sleep 1
+"#,
+            probe.display()
+        ),
+    );
+    std::fs::write(probe.join("running"), "aaaa0000\n").unwrap();
+    let sshd = Sshd::start("sshd-cred", Some(&serve.to_string_lossy()));
+    // root's identity and pinned keys, as the script finds them.
+    let keys = sshd.dir.join("keys");
+    std::fs::create_dir_all(&keys).unwrap();
+    std::fs::copy(sshd.dir.join("client"), keys.join("agent-credentials")).unwrap();
+    std::fs::copy(sshd.dir.join("known_hosts"), keys.join("known_hosts")).unwrap();
+    // The Claude token, and a github-token that mints a secret.
+    let creds = sshd.dir.join("creds/alpha/claude");
+    std::fs::create_dir_all(&creds).unwrap();
+    std::fs::write(creds.join("token"), "claude-secret-1234\n").unwrap();
+    let bin = sshd.dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    script(
+        &bin.join("github-token"),
+        "#!/bin/sh\necho gh-secret-5678\n",
+    );
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+
+    let run = |vm: &str| {
+        Command::new("bash")
+            .arg(agent_credentials())
+            .args([vm, "--instance", "alpha", "--to"])
+            .arg(format!("127.0.0.1:{}", sshd.port))
+            .args(["--claude", "--github", "app", "o/r"])
+            .env("MD_CREDENTIALS", sshd.dir.join("creds"))
+            .env("MD_SSH_DIR", &keys)
+            .env("PATH", &path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+
+    // While it runs, nothing in /proc has a value in its argv or environment.
+    let secrets = ["claude-secret-1234", "gh-secret-5678"];
+    let mut child = run("aaaa0000");
+    let mut leaks = Vec::new();
+    loop {
+        for entry in std::fs::read_dir("/proc").unwrap().flatten() {
+            for file in ["cmdline", "environ"] {
+                if let Ok(bytes) = std::fs::read(entry.path().join(file)) {
+                    let text = String::from_utf8_lossy(&bytes);
+                    // The tests' own process holds the strings as constants.
+                    if entry.file_name().to_string_lossy() != std::process::id().to_string()
+                        && secrets.iter().any(|s| text.contains(s))
+                    {
+                        leaks.push(format!("{:?} {file}", entry.path()));
+                    }
+                }
+            }
+        }
+        if child.try_wait().unwrap().is_some() {
+            break;
+        }
+    }
+    assert!(leaks.is_empty(), "{leaks:?}");
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // The values arrived on stdin, named by VM and credential.
+    let claude = std::fs::read_to_string(probe.join("value-claude")).unwrap();
+    assert_eq!(claude, "Authorization: Bearer claude-secret-1234\n");
+    let api = std::fs::read_to_string(probe.join("value-github-api")).unwrap();
+    assert_eq!(api, "Authorization: Bearer gh-secret-5678\n");
+    assert!(probe.join("value-github-git").exists());
+    let asked = std::fs::read_to_string(probe.join("asked")).unwrap();
+    assert_eq!(asked.lines().next(), Some("aaaa0000 claude"));
+
+    // A VM that isn't running is refused.
+    let out = run("bbbb1111").wait_with_output().unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("isn't running here"));
+    assert!(!probe.join("value-claude-bbbb1111").exists());
+    let _ = std::fs::remove_dir_all(&probe);
+}

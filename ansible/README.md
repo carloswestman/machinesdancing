@@ -138,3 +138,17 @@ The optional roles `access`, `base`, `tailscale` and `network_wired` are in `tem
 | `jete` | Installs the `jete` CLI from a release build on the Mac as `/usr/local/bin/jete`. Applied by `jete.yml`, not `site.yml`. |
 | `barre` | Installs barre, the egress gateway, from a release build on the Mac, and runs it as the `barre` service (its own user, no capabilities, systemd sandboxing) on port `barre_port` (15001). Creates `/run/barre/policies` and `/run/barre/credentials` at boot, keeps its record of every line it logs in `/var/lib/barre/record` (a file per day, `barre_record_days` days, 90 by default), makes its certificate authority once (`/etc/barre/ca.key` and `ca.crt`, for names with credentials; the guest image trusts `ca.crt`), and installs `barre-vm`, which starts a VM behind barre with a policy and removes both. Applied by `barre.yml`, not `site.yml`. |
 | `webapp` | Installs webapp, the web app's server, from a release build on the Mac, and runs it as the `webapp` service (user `webapp`, group `webapp`, which owns the tools' viewer sockets), on the host's tailnet address and `webapp_port` (8080), from `/etc/webapp/config.toml`. Sandboxed: read-only filesystem, a system call filter, `IPAddressDeny=any` and `AF_INET AF_UNIX` only. Applied by `webapp.yml`, not `site.yml`. |
+
+## A second host (a pool)
+
+List both hosts in `vm_hosts` (see `templates/inventory/inventory-two-hosts.yml`, with `host-a` and `host-b`)
+and name the home host with `md_home_host`. With one host, nothing changes. The `pool` role then, on the
+first run: makes regisseur's and root's SSH keys on the home host and each instance's relay key on the other
+host; takes the other host's SSH host key **from the host itself, over Ansible's own connection** (not
+`ssh-keyscan` at run time, and no trust on first use) into `/etc/machinesdancing/ssh/known_hosts`; and puts
+each public key where its other end accepts it (the `regisseur` and `agent-credentials` users on the other
+host, with `restrict` and, for credentials, a forced `barre credential-serve`; the relay's key in
+`mime-relay`'s `authorized_keys` on the home host). The other host gets the same sudoers file as the home
+host, jete, barre, the relay and the guest image, and no regisseur, mime service or web app. Each host must
+reach the other by the name in `md_ssh_host` (default `ansible_host`). Run `site.yml` for both hosts in one
+play, so the keys one host makes are there for the other. Design: `docs/design/pool.md`.

@@ -537,14 +537,22 @@ regisseur's own configuration (`/etc/regisseur/<instance>.toml`) may list the ho
 ```toml
 [[hosts]]
 name = "home-box"           # no ssh: the home host, where regisseur runs
-# [[hosts]] name = "other"  ssh = "regisseur@other"   # a remote host: refused until pool-ssh
+
+[[hosts]]
+name = "other"
+ssh = "regisseur@other"     # a remote host, reached over SSH
 ```
+
+With a remote host, the top level of the file (before the first `[[hosts]]`) may also say how SSH is
+done: `ssh_key` (regisseur's private key) and `ssh_known_hosts` (the pinned host keys). Ansible writes both
+(the `pool` role); `ssh_timeout_seconds` overrides the call timeout below. `ssh_program` and `ssh_sudo` exist
+for the tests.
 
 - **No `[[hosts]]`** is one home host, named by the machine's hostname: configurations from before
   keep working. Exactly one entry has no `ssh`; none or two are refused, and so are repeated names.
-- **An entry with `ssh`** parses but is refused at load, "hosts with ssh need the SSH transport
-  (pool-ssh)", until that ticket. `regisseur check INSTANCE --config FILE` loads the configuration and
-  says the same.
+- **An entry with `ssh`** is a remote host (below). The home host is listed first whatever the file's order,
+  so a tie in placement goes to it. `regisseur check INSTANCE --config FILE` loads the configuration and
+  says what it lists.
 - **Each host** has its own `Host`: the prefix its commands run under (the home host's is `sudo -n`; a
   remote one's goes in the same place), its last `jete ls --json` (running, stopped, `max_vms`, running
   total), the VMs there that aren't this regisseur's, and whether the last look worked. mime, the
@@ -552,7 +560,36 @@ name = "home-box"           # no ssh: the home host, where regisseur runs
 - **An agent records its host** in its state (`host`) when it is placed, and never moves. State from
   before has none, and means the home host. Every call about its VM (`barre-vm start|stop|rm`, `jete
   exec`, `mime attach`) goes to that host.
-- **Unreachable** is, for now, a host whose `jete ls` failed. Its free slots count 0, its agents keep
+- **A remote `Host`** runs every call as `ssh -T -o BatchMode=yes -o ControlMaster=auto -o
+  ControlPath=<run dir>/ssh-%n -o ControlPersist=10m <dest> /usr/bin/sudo -n <argv…>`, with
+  `ConnectTimeout=10` and `ServerAliveInterval=5` x 3 added so a dead link ends in seconds, and the key and
+  the pinned `known_hosts` with `StrictHostKeyChecking=yes` (no trust on first use). So `barre-vm`, `jete`
+  and `mime attach --relay` run there as they run at home, under the same sudoers lines.
+  - **Quoting.** ssh joins the remote argv into one line that the far side's shell reads, so each word is
+    POSIX-quoted (`host::shell_quote`: plain words as they are, the rest in single quotes, `'` as `'\''`).
+    The tests send spaces, quotes, `;`, `$`, a backslash, a newline, an empty word, `*` and a leading dash.
+    Standard input passes through, as it does for a local call.
+  - **Exit 255 is the host's, not the command's.** ssh exits 255 when it can't connect or the link dies; the
+    call is an error that says "host unreachable" (`host::unreachable`), which `jete ls` at each pass turns
+    into the state above. Any other exit is the command's. During a turn (`jete exec`), ssh's 255 leaves the
+    agent as it is: the turn isn't counted, isn't a failure and is no step toward a limit; it is redone, as
+    a turn cut short, once the host's `jete ls` answers again (every 10 s).
+  - **The timeout.** A call that doesn't return in `CALL_TIMEOUT` (5 minutes) is given up on and the host is
+    unreachable: a link that stays up while the far side doesn't answer (a dead link before the TCP timeout)
+    would otherwise stall every call of a turn, and regisseur with it. 5 minutes is longer than anything
+    run through a call (booting a VM takes seconds; the longest, a clone or a workspace copy, under a minute) and
+    short enough not to hold a turn. The look at a host's slots gets 30 seconds, as the pass waits for it. A
+    turn itself has its own limit (the budget's `turn_minutes`) and ends sooner through ssh's keepalives.
+  - **Where calls go.** `barre-vm`, `jete` and `mime attach --relay` go to the agent's host. `mime send`,
+    `inbox`, `wait`, `ack`, `ls`, `log` and `mime attach --host H` go to the home host's mime. Attaching a
+    remote VM is two calls, the home mime's `attach --host H` with the channels and then the VM's host's
+    `attach --relay`; removing it is `barre-vm rm` there (which detaches the relay) and `mime detach` at home.
+  - **Credentials.** `Host::credentials` always calls `agent-credentials` on the home host, with `--to HOST`
+    for a VM elsewhere: the home host mints and delivers the values over its own SSH link, and regisseur sees
+    none (the [security model](../security-model.md#the-pools-ssh-identities)).
+  - **The home host's name** in `[[hosts]]` and mime's `--home-host` come from one Ansible variable
+    (`md_home_name`, from `md_home_host`), so `mime attach --host <home>` is always local.
+- **Unreachable** is a host whose `jete ls` failed or whose ssh exited 255 or timed out. Its free slots count 0, its agents keep
   their state (nothing is ended or marked gone because their host couldn't be asked), and the next pass
   looks again. `host.unreachable` is an event once when it goes, `host.reachable` once when it
   answers. A wake due on it leaves the agent parked with `wake_failing` "host unreachable", and it wakes

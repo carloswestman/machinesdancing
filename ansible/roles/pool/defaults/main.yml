@@ -1,0 +1,19 @@
+# The pool of hosts (docs/design/pool.md, "P1 in detail"). With one host in
+# vm_hosts nothing here does anything, and the result is as it was.
+#
+# The home host: it runs every instance's regisseur and mime and the web app.
+# Set it (in group_vars) when vm_hosts has more than one host; with one, it is
+# that host. The other hosts run jete, barre, a mime relay and the guest
+# image, and are reached over SSH.
+# md_home_host: host-a
+#
+# How the other hosts reach a host, and regisseur's SSH destination for it:
+# a DNS name, a Tailscale name or an address, as ansible_host is by default.
+# Set it per host (host_vars) if the name Ansible uses doesn't resolve from
+# the home host.
+# md_ssh_host: host-b.example.net
+
+# Where the home host keeps the SSH identities of the pool and the pinned
+# host keys: regisseur's key (owned by regisseur), root's agent-credentials
+# key (root only) and known_hosts, which regisseur and root both use.
+pool_ssh_dir: /etc/machinesdancing/ssh

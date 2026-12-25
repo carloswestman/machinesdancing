@@ -25,6 +25,11 @@ const PROMPT_LIMIT: usize = 100 << 10;
 
 /// How long to wait before trying again when mime's record couldn't be read.
 const RETRY: u64 = 300;
+/// How often an unreachable host is asked whether it answers again.
+#[cfg(not(test))]
+const HOST_POLL: Duration = Duration::from_secs(10);
+#[cfg(test)]
+const HOST_POLL: Duration = Duration::from_millis(200);
 
 /// Resolves when stopped; never, if the sender is gone without stopping.
 async fn stopping(stop: &mut watch::Receiver<bool>) {
@@ -257,7 +262,10 @@ impl Runner {
     pub async fn run(mut self) {
         let vm = self.agent.vm.clone();
         self.hold.wake_sent = false;
-        let mut redo = self.agent.in_turn.then(|| self.redo_prompt());
+        let mut redo = self
+            .agent
+            .in_turn
+            .then(|| self.redo_prompt("regisseur restarted"));
         // Said once, when the redone turn starts (a retry below reuses `redo`).
         let mut cut_short = self.agent.in_turn;
         loop {
@@ -322,6 +330,16 @@ impl Runner {
             self.progress();
             let began = self.clock.instant();
             let ran = self.turn(&prompt).await;
+            if matches!(ran, Turn::Unreachable) {
+                // Nothing counts: not a turn, not a failure, not toward any
+                // limit. The agent stays in its turn, as saved, and the same
+                // turn is redone when the host answers.
+                redo = Some(self.redo_prompt("the link to its host dropped"));
+                if !self.await_host().await {
+                    return;
+                }
+                continue;
+            }
             let seconds = self.clock.since(began).as_secs();
             self.agent.in_turn = !matches!(ran, Turn::Ran(_) | Turn::TimedOut);
             // A turn cut short isn't counted: it's redone as the same turn,
@@ -345,6 +363,7 @@ impl Runner {
                         ),
                     );
                 }
+                Turn::Unreachable => unreachable!("handled above"),
                 Turn::Ran(o) => o,
             };
             self.agent.turn_messages.clear();
@@ -482,6 +501,21 @@ impl Runner {
         }
     }
 
+    /// Waits until the agent's host answers (`jete ls`), asking every
+    /// `HOST_POLL`. False if stopped meanwhile.
+    async fn await_host(&mut self) -> bool {
+        let mut stop = self.stop.clone();
+        loop {
+            tokio::select! {
+                _ = tokio::time::sleep(HOST_POLL) => {}
+                _ = stopping(&mut stop) => return false,
+            }
+            if self.vm_host.vms().await.is_ok() {
+                return !self.stopped();
+            }
+        }
+    }
+
     /// Between turns with a turn to start (a cut-short one): while parked,
     /// says so and waits for `Go`. False if stopped meanwhile.
     async fn await_go(&mut self) -> bool {
@@ -568,13 +602,12 @@ impl Runner {
     }
 
     /// The prompt for a turn cut short: what it was for, again.
-    fn redo_prompt(&self) -> String {
+    fn redo_prompt(&self, why: &str) -> String {
         if self.agent.turn_messages.is_empty() {
-            return "Your last turn was cut short, as regisseur restarted. Carry on with your task."
-                .to_string();
+            return format!("Your last turn was cut short, as {why}. Carry on with your task.");
         }
         let p = format!(
-            "Your last turn was cut short, as regisseur restarted. It was for these messages; \
+            "Your last turn was cut short, as {why}. It was for these messages; \
              carry on with them, checking what you already did (git status, git log, the pull request).\n\n{}",
             render(&self.agent.turn_messages)
         );
@@ -646,7 +679,18 @@ impl Runner {
             let _ = child.wait().await;
             return Turn::TimedOut;
         };
-        let _ = child.wait().await;
+        let status = child.wait().await.ok().and_then(|s| s.code());
+        // ssh, not the harness, ended it: the link to the host is gone. Not
+        // a result, and not the agent's failure.
+        if self.vm_host.remote.is_some() && status == Some(crate::host::SSH_FAILED) {
+            eprintln!(
+                "regisseur: {}: host {} unreachable: {}",
+                self.agent.vm,
+                self.vm_host.name,
+                String::from_utf8_lossy(&err).trim()
+            );
+            return Turn::Unreachable;
+        }
         let outcome = self.harness.outcome(&out);
         if outcome.is_none() {
             eprintln!(
@@ -661,6 +705,9 @@ impl Runner {
 
 enum Turn {
     Ran(Option<Outcome>),
+    /// The host couldn't be reached (ssh's own exit): the turn is tried
+    /// again once it answers.
+    Unreachable,
     TimedOut,
     Stopped,
 }

@@ -8,4 +8,5 @@
   hosts: vm_hosts
   become: true
   roles:
-    - regisseur
+    - pool
+    - { role: regisseur, when: md_is_home }

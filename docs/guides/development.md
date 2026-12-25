@@ -73,6 +73,11 @@ The tests that boot VMs use the library directly, and `crates/jete/tests/daemon_
 the test on its own socket (disconnecting mid-`exec`, restarting, events, concurrent `run`s), so an installed
 `jete.service` is not disturbed. `crates/jete/tests/daemon.rs` checks the protocol's refusals with no VM.
 
+regisseur's SSH tests (`crates/regisseur/tests/ssh.rs`) run an unprivileged `sshd` on a high port as the
+current user, with a fake `sudo` that records its argv, and test the remote `Host` and `agent-credentials
+--to` against it. They need `sshd`, `ssh` and `ssh-keygen`, as the host has; where they're missing the tests
+say so and pass, unless `MD_REQUIRE_SSHD=1` is set, which makes that a failure.
+
 The network tests (`crates/jete/tests/net.rs`) also need IPv4 forwarding on the host (the
 `network` Ansible role) and internet access from it: a networked VM reaches `1.1.1.1`. barre's
 tests (`crates/barre/tests/vm.rs`) need the same, and `curl` in the guest image; they run barre

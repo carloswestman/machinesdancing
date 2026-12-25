@@ -109,6 +109,13 @@ case ${1:-} in
         name=${sock%/control.sock}
         mime detach --instance "${name##*/}" "$2" 2>/dev/null || true
       done
+      # On a host that isn't the home host, the VM's socket is bound for the
+      # instance's relay (mime attach --relay): stop that listening too.
+      for sock in /run/mime-relay/*/control.sock; do
+        [[ -S $sock ]] || continue
+        name=${sock%/control.sock}
+        mime detach --relay --instance "${name##*/}" "$2" 2>/dev/null || true
+      done
     fi
     jete rm "$2"
     ;;

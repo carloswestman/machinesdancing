@@ -39,7 +39,7 @@ case "$cmd" in
     case "$1" in
       log) exit 0 ;;
       ack) echo "$*" >> "$d/ack.log"; exit 0 ;;
-      attach) echo "$4" >> "$d/attached"; cat > "$d/attach/$(next)"; exit 0 ;;
+      attach) echo "$*" >> "$d/attach.log"; echo "$4" >> "$d/attached"; cat > "$d/attach/$(next)"; exit 0 ;;
       ls) echo "VM  ROLE"; sed 's/$/  worker/' "$d/attached" 2>/dev/null; exit 0 ;;
       send)
         shift 5; ty="$1"; shift; to=""; refs=""
@@ -251,6 +251,7 @@ impl Lab {
             name: "home".into(),
             sudo: vec![script.to_string_lossy().into_owned()],
             instance: "test".into(),
+            remote: None,
         };
 
         // The work repo: a bare one, which `https://github.com/o/work` is

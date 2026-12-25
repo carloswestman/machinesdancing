@@ -1,0 +1,29 @@
+# Two hosts: a pool (docs/design/pool.md). host-a is the home host: it runs
+# every instance's regisseur and mime and the web app. host-b runs jete,
+# barre, a mime relay and the guest image, and regisseur reaches it over SSH.
+# Use this file instead of inventory.yml, and give each host a file in
+# host_vars/ (VM storage, pool_memory_mib).
+#
+# What the pool role does with it, on the first run: makes regisseur's and
+# root's SSH keys on host-a and each relay's key on host-b, takes host-b's SSH
+# host key from host-b itself (over the connection Ansible already trusts) and
+# pins it in host-a's known_hosts, and writes each public key where its other
+# end accepts it. Nothing is trusted on first use at run time.
+all:
+  vars:
+    # The home host. Needed when vm_hosts has more than one host.
+    md_home_host: host-a
+  children:
+    vm_hosts:
+      hosts:
+        host-a:
+          ansible_host: host-a.example.invalid
+          ansible_user: ubuntu
+          ansible_become_exe: sudo.ws
+        host-b:
+          ansible_host: host-b.example.invalid
+          ansible_user: ubuntu
+          ansible_become_exe: sudo.ws
+          # The name host-a uses to reach host-b over SSH, if it isn't
+          # ansible_host (a Tailscale name, say).
+          # md_ssh_host: host-b.example.net

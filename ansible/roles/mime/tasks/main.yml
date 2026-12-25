@@ -133,7 +133,9 @@
   register: mime_moved
   changed_when: "'moved' in mime_moved.stdout"
 
+# The instances' mime runs on the home host only: another host has the relay.
 - name: Install the mime service
+  when: md_is_home | default(true)
   ansible.builtin.template:
     src: mime@.service.j2
     dest: /etc/systemd/system/mime@.service
@@ -155,7 +157,7 @@
 
 # A dry run of a first install has no unit to start.
 - name: Run mime, one per instance
-  when: not (ansible_check_mode and mime_unit is changed)
+  when: (md_is_home | default(true)) and not (ansible_check_mode and mime_unit is changed)
   ansible.builtin.systemd_service:
     name: "mime@{{ item.name }}"
     enabled: true
@@ -168,7 +170,7 @@
 # ---- The relay, on a host that isn't the home host ----
 # Nothing here runs unless mime_relay_to and a key per instance are set.
 - name: Install the mime relay's files
-  when: mime_relay_to != '' and mime_relay_keys | length > 0
+  when: mime_relay_to != '' and mime_relay_instances | length > 0
   block:
     - name: Create the relay's directory
       ansible.builtin.file:
@@ -178,7 +180,9 @@
         group: mime
         mode: "0750"
 
+    # Keys the inventory gives; the `pool` role's are made on the host.
     - name: Install the relay's keys
+      when: mime_relay_keys | length > 0
       ansible.builtin.copy:
         dest: "/etc/mime-relay/{{ item.name }}.key"
         content: "{{ mime_relay_keys[item.name] | trim }}\n"
@@ -189,6 +193,15 @@
       loop_control:
         label: "{{ item.name }}"
       no_log: true
+      notify: Restart mime relay
+
+    - name: Keep the relay's keys for the mime user
+      ansible.builtin.file:
+        path: "/etc/mime-relay/{{ item }}.key"
+        owner: mime
+        group: mime
+        mode: "0400"
+      loop: "{{ mime_relay_instances }}"
       notify: Restart mime relay
 
     - name: Pin the home host's key
@@ -221,6 +234,6 @@
         name: "mime-relay@{{ item.name }}"
         enabled: true
         state: started
-      loop: "{{ md_instance_list | selectattr('name', 'in', mime_relay_keys.keys() | list) | list }}"
+      loop: "{{ md_instance_list | selectattr('name', 'in', mime_relay_instances) | list }}"
       loop_control:
         label: "{{ item.name }}"

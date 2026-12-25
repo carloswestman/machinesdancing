@@ -35,7 +35,62 @@ impl Lab {
             name: name.into(),
             sudo: vec![script.to_string_lossy().into_owned()],
             instance: "test".into(),
+            remote: None,
         }));
+        dir
+    }
+
+    /// Adds a second host reached over ssh: a fake `ssh` that runs the
+    /// command line through `sh -c`, as sshd does, with the host's script as
+    /// its sudo. `down` in the lab's directory makes every call exit 255;
+    /// `cut-turn` makes the next turn's call do so.
+    fn add_remote_host(&mut self, name: &str) -> PathBuf {
+        let dir = self.add_host(name);
+        self.r.hosts.pop();
+        let ssh = self.dir.join("ssh");
+        let aside = self.dir.join("ssh.new");
+        std::fs::write(
+            &aside,
+            format!(
+                r#"#!/bin/sh
+d={}
+while [ $# -gt 0 ]; do case "$1" in -T) shift ;; -o|-i) shift 2 ;; *) break ;; esac; done
+echo "$@" >> "$d/ssh.log"
+shift
+if [ -e "$d/down" ]; then echo "ssh: connect to host failed" >&2; exit 255; fi
+case "$*" in *"exec env"*) if [ -e "$d/cut-turn" ]; then rm "$d/cut-turn"; echo "ssh: lost" >&2; exit 255; fi ;; esac
+exec sh -c "$*"
+"#,
+                self.dir.display()
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&aside, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::rename(&aside, &ssh).unwrap();
+        // The far side's sudo: `sudo -n CMD...` is the host's script on CMD.
+        let wrap = dir.join("sudo-n");
+        std::fs::write(
+            &wrap,
+            "#!/bin/sh\nshift\nexec \"$(dirname \"$0\")/sudo\" \"$@\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&wrap, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let home = self.r.hosts[0].host.clone();
+        self.r.hosts.push(Pooled::new(Host::remote(
+            name,
+            "test",
+            crate::host::Ssh {
+                program: ssh.to_string_lossy().into_owned(),
+                dest: format!("regisseur@{name}.example"),
+                run_dir: self.dir.clone(),
+                key: None,
+                known_hosts: None,
+                timeout: Duration::from_secs(20),
+                sudo: wrap.to_string_lossy().into_owned(),
+            },
+            &home,
+        )));
         dir
     }
 
@@ -358,4 +413,104 @@ async fn an_agent_on_a_host_the_configuration_doesnt_list_is_left_alone() {
     lab.r.remove(&a).await;
     assert!(lab.r.agents.contains_key(&a));
     assert!(!lab.fake("rm.log").contains(&a));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_ticket_placed_on_a_remote_host_runs_its_calls_credentials_and_relay_there() {
+    let mut lab = Lab::with("pool-remote", 60, false, LONG, 5).await;
+    let b = lab.add_remote_host("second");
+    let home = lab.dir.join("fake");
+    slots(&home, 2, 2);
+    slots(&b, 3, 0);
+    let a = lab.worker("w-1").await;
+    lab.until_turn().await;
+    assert_eq!(lab.host_name(&a).as_deref(), Some("second"));
+    // Its VM is there, and the turn (a prompt with quotes, spaces and
+    // newlines) arrived whole through ssh's one shell line.
+    assert!(lab.lines_of(&b, "vms").contains(&a));
+    assert!(b.join("prompts/1").exists());
+    assert!(!home.join("prompts/1").exists());
+    // Its credentials were minted on the home host, to deliver to the second.
+    let creds = lab.lines_of(&home, "creds.log");
+    assert!(
+        creds
+            .iter()
+            .any(|l| l.starts_with(&format!("{a} --instance test --to second.example --claude"))),
+        "{creds:?}"
+    );
+    assert!(lab.lines_of(&b, "creds.log").is_empty());
+    // Attached twice: the home host's mime is told where it is, and the
+    // second host's relay is handed its socket.
+    let on_home = lab.lines_of(&home, "attach.log");
+    assert!(
+        on_home
+            .iter()
+            .any(|l| l.contains(&a) && l.ends_with("--host second")),
+        "{on_home:?}"
+    );
+    let on_b = lab.lines_of(&b, "attach.log");
+    assert!(
+        on_b.iter()
+            .any(|l| l.contains(&a) && l.ends_with("--relay")),
+        "{on_b:?}"
+    );
+    // Every call there went through ssh, as the regisseur user.
+    let ssh = std::fs::read_to_string(lab.dir.join("ssh.log")).unwrap();
+    assert!(
+        ssh.matches("regisseur@second.example ").count() >= 5,
+        "{ssh}"
+    );
+    // The prompt's quotes survived the shell line, as one word.
+    assert!(
+        std::fs::read_to_string(b.join("prompts/1"))
+            .unwrap()
+            .starts_with("You're an agent")
+    );
+
+    // Removing it detaches it on both.
+    lab.r.hosts[1].host.vm_rm(&a).await.unwrap();
+    assert!(lab.lines_of(&b, "rm.log").contains(&a));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_remote_host_that_exits_255_is_unreachable_and_comes_back_with_an_event_each() {
+    let mut lab = Lab::with("pool-255", 60, false, LONG, 5).await;
+    let mut rx = lab.r.events.subscribe();
+    let b = lab.add_remote_host("second");
+    slots(&lab.dir.join("fake"), 2, 2);
+    slots(&b, 3, 0);
+    let a = lab.worker("w-1").await;
+    lab.until_turn().await;
+    events(&mut rx);
+
+    std::fs::write(lab.dir.join("down"), "").unwrap();
+    passes(&mut lab, 3).await;
+    assert_eq!(lab.r.host_free(1), Some(0));
+    assert!(lab.r.agents.contains_key(&a));
+    let es = events(&mut rx);
+    assert_eq!(count(&es, "host.unreachable"), 1, "{es:?}");
+
+    std::fs::remove_file(lab.dir.join("down")).unwrap();
+    passes(&mut lab, 3).await;
+    assert_eq!(lab.r.host_free(1), Some(3 - 1));
+    let es = events(&mut rx);
+    assert_eq!(count(&es, "host.reachable"), 1, "{es:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_cut_by_a_dead_link_is_no_failure_and_is_redone_when_the_host_answers() {
+    let mut lab = Lab::with("pool-cut", 60, false, LONG, 5).await;
+    let b = lab.add_remote_host("second");
+    slots(&lab.dir.join("fake"), 2, 2);
+    slots(&b, 3, 0);
+    std::fs::write(lab.dir.join("cut-turn"), "").unwrap();
+    let a = lab.worker("w-1").await;
+    // The first try died with ssh's 255; the second, once the host answered,
+    // ran: one turn, no failure.
+    lab.until_turn().await;
+    assert!(!lab.dir.join("cut-turn").exists());
+    assert_eq!(lab.r.agents[&a].failures, 0);
+    assert_eq!(lab.r.agents[&a].turns, 1);
+    assert!(b.join("prompts/1").exists());
+    assert!(!b.join("prompts/2").exists());
 }

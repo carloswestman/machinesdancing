@@ -1,2 +1,4 @@
 dependencies:
   - role: instances
+  # The home host's name, and the relays' keys, from the pool.
+  - role: pool

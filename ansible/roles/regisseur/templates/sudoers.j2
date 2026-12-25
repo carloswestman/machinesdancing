@@ -8,6 +8,9 @@
 # and each instance's regisseur App has its lines. The regisseurs share the
 # user, so each could use the others' lines: accepted for now, as are the
 # shared barre-vm and jete lines (docs/design/instances.md).
+# The same file is on every host of the pool (the `pool` role writes it on the
+# others): a remote host's regisseur calls arrive here through ssh, as this
+# user (docs/design/pool.md).
 regisseur ALL=(root) NOPASSWD: \
   /usr/local/bin/barre-vm run *, \
   /usr/local/bin/barre-vm rm *, \
@@ -17,6 +20,7 @@ regisseur ALL=(root) NOPASSWD: \
   /usr/local/bin/jete exec *, \
 {% for i in md_instance_list %}
   /usr/local/bin/mime attach --instance {{ i.name }} *, \
+  /usr/local/bin/mime detach --instance {{ i.name }} *, \
   /usr/local/bin/mime send --instance {{ i.name }} --as system *, \
   /usr/local/bin/mime inbox --instance {{ i.name }} --for *, \
   /usr/local/bin/mime wait --instance {{ i.name }} --for *, \
