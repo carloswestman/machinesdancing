@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { timelineRow, formatSeconds, turnTokens, formatWait, ulidTime, waiting, attention, bodyText, feedItem as feedItemOrNone, addFeed, timelineRows, barreTarget, endpoints, mergeMessages, visibleRefs, health, openQuestions, related, safeUrl, sortTickets, splitTickets, type Message, type Ticket, taskUrl } from "./model.ts";
+import { timelineRow, formatSeconds, turnTokens, formatWait, ulidTime, waiting, attention, bodyText, feedItem as feedItemOrNone, addFeed, timelineRows, barreTarget, endpoints, mergeMessages, visibleRefs, health, openQuestions, related, safeUrl, sortTickets, splitTickets, type Message, type Ticket, taskUrl, slotCount, waitReason, waitingForYou, pickerCounts } from "./model.ts";
 
 const feedItem = (...a: Parameters<typeof feedItemOrNone>) => feedItemOrNone(...a)!;
 const agent = (o: object = {}) => ({ role: "worker", vm: "vmA", status: "active", turns: 1, tokens: 10, in_turn: false, ...o });
@@ -319,4 +319,34 @@ test("a thread is matched by the whole URL of the ticket's file: two work repos 
   // A work repo that isn't known matches no URL, whatever the ending.
   assert.deepEqual([...endpoints({ ...t, work: undefined }, log)], []);
   assert.equal(taskUrl(`${mine}/`, "t1"), url(mine));
+});
+
+test("the slot count is the used and the total of one host, and of a list of hosts summed", () => {
+  assert.deepEqual(slotCount({ max: 2, used: 1, host: { max: 3, used: 2 } }), { used: 2, total: 3 });
+  assert.deepEqual(slotCount({ max: 2, used: 1, hosts: [{ max: 3, used: 2 }, { max: 4, used: 1 }] }), { used: 3, total: 7 });
+  // Without host numbers (an older regisseur): none, and the chip falls back.
+  assert.equal(slotCount({ max: 2, used: 1 }), undefined);
+  assert.equal(slotCount(undefined), undefined);
+});
+
+test("a queued ticket says why it waits: for a slot, or at its instance's cap", () => {
+  assert.equal(waitReason({ ticket: "a", state: "queued", waits: "slots" }, "alpha", 2), "waiting for a slot");
+  assert.equal(waitReason({ ticket: "a", state: "queued", waits: "cap" }, "alpha", 2), "waiting: alpha at its cap (2)");
+  assert.equal(waitReason({ ticket: "a", state: "queued" }, "alpha", 2), undefined);
+  assert.equal(waitReason({ ticket: "a", state: "in-flight", waits: "cap" }, "alpha", 2), undefined);
+});
+
+test("the picker counts what waits for you in each other instance, and leaves out those with nothing", () => {
+  const asks = (id: string): Ticket => ({ ticket: id, state: "in-flight", agents: [agent({ waiting_for_answer: "which?" })] });
+  const reviews = (id: string): Ticket => ({ ticket: id, state: "in-flight", agents: [agent({ waiting_for_human: { message: "m", type: "ready-for-review" } })] });
+  const blocked: Ticket = { ticket: "b", state: "blocked" };
+  const lists = {
+    alpha: [asks("a-1")],
+    beta: [asks("b-1"), reviews("b-2"), blocked, { ticket: "b-4", state: "queued" }, { ...asks("done"), state: "done", finished: "2026-01-01T00:00:00Z" }],
+    gamma: [{ ticket: "g-1", state: "queued" }],
+  };
+  assert.equal(waitingForYou(lists.beta), 3);
+  assert.deepEqual(pickerCounts(lists, "alpha"), { beta: 3 });
+  assert.deepEqual(pickerCounts(lists, "beta"), { alpha: 1 });
+  assert.deepEqual(pickerCounts({ alpha: [], beta: undefined }, "gamma"), {});
 });

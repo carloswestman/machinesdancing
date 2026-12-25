@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { prLabel, plural, utc } from "../metrics.ts";
-import { agentStatus, parkedOf, wakeFailingOf, attention, isDraft, proposedBy, splitTickets, waiting, ApiError, type Agent, type Ticket, type TicketList } from "../model.ts";
+import { slotCount, waitReason, agentStatus, parkedOf, wakeFailingOf, attention, isDraft, proposedBy, splitTickets, waiting, ApiError, type Agent, type Ticket, type TicketList } from "../model.ts";
 import type { Loaded } from "../hooks.ts";
 import { Badge, Link, MEANING, Notice, cn, time } from "./ui.tsx";
 import { inline } from "../markdown.tsx";
 import { go, pageHref } from "../route.ts";
+import { getInstance } from "../instance.ts";
 import { isLeadTicket, runningLead, withoutRunningLead } from "../lead.ts";
 import { firstLines } from "../text.ts";
 import * as write from "../write.ts";
@@ -43,7 +44,7 @@ export function AgentLine({ a }: { a: Agent }) {
   );
 }
 
-export function TicketCard({ t }: { t: Ticket }) {
+export function TicketCard({ t, cap }: { t: Ticket; cap?: number | null }) {
   const kind = attention(t);
   const m = MEANING[kind];
   if (t.error) {
@@ -76,6 +77,7 @@ export function TicketCard({ t }: { t: Ticket }) {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {kind === "question" && <Badge kind="question" />}
+          <WaitReason t={t} cap={cap} />
           <span className="chip">{t.state ?? "unknown"}</span>
         </div>
       </div>
@@ -129,15 +131,23 @@ export function FinishedRow({ t, lead }: { t: Ticket; lead?: boolean }) {
   );
 }
 
+/** The header's chip: slots used, of the total, across every host and instance. Without host numbers (an older regisseur), the instance's own. */
 export function Slots({ list }: { list?: TicketList }) {
   if (!list?.slots) return null;
+  const all = slotCount(list.slots);
   return (
-    <span className="chip" title="agents running, of the slots">
-      slots {list.slots.used} / {list.slots.max ?? "?"}
+    <span className="chip" title={all ? "slots in use, of all the slots: every agent of every instance, on every host" : "agents running, of the slots"}>
+      slots {all ? `${all.used} / ${all.total}` : `${list.slots.used} / ${list.slots.max ?? "?"}`}
       {list.slots.parked ? <span className="text-muted">· {list.slots.parked} parked</span> : null}
       {list.queue && list.queue.length > 0 && <span className="text-muted">· {list.queue.length} queued</span>}
     </span>
   );
+}
+
+/** Why a queued ticket isn't starting, where its state shows. */
+export function WaitReason({ t, cap }: { t: Ticket; cap?: number | null }) {
+  const why = waitReason(t, getInstance(), cap);
+  return why ? <span className="text-sm text-muted">{why}</span> : null;
 }
 
 /** The finished tickets, the latest few, with a way to show the rest. */
@@ -328,7 +338,7 @@ export function Tickets({ state }: { state: Loaded<TicketList> }) {
       {loading && !data && <p className="text-muted">Loading…</p>}
       <Drafts drafts={drafts} />
       {data && open.length === 0 && drafts.length === 0 && <p className="text-muted">No open tickets.</p>}
-      <ul className="space-y-3">{open.map((t) => <TicketCard key={t.ticket} t={t} />)}</ul>
+      <ul className="space-y-3">{open.map((t) => <TicketCard key={t.ticket} t={t} cap={data?.slots?.max} />)}</ul>
     </section>
   );
 }

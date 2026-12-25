@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as api from "./api.ts";
-import { ApiError, LookupRefusals, addFeed, feedItem, mergeMessages, type FeedItem, type Message, type Source, type Ticket, type TicketEvent, type TicketList, type ToolState } from "./model.ts";
+import { ApiError, LookupRefusals, pickerCounts, addFeed, feedItem, mergeMessages, type FeedItem, type Message, type Source, type Ticket, type TicketEvent, type TicketList, type ToolState } from "./model.ts";
 import { type StreamHandlers } from "./sse.ts";
 import { followShared } from "./shared.ts";
 import { apiPath } from "./instance.ts";
@@ -267,6 +267,41 @@ function useFetched<T>(load: (s: AbortSignal) => Promise<T>, tick: number, key: 
 
 export function useTickets(tick: number): Loaded<TicketList> {
   return useFetched((s) => api.tickets(s), tick, "tickets");
+}
+
+/**
+ * What waits for the human in the other instances, by name: fetched once and again whenever this instance's stream ticks
+ * (a tick of another's isn't heard here, so the count can be a little behind), and every 15 seconds.
+ */
+export function usePending(names: string[], current: string, tick: number): Record<string, number> {
+  const [counts, setCounts] = useState<Record<string, number>>({});
+  const others = names.filter((n) => n !== current).join("\n");
+  useEffect(() => {
+    if (!others) {
+      setCounts({});
+      return;
+    }
+    const abort = new AbortController();
+    const run = () =>
+      Promise.all(
+        others.split("\n").map((n) =>
+          api.ticketsOf(n, abort.signal).then(
+            (l) => [n, l.tickets] as const,
+            () => [n, undefined] as const,
+          ),
+        ),
+      ).then((rows) => {
+        if (!abort.signal.aborted) setCounts(pickerCounts(Object.fromEntries(rows), current));
+      });
+    const t = setTimeout(run, tick === 0 ? 0 : 400);
+    const timer = setInterval(run, 15_000);
+    return () => {
+      abort.abort();
+      clearTimeout(t);
+      clearInterval(timer);
+    };
+  }, [others, current, tick]);
+  return counts;
 }
 
 /** The schema of every type a channel carries, which a message is rendered from. */

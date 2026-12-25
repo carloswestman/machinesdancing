@@ -51,15 +51,23 @@ export interface Ticket {
   origin?: string | null;
   /** The ticket that VM was on, when regisseur can find it. */
   origin_ticket?: string | null;
+  /** Why a queued ticket isn't starting: every slot is in use, or its instance runs as many agents as it may. */
+  waits?: "slots" | "cap";
   /** Finished tickets only (from the event record): when, and what it cost. */
   finished?: string | null;
   turns?: number;
   tokens?: number;
 }
 
+/** One host's slots: how many it may run, and how many run (every instance's agents on it). */
+export interface HostSlots {
+  max: number;
+  used: number;
+}
+
 export interface TicketList {
   tickets: Ticket[];
-  slots?: { max: number | null; used: number; parked?: number; host?: { max: number; used: number } };
+  slots?: { max: number | null; used: number; parked?: number; host?: HostSlots; hosts?: HostSlots[] };
   queue?: string[];
   /** The instance's work repo, `https://github.com/OWNER/REPO`: its tickets' files are `<work>/blob/HEAD/tickets/<id>.md`. */
   work?: string;
@@ -715,4 +723,38 @@ export function health(tools: Record<Source, ToolState>): { down: Source[]; text
   if (down.length === 0) return { down, text: "regisseur and mime up" };
   const errors = down.map((s) => tools[s].error).filter((e): e is string => !!e);
   return { down, text: `${down.join(" and ")} down`, title: errors.length ? errors.join("; ") : undefined };
+}
+
+// ---- Slots, and why a ticket waits ----
+
+/** The slots used and the total, summed over the hosts a regisseur reports (one today, a pool later). Undefined with no host numbers. */
+export function slotCount(slots: TicketList["slots"] | undefined): { used: number; total: number } | undefined {
+  const hosts = slots?.hosts ?? (slots?.host ? [slots.host] : []);
+  if (hosts.length === 0) return undefined;
+  return { used: hosts.reduce((n, h) => n + h.used, 0), total: hosts.reduce((n, h) => n + h.max, 0) };
+}
+
+/** What a queued ticket waits for, in words; undefined when regisseur doesn't say. */
+export function waitReason(t: Ticket, instance: string, cap: number | null | undefined): string | undefined {
+  if (t.state !== "queued") return undefined;
+  if (t.waits === "slots") return "waiting for a slot";
+  if (t.waits === "cap") return `waiting: ${instance} at its cap${cap ? ` (${cap})` : ""}`;
+  return undefined;
+}
+
+/** How many things wait for the human in a list of tickets: the questions and reviews of "Waiting for you", and the blocked tickets. */
+export function waitingForYou(list: Ticket[]): number {
+  const open = list.filter((t) => !isFinished(t) && !t.error);
+  return waiting(open, 0).length + open.filter((t) => attention(t) === "blocked").length;
+}
+
+/** Per other instance, what waits for the human; the instance on screen has its own page. Zero counts are left out. */
+export function pickerCounts(lists: Record<string, Ticket[] | undefined>, current: string): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [name, list] of Object.entries(lists)) {
+    if (name === current || !list) continue;
+    const n = waitingForYou(list);
+    if (n > 0) out[name] = n;
+  }
+  return out;
 }

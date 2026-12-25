@@ -19,7 +19,7 @@ import {
   type Metrics,
   type Range,
 } from "../metrics.ts";
-import type { TicketList } from "../model.ts";
+import { slotCount, type TicketList } from "../model.ts";
 import { chart } from "../style/tokens.ts";
 import { go, pageHref } from "../route.ts";
 import { Badge, Notice, cn } from "./ui.tsx";
@@ -63,6 +63,7 @@ function Card({ title, value, href, children, glow }: { title: string; value: Re
 /** The live part: agents and slots, the queue, tickets in review, blocked tickets with their reasons. */
 export function Now({ list }: { list?: TicketList }) {
   const n = nowSummary(list);
+  const all = slotCount(n.slots);
   return (
     <section aria-labelledby="now-h" className="space-y-3">
       <h2 id="now-h" className="text-lg font-semibold">
@@ -74,14 +75,14 @@ export function Now({ list }: { list?: TicketList }) {
           <Card title="Agents" value={n.agents} href={pageHref("/")}>
             {n.parked > 0 && <p className="text-muted">{n.parked} parked</p>}
             <p className="text-muted">{n.inTurn} in a turn</p>
-            {n.slots && (
+            {all && (
               <p className="text-muted">
-                slots {n.slots.used} of {n.slots.max ?? "?"}
+                Slots {all.used} of {all.total}
               </p>
             )}
-            {n.slots?.host && (
+            {n.slots && (
               <p className="text-muted">
-                slots {n.slots.host.used} of {n.slots.host.max} (host)
+                this instance may run {n.slots.max ?? "any number"}
               </p>
             )}
           </Card>

@@ -1793,6 +1793,16 @@ impl Regisseur {
                     if t.state == State::Queued && self.host_waiting.contains(id) {
                         v["waiting"] = json!("waits for a slot on the host");
                     }
+                    // What holds it, as a word for the web app: every slot is in
+                    // use ("slots"), or the instance runs its `max_agents` while
+                    // slots are free ("cap").
+                    if t.state == State::Queued {
+                        if self.host_waiting.contains(id) || self.host_free() == Some(0) {
+                            v["waits"] = json!("slots");
+                        } else if self.running() + self.waiting_wakes() >= self.max_agents() {
+                            v["waits"] = json!("cap");
+                        }
+                    }
                     // A draft's text, for the web app's Edit.
                     if t.state == State::Draft {
                         v["text"] = json!(t.text);
