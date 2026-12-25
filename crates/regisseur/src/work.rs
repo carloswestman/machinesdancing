@@ -120,6 +120,18 @@ impl Checkout {
         Ok(())
     }
 
+    /// The commit the clone is at (full).
+    pub async fn head(&self) -> Option<String> {
+        let out = Command::new("git")
+            .current_dir(&self.dir)
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .await
+            .ok()?;
+        let sha = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (out.status.success() && !sha.is_empty()).then_some(sha)
+    }
+
     /// The commit that last touched `path` (relative to the clone), if any.
     pub async fn last_commit(&self, path: &str) -> Option<String> {
         let out = Command::new("git")

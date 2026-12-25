@@ -95,7 +95,7 @@ adds to the tool's attack surface.
 
 | Addition | What |
 |---|---|
-| Viewer socket | `/run/regisseur/<instance>/viewer.sock`, group `webapp`. Operations: `ls`, `show`, `follow`, `stop`, and `write`, `queue`, `discard` (L1) from [Watching it](regisseur.md#watching-it), and the new `events` below. Nothing that sets a state but `stop`, which is the human's `cancelled`, and `write`, `queue` and `discard` for tickets ([lead.md](lead.md#part-1-tickets-from-the-web-app)). |
+| Viewer socket | `/run/regisseur/<instance>/viewer.sock`, group `webapp`. Operations: `ls`, `show`, `instance`, `follow`, `stop`, and `write`, `queue`, `discard` (L1) from [Watching it](regisseur.md#watching-it), and the new `events` below. Nothing that sets a state but `stop`, which is the human's `cancelled`, and `write`, `queue` and `discard` for tickets ([lead.md](lead.md#part-1-tickets-from-the-web-app)). |
 | `ls` gains | The slots (`max_agents`, in use), the queue's length and order, each ticket's budget limits next to its spend, and the VM id of each agent (so the web app can join it with mime's and barre's records). |
 | Event record | `/var/lib/regisseur/<instance>/events/<date>.jsonl`, append-only, one line per event: a state change (ticket, from, to, reason, by whom), a spawn or a removal (agent, VM id, role), a turn started or ended (agent, turn number, duration, tokens in, out and cache, outcome), a check of a `ready-for-review` (passed or why not), a budget reached, a conflict or review delivered. A line has an id, a time and a schema version. Today `follow` streams events from memory, so the record is new, and `follow` is rebuilt on it: it reads from the record and then streams what is appended. |
 | `events` | Reads the record from a time or an id, so the web app builds its history on start and after a gap, and `follow` continues it. |
@@ -195,6 +195,7 @@ where it says so.
 | Route | Gives |
 |---|---|
 | `GET /api/tickets`, `/api/tickets/:id` | regisseur's `ls` and `show`, which also say `work`, the instance's work repo (`https://github.com/OWNER/REPO`): what a ticket's file URL, `<work>/blob/HEAD/tickets/<id>.md`, starts with. `/api/tickets?finished=N` (0 to 200, 20 by default) also lists the N most recently finished tickets, newest first, after the others; the tickets view shows them below, quieter, each opening its ticket view |
+| `GET /api/instance` | regisseur's `instance`: the configuration it runs, read-only, and the commit it loaded ([regisseur.md](regisseur.md#watching-it)). The instance's, as set out in its repo's `instance.toml` and role files: it names credentials and holds none |
 | `GET /api/tickets/:id/messages` | The ticket's conversation: mime's record, for the ticket's agents and `system`/`human` messages with its refs. A `task` or `propose-review` is the ticket's when its refs hold the whole URL of the ticket's file in this instance's work repo, not the ending `/tickets/<id>.md`, which two work repos can share |
 | `GET /api/tickets/:id/events` | The ticket's timeline: its events from regisseur's record, oldest first, as recorded (`{ticket, events, truncated}`): `ticket.seen`, `ticket.state` (`from`, `to`, `by`, `why`, `kind`, `via`), `agent.spawned` (with its budget) and `agent.removed`, `turn.started`, `turn.ended` (seconds, tokens and their split), `not-ready` (`kind`), `review`, `conflict`, `branch.updated` and `error`. A field an event from before #84 lacks is absent, never made up. `404` for a ticket regisseur doesn't know (it is asked `show`, which reads no record); `503` while the first read of the record isn't done. Answered from the aggregates `/api/metrics` holds: each ticket keeps these events (at most 2000, newest kept, then `truncated` is `true`), added on the first read and by `follow`, dropped with the ticket when it is older than the window; a request reads no record |
 | `GET /api/stream` | SSE: the instance's regisseur's events and mime's records, and barre's lines for its VMs ([below](#barres-lines-and-the-instances-vms)), merged, each with its source and id (the cursor, `r=…;m=…;b=…`, covers all three, and is the instance's: a cursor of one instance means nothing to another). The one stream a tab follows for an instance ([below](#one-stream-per-browser)) |
@@ -269,7 +270,20 @@ its name, so nothing of one is on the screen when the other is.
    turns) and *waiting for the human* (a question's time to its answer, review time), tokens and
    turns per ticket and per day against their budgets, blocked reasons, failed
    `ready-for-review`, and mime's refusals. Charts for the time series.
-2. **Ticket view.** A chat: the `task`, the agent's progress and questions, the human's answers
+2. **Instance.** (A tab after Dashboard, `/i/<name>/instance`.) Read-only: what the instance's regisseur
+   runs, as it loaded it, and at which commit. At the top the instance's name, "running" the short
+   commit (linked to its tree on GitHub, when the instance repo is a GitHub one), when it loaded, and
+   its warnings; a card per role (its App and what it delivers, repos with read or write, the allow
+   list with each rule's credential by name, budget, parking, drafts, skills, and the instructions,
+   closed, as text); channels (from, to, types); and the instance-wide `max_agents`, work repo and
+   rules. A "view on GitHub" link for `instance.toml` and each role's file at the running commit.
+   Beside an allowed name, what barre refused the role's VMs in the last 24 hours ("refused 12 in
+   24h"), and "also refused" for names not on the list: from the egress counts, one request. A count
+   is a role's only when every VM that reached the endpoint is one of its live agents', as `ls` says:
+   a VM that is gone has no role, so its refusals aren't on the page. Editing is in the instance
+   repo, which is reviewed like code; the repo's latest commit beside the running one waits for the
+   checkout's update policy ([instances.md](instances.md)).
+3. **Ticket view.** A chat: the `task`, the agent's progress and questions, the human's answers
    inline with a box to answer an open question, reviews, conflicts and the checks (`not-ready`
    with its reason), each with its refs; the ticket's state changes and turns as a timeline beside
    it, the pull request linked out. A stop button, with a confirmation.
@@ -289,7 +303,7 @@ its name, so nothing of one is on the screen when the other is.
    exactly as it will be written, front matter included, and queues on a second click. Above the
    queue, **Drafts** lists each draft (those written by hand in the work repo too) with **Queue**,
    **Edit** (the same form, filled in, the id fixed) and **Discard** (after a confirmation).
-3. **Live graph**, the home page ([Look and feel](#look-and-feel)). React Flow: the human, `system` and the agents as nodes, messages as edges
+4. **Live graph**, the home page ([Look and feel](#look-and-feel)). React Flow: the human, `system` and the agents as nodes, messages as edges
    that pulse as they arrive and carry their counts; a refused message shown as such. Clicking an
    edge shows its messages; clicking a node, its ticket. It sits in a **frame of fixed size** (W4,
    part 6: the window's, never the agents'), with a **camera** that pans and zooms inside it; what
@@ -300,9 +314,9 @@ its name, so nothing of one is on the screen when the other is.
    end is Live. The graph, its list, its panel and the Live feed follow the bar; the Tickets
    page, Now, Finished and the dashboard stay live. How it works is under [Milestones](#milestones)
    (*The time bar*).
-4. **Egress.** Per VM, barre's decisions as they happen: allowed and refused, with names, ports
+5. **Egress.** Per VM, barre's decisions as they happen: allowed and refused, with names, ports
    and reasons, and bytes.
-5. **Later:** a three.js view of the same graph, as a showcase (see [Look and feel](#look-and-feel)
+6. **Later:** a three.js view of the same graph, as a showcase (see [Look and feel](#look-and-feel)
    for when WebGL may take over the graph's drawing). Not part of the milestones; it changes
    nothing in the API.
 

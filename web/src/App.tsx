@@ -12,6 +12,7 @@ import { LeadPage } from "./components/Lead.tsx";
 import { Health, LiveStatus } from "./components/LiveStatus.tsx";
 import { Badge } from "./components/ui.tsx";
 import { Now, OverTime } from "./components/Dashboard.tsx";
+import { InstanceConfig } from "./components/InstanceConfig.tsx";
 import { useNow } from "./hooks.ts";
 
 /** What the host's instances are, once the app has asked. */
@@ -101,7 +102,7 @@ function InstancePage({ name, names, route }: { name: string; names: string[]; r
         </p>
       )}
       <nav aria-label="Pages" className="mb-5 flex gap-1 border-b border-line">
-        {([["/", "Graph", route.page === "home"], ["/lead", "Lead", route.page === "lead"], ["/tickets", "Tickets", route.page === "tickets"], ["/dashboard", "Dashboard", route.page === "dashboard"]] as const).map(([href, label, on]) => (
+        {([["/", "Graph", route.page === "home"], ["/lead", "Lead", route.page === "lead"], ["/tickets", "Tickets", route.page === "tickets"], ["/dashboard", "Dashboard", route.page === "dashboard"], ["/instance", "Instance", route.page === "instance"]] as const).map(([href, label, on]) => (
           <a
             key={href}
             href={pageHref(href)}
@@ -125,6 +126,8 @@ function InstancePage({ name, names, route }: { name: string; names: string[]; r
             <Now list={list.data} />
             <OverTime />
           </div>
+        ) : route.page === "instance" ? (
+          <InstanceConfig list={list.data} />
         ) : route.page === "lead" ? (
           <LeadPage live={live} list={list} />
         ) : route.page === "home" ? (

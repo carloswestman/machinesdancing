@@ -216,6 +216,20 @@ fn two() -> usize {
     2
 }
 
+/// A barre rule, `name[:ports][@credential]`, as its parts: the credential's
+/// name, never a value.
+fn allow_rule(rule: &str) -> Value {
+    let (target, credential) = match rule.split_once('@') {
+        Some((t, c)) => (t, Some(c)),
+        None => (rule, None),
+    };
+    let (name, ports) = match target.split_once(':') {
+        Some((n, p)) => (n, Some(p)),
+        None => (target, None),
+    };
+    json!({"rule": rule, "name": name, "ports": ports, "credential": credential})
+}
+
 /// OWNER/REPO from https://github.com/OWNER/REPO(.git).
 pub fn github_repo(url: &str) -> Option<String> {
     let r = url
@@ -566,6 +580,100 @@ impl Instance {
         Ok(json!({"types": types, "channels": channels}))
     }
 
+    /// What the `instance` op answers, from what is loaded: the instance's
+    /// configuration, as written, and the commit it was loaded at. It names
+    /// credentials and holds none, and has no host path. Reads the role
+    /// files, so it's built when the instance is loaded, not per request.
+    pub fn describe(&self, repo_url: &str, commit: Option<&str>, loaded_at: &str) -> Value {
+        let settings = self.settings();
+        let roles: BTreeMap<&String, Value> = self
+            .roles
+            .iter()
+            .map(|(name, r)| {
+                let access = if r.delivers == "messages" {
+                    "read"
+                } else {
+                    "write"
+                };
+                let repos: Vec<Value> = self
+                    .repos_of(name)
+                    .into_iter()
+                    .map(|repo| json!({"repo": repo, "access": access}))
+                    .collect();
+                let allow: Vec<Value> = r.allow.iter().map(|a| allow_rule(a)).collect();
+                let mut v = json!({
+                    "github_app": r.github_app,
+                    "delivers": r.delivers,
+                    "repos": repos,
+                    "allow": allow,
+                    "budget": {
+                        "turns": r.budget.turns,
+                        "turn_minutes": r.budget.turn_minutes,
+                        "tokens": r.budget.tokens,
+                    },
+                    "drafts": r.drafts,
+                    "skills": r.skills,
+                    "instructions": self.role_text(r),
+                    "instructions_file": r.instructions,
+                });
+                if r.parking.any() {
+                    let mut p = serde_json::Map::new();
+                    for (k, secs) in [
+                        ("in-flight", r.parking.in_flight),
+                        ("review", r.parking.review),
+                        ("question", r.parking.question),
+                    ] {
+                        if let Some(s) = secs {
+                            p.insert(k.into(), json!(s));
+                        }
+                    }
+                    v["parking"] = Value::Object(p);
+                }
+                (name, v)
+            })
+            .collect();
+        let (channels, types) = match &self.mime {
+            Some(m) => (json!(m.channels), json!(m.types.keys().collect::<Vec<_>>())),
+            None => (json!([]), json!([])),
+        };
+        let rules: Vec<Value> = settings
+            .rules
+            .iter()
+            .map(|r| json!({"event": r.on, "action": r.action}))
+            .collect();
+        let (short, full) = match commit {
+            Some(c) => (json!(c.chars().take(7).collect::<String>()), json!(c)),
+            None => (Value::Null, Value::Null),
+        };
+        json!({
+            "ok": true,
+            "name": self.name,
+            "repo": repo_url,
+            "commit": {"short": short, "full": full},
+            "loaded_at": loaded_at,
+            "work": crate::serve::normal_work_url(&settings.work),
+            "max_agents": settings.max_agents,
+            "rules": rules,
+            "roles": roles,
+            "channels": channels,
+            "types": types,
+            "warnings": self.warnings(),
+        })
+    }
+
+    /// The text a role is given from the instance: its file as written, or
+    /// the lifecycle's default, with the placeholders left as they are (they
+    /// are filled per agent). Not regisseur's preamble.
+    fn role_text(&self, r: &Role) -> String {
+        let text = match &r.instructions {
+            Some(path) => std::fs::read_to_string(self.dir.join(path))
+                .unwrap_or_else(|_| "(the file couldn't be read)".into()),
+            None if r.delivers == "messages" => include_str!("../roles/messages.md").into(),
+            None => include_str!("../roles/pull-request.md").into(),
+        };
+        text.trim().to_string()
+    }
+
     /// The repos (OWNER/REPO) that list `role`.
     pub fn repos_of(&self, role: &str) -> Vec<String> {
         self.repos
@@ -693,6 +801,57 @@ from = "worker"
 to = "system"
 types = ["ready-for-review"]
 "#;
+
+    #[test]
+    fn describe_has_the_configuration_and_nothing_secret() {
+        let dir =
+            std::env::temp_dir().join(format!("regisseur-describe-op-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let inst = sample(&dir, "", SYSTEM).unwrap();
+        let v = inst.describe(
+            "https://github.com/o/instance",
+            Some("0123456789abcdef0123456789abcdef01234567"),
+            "2026-01-01T00:00:00Z",
+        );
+        assert_eq!(v["name"], "example");
+        assert_eq!(v["commit"]["short"], "0123456");
+        assert_eq!(
+            v["commit"]["full"],
+            "0123456789abcdef0123456789abcdef01234567"
+        );
+        assert_eq!(v["loaded_at"], "2026-01-01T00:00:00Z");
+        assert_eq!(v["work"], "https://github.com/o/work");
+        assert_eq!(v["max_agents"], 2);
+        let w = &v["roles"]["worker"];
+        assert_eq!(w["github_app"], "example-worker");
+        assert_eq!(w["delivers"], "pull-request");
+        assert_eq!(w["repos"], json!([{"repo": "o/r", "access": "write"}]));
+        assert_eq!(w["allow"][0]["name"], "api.anthropic.com");
+        assert_eq!(w["allow"][0]["credential"], "claude");
+        assert_eq!(w["budget"]["turns"], 30);
+        assert_eq!(w["drafts"], 3);
+        assert!(w["instructions"].as_str().unwrap().len() > 10);
+        assert_eq!(v["channels"][0]["from"], "worker");
+        assert_eq!(v["types"], json!(["question"]));
+        assert!(v["warnings"].is_array());
+        // The credential is named; no host path is anywhere in it.
+        let text = v.to_string();
+        assert!(!text.contains(&dir.display().to_string()), "{text}");
+        assert!(!text.contains("/var/") && !text.contains("/etc/"), "{text}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn allow_rules_split_into_name_ports_and_credential() {
+        assert_eq!(
+            allow_rule("registry.npmjs.org:443"),
+            json!({"rule": "registry.npmjs.org:443", "name": "registry.npmjs.org", "ports": "443", "credential": null})
+        );
+        assert_eq!(
+            allow_rule("github.com@github-git")["credential"],
+            "github-git"
+        );
+    }
 
     #[test]
     fn every_field_of_regisseurs_own_types_has_a_description() {

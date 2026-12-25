@@ -98,6 +98,8 @@ struct Regisseur {
     instance_repo: Checkout,
     work: Option<Checkout>,
     instance: Option<Instance>,
+    /// The `instance` op's answer, built when the instance loads.
+    described: Option<Value>,
     tickets: BTreeMap<String, Result<Ticket, String>>,
     known: BTreeMap<String, Known>,
     agents: BTreeMap<String, Agent>,
@@ -253,6 +255,7 @@ pub async fn serve(config: Config, paths: Paths) -> Result<(), String> {
         instance_repo: Checkout::new(&config.instance, &paths.state.join("instance")),
         work: None,
         instance: None,
+        described: None,
         tickets: BTreeMap::new(),
         known,
         agents,
@@ -415,7 +418,7 @@ fn ready_of(m: &Value) -> Option<Ready> {
 
 /// The work repo's URL as the tickets' file URLs (a task's ref, `ls`'s `work`) are built from it:
 /// `https://github.com/OWNER/REPO` with no `.git` or trailing slash.
-fn normal_work_url(work: &str) -> String {
+pub(crate) fn normal_work_url(work: &str) -> String {
     match github_repo(work) {
         Some(r) => format!("https://github.com/{r}"),
         None => work.trim_end_matches('/').to_string(),
@@ -1551,6 +1554,10 @@ impl Regisseur {
                 Some(Err(e)) => json!({"ok": false, "error": e}),
                 None => json!({"ok": true, "types": {}}),
             },
+            Some("instance") => match &self.described {
+                Some(v) => v.clone(),
+                None => json!({"ok": false, "error": "the instance isn't loaded yet"}),
+            },
             Some("show") => {
                 let id = req["ticket"].as_str().unwrap_or_default();
                 match self.listing(Some(id)).pop() {
@@ -1899,6 +1906,12 @@ impl Regisseur {
                 if self.work.as_ref().is_none_or(|w| w.url != url) {
                     self.work = Some(Checkout::new(&url, &self.state_dir.join("work")));
                 }
+                let head = self.instance_repo.head().await;
+                self.described = Some(inst.describe(
+                    &self.instance_repo.url,
+                    head.as_deref(),
+                    &self.clock.now(),
+                ));
                 self.instance = Some(inst);
             }
             Err(e) => self.event(json!({"event": "error", "error": format!("the instance: {e}")})),
@@ -3012,6 +3025,7 @@ mod tests {
             instance_repo: Checkout::new("https://github.com/o/i", &dir.join("instance")),
             work: None,
             instance: None,
+            described: None,
             tickets: BTreeMap::new(),
             known: BTreeMap::new(),
             agents: BTreeMap::new(),
@@ -3081,6 +3095,7 @@ mod tests {
             instance_repo: Checkout::new("https://github.com/o/i", &dir.join("instance")),
             work: None,
             instance: None,
+            described: None,
             tickets: BTreeMap::new(),
             known: BTreeMap::new(),
             agents: BTreeMap::new(),
@@ -3374,6 +3389,7 @@ mod tests {
             instance_repo: Checkout::new("https://github.com/o/i", &dir.join("instance")),
             work: None,
             instance: None,
+            described: None,
             tickets: BTreeMap::new(),
             known: BTreeMap::new(),
             agents: BTreeMap::new(),

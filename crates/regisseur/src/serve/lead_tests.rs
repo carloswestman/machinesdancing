@@ -284,6 +284,11 @@ impl Lab {
             store: Store::new(&dir.join("state")).unwrap(),
             instance_repo: Checkout::new("https://github.com/o/i", &dir.join("instance-clone")),
             work: Some(work),
+            described: Some(inst.describe(
+                "https://github.com/o/i",
+                Some("abcdef0123"),
+                "2026-01-01T00:00:00Z",
+            )),
             instance: Some(inst),
             tickets: BTreeMap::new(),
             known: BTreeMap::new(),
@@ -524,6 +529,18 @@ async fn a_second_lead_ticket_waits_while_one_runs_and_ls_says_why() {
     assert_eq!(
         lab.ask(json!({"op": "show", "ticket": "lead-2"})).await["work"],
         "https://github.com/o/work"
+    );
+    // The instance op answers from what was loaded, credentials by name.
+    let i = lab.ask(json!({"op": "instance"})).await;
+    assert_eq!(i["commit"]["short"], "abcdef0", "{i}");
+    assert_eq!(i["roles"]["lead"]["delivers"], "messages", "{i}");
+    assert_eq!(
+        i["roles"]["lead"]["allow"][0]["credential"], "claude",
+        "{i}"
+    );
+    assert!(
+        !i.to_string().contains(&lab.dir.display().to_string()),
+        "{i}"
     );
     let two = ls["tickets"]
         .as_array()

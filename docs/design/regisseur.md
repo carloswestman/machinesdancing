@@ -349,6 +349,7 @@ response line, `{"ok": true, ...}` or `{"ok": false, "error": ...}`.
 | `ls` | The tickets not finished, each with its state, agents, turns and spend, and any question waiting for the human. With `"finished": N`, also the N most recently finished (done or cancelled), newest first, after the others: state, title, pull request, `finished` (when), `turns` and `tokens` |
 | `show` | One ticket: its front matter, its agents, its pull request, its last events |
 | `stop` | Stops a ticket's agents and sets it `cancelled`, as the human. The same as committing `cancelled`. It commits "stopped by the human, with regisseur stop"; on the viewer socket, which is the web app's, "stopped by the human, from the web app", and its `ticket.state` event carries `"via": "viewer"` |
+| `instance` | The configuration regisseur runs, read-only, from what it loaded when it last read the instance (no file is read per request): `name`, `repo` (the instance repo's URL), `commit` (`short` and `full`: the checkout's commit it loaded) and `loaded_at`; `work` (normalized), `max_agents`, `rules` (`event`, `action`); `roles`, each with `github_app` (the name), `delivers`, `repos` (`repo` and `access`: `write` for a role that delivers a pull request, `read` for one that delivers messages), `allow` (each rule as written, and as `name`, `ports` and `credential`, the credential's name), `budget`, `parking` (seconds, when set), `drafts`, `skills` (names), `instructions` (the role's text from the instance, or the lifecycle's default, with its placeholders unfilled: not regisseur's preamble) and `instructions_file` (its path in the instance repo); `channels` (`from`, `to`, `types`); `types` (the instance's own); and `warnings` (what `regisseur check` warns about). It names credentials and holds none, and has no host path. Before the first load, `{"ok": false}` |
 | `follow` | Events as they happen, one JSON line each, until the client goes: state changes, turns starting and ending, budget, checks failed. With `after`, from there in the record |
 | `events` | The event record after an id (`after`), oldest first, at most `limit` (1,000 by default, 10,000 at most) |
 
@@ -381,7 +382,7 @@ What the dashboard needs of an event, all additions to `v: 1` (the fields before
   "the human set it to STATE", with ", in the work repo's commit SHA" if the commit is found.
 
 `regisseur serve --viewer-group GROUP` also listens on `/run/regisseur/<instance>/viewer.sock`, mode 0660,
-for that group: `ls`, `show`, `follow`, `events`, `stop`, and the three that write tickets, and
+for that group: `ls`, `show`, `types`, `instance`, `follow`, `events`, `stop`, and the three that write tickets, and
 nothing else ([web-app.md](web-app.md)). `ls` says, beside the tickets, the slots (`max_agents`, in use; and the host's, `max_vms`, when jete reports them) and
 the queue in its order, and each agent's budget next to its spend.
 
