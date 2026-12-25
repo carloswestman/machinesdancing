@@ -14,6 +14,7 @@ pub mod client;
 pub mod config;
 pub mod fd;
 pub mod proto;
+pub mod relay;
 pub mod serve;
 pub mod store;
 
@@ -39,3 +40,15 @@ pub const VIEWER_SENDS: &[&str] = &["answer", "note"];
 
 /// The most a message's body may hold, as JSON.
 pub const BODY_LIMIT: usize = 64 * 1024;
+
+/// The relay socket, in [`RUN_DIR`]: for the group given to `mime serve
+/// --relay-group`. It takes one operation, opening a connection for a VM
+/// attached on the host the caller names.
+pub const RELAY: &str = "relay.sock";
+
+/// Where `mime relay` keeps its control socket, per instance: NAME under
+/// this, as mime's is under [`RUN_DIR`].
+pub const RELAY_RUN_DIR: &str = "/run/mime-relay";
+
+/// The most connections a VM may have open through a relay at once.
+pub const RELAY_CONNS_PER_VM: usize = 16;

@@ -59,8 +59,20 @@ pub enum Request {
     },
     /// Control only, with the VM's listening socket passed alongside.
     Attach { vm: String, config: Config },
+    /// Control only: VM `vm` runs on another host `host`, and is reached
+    /// through that host's relay. Nothing is passed alongside.
+    AttachRemote {
+        vm: String,
+        host: String,
+        config: Config,
+    },
     /// Control only.
     Detach { vm: String },
+    /// The one request the relay socket takes: a connection for `vm`, from
+    /// `host` (the host sshd authenticated, as `mime relay-serve` knows
+    /// it). After mime's `{"ok": true}`, the stream carries the VM's own
+    /// request and response lines.
+    Open { vm: String, host: String },
     /// Control or viewer: the attached VMs.
     Ls,
     /// Control or viewer: the record, after a message id, oldest first, at
