@@ -140,7 +140,6 @@ export function useLive(): Live {
           past = false;
           return startLive();
         },
-        say: () => {},
         still: (on) => (graph.still = on),
         watch: (ms) => graph.setTime(ms),
         onState: setTravelState,

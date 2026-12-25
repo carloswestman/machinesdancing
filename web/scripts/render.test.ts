@@ -444,14 +444,6 @@ test("the dashboard's Agents card says N parked when N > 0", () => {
   assert.doesNotMatch(render("now", list([{ ...parkedWorker, status: "active" }])), /1 parked/);
 });
 
-test("the feed has a row for agent.parked, agent.woken and parking.skipped", async () => {
-  const { feedItem } = await import("../src/model.ts");
-  const text = (e: Record<string, unknown>) => feedItem("regisseur", "1", e)?.text;
-  assert.equal(text({ event: "agent.parked", ticket: "gui-calm-6", vm: "v", reason: "review" }), "gui-calm-6 parked · review");
-  assert.equal(text({ event: "agent.woken", ticket: "gui-calm-6", vm: "v", was_parked_for: "review" }), "gui-calm-6 woken");
-  assert.equal(text({ event: "parking.skipped", ticket: "gui-calm-6", vm: "v", why: "question", reason: "disk below 10 GB" }), "parking skipped: disk below 10 GB");
-});
-
 test("a refused message shows its reason without mime's schema, and a long headline is not bold", () => {
   const html = chat([
     { id: "1", from: "a", to: "system", type: "note", outcome: "refused", reason: `body doesn't match; expected: {"type":"object","SCHEMA":1}`, body: { text: "word ".repeat(40) } },

@@ -482,7 +482,7 @@ like the others, so it is decided here and checked in the milestones.
 - **Motion carries meaning.** A message travels from sender to recipient; a state change
   transitions the node; a new agent appears where it is spawned, and a removed one fades; a
   refusal stops at the edge it was refused on. Motion that means nothing isn't added. Motion is
-  driven by the same events as the feed, so the two can't disagree.
+  driven by the same events as the rest of the page, so they can't disagree.
 - **Readable first.** Text keeps contrast of at least 4.5:1 against its background, whatever the
   glow. Colour is never the only signal: state also has shape, icon or text. The graph's content
   is also a list, which a keyboard and a screen reader can use. `prefers-reduced-motion` turns the
@@ -649,8 +649,7 @@ old code.
 
 - **The graph's motion** (`graph.ts`, `graphDraw.ts`, `components/GraphCanvas.tsx`; the numbers are in
   the pull request). Each mime line is a particle from its sender to its recipient on their edge,
-  for a second; the lines that make the feed's rows are the ones that start it, so the two can't
-  disagree. An edge's glow follows its recent traffic. A refused message stops at 80 % of its edge
+  for a second. An edge's glow follows its recent traffic. A refused message stops at 80 % of its edge
   and stays as the `✕` mark; barre's refusal does the same on the egress edge and a failed check is
   the disc on the node. A node's change of state fades, a new agent gets a ring and a removed one
   fades; nothing else moves. With `prefers-reduced-motion` a message only bumps the count, a refusal
@@ -711,8 +710,8 @@ old code.
 - **Three levels of attention** (`components/GraphPage.tsx`, `summary.ts`). The home page holds
   still unless something needs the human, and reading is a step they choose.
   **Glance** (nothing selected): the graph and its list on the left; on the right *Needs you*, the
-  pane's full height and sticky, or one quiet line when nothing is waiting. There is no Activity
-  feed on the page: the global feed of everything is gone, and the time bar's Marks (questions,
+  pane's full height and sticky, or one quiet line when nothing is waiting. There is no global
+  feed of everything on the page; the time bar's Marks (questions,
   blocks, refusals) are how to jump in the past. **Check** (something selected): the selection takes
   the whole right pane (on a phone, the place of Needs you under the graph) with "← Needs you", and
   says what it is in a few lines. An agent: its ticket's title (linked), role, state and host (when
