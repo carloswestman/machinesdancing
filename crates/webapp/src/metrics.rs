@@ -1126,8 +1126,12 @@ impl Metrics {
 pub async fn run(app: Arc<App>) {
     let mut tasks = Vec::new();
     for i in 0..app.instances.len() {
-        for tool in ["regisseur", "mime", "barre"] {
-            tasks.push(tokio::spawn(keep(app.clone(), i, tool)));
+        for tool in ["regisseur", "mime"] {
+            tasks.push(tokio::spawn(keep(app.clone(), i, tool, 0)));
+        }
+        // barre's record, of each host of the pool.
+        for host in 0..app.barres.hosts.len() {
+            tasks.push(tokio::spawn(keep(app.clone(), i, "barre", host)));
         }
     }
     for t in tasks {
@@ -1135,13 +1139,17 @@ pub async fn run(app: Arc<App>) {
     }
 }
 
-async fn keep(app: Arc<App>, instance: usize, tool: &'static str) {
+async fn keep(app: Arc<App>, instance: usize, tool: &'static str, host: usize) {
     let inst = &app.instances[instance];
     let (up, page_op) = match tool {
         "mime" => (&inst.mime, "log"),
-        "barre" => (&app.barre, "log"),
+        "barre" => (&app.barres.hosts[host].upstream, "log"),
         _ => (&inst.regisseur, "events"),
     };
+    // Only the home host's barre is the source the report speaks of: another
+    // host that can't be reached is said on the Dashboard's line for it, and
+    // the numbers go on with what the others gave.
+    let reports = host == 0;
     let key = if tool == "regisseur" {
         "events"
     } else {
@@ -1155,6 +1163,9 @@ async fn keep(app: Arc<App>, instance: usize, tool: &'static str) {
         _ => s.fold_regisseur(v),
     };
     let set = |f: &dyn Fn(&mut SourceState)| {
+        if !reports {
+            return;
+        }
         inst.metrics.with(|s| {
             f(match tool {
                 "mime" => &mut s.mime,
@@ -1166,6 +1177,7 @@ async fn keep(app: Arc<App>, instance: usize, tool: &'static str) {
     let mut after = Some(crate::sse::ulid_ago(Duration::from_millis(
         (WINDOW_DAYS * DAY_MS) as u64,
     )));
+    let mut wait = app.retry;
     loop {
         // The record in pages, until one is short.
         let error = 'work: {
@@ -1188,6 +1200,7 @@ async fn keep(app: Arc<App>, instance: usize, tool: &'static str) {
                 if let Some(id) = items.last().and_then(|i| s(i, "id")) {
                     after = Some(id.to_string());
                 }
+                wait = app.retry;
                 set(&|x| {
                     x.loaded = true;
                     x.up = true;
@@ -1232,7 +1245,10 @@ async fn keep(app: Arc<App>, instance: usize, tool: &'static str) {
             x.up = false;
             x.error = Some(error.clone());
         });
-        tokio::time::sleep(app.retry).await;
+        tokio::time::sleep(wait).await;
+        if up.is_remote() {
+            wait = crate::sse::backoff(wait, app.retry);
+        }
     }
 }
 

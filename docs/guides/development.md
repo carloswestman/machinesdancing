@@ -76,7 +76,10 @@ the test on its own socket (disconnecting mid-`exec`, restarting, events, concur
 regisseur's SSH tests (`crates/regisseur/tests/ssh.rs`) run an unprivileged `sshd` on a high port as the
 current user, with a fake `sudo` that records its argv, and test the remote `Host` and `agent-credentials
 --to` against it. They need `sshd`, `ssh` and `ssh-keygen`, as the host has; where they're missing the tests
-say so and pass, unless `MD_REQUIRE_SSHD=1` is set, which makes that a failure.
+say so and pass, unless `MD_REQUIRE_SSHD=1` is set, which makes that a failure. The web app's
+(`crates/webapp/tests/pool.rs`) do the same for its read of another host's barre: a fake `ssh` that runs the real
+`barre viewer-proxy` code against a second test barre (the test binary is the proxy when `MD_FAKE_SSH_PROXY` is
+set), and one real `sshd` whose forced command is that proxy.
 
 The network tests (`crates/jete/tests/net.rs`) also need IPv4 forwarding on the host (the
 `network` Ansible role) and internet access from it: a networked VM reaches `1.1.1.1`. barre's

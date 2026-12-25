@@ -261,6 +261,39 @@ export function nowSummary(list: TicketList | undefined): NowSummary {
   };
 }
 
+/** One host's line on the Agents card. */
+export interface HostLine {
+  name: string;
+  used: number;
+  max: number | null;
+  reachable: boolean;
+  /** When barre's viewer there became unreachable, if the web app knows. */
+  since?: string;
+}
+
+/**
+ * A line per host of the pool: with more than one, its name, used of max and whether it can be reached (regisseur's
+ * look and the web app's, which reads that host's barre). With one host, none: the card is as it was.
+ */
+export function hostLines(slots: TicketList["slots"] | undefined): HostLine[] {
+  const hosts = slots?.hosts ?? [];
+  if (hosts.length < 2) return [];
+  return hosts.map((h, i) => ({
+    name: h.name ?? `host ${i + 1}`,
+    used: h.used,
+    max: h.max,
+    reachable: h.reachable !== false && h.barre?.reachable !== false,
+    since: h.barre?.reachable === false && h.barre.since ? h.barre.since : undefined,
+  }));
+}
+
+/** What a host's line says: "host-b: 1 of 2 slots, reachable", or "unreachable since 2026-12-25 10:02 UTC". */
+export function hostText(h: HostLine): string {
+  const slots = `${h.used} of ${h.max ?? "any number"} slots`;
+  if (h.reachable) return `${h.name}: ${slots}, reachable`;
+  return `${h.name}: ${slots}, unreachable${h.since ? ` since ${utc(h.since)}` : ""}`;
+}
+
 // ---- Wording and scales ----
 
 /** "1 turn", "2 turns": a count with its noun, singular for exactly one. */

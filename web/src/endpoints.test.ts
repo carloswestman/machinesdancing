@@ -133,3 +133,18 @@ test("words and lines", () => {
   assert.equal(bytesWord(3_200_000), "3.2 MB");
   assert.equal(sparkPoints([0, 2], 2, 10, 10), "0,9 10,1");
 });
+
+test("the Host column is there with two hosts and absent with one", async () => {
+  const { showHosts } = await import("./endpoints.ts");
+  const two = tally([L(5000, { event: "connect", name: "x.io", decision: "allow", pool_host: "host-a" }), L(4000, { event: "connect", name: "x.io", decision: "allow", pool_host: "host-b" }), L(3000, { event: "connect", name: "y.io", decision: "allow", pool_host: "host-b" })]);
+  assert.deepEqual(one(two, "x.io").hosts, ["host-a", "host-b"]);
+  assert.deepEqual(one(two, "y.io").hosts, ["host-b"]);
+  assert.equal(showHosts(two), true);
+  const single = tally([L(5000, { event: "connect", name: "x.io", decision: "allow" })]);
+  assert.deepEqual(single[0].hosts, []);
+  assert.equal(showHosts(single), false);
+  // The server's counts carry them too.
+  const t = new Tally(NOW - H, NOW, 60_000);
+  t.addCounts({ since: NOW - H, until: NOW, bucket: 60_000, buckets: 60, endpoints: [{ key: "x.io", ports: [443], conn: [1], refused: [0], bytes: null, last: NOW - 1000, before: false, reason: "", agents: ["a"], hosts: ["host-b"] }] });
+  assert.deepEqual(t.rows()[0].hosts, ["host-b"]);
+});

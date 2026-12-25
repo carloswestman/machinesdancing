@@ -5,6 +5,7 @@
 
 pub mod api;
 pub mod assets;
+pub mod barres;
 pub mod config;
 pub mod egress;
 pub mod guard;
@@ -28,6 +29,7 @@ use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::sync::{Semaphore, mpsc};
 
+use barres::Barres;
 use config::Config;
 use guard::Guard;
 use session::Sessions;
@@ -96,8 +98,9 @@ pub struct App {
     pub guard: Guard,
     /// The host's instances, in the order the page lists them; one at least.
     pub instances: Vec<Instance>,
-    /// barre is shared: its lines are filtered to an instance's VMs.
-    pub barre: Upstream,
+    /// barre is shared: its lines are filtered to an instance's VMs. One viewer
+    /// per host of the pool.
+    pub barres: Barres,
     /// The CSRF tokens made since this process started.
     pub sessions: Sessions,
     /// The embedded front end, as `(url path, bytes)`.
@@ -119,7 +122,7 @@ impl App {
                 .iter()
                 .map(|i| Instance::new(&i.name, &i.regisseur_socket, &i.mime_socket))
                 .collect(),
-            barre: Upstream::new("barre", &config.barre_socket),
+            barres: Barres::from_config(config),
             sessions: Sessions::new(session::TTL),
             assets: assets::EMBEDDED,
             retry: Duration::from_secs(2),

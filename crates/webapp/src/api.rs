@@ -10,6 +10,7 @@ use hyper::{Method, StatusCode, Uri};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::barres::BarreHost;
 use crate::metrics::Range;
 use crate::sse::{self, Cursor, Source};
 use crate::upstream::{Error, Upstream};
@@ -128,7 +129,7 @@ async fn instance_route(
         };
     }
     match segments {
-        ["tickets"] => tickets(inst, query).await,
+        ["tickets"] => tickets(app, inst, query).await,
         ["tickets", id] if valid_ticket(id) => ticket(inst, id).await,
         ["tickets", id, "messages"] if valid_ticket(id) => messages(inst, id).await,
         ["tickets", id, "events"] if valid_ticket(id) => events(inst, id).await,
@@ -219,7 +220,7 @@ const FINISHED_MAX: u64 = 200;
 
 /// regisseur's `ls`, with the finished tickets too: `finished` is how many,
 /// 0 to 200, 20 by default.
-async fn tickets(inst: &Instance, query: &[(String, String)]) -> Resp {
+async fn tickets(app: &App, inst: &Instance, query: &[(String, String)]) -> Resp {
     let finished = match param(query, "finished") {
         None => FINISHED_DEFAULT,
         Some(n) => match n.parse::<u64>() {
@@ -232,12 +233,37 @@ async fn tickets(inst: &Instance, query: &[(String, String)]) -> Resp {
             }
         },
     };
-    tool(
-        inst.regisseur
-            .call(&json!({"op": "ls", "finished": finished})),
-        &inst.regisseur,
-    )
-    .await
+    match inst
+        .regisseur
+        .call(&json!({"op": "ls", "finished": finished}))
+        .await
+    {
+        Ok(v) => {
+            let mut v = strip_ok(v);
+            if app.barres.many() {
+                with_barre_hosts(app, &mut v);
+            }
+            json_response(StatusCode::OK, &v)
+        }
+        Err(e) => tool_error(&inst.regisseur, e),
+    }
+}
+
+/// regisseur's list, with each host's barre in `slots.hosts`: `barre` is
+/// `{reachable, since, error}`, which the Dashboard's Agents card says a line
+/// per host with. A host's lines stop when it can't be reached; this is the
+/// one place that says so.
+fn with_barre_hosts(app: &App, ls: &mut Value) {
+    let states = app.barres.states();
+    if let Some(hosts) = ls["slots"]["hosts"].as_array_mut() {
+        for h in hosts {
+            if let Some(st) = states.iter().find(|s| s["name"] == h["name"]) {
+                h["barre"] = json!({
+                    "reachable": st["reachable"], "since": st["since"], "error": st["error"],
+                });
+            }
+        }
+    }
 }
 
 async fn ticket(inst: &Instance, id: &str) -> Resp {
@@ -730,59 +756,109 @@ fn last_event_id(headers: &HeaderMap) -> Option<&str> {
 /// source has sent a line).
 fn stream(app: &Arc<App>, inst: &Instance, headers: &HeaderMap) -> Resp {
     let mut cursor = Cursor::new();
+    let hosts = &app.barres.hosts;
     for part in last_event_id(headers).unwrap_or_default().split(';') {
         match part.split_once('=') {
             Some(("r", id)) if sse::valid_id(id) => {
-                cursor.insert("regisseur", id.to_string());
+                cursor.insert("regisseur".into(), id.to_string());
             }
             Some(("m", id)) if sse::valid_id(id) => {
-                cursor.insert("mime", id.to_string());
+                cursor.insert("mime".into(), id.to_string());
             }
             Some(("b", id)) if sse::valid_id(id) => {
-                cursor.insert("barre", id.to_string());
+                cursor.insert(barre_key(app, &hosts[0].name), id.to_string());
+            }
+            // Another host's barre: `b:NAME=ID`.
+            Some((k, id)) if sse::valid_id(id) => {
+                if let Some(h) = k.strip_prefix("b:").and_then(|n| app.barres.host(n)) {
+                    cursor.insert(barre_key(app, &h.name), id.to_string());
+                }
             }
             _ => {}
         }
     }
-    // Without a cursor, all three start from the last hour, so a reload
+    // Without a cursor, all of them start from the last hour, so a reload
     // shows the recent past. (Without `after`, regisseur's and barre's
     // follow start from now and mime's from the record's start.)
     if last_event_id(headers).is_none() {
-        cursor.insert("regisseur", sse::ulid_ago(HISTORY));
-        cursor.insert("mime", sse::ulid_ago(HISTORY));
-        cursor.insert("barre", sse::ulid_ago(HISTORY));
+        cursor.insert("regisseur".into(), sse::ulid_ago(HISTORY));
+        cursor.insert("mime".into(), sse::ulid_ago(HISTORY));
+        for h in hosts {
+            cursor.insert(barre_key(app, &h.name), sse::ulid_ago(HISTORY));
+        }
     }
-    cursor.entry("mime").or_insert_with(sse::ulid_now);
-    let sources = vec![
+    cursor.entry("mime".into()).or_insert_with(sse::ulid_now);
+    let mut sources = vec![
         Source {
             name: "regisseur",
+            key: "regisseur".into(),
+            host: None,
             upstream: inst.regisseur.clone(),
             request: Box::new(|after| after_request("follow", after, None)),
             keep: None,
         },
         Source {
             name: "mime",
+            key: "mime".into(),
+            host: None,
             upstream: inst.mime.clone(),
             request: Box::new(|after| after_request("follow", after, None)),
             keep: None,
         },
-        Source {
-            name: "barre",
-            upstream: app.barre.clone(),
-            request: Box::new(|after| after_request("follow", after, None)),
-            keep: Some(barre_keep(app, inst)),
-        },
     ];
-    sse::response(app, sources, cursor, |c| {
-        let part =
-            |k: &str, name: &str| c.get(name).map_or(String::new(), |id| format!("{k}={id}"));
-        format!(
-            "{};{};{}",
-            part("r", "regisseur"),
-            part("m", "mime"),
-            part("b", "barre")
-        )
-    })
+    for h in hosts {
+        sources.push(barre_source(app, inst, h, None));
+    }
+    let names: Vec<(String, String)> = hosts
+        .iter()
+        .map(|h| (barre_key(app, &h.name), format!("b:{}", h.name)))
+        .collect();
+    sse::response(
+        app,
+        sources,
+        cursor,
+        Box::new(move |c| {
+            let part =
+                |k: &str, name: &str| c.get(name).map_or(String::new(), |id| format!("{k}={id}"));
+            let mut out = format!(
+                "{};{};{}",
+                part("r", "regisseur"),
+                part("m", "mime"),
+                part("b", "barre")
+            );
+            // The other hosts' cursors, once they have one.
+            for (key, k) in names.iter().skip(1) {
+                if c.contains_key(key) {
+                    out.push(';');
+                    out.push_str(&part(k, key));
+                }
+            }
+            out
+        }),
+    )
+}
+
+/// Where a host's barre keeps its id in a cursor: `barre` for the home host
+/// (as before there was a pool), `barre:NAME` for another.
+fn barre_key(app: &App, host: &str) -> String {
+    if app.barres.home().name == host {
+        "barre".into()
+    } else {
+        format!("barre:{host}")
+    }
+}
+
+/// barre's `follow` on a host, as a source of the stream: the lines of VMs
+/// the instance has had, from `vm` only if given.
+fn barre_source(app: &Arc<App>, inst: &Instance, h: &Arc<BarreHost>, vm: Option<String>) -> Source {
+    Source {
+        name: "barre",
+        key: barre_key(app, &h.name),
+        host: app.barres.many().then(|| h.name.clone()),
+        upstream: h.upstream.clone(),
+        request: Box::new(move |after| after_request("follow", after, vm.as_deref())),
+        keep: Some(barre_keep(app, inst)),
+    }
 }
 
 /// Of barre's lines, those for a VM the instance has had (see [`owned_vms`]);
@@ -893,16 +969,64 @@ async fn egress(app: &App, inst: &Instance, query: &[(String, String)]) -> Resp 
         // barre's last lines of every VM, of which this instance's last `want`.
         None => req["n"] = json!(EGRESS_MAX),
     }
-    let mut reply = match app.barre.call(&req).await {
-        Ok(r) => strip_ok(r),
-        Err(e) => return tool_error(&app.barre, e),
-    };
-    if let Some(lines) = reply["lines"].as_array_mut() {
-        lines.retain(of_vms(&owned));
-        let extra = lines.len().saturating_sub(want);
-        lines.drain(..extra);
+    // Every host's, merged by time. A host that can't be reached has no
+    // lines here; the Dashboard says it is unreachable.
+    let mut replies = from_hosts(app, &req).await;
+    let mut lines: Vec<Value> = Vec::new();
+    let mut base = None;
+    let mut first_error = None;
+    for (_, r) in replies.drain(..) {
+        match r {
+            Ok(mut r) => {
+                if let Some(l) = r["lines"].as_array_mut() {
+                    lines.append(l);
+                }
+                base.get_or_insert(r);
+            }
+            Err(e) => {
+                first_error.get_or_insert(e);
+            }
+        }
     }
+    let Some(mut reply) = base.map(strip_ok) else {
+        let up = &app.barres.home().upstream;
+        return tool_error(
+            up,
+            first_error.unwrap_or(Error::Unavailable("barre: no host".into())),
+        );
+    };
+    lines.retain(of_vms(&owned));
+    if app.barres.many() {
+        lines.sort_by_key(at_ms);
+    }
+    let extra = lines.len().saturating_sub(want);
+    lines.drain(..extra);
+    reply["lines"] = Value::Array(lines);
     json_response(StatusCode::OK, &reply)
+}
+
+/// `req` to every host's barre at once: each host's reply, or why it has none
+/// (the home host's first). Each call also notes whether its host can be reached.
+async fn from_hosts(app: &App, req: &Value) -> Vec<(Arc<BarreHost>, Result<Value, Error>)> {
+    let tasks: Vec<_> = app
+        .barres
+        .hosts
+        .iter()
+        .map(|h| {
+            let (h, req) = (h.clone(), req.clone());
+            tokio::spawn(async move {
+                let r = h.upstream.call(&req).await;
+                (h, r)
+            })
+        })
+        .collect();
+    let mut out = Vec::new();
+    for t in tasks {
+        if let Ok(r) = t.await {
+            out.push(r);
+        }
+    }
+    out
 }
 
 /// The most lines of barre's record read to count a window.
@@ -943,27 +1067,57 @@ async fn egress_counts(
         );
     }
     let filter = vm.map_or(json!({}), |vm| json!({"vm": vm}));
-    let lines = match day_of_record(
-        &app.barre,
-        "log",
-        "lines",
-        filter,
-        &of_vms(owned),
-        ((since - day).max(0), until),
-        (COUNT_ROOM, COUNT_PAGE),
-    )
-    .await
+    let tasks: Vec<_> = app
+        .barres
+        .hosts
+        .iter()
+        .map(|h| {
+            let (h, owned, filter) = (h.clone(), owned.clone(), filter.clone());
+            tokio::spawn(async move {
+                day_of_record(
+                    &h.upstream,
+                    "log",
+                    "lines",
+                    filter,
+                    &of_vms(&owned),
+                    ((since - day).max(0), until),
+                    (COUNT_ROOM, COUNT_PAGE),
+                )
+                .await
+            })
+        })
+        .collect();
+    let (mut lines, mut cut, mut first_error) = (Vec::new(), false, None);
+    for t in tasks {
+        match t.await {
+            Ok(Ok((l, c))) => {
+                lines.extend(l);
+                cut |= c;
+            }
+            Ok(Err(e)) => {
+                first_error.get_or_insert(e);
+            }
+            Err(_) => {}
+        }
+    }
+    // Every host unreachable: no counts at all, as with one host.
+    if let Some(e) = first_error
+        && app.barres.hosts.iter().all(|h| h.unreachable().is_some())
     {
-        Ok(l) => l,
-        Err(e) => return tool_error(&app.barre, e),
-    };
+        return tool_error(&app.barres.home().upstream, e);
+    }
+    if app.barres.many() {
+        lines.sort_by_key(at_ms);
+    }
+    // Ids are ULIDs, in time order whichever host made them: the page adds
+    // what the stream brings after the newest one.
     let through = lines
-        .0
-        .last()
-        .and_then(|l| l["id"].as_str())
+        .iter()
+        .filter_map(|l| l["id"].as_str())
+        .max()
         .map(String::from);
-    let mut out = crate::egress::count(&lines.0, since, until, bucket);
-    out["truncated"] = json!(lines.1);
+    let mut out = crate::egress::count(&lines, since, until, bucket);
+    out["truncated"] = json!(cut);
     out["through"] = json!(through);
     json_response(StatusCode::OK, &out)
 }
@@ -985,18 +1139,43 @@ async fn egress_stream(
     {
         return *r;
     }
+    // `after` is a cursor, `ID` for the home host's, or with the pool's other
+    // hosts `ID` for the home host and `b:NAME=ID;...` after it.
     let mut cursor = Cursor::new();
     let after = last_event_id(headers).or(param(query, "after"));
-    if let Some(after) = after.filter(|a| sse::valid_id(a)) {
-        cursor.insert("barre", after.to_string());
+    let hosts = &app.barres.hosts;
+    for (i, part) in after.unwrap_or_default().split(';').enumerate() {
+        let (host, id) = match part.split_once('=') {
+            Some((k, id)) => (k.strip_prefix("b:").and_then(|n| app.barres.host(n)), id),
+            None if i == 0 => (Some(&hosts[0]), part),
+            None => (None, part),
+        };
+        if let Some(h) = host
+            && sse::valid_id(id)
+        {
+            cursor.insert(barre_key(app, &h.name), id.to_string());
+        }
     }
-    let source = Source {
-        name: "barre",
-        upstream: app.barre.clone(),
-        request: Box::new(move |after| after_request("follow", after, vm.as_deref())),
-        keep: Some(barre_keep(app, inst)),
-    };
-    sse::response(app, vec![source], cursor, |c| c["barre"].clone())
+    let sources: Vec<Source> = hosts
+        .iter()
+        .map(|h| barre_source(app, inst, h, vm.clone()))
+        .collect();
+    let names: Vec<String> = hosts.iter().map(|h| barre_key(app, &h.name)).collect();
+    sse::response(
+        app,
+        sources,
+        cursor,
+        Box::new(move |c| {
+            let mut out = c.get("barre").cloned().unwrap_or_default();
+            for key in names.iter().skip(1) {
+                if let Some(id) = c.get(key) {
+                    let host = key.strip_prefix("barre:").unwrap_or(key);
+                    out.push_str(&format!(";b:{host}={id}"));
+                }
+            }
+            out
+        }),
+    )
 }
 
 /// The most lines `GET /api/history` returns for a day, regisseur's and mime's together.
@@ -1131,22 +1310,49 @@ async fn history(app: &App, inst: &Instance, query: &[(String, String)]) -> Resp
         });
     }
     let owned = owned_vms(inst).await;
-    let barre = day_of_record(
-        &app.barre,
-        "log",
-        "lines",
-        json!({"refused": true}),
-        &of_vms(&owned),
-        bounds,
-        (HISTORY_CAP, DAY_PAGE),
-    )
-    .await;
-    let barre = match barre {
-        Ok((refused, cut)) => json!({
+    let tasks: Vec<_> = app
+        .barres
+        .hosts
+        .iter()
+        .map(|h| {
+            let (h, owned) = (h.clone(), owned.clone());
+            tokio::spawn(async move {
+                day_of_record(
+                    &h.upstream,
+                    "log",
+                    "lines",
+                    json!({"refused": true}),
+                    &of_vms(&owned),
+                    bounds,
+                    (HISTORY_CAP, DAY_PAGE),
+                )
+                .await
+            })
+        })
+        .collect();
+    let (mut refused, mut cut, mut error, mut any) = (Vec::new(), false, None, false);
+    for t in tasks {
+        match t.await {
+            Ok(Ok((l, c))) => {
+                refused.extend(l);
+                cut |= c;
+                any = true;
+            }
+            Ok(Err(e)) => {
+                error.get_or_insert(e);
+            }
+            Err(_) => {}
+        }
+    }
+    if app.barres.many() {
+        refused.sort_by_key(at_ms);
+    }
+    let barre = match error {
+        Some(e) if !any => json!({"available": false, "error": format!("{e:?}"), "lines": []}),
+        _ => json!({
             "available": true, "truncated": cut,
             "lines": refused.into_iter().map(|l| item("barre", l)).collect::<Vec<_>>(),
         }),
-        Err(e) => json!({"available": false, "error": format!("{e:?}"), "lines": []}),
     };
     json_response(
         StatusCode::OK,

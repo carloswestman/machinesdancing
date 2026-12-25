@@ -52,6 +52,8 @@ export interface Row {
   /** Why the last refusal was. */
   reason: string;
   agents: string[];
+  /** The pool hosts the connections were made through; empty with one host, where lines carry none. */
+  hosts: string[];
 }
 
 /** What `GET /api/egress?since=` answers for one endpoint. */
@@ -65,6 +67,8 @@ export interface CountedEndpoint {
   before: boolean;
   reason: string;
   agents: string[];
+  /** Only with more than one host. */
+  hosts?: string[];
 }
 export interface Counted {
   since: number;
@@ -76,9 +80,10 @@ export interface Counted {
   truncated?: boolean;
 }
 
-interface Acc extends Omit<Row, "isNew" | "connections" | "refusals" | "ports" | "agents"> {
+interface Acc extends Omit<Row, "isNew" | "connections" | "refusals" | "ports" | "agents" | "hosts"> {
   ports: Set<number>;
   agents: Set<string>;
+  hosts: Set<string>;
   before: boolean;
   seen: boolean;
 }
@@ -100,7 +105,7 @@ export class Tally {
   private row(key: string): Acc {
     let r = this.acc.get(key);
     if (!r) {
-      r = { key, ports: new Set(), conn: new Array(this.n).fill(0), refused: new Array(this.n).fill(0), last: 0, reason: "", agents: new Set(), before: false, seen: false };
+      r = { key, ports: new Set(), conn: new Array(this.n).fill(0), refused: new Array(this.n).fill(0), last: 0, reason: "", agents: new Set(), hosts: new Set(), before: false, seen: false };
       this.acc.set(key, r);
     }
     return r;
@@ -134,6 +139,7 @@ export class Tally {
     }
     if (typeof l.port === "number" && l.event !== "dns") r.ports.add(l.port);
     if (l.vm) r.agents.add(String(l.vm));
+    if (typeof l.pool_host === "string" && l.pool_host) r.hosts.add(l.pool_host);
     r.last = Math.max(r.last, at);
   }
   addAll(lines: BarreLine[]): void {
@@ -153,6 +159,7 @@ export class Tally {
       if (e.bytes !== null) r.bytes = (r.bytes ?? 0) + e.bytes;
       for (const p of e.ports) r.ports.add(p);
       for (const a of e.agents) r.agents.add(a);
+      for (const h of e.hosts ?? []) r.hosts.add(h);
       if (e.last >= r.last) {
         r.last = e.last;
         if (e.reason) r.reason = e.reason;
@@ -164,10 +171,18 @@ export class Tally {
     for (const a of this.acc.values()) {
       if (!a.seen) continue;
       const sum = (v: number[]) => v.reduce((x, y) => x + y, 0);
-      out.push({ ...a, ports: [...a.ports].sort((x, y) => x - y), agents: [...a.agents].sort(), connections: sum(a.conn), refusals: sum(a.refused), isNew: !a.before });
+      out.push({ ...a, ports: [...a.ports].sort((x, y) => x - y), agents: [...a.agents].sort(), hosts: [...a.hosts].sort(), connections: sum(a.conn), refusals: sum(a.refused), isNew: !a.before });
     }
     return out;
   }
+}
+
+/**
+ * Whether the table has a Host column: the pool has more than one host. The server tags a line with its host only
+ * then (`pool_host`), so a row that has one says so; with one host nothing is added and the table is as it was.
+ */
+export function showHosts(rows: Row[]): boolean {
+  return rows.some((r) => r.hosts.length > 0);
 }
 
 export type SortKey = "last" | "volume" | "refused" | "name";

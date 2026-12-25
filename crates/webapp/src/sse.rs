@@ -17,8 +17,12 @@ use tokio::sync::mpsc;
 use crate::upstream::Upstream;
 use crate::{App, Body, Resp};
 
-/// The last id seen from each source, by the source's name.
-pub type Cursor = BTreeMap<&'static str, String>;
+/// The last id seen from each source, by the source's key: its name, and for
+/// barre on another host, the name and the host's (`barre:NAME`).
+pub type Cursor = BTreeMap<String, String>;
+
+/// Makes the `id:` an event carries from the cursor after it.
+pub type EventId = Box<dyn Fn(&Cursor) -> String + Send + Sync>;
 
 /// Makes a `follow` request from after an id, if there is one.
 pub type Request = Box<dyn Fn(Option<&str>) -> Value + Send + Sync>;
@@ -27,7 +31,13 @@ pub type Request = Box<dyn Fn(Option<&str>) -> Value + Send + Sync>;
 pub type Keep = Box<dyn Fn(&Value) -> bool + Send + Sync>;
 
 pub struct Source {
+    /// What its events are called, and what the page tells apart.
     pub name: &'static str,
+    /// Where its last id is kept in the cursor: the name, unless several
+    /// sources share it (barre, once per host of the pool).
+    pub key: String,
+    /// The pool host it is of, when there are several: said in its status.
+    pub host: Option<String>,
     pub upstream: Upstream,
     /// The `follow` request, from after this id (if there is one).
     pub request: Request,
@@ -39,10 +49,12 @@ pub struct Source {
 enum Item {
     Event {
         source: &'static str,
+        key: String,
         line: Value,
     },
     Status {
         source: &'static str,
+        host: Option<String>,
         error: Option<String>,
     },
 }
@@ -51,12 +63,7 @@ const KEEP_ALIVE: Duration = Duration::from_secs(15);
 
 /// The response for a stream of `sources`, from `cursor`; `event_id` makes
 /// the cursor into the `id:` an event carries.
-pub fn response(
-    app: &App,
-    sources: Vec<Source>,
-    cursor: Cursor,
-    event_id: fn(&Cursor) -> String,
-) -> Resp {
+pub fn response(app: &App, sources: Vec<Source>, cursor: Cursor, event_id: EventId) -> Resp {
     let (body_tx, body_rx) = mpsc::channel::<Bytes>(64);
     let (tx, mut rx) = mpsc::channel::<Item>(256);
     let cursor = Arc::new(Mutex::new(cursor));
@@ -76,20 +83,23 @@ pub fn response(
             let text = tokio::select! {
                 item = rx.recv() => match item {
                     None => return,
-                    Some(Item::Status { source, error }) => {
-                        let data = json!({"source": source, "available": error.is_none(), "error": error});
+                    Some(Item::Status { source, host, error }) => {
+                        let mut data = json!({"source": source, "available": error.is_none(), "error": error});
+                        if let Some(h) = host {
+                            data["host"] = json!(h);
+                        }
                         format!("event: status\ndata: {data}\n\n")
                     }
-                    Some(Item::Event { source, line }) => {
+                    Some(Item::Event { source, key, line }) => {
                         let id = line["id"].as_str().map(String::from);
                         let mut id_line = String::new();
                         if let Some(id) = &id {
                             let mut c = cursor.lock().unwrap();
                             // Already sent: a restarted stream may go over it again.
-                            if c.get(source).is_some_and(|last| last.as_str() >= id.as_str()) {
+                            if c.get(&key).is_some_and(|last| last.as_str() >= id.as_str()) {
                                 continue;
                             }
-                            c.insert(source, id.clone());
+                            c.insert(key, id.clone());
                             id_line = format!("id: {}\n", event_id(&c));
                         }
                         let data = json!({"source": source, "id": id, "event": line});
@@ -119,15 +129,18 @@ pub fn response(
 /// Keeps one source's lines coming, until the stream's reader is gone.
 async fn pump(source: Source, cursor: Arc<Mutex<Cursor>>, tx: mpsc::Sender<Item>, retry: Duration) {
     let mut up: Option<bool> = None;
+    let mut wait = retry;
     loop {
-        let after = cursor.lock().unwrap().get(source.name).cloned();
+        let after = cursor.lock().unwrap().get(&source.key).cloned();
         let request = (source.request)(after.as_deref());
         let error = match source.upstream.open(&request).await {
             Ok(mut opened) => {
+                wait = retry;
                 if up != Some(true) {
                     up = Some(true);
                     let item = Item::Status {
                         source: source.name,
+                        host: source.host.clone(),
                         error: None,
                     };
                     if tx.send(item).await.is_err() {
@@ -151,6 +164,7 @@ async fn pump(source: Source, cursor: Arc<Mutex<Cursor>>, tx: mpsc::Sender<Item>
                         Ok(Some(line)) => {
                             let item = Item::Event {
                                 source: source.name,
+                                key: source.key.clone(),
                                 line,
                             };
                             if tx.send(item).await.is_err() {
@@ -172,6 +186,7 @@ async fn pump(source: Source, cursor: Arc<Mutex<Cursor>>, tx: mpsc::Sender<Item>
             up = Some(false);
             let item = Item::Status {
                 source: source.name,
+                host: source.host.clone(),
                 error: Some(error),
             };
             if tx.send(item).await.is_err() {
@@ -179,10 +194,20 @@ async fn pump(source: Source, cursor: Arc<Mutex<Cursor>>, tx: mpsc::Sender<Item>
             }
         }
         tokio::select! {
-            _ = tokio::time::sleep(retry) => {}
+            _ = tokio::time::sleep(wait) => {}
             _ = tx.closed() => return,
         }
+        // Another host's barre costs an SSH connection each time: back off
+        // while it can't be reached, and start again when it can.
+        if source.upstream.is_remote() {
+            wait = backoff(wait, retry);
+        }
     }
+}
+
+/// The wait after `wait`: twice as long, up to 16 times `retry` (30 s at most).
+pub fn backoff(wait: Duration, retry: Duration) -> Duration {
+    (wait * 2).min(retry * 16).min(Duration::from_secs(30))
 }
 
 /// An id as the tools make them: letters, digits, dashes.

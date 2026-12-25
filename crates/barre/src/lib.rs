@@ -22,3 +22,4 @@ pub mod record;
 pub mod rules;
 pub mod serve;
 pub mod viewer;
+pub mod viewer_proxy;

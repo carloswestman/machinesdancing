@@ -59,6 +59,16 @@
     shell: /usr/sbin/nologin
     create_home: false
 
+# The key it reads the other hosts' barre with (the `pool` role made it): the
+# private key is its alone. Without other hosts there is none.
+- name: Keep the web app's SSH key for webapp
+  when: md_remote_hosts | default([]) | length > 0
+  ansible.builtin.file:
+    path: "{{ pool_ssh_dir }}/webapp"
+    owner: webapp
+    group: "{{ webapp_group }}"
+    mode: "0600"
+
 - name: Install webapp
   ansible.builtin.copy:
     src: "{{ release_asset_path }}"

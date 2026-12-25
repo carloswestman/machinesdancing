@@ -18,7 +18,7 @@ rustls = { version = "0.23.46", default-features = false, features = ["ring", "s
 serde.workspace = true
 serde_json.workspace = true
 time = { version = "0.3.55", default-features = false, features = ["std", "formatting", "parsing"] }
-tokio = { workspace = true, features = ["rt-multi-thread", "signal"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "signal", "io-std"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
 webpki-roots = "1.0.12"
 
