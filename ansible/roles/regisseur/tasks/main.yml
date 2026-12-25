@@ -47,6 +47,16 @@
     groups: jete
     append: true
 
+# The key it reaches the pool's other hosts with (the `pool` role made it):
+# the private key is its alone. Without other hosts there is none.
+- name: Keep regisseur's SSH key for regisseur
+  when: md_remote_hosts | default([]) | length > 0
+  ansible.builtin.file:
+    path: "{{ pool_ssh_dir }}/regisseur"
+    owner: regisseur
+    group: regisseur
+    mode: "0600"
+
 - name: Install regisseur
   ansible.builtin.copy:
     src: "{{ release_asset_path }}"

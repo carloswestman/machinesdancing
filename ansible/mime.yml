@@ -7,4 +7,5 @@
   hosts: vm_hosts
   become: true
   roles:
+    - pool
     - mime

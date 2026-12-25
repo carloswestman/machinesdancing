@@ -85,6 +85,28 @@ jete owns isolation and barre owns the policy; neither reads the other's state
 | **The relay** | With a second host ([pool.md](design/pool.md#the-mime-relay)), a remote host's VMs reach their instance's mime through `mime relay` there and one SSH link to the home host, as the user `mime-relay`. Each host's key has one `authorized_keys` line, `restrict,command="mime relay-serve --instance NAME --host HOST"`: no shell, no forwarding, no other command, and the host comes from that line, never from the wire. `relay-serve` opens connections on the instance's `relay.sock` (group `mime-relay`), which takes one operation, *open a connection for VM V*; mime accepts it only if V was attached on that host, and otherwise refuses it and records it, with the host. A compromised remote host can speak for the VMs attached on it, under those VMs' own channels and schemas, and for no other; it can't read the record, the inboxes or the other VMs, can't attach or detach, and can't answer as the human: `relay.sock` has no `log`, `ls`, `send as`, attach or ack. It can still drop or delay its own VMs' messages. Per VM, a line is at most the usual limit and at most 16 connections are open. `crates/mime/src/relay.rs`, `serve.rs` (`open_remote`); `crates/mime/tests/relay.rs`. |
 | **Does not stop** | What a message says. Channels decide who can reach an agent and with which types, not what it is told. Schemas check form, not meaning. Root on the host is the human (`sudo mime send`). The configuration allows agent-to-agent channels, but they are untested: milestone B2 isn't built. |
 
+### The pool's SSH identities
+
+With a second host ([pool.md](design/pool.md#regisseur-reaches-a-host-the-way-it-reaches-its-own)) three SSH
+identities exist. Ansible makes each key and writes each public half only where it is accepted; each host's
+key is pinned in a `known_hosts` file Ansible fills from the host itself, over the connection it already trusts
+(not `ssh-keyscan` at run time, and never trust on first use).
+
+| Identity | Direction, key | Accepted as | What it can do |
+|---|---|---|---|
+| **regisseur** | home to remote; `/etc/machinesdancing/ssh/regisseur`, owned by `regisseur`, 0600 | user `regisseur`, `restrict` (no forwarding, no tty) | Run the commands the sudoers file allows (the same file as the home host's): `barre-vm`, `jete`, `mime attach/detach/...` for each instance, and no more. |
+| **agent-credentials** | home to remote; `/etc/machinesdancing/ssh/agent-credentials`, root's, 0600 | user `agent-credentials`, `restrict,command="/usr/bin/sudo -n /usr/local/bin/barre credential-serve"` | One thing: `VM NAME` and a value on standard input. `credential-serve` takes only a VM barre holds a live policy for (jete has it running) and a credential name that VM's rules give; the value is at most 16 KiB. The user's sudoers line is that one command. regisseur never sees the key or a value: `agent-credentials` runs as root through sudo. |
+| **mime-relay** | remote to home; `/etc/mime-relay/NAME.key` per instance, the `mime` user's | user `mime-relay`, `restrict,command="mime relay-serve --instance NAME --host HOST"` | See [the bus](#3-the-bus-mime). |
+
+**A compromised remote host** has the credentials of the VMs it runs, while they run: barre keeps them under
+`/run/barre/credentials` there, gone with the VM and at reboot, and nothing long-lived is in `/etc` (barre
+already kept them in `/run`; the Claude token reaches a remote barre only through `credential-serve`). It has
+no App key (those stay on the home host), and its relay key runs one forced command that speaks only for
+the VMs attached on it. The keys of the other two identities are on the home host; the remote host holds
+only their public halves, so it can't use them to reach anything.
+
+**A compromised home host** has everything, as it always did.
+
 ### 4. Identity on GitHub
 
 | | |

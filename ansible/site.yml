@@ -44,14 +44,16 @@
         - md_installed.content is not defined or (md_installed.content | b64decode | trim) != md_version
 
   roles:
+    # Names the home host first: the regisseur and web app roles are for it only.
+    - pool
     - network
     - vm_storage
     - firecracker
     - { role: jete, when: "md_version != 'source' and 'jete' in md_components" }
     - { role: barre, when: "md_version != 'source' and 'barre' in md_components" }
     - { role: mime, when: "md_version != 'source' and 'mime' in md_components" }
-    - { role: regisseur, when: "md_version != 'source' and 'regisseur' in md_components" }
-    - { role: webapp, when: "md_version != 'source' and 'webapp' in md_components" }
+    - { role: regisseur, when: "md_version != 'source' and 'regisseur' in md_components and md_is_home" }
+    - { role: webapp, when: "md_version != 'source' and 'webapp' in md_components and md_is_home" }
     # After barre: the image trusts barre's certificate authority.
     - guest_images
     - credentials

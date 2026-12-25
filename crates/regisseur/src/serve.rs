@@ -68,6 +68,22 @@ pub struct Config {
     /// machine's hostname.
     #[serde(default)]
     pub hosts: Vec<HostConfig>,
+    /// How remote hosts (`ssh`) are reached: the private key and the pinned
+    /// host keys, which Ansible keeps (the `pool` role). Without them, ssh's
+    /// own defaults.
+    #[serde(default)]
+    pub ssh_key: Option<PathBuf>,
+    #[serde(default)]
+    pub ssh_known_hosts: Option<PathBuf>,
+    /// The ssh program and the far side's sudo (for tests).
+    #[serde(default)]
+    pub ssh_program: Option<String>,
+    #[serde(default)]
+    pub ssh_sudo: Option<String>,
+    /// How long a call to a remote host may take, in seconds
+    /// (`host::CALL_TIMEOUT`).
+    #[serde(default)]
+    pub ssh_timeout_seconds: Option<u64>,
 }
 
 /// One `[[hosts]]` entry.
@@ -93,7 +109,7 @@ fn hostname() -> String {
 
 impl Config {
     /// The hosts, home first, checked: exactly one without `ssh`, names
-    /// different, and none with `ssh` until the SSH transport exists.
+    /// different.
     pub fn host_list(&self) -> Result<Vec<HostConfig>, String> {
         if self.hosts.is_empty() {
             return Ok(vec![HostConfig {
@@ -124,13 +140,10 @@ impl Config {
         let homes: Vec<&HostConfig> = self.hosts.iter().filter(|h| h.ssh.is_none()).collect();
         match homes.len() {
             1 => {
-                if let Some(h) = self.hosts.iter().find(|h| h.ssh.is_some()) {
-                    return Err(format!(
-                        "host {:?}: hosts with ssh need the SSH transport (pool-ssh)",
-                        h.name
-                    ));
-                }
-                Ok(self.hosts.clone())
+                // The home host first: a tie in placement goes to it.
+                let mut hosts = self.hosts.clone();
+                hosts.sort_by_key(|h| h.ssh.is_some());
+                Ok(hosts)
             }
             0 => Err("no home host among the hosts: one entry must have no ssh".into()),
             _ => Err(format!(
@@ -276,11 +289,37 @@ struct Regisseur {
 
 pub async fn serve(config: Config, paths: Paths) -> Result<(), String> {
     let list = config.host_list()?;
-    // The home host first: a tie in placement goes to it. Every host here is
-    // the home host until pool-ssh gives a remote one its prefix.
+    // The home host first: a tie in placement goes to it.
+    let home = Host::named(&list[0].name, &config.name);
     let pool: Vec<Pooled> = list
         .iter()
-        .map(|h| Pooled::new(Host::named(&h.name, &config.name)))
+        .map(|h| {
+            Pooled::new(match &h.ssh {
+                None => home.clone(),
+                Some(dest) => Host::remote(
+                    &h.name,
+                    &config.name,
+                    host::Ssh {
+                        program: config
+                            .ssh_program
+                            .clone()
+                            .unwrap_or_else(|| "/usr/bin/ssh".into()),
+                        sudo: config
+                            .ssh_sudo
+                            .clone()
+                            .unwrap_or_else(|| "/usr/bin/sudo".into()),
+                        dest: dest.clone(),
+                        run_dir: paths.run.clone(),
+                        key: config.ssh_key.clone(),
+                        known_hosts: config.ssh_known_hosts.clone(),
+                        timeout: config
+                            .ssh_timeout_seconds
+                            .map_or(host::CALL_TIMEOUT, Duration::from_secs),
+                    },
+                    &home,
+                ),
+            })
+        })
         .collect();
     let host = pool[0].host.clone();
     let store = Store::new(&paths.state).map_err(|e| format!("{}: {e}", paths.state.display()))?;
@@ -1202,6 +1241,7 @@ impl Regisseur {
                 // Never run: the host is never reachable.
                 sudo: vec!["/bin/false".into()],
                 instance: self.home().instance.clone(),
+                remote: None,
             });
             p.reachable = false;
             p.unlisted = true;
@@ -1468,7 +1508,7 @@ impl Regisseur {
         self.host_of(vm).vm_start(vm, &rules).await?;
         self.mark_running(vm);
         let ready = async {
-            self.home()
+            self.host_of(vm)
                 .credentials(vm, claude, Some((&app, &scope, read_only)))
                 .await?;
             self.host_of(vm).attach(vm, &a.role, &config).await
@@ -3012,9 +3052,8 @@ impl Regisseur {
 
         let prepared = async {
             self.host_of(&vm).attach(&vm, &role, &config).await?;
-            self.home()
-                .credentials(
-                    &vm,
+            self.host_of(&vm).credentials(
+&vm,
                     harness.credentials.iter().any(|c| c == "claude"),
                     Some((&app, &scope, read_only)),
                 )
@@ -3206,9 +3245,8 @@ impl Regisseur {
                 // After a restart, barre may have lost the Claude token too
                 // (it keeps credentials in memory, under /run).
                 let (scope, read_only) = self.github_scope(&a.role, &a.repo);
-                match self
-                    .home()
-                    .credentials(&a.vm, first, Some((&app, &scope, read_only)))
+                match self.host_of(&a.vm).credentials(
+&a.vm, first, Some((&app, &scope, read_only)))
                     .await
                 {
                     Ok(()) => {
@@ -3370,13 +3408,10 @@ mod tests {
     }
 
     #[test]
-    fn an_entry_with_ssh_is_parsed_and_refused_until_the_ssh_transport() {
-        let e = config("[[hosts]]\nname = \"a\"\n[[hosts]]\nname = \"b\"\nssh = \"u@b\"\n")
-            .unwrap_err();
-        assert!(
-            e.contains("hosts with ssh need the SSH transport (pool-ssh)"),
-            "{e}"
-        );
+    fn an_entry_with_ssh_is_a_remote_host_and_the_home_host_comes_first() {
+        let hosts =
+            config("[[hosts]]\nname = \"b\"\nssh = \"u@b\"\n[[hosts]]\nname = \"a\"\n").unwrap();
+        assert_eq!(hosts, ["a", "b"]);
         let e = config(
             "[[hosts]]\nname = \"b\"\nssh = \"u@b\"\n[[hosts]]\nname = \"c\"\nssh = \"u@c\"\n",
         )
@@ -3915,6 +3950,7 @@ mod tests {
             name: "home".into(),
             sudo: vec![script.to_string_lossy().into_owned()],
             instance: "test".into(),
+            remote: None,
         };
         let ready = json!({"id": "01R1", "from": "worker:v", "type": "ready-for-review",
             "body": {"pull_request": "https://github.com/o/r/pull/1", "head": "abc"}});
