@@ -25,13 +25,16 @@ const PROMPT_LIMIT: usize = 100 << 10;
 
 /// How long to wait before trying again when mime's record couldn't be read.
 const RETRY: u64 = 300;
+/// Where a turn's wrapper records its pid in the VM (/run is cleared at boot,
+/// as the VM's processes are).
+pub const TURN_PID: &str = "/run/agent-turn.pid";
+/// What ends the turn that pid belongs to: its process group, TERM then KILL.
+pub const END_TURN: &str = "f=/run/agent-turn.pid; [ -s \"$f\" ] || exit 0; p=$(cat \"$f\"); \
+[ -d \"/proc/$p\" ] || exit 0; g=$(awk '{print $5}' \"/proc/$p/stat\"); \
+kill -TERM -- \"-$g\" 2>/dev/null; \
+for i in $(seq 1 50); do [ -d \"/proc/$p\" ] || exit 0; sleep 0.2; done; \
+kill -KILL -- \"-$g\" 2>/dev/null; sleep 0.5; [ ! -d \"/proc/$p\" ]";
 /// How often an unreachable host is asked whether it answers again.
-/// How long after a link was cut a redo waits at least: sshd's 15 s of
-/// keepalives, and 15 s more.
-#[cfg(not(test))]
-const SESSION_GRACE: Duration = Duration::from_secs(30);
-#[cfg(test)]
-const SESSION_GRACE: Duration = Duration::from_millis(100);
 #[cfg(not(test))]
 const HOST_POLL: Duration = Duration::from_secs(10);
 #[cfg(test)]
@@ -281,7 +284,7 @@ impl Runner {
             let prompt = match redo.take() {
                 Some(p) => {
                     // Cut short, and parked (the host restarted): it wakes.
-                    if !self.await_go().await {
+                    if !self.await_go().await || !self.end_old_turn().await {
                         return;
                     }
                     p
@@ -341,22 +344,12 @@ impl Runner {
                 // limit. The agent stays in its turn, as saved, and the same
                 // turn is redone when the host answers.
                 redo = Some(self.redo_prompt("the link to its host dropped"));
-                let cut = tokio::time::Instant::now();
+                // The first turn may still run in the VM: sshd ends a session
+                // with no pty without hanging up its command. So a redo is
+                // always "end the old turn, then start": the top of the loop does it
+                // (`end_old_turn`) for a cut turn as for one cut by a restart.
                 if !self.await_host().await {
                     return;
-                }
-                // The first turn may still be running in the VM: the far
-                // sshd ends a dead session only by its own keepalives
-                // (`ClientAliveInterval 5` x 3, which the pool role sets for
-                // the regisseur user: 15 s), and then jete's hangup stops the
-                // harness. A second one started before that would edit the
-                // same workspace and branch, so the redo waits out the
-                // keepalive and a margin, counted from the cut. (jete has no
-                // way to list an exec's processes to ask instead.)
-                let mut stop = self.stop.clone();
-                tokio::select! {
-                    _ = tokio::time::sleep_until(cut + SESSION_GRACE) => {}
-                    _ = stopping(&mut stop) => return,
                 }
                 continue;
             }
@@ -521,6 +514,46 @@ impl Runner {
         }
     }
 
+    /// Ends whatever is left of the agent's last turn in its VM, and waits
+    /// until it's gone. A turn runs under a wrapper that records its pid in
+    /// `TURN_PID` (see `turn`), and the program's process group is its own
+    /// (jete-agent makes it): the group gets SIGTERM, then SIGKILL after 10 s.
+    /// With no record, or a process that's gone, it's one quick call. A host
+    /// that can't be reached is waited for; any other failure is said and
+    /// the redo goes on (best effort: the VM may be gone). False if stopped.
+    async fn end_old_turn(&mut self) -> bool {
+        let argv: Vec<String> = ["sh", "-c", END_TURN, "end-turn"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        loop {
+            if self.stopped() {
+                return false;
+            }
+            match self.vm_host.exec(&self.agent.vm, &argv).await {
+                Ok(out) if out.code == Some(0) => return true,
+                Ok(out) => {
+                    eprintln!(
+                        "regisseur: {}: ending the old turn: exit {:?}: {}",
+                        self.agent.vm,
+                        out.code,
+                        out.stderr.trim()
+                    );
+                    return true;
+                }
+                Err(e) if crate::host::unreachable(&e) => {
+                    if !self.await_host().await {
+                        return false;
+                    }
+                }
+                Err(e) => {
+                    eprintln!("regisseur: {}: ending the old turn: {e}", self.agent.vm);
+                    return true;
+                }
+            }
+        }
+    }
+
     /// Waits until the agent's host answers (`jete ls`), asking every
     /// `HOST_POLL`. False if stopped meanwhile.
     async fn await_host(&mut self) -> bool {
@@ -638,6 +671,11 @@ impl Runner {
     async fn turn(&mut self, prompt: &str) -> Turn {
         let h = &self.harness;
         let mut argv: Vec<String> = [
+            // Records its pid for `end_old_turn`, then becomes the turn.
+            "sh",
+            "-c",
+            "echo $$ > /run/agent-turn.pid && exec \"$@\"",
+            "turn",
             "runuser",
             "-u",
             &h.user,

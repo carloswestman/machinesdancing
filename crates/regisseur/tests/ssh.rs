@@ -50,10 +50,10 @@ f=$(mktemp "$d/calls/XXXXXX")
 case "$1" in
   */jete)
     if [ "$2" = exec ]; then
-      # A turn: runs until its output goes away (SIGPIPE), as jete-agent's
-      # program ends when its session does.
-      echo $$ > "$d/turn.pid"
-      while :; do echo tick; sleep 0.2; done
+      # Really runs what it was given, with the turn's pid file moved to the lab.
+      args=()
+      for a in "${{@:5}}"; do args+=("${{a//\/run\/agent-turn.pid/$d/agent-turn.pid}}"); done
+      exec "${{args[@]}}"
     fi
     echo '{{"max_vms":3,"running":1,"vms":[{{"id":"aaaa0000","state":"running"}}]}}' ;;
   cat-it) cat ;;
@@ -696,6 +696,7 @@ sleep 1
             .args(["--claude", "--github", "app", "o/r"])
             .env("MD_CREDENTIALS", sshd.dir.join("creds"))
             .env("MD_SSH_DIR", &keys)
+            .env("MD_SSH_USER", whoami())
             .env("PATH", &path)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -751,15 +752,30 @@ sleep 1
 }
 
 #[tokio::test]
-async fn over_a_real_sshd_a_turn_cut_by_a_dead_link_ends_on_the_far_side_too() {
+async fn over_a_real_sshd_a_turn_cut_by_a_dead_link_is_ended_by_the_redos_kill_step() {
     if !have_sshd() {
         return;
     }
     let sshd = Sshd::start("sshd-cut", None);
     let sudo = fake_sudo(&sshd.dir);
     let h = sshd.host(&sudo, Duration::from_secs(20));
-    let mut child = h.spawn_exec("aaaa0000", &["x".to_string()]).unwrap();
-    let pidfile = sshd.dir.join("turn.pid");
+    // A turn as the runner starts it (its wrapper records the pid), running a
+    // program that never writes to its output: sshd's ending of the session
+    // alone doesn't stop it.
+    let turn: Vec<String> = [
+        "sh",
+        "-c",
+        "echo $$ > /run/agent-turn.pid && exec \"$@\"",
+        "turn",
+        "sh",
+        "-c",
+        "while :; do sleep 1; done",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    let mut child = h.spawn_exec("aaaa0000", &turn).unwrap();
+    let pidfile = sshd.dir.join("agent-turn.pid");
     let until = Instant::now() + Duration::from_secs(10);
     while !pidfile.exists() {
         assert!(Instant::now() < until, "the turn didn't start");
@@ -770,21 +786,34 @@ async fn over_a_real_sshd_a_turn_cut_by_a_dead_link_ends_on_the_far_side_too() {
         .trim()
         .to_string();
     // The link goes silent, with the connection up: ssh's keepalives end the
-    // call with 255 on this side, and the sshd's (the test's config says
-    // what the pool role's drop-in does for the regisseur user) end the
-    // session on the far side, where the turn gets its hangup.
+    // call with 255 on this side.
     sshd.proxy.freeze(true);
     let status = tokio::time::timeout(Duration::from_secs(40), child.wait())
         .await
         .expect("ssh didn't give up on the dead link")
         .unwrap();
     assert_eq!(status.code(), Some(host::SSH_FAILED));
-    let until = Instant::now() + Duration::from_secs(15);
-    while Path::new(&format!("/proc/{pid}")).exists() {
-        assert!(
-            Instant::now() < until,
-            "the turn (pid {pid}) is still running there"
-        );
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+    sshd.proxy.freeze(false);
+    // Whether sshd's own keepalives ended the session or not, the turn may
+    // still run there. The redo's first step ends it, and waits until it's gone.
+    let end: Vec<String> = ["sh", "-c", regisseur::runner::END_TURN, "end-turn"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let out = h.exec("aaaa0000", &end).await.unwrap();
+    assert_eq!(out.code, Some(0), "{}", out.stderr);
+    assert!(
+        !Path::new(&format!("/proc/{pid}")).exists(),
+        "the turn (pid {pid}) is still running there"
+    );
+    // Nothing of it is left, so a second harness would run alone.
+    let left = Command::new("pgrep")
+        .args(["-f", "while :; do sleep 1; done"])
+        .output()
+        .unwrap();
+    assert!(
+        left.stdout.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&left.stdout)
+    );
 }

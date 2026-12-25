@@ -513,4 +513,6 @@ async fn a_turn_cut_by_a_dead_link_is_no_failure_and_is_redone_when_the_host_ans
     assert_eq!(lab.r.agents[&a].turns, 1);
     assert!(b.join("prompts/1").exists());
     assert!(!b.join("prompts/2").exists());
+    // The old turn was ended on the host before the redo.
+    assert_eq!(lab.lines_of(&b, "end-turn.log").len(), 1);
 }

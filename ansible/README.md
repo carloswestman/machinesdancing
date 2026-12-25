@@ -156,4 +156,4 @@ play, so the keys one host makes are there for the other. Design: `docs/design/p
 If your hosts' sshd restricts who may log in (`AllowUsers`, `AllowGroups`), it has to admit `regisseur` and
 `agent-credentials` on each remote host and `mime-relay` on the home host. The pool role adds a drop-in on
 each remote host (`ClientAliveInterval 5`, `ClientAliveCountMax 3` for `regisseur`) so a dead link ends the
-session there and a cut turn doesn't go on beside its redo.
+session there; regisseur ends a cut turn itself before redoing it.
