@@ -54,6 +54,20 @@ The first prompt is the role's instructions, then the contract, then the task me
 Everything outside the instructions file is generated, so a new type, field or channel reaches
 every agent that can use it with no prose edited.
 
+### What the VM may reach
+
+Beside the `question` sentence, for every role, the contract says what the role's VM may reach,
+generated from the instance's `allow` so it can't drift: the names as written, with no `@credential`
+and no secret ("Your VM may reach: api.anthropic.com, github.com, …. Everything else is refused by
+policy. A refused connection isn't an outage: don't retry it or look for a way around it."). A role
+with an empty `allow` is told that nothing outside is reachable. A role that can send `question` is
+also told what to do for a site not on the list: first use what's there (the guest image's packages,
+the registries on the list); if the task truly can't be done or checked without the site, ask once
+with `question` (the name, what for, what it would do without it) and go on meanwhile; otherwise
+don't ask, and say in the pull request what it couldn't run or check, and why. It doesn't ask twice
+for the same site in one ticket. The human answers; if they agree they add the name to the instance's
+`allow` and tell the agent it's there after the next deploy. An agent never changes its own list.
+
 ## Format
 
 In `instance.toml`, per role:
