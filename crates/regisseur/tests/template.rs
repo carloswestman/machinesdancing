@@ -18,9 +18,6 @@ macro_rules! files {
 const FILES: &[(&str, &str)] = files![
     "README.md",
     "instance.toml",
-    "mime/answer.json",
-    "mime/progress.json",
-    "mime/question.json",
     "roles/lead.md",
     "roles/worker.md",
     "skills/writing-a-pull-request/SKILL.md",

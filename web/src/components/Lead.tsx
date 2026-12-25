@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { type Live, type Loaded } from "../hooks.ts";
 import { askable, isFinished, type Message, type Ticket, type TicketList } from "../model.ts";
-import { FEW_DRAFTS, leadProposed, leadLine, leadStatus, runningLead, slotLine, startBody } from "../lead.ts";
+import { FEW_DRAFTS, leadProposed, leadLine, leadRoles, leadStatus, runningLead, slotLine, startBody } from "../lead.ts";
 import * as write from "../write.ts";
 import { ApiError } from "../model.ts";
 import { AskBox, StopButton, WriteError, useDraft } from "./Actions.tsx";
@@ -15,12 +15,13 @@ import { VerdictChip } from "./Review.tsx";
 
 type Choices = TicketList["choices"];
 
-/** With no lead: one box, and Start. `start` resolves when the ticket is written and queued. */
-export function LeadStart({ choices, start, starting }: { choices: Choices; start: (body: NonNullable<ReturnType<typeof startBody>>) => Promise<void>; starting?: boolean }) {
-  const [text, setText, clearText] = useDraft("lead-start");
+/** With no lead: one box, and Start. `start` resolves when the ticket is written and queued. `role` is the role it starts when the instance has several that deliver messages; then the box is named for it. */
+export function LeadStart({ choices, start, starting, role }: { choices: Choices; start: (body: NonNullable<ReturnType<typeof startBody>>) => Promise<void>; starting?: boolean; role?: string }) {
+  const [text, setText, clearText] = useDraft(role ? `lead-start-${role}` : "lead-start");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError>();
-  const body = startBody(text, choices);
+  const id = role ? `lead-start-${role}` : "lead-start";
+  const body = startBody(text, choices, new Date(), role);
   const noRole = choices !== undefined && !choices.roles.some((r) => r.delivers === "messages");
   const submit = async () => {
     if (!body || busy) return;
@@ -35,21 +36,21 @@ export function LeadStart({ choices, start, starting }: { choices: Choices; star
       setBusy(false);
     }
   };
-  if (starting) return <p role="status" className="panel p-4 text-muted">Starting the lead…</p>;
+  if (starting) return <p role="status" className="panel p-4 text-muted">Starting {role ? `the ${role}` : "the lead"}…</p>;
   return (
     <form
       className="panel max-w-2xl space-y-2 p-4"
-      aria-label="Start a lead"
+      aria-label={role ? `Start the ${role}` : "Start a lead"}
       onSubmit={(e) => {
         e.preventDefault();
         void submit();
       }}
     >
-      <label className="block text-lg font-semibold" htmlFor="lead-start">
-        What do you want to work on?
+      <label className="block text-lg font-semibold" htmlFor={id}>
+        {role ? `${role}: what do you want to work on?` : "What do you want to work on?"}
       </label>
       <textarea
-        id="lead-start"
+        id={id}
         className="w-full rounded-md border border-line bg-raised p-2 text-sm text-fg"
         rows={5}
         value={text}
@@ -73,9 +74,10 @@ export function LeadStart({ choices, start, starting }: { choices: Choices; star
 
 /** The tickets this lead proposed, drafts first: title, state and a link to the ticket's page (a draft's has Queue, Edit and Discard). */
 export function LeadDrafts({ drafts, messages = [] }: { drafts: Ticket[]; slots?: TicketList["slots"]; queue?: string[]; messages?: Message[] }) {
+  const h = useId();
   return (
-    <section aria-labelledby="lead-drafts-h" className="min-w-0 space-y-2">
-      <h3 id="lead-drafts-h" className="text-lg font-semibold">
+    <section aria-labelledby={h} className="min-w-0 space-y-2">
+      <h3 id={h} className="text-lg font-semibold">
         Tickets it proposed{drafts.length > FEW_DRAFTS && <span className="ml-2 text-sm font-normal text-muted">({drafts.length})</span>}
       </h3>
       {drafts.length === 0 ? (
@@ -130,10 +132,11 @@ function ReviewLine({ ticket, messages }: { ticket: Ticket; messages: Message[] 
 }
 
 /** A running lead: its state under the title, the Conversation, the note box, the drafts beside it, and Close. */
-export function LeadRunning({ lead, drafts, slots, queue, messages, notice, answer, ask, stop }: { lead: Ticket; drafts: Ticket[]; slots?: TicketList["slots"]; queue?: string[]; messages?: Message[]; notice?: React.ReactNode; answer?: Answer; ask: (text: string, to?: string) => Promise<void>; stop: () => Promise<void> }) {
+export function LeadRunning({ lead, drafts, slots, queue, messages, notice, answer, ask, stop, name = "lead" }: { name?: string; lead: Ticket; drafts: Ticket[]; slots?: TicketList["slots"]; queue?: string[]; messages?: Message[]; notice?: React.ReactNode; answer?: Answer; ask: (text: string, to?: string) => Promise<void>; stop: () => Promise<void> }) {
   const status = leadStatus(lead);
   const agents = askable(lead);
   const slot = slotLine(slots, queue);
+  const chat = useId();
   return (
     <div className="space-y-4">
       <header className="min-w-0 space-y-1">
@@ -151,14 +154,14 @@ export function LeadRunning({ lead, drafts, slots, queue, messages, notice, answ
         )}
       </header>
       <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-        <section aria-labelledby="lead-chat-h" className="min-w-0 space-y-2">
-          <h3 id="lead-chat-h" className="sr-only">
+        <section aria-labelledby={chat} className="min-w-0 space-y-2">
+          <h3 id={chat} className="sr-only">
             Conversation
           </h3>
           {notice}
           {messages ? <Chat messages={messages} answer={answer} ticket={lead.ticket} className="h-[60vh] min-h-72 md:h-[calc(100vh-22rem)]" /> : !notice && <p className="text-muted">Loading…</p>}
-          <AskBox send={ask} draftKey={noteKey(lead.ticket, "lead")} agents={agents} label="Write to the lead" disabled={agents.length === 0 || status === "starting"} />
-          {agents.length === 0 && <p className="text-sm text-muted">The lead has no VM yet: a note can be sent once it starts.</p>}
+          <AskBox send={ask} draftKey={noteKey(lead.ticket, "lead")} agents={agents} label={`Write to the ${name}`} disabled={agents.length === 0 || status === "starting"} />
+          {agents.length === 0 && <p className="text-sm text-muted">The {name} has no VM yet: a note can be sent once it starts.</p>}
         </section>
         <LeadDrafts drafts={drafts} messages={messages} />
       </div>
@@ -166,10 +169,10 @@ export function LeadRunning({ lead, drafts, slots, queue, messages, notice, answ
   );
 }
 
-/** The Lead tab. */
-export function LeadPage({ live, list }: { live: Live; list: Loaded<TicketList> }) {
+/** One messages role's panel: its running conversation, or a Start for it. `named` is set when the instance has several such roles, so each says which it is. */
+function LeadPanel({ role, named, live, list }: { role?: string; named: boolean; live: Live; list: Loaded<TicketList> }) {
   const tickets = list.data?.tickets ?? [];
-  const lead = runningLead(tickets, list.data?.choices);
+  const lead = runningLead(tickets, list.data?.choices, role);
   // The ticket that Start just wrote: "Starting the lead…" until the list brings it, and no more once it is finished.
   const [started, setStarted] = useState<string>();
   const { msgs, all, answer, ask } = useConversation(lead?.ticket ?? "", lead, live);
@@ -177,10 +180,12 @@ export function LeadPage({ live, list }: { live: Live; list: Loaded<TicketList> 
     await write.writeTicket(b);
     setStarted(b.id);
   };
+  const name = named ? role : undefined;
   const body = !lead ? (
-    <LeadStart choices={list.data?.choices} start={start} starting={started !== undefined && !tickets.some((t) => t.ticket === started && isFinished(t))} />
+    <LeadStart choices={list.data?.choices} start={start} role={name} starting={started !== undefined && !tickets.some((t) => t.ticket === started && isFinished(t))} />
   ) : (
     <LeadRunning
+      name={name}
       lead={lead}
       drafts={leadProposed(tickets, lead)}
       slots={list.data?.slots}
@@ -198,6 +203,19 @@ export function LeadPage({ live, list }: { live: Live; list: Loaded<TicketList> 
       }
     />
   );
+  return named ? (
+    <section aria-label={role} className="space-y-3">
+      <h3 className="text-lg font-semibold">{role}</h3>
+      {body}
+    </section>
+  ) : (
+    body
+  );
+}
+
+/** The Lead tab: a panel for each role that delivers messages (with one, as it always was). */
+export function LeadPage({ live, list }: { live: Live; list: Loaded<TicketList> }) {
+  const roles = leadRoles(list.data?.choices);
   return (
     <section aria-labelledby="lead-h" className="space-y-4">
       <h2 id="lead-h" className="sr-only">
@@ -208,7 +226,7 @@ export function LeadPage({ live, list }: { live: Live; list: Loaded<TicketList> 
           {list.error.message}. Retrying.
         </Notice>
       )}
-      {body}
+      {roles.length > 1 ? roles.map((r) => <LeadPanel key={r} role={r} named live={live} list={list} />) : <LeadPanel role={roles[0]} named={false} live={live} list={list} />}
     </section>
   );
 }

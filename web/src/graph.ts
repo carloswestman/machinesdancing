@@ -21,12 +21,23 @@ export function hubLines(h: Hub): [string, string?] {
   return h === "system" ? ["regisseur", "control plane"] : h === "barre" ? ["barre", "egress"] : [h];
 }
 
-/** The role of the lead: a conversation, not a pull request. */
+/** The role a lead is taken to have while the instance's roles aren't known (the conventional name). */
 export const LEAD_ROLE = "lead";
 
-/** How an agent is drawn beyond its state: a lead has a second outline, inside the first, and the word "lead". No colour of its own: the accents keep their meanings. */
-export function agentLook(n: { role: string }): { doubleOutline: boolean; tag?: string } {
-  return n.role === LEAD_ROLE ? { doubleOutline: true, tag: LEAD_ROLE } : { doubleOutline: false };
+/** What the graph knows of the instance's roles (regisseur's `choices`): which deliver messages. */
+export interface RoleChoices {
+  roles: { role: string; delivers?: string }[];
+}
+
+/** Whether a role is a lead's: it delivers messages, a conversation and not a pull request. By the role's delivery, never its name, once the instance's roles are known; until then, by the name `lead`. */
+export function isLeadRole(role: string, c?: RoleChoices): boolean {
+  const known = c?.roles.find((r) => r.role === role);
+  return known ? known.delivers === "messages" : role === LEAD_ROLE;
+}
+
+/** How an agent is drawn beyond its state: a lead has a second outline, inside the first, and its role's own name as a tag. No colour of its own: the accents keep their meanings. */
+export function agentLook(n: { role: string }, c?: RoleChoices): { doubleOutline: boolean; tag?: string } {
+  return isLeadRole(n.role, c) ? { doubleOutline: true, tag: n.role } : { doubleOutline: false };
 }
 /** What an agent node shows. `turn`: in a turn. `waiting`: between turns, or its work in review. */
 export type AgentState = "turn" | "waiting" | "blocked" | "question" | "review" | "gone";
@@ -325,6 +336,19 @@ export class GraphStore {
   /** The moment the time bar is at (ms), while it shows the past: the time the page tells then. */
   watched?: number;
   private lastList?: Ticket[];
+  /** The instance's roles, from regisseur's list, for telling a lead by what its role delivers. Kept over a reset. */
+  choices?: RoleChoices;
+  /** Sets the instance's roles; the canvas redraws if they change what is drawn. */
+  setChoices(c: RoleChoices | undefined) {
+    const key = (x?: RoleChoices) => JSON.stringify(x?.roles.map((r) => [r.role, r.delivers]));
+    if (key(c) === key(this.choices)) return;
+    this.choices = c;
+    this.changed(true);
+  }
+  /** How a node is drawn, by its role's delivery. */
+  look(n: { role: string }) {
+    return agentLook(n, this.choices);
+  }
   constructor(replay = false) {
     this.replay = replay;
   }
@@ -695,7 +719,7 @@ export class GraphStore {
     }
     let n = vm ? this.nodes.get(vm) : undefined;
     if ((MILESTONE_EVENTS as readonly string[]).includes(name)) {
-      const m = milestoneOf({ ...e, event: name } as TicketEvent, n?.role, this.lines);
+      const m = milestoneOf({ ...e, event: name } as TicketEvent, isLeadRole(str(e.role) || n?.role || "", this.choices), this.lines);
       if (m && !this.milestones.some((x) => x.key === m.key)) {
         this.milestones.push(m);
         if (this.milestones.length > MAX_KEPT) this.milestones.shift();

@@ -228,6 +228,8 @@ struct Regisseur {
     instance: Option<Instance>,
     /// The `instance` op's answer, built when the instance loads.
     described: Option<Value>,
+    /// Warnings about the instance already said as an event, so each is said once.
+    warned: std::collections::BTreeSet<String>,
     tickets: BTreeMap<String, Result<Ticket, String>>,
     known: BTreeMap<String, Known>,
     agents: BTreeMap<String, Agent>,
@@ -410,6 +412,7 @@ pub async fn serve(config: Config, paths: Paths) -> Result<(), String> {
         work: None,
         instance: None,
         described: None,
+        warned: Default::default(),
         tickets: BTreeMap::new(),
         known,
         agents,
@@ -2301,6 +2304,11 @@ impl Regisseur {
                     self.work = Some(Checkout::new(&url, &self.state_dir.join("work")));
                 }
                 let head = self.instance_repo.head().await;
+                for w in inst.platform_type_warnings() {
+                    if self.warned.insert(w.clone()) {
+                        self.event(json!({"event": "instance.warning", "warning": w}));
+                    }
+                }
                 self.described = Some(inst.describe(
                     &self.instance_repo.url,
                     head.as_deref(),
@@ -2941,14 +2949,7 @@ impl Regisseur {
         let harness = Harness::get(&r.harness)?;
         let budget = r.budget.clone();
         let app = r.github_app.clone().unwrap();
-        let mut needs: Vec<String> = harness.credentials.clone();
-        needs.extend(["github-git".into(), "github-api".into()]);
-        for c in &needs {
-            if !r.allow.iter().any(|a| a.ends_with(&format!("@{c}"))) {
-                let e = format!("role {role}'s allow rules give no credential {c} (NAME@{c})");
-                return self.set_blocked(t, "spawn-failed", None, e).await;
-            }
-        }
+        // The credentials the role needs were checked when the instance loaded.
         let config = inst.mime_config(&role)?;
         let rules = r.allow.clone();
         let work_url = self.work_url().unwrap_or_default();
@@ -3492,6 +3493,7 @@ mod tests {
             work: None,
             instance: None,
             described: None,
+            warned: Default::default(),
             tickets: BTreeMap::new(),
             known: BTreeMap::new(),
             agents: BTreeMap::new(),
@@ -3559,6 +3561,7 @@ mod tests {
             work: None,
             instance: None,
             described: None,
+            warned: Default::default(),
             tickets: BTreeMap::new(),
             known: BTreeMap::new(),
             agents: BTreeMap::new(),
@@ -3851,6 +3854,7 @@ mod tests {
             work: None,
             instance: None,
             described: None,
+            warned: Default::default(),
             tickets: BTreeMap::new(),
             known: BTreeMap::new(),
             agents: BTreeMap::new(),

@@ -441,13 +441,12 @@ export interface Milestone {
   what: string;
 }
 
-/** An event as a milestone, or nothing. `role` is the role of the agent the event names, when known (a lead is told by it). */
-export function milestoneOf(e: TicketEvent, role?: string, index = 0): Milestone | undefined {
+/** An event as a milestone, or nothing. `lead` says whether the agent the event names is a lead (the graph knows its roles). */
+export function milestoneOf(e: TicketEvent, lead: boolean, index = 0): Milestone | undefined {
   const at = Date.parse(typeof e.at === "string" ? e.at : "");
   if (Number.isNaN(at)) return undefined;
   const ticket = str(e.ticket);
   const vm = str(e.vm);
-  const lead = (str(e.role) ?? role) === "lead";
   let what: string | undefined;
   switch (e.event) {
     case "ticket.state":

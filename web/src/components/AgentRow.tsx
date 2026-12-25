@@ -4,7 +4,8 @@ import { CANT_WAKE } from "../model.ts";
 import { MEANING, cn } from "./ui.tsx";
 
 export interface RowData {
-  lead?: boolean;
+  /** The tag of a lead (its role's name): a role that delivers messages. */
+  lead?: string;
   ticket: string;
   vm: string;
   id: string;
@@ -44,7 +45,7 @@ export const AgentRow = memo(
               <span aria-hidden>✕ </span>refused: check failed
             </span>
           )}
-          {row.lead && <span className="chip">lead</span>}
+          {row.lead && <span className="chip">{row.lead}</span>}
           <span className="font-mono text-xs text-muted">{row.vm}</span>
         </div>
         {row.wakeFailing && <p className="text-xs text-muted [overflow-wrap:anywhere]">{row.wakeFailing}</p>}

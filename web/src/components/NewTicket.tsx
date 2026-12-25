@@ -2,7 +2,7 @@ import * as Tabs from "@radix-ui/react-tabs";
 import { useLayoutEffect, useRef, useState } from "react";
 import { ApiError, type Ticket } from "../model.ts";
 import { Markdown } from "../markdown.tsx";
-import { asksWhere, body, isClean, problems, render, reposFor, suggestId, type Choices, type Fields } from "../ticketForm.ts";
+import { asksWhere, body, isClean, problems, render, reposFor, roleChoices, suggestId, type Choices, type Fields } from "../ticketForm.ts";
 import * as write from "../write.ts";
 import { WriteError } from "./Actions.tsx";
 import { cn } from "./ui.tsx";
@@ -84,9 +84,11 @@ export function TicketForm({ choices, draft, done, cancel, send = write.writeTic
     setConfirming(false);
     setF((o) => ({ ...o, [k]: v, ...(k === "title" && !idTouched ? { id: suggestId(v) } : {}) }));
   };
-  const bad = problems(f);
+  const bad = problems(f, choices);
   const err = (k: keyof Fields) => (shown ? bad[k] : undefined);
-  const roles = choices?.roles ?? [];
+  const offer = roleChoices(choices);
+  // The roles to pick from; a draft's own role stays shown even if a ticket can no longer go to it.
+  const roles = offer.roles.includes(f.role) || !f.role ? offer.roles : [...offer.roles, f.role];
   const repos = reposFor(choices, f.role);
 
   const submit = async (state: "draft" | "queued") => {
@@ -109,6 +111,18 @@ export function TicketForm({ choices, draft, done, cancel, send = write.writeTic
     if (state === "queued") setConfirming(true);
     else void submit("draft");
   };
+
+  // Every role delivers messages: its tickets come from the Lead tab.
+  if (!offer.form && !draft) {
+    return (
+      <div className="panel min-w-0 space-y-2 p-3" role="status">
+        <p className="text-sm text-muted">No role of this instance takes a ticket that delivers a pull request. Tickets for its roles that deliver messages are started from the Lead tab.</p>
+        <button type="button" className="btn" onClick={cancel}>
+          Close
+        </button>
+      </div>
+    );
+  }
 
   return (
     <form
@@ -156,10 +170,10 @@ export function TicketForm({ choices, draft, done, cancel, send = write.writeTic
         {where.role && (
           <Field id="nt-role" label="Role" error={err("role")}>
             <select id="nt-role" className={INPUT} value={f.role} onChange={(e) => set("role", e.target.value)}>
-              <option value="">any (regisseur picks)</option>
+              {offer.any ? <option value="">any (regisseur picks)</option> : <option value="">pick a role</option>}
               {roles.map((r) => (
-                <option key={r.role} value={r.role}>
-                  {r.role}
+                <option key={r} value={r}>
+                  {r}
                 </option>
               ))}
             </select>

@@ -6,8 +6,9 @@ import { Badge, Link, MEANING, Moment, Notice, cn } from "./ui.tsx";
 import { inline } from "../markdown.tsx";
 import { go, pageHref } from "../route.ts";
 import { getInstance } from "../instance.ts";
-import { isLeadTicket, runningLead, withoutRunningLead } from "../lead.ts";
+import { isLeadTicket, runningLeads, withoutRunningLead } from "../lead.ts";
 import { firstLines } from "../text.ts";
+import { roleChoices } from "../ticketForm.ts";
 import * as write from "../write.ts";
 import { TicketForm, keptFields } from "./NewTicket.tsx";
 import { Waiting, WriteError } from "./Actions.tsx";
@@ -301,7 +302,7 @@ export function Drafts({ drafts }: { drafts: Ticket[] }) {
 export function Tickets({ state }: { state: Loaded<TicketList> }) {
   const { data, error, loading } = state;
   const [creating, setCreating] = useState(() => keptFields() !== undefined);
-  const lead = runningLead(data?.tickets ?? [], data?.choices);
+  const lead = runningLeads(data?.tickets ?? [], data?.choices).length > 0;
   const all = splitTickets(withoutRunningLead(data?.tickets ?? [], data?.choices)).open;
   const drafts = all.filter(isDraft);
   const open = all.filter((t) => !isDraft(t));
@@ -311,7 +312,7 @@ export function Tickets({ state }: { state: Loaded<TicketList> }) {
         <h2 id="tickets-h" className="text-lg font-semibold">
           Tickets
         </h2>
-        {!creating && (
+        {!creating && roleChoices(data?.choices).form && (
           <button type="button" className="btn" onClick={() => setCreating(true)}>
             New ticket
           </button>

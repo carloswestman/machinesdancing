@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { asksWhere, body, isClean, problems, render, reposFor, suggestId, type Fields } from "./ticketForm.ts";
+import { asksWhere, roleChoices, body, isClean, problems, render, reposFor, suggestId, type Fields } from "./ticketForm.ts";
 import { blocks } from "./markdown.ts";
 
 const ok: Fields = { id: "fix-it", title: "Fix it", text: "Do it.\n", repo: "", role: "" };
@@ -71,4 +71,31 @@ test("a list's items take their wrapped lines and nested bullets; a paragraph's 
   assert.equal(l.items[0].sub?.ordered, false);
   const [p] = blocks("a wrapped\nparagraph\n");
   assert.deepEqual(p, { kind: "para", text: "a wrapped\nparagraph" });
+});
+
+const role = (r: string, delivers: string) => ({ role: r, repos: ["o/r"], delivers });
+
+test("the form's role choices: one pull-request role, two, and messages only", () => {
+  // One: "any" is offered, and it is that role.
+  const one = { roles: [role("builder", "pull-request")] };
+  assert.deepEqual(roleChoices(one), { form: true, roles: ["builder"], any: true, pick: false });
+  assert.deepEqual(asksWhere(one), { role: false, repo: false });
+  assert.deepEqual(problems(ok, one), {});
+  // A messages role beside it isn't offered; the choice stays, as it was, with "any".
+  const both = { roles: [role("builder", "pull-request"), role("coordinator", "messages")] };
+  assert.deepEqual(roleChoices(both), { form: true, roles: ["builder"], any: true, pick: false });
+  assert.deepEqual(asksWhere(both), { role: true, repo: false });
+  // Two: no "any"; one must be picked.
+  const two = { roles: [role("builder", "pull-request"), role("fixer", "pull-request"), role("coordinator", "messages")] };
+  assert.deepEqual(roleChoices(two), { form: true, roles: ["builder", "fixer"], any: false, pick: true });
+  assert.deepEqual(asksWhere(two), { role: true, repo: false });
+  assert.match(problems(ok, two).role ?? "", /required/);
+  assert.deepEqual(problems({ ...ok, role: "fixer" }, two), {});
+  // Messages only: no form.
+  const msgs = { roles: [role("coordinator", "messages")] };
+  assert.deepEqual(roleChoices(msgs), { form: false, roles: [], any: false, pick: false });
+  // Not known yet: the form works as it always did.
+  assert.deepEqual(roleChoices(undefined), { form: true, roles: [], any: true, pick: false });
+  // Repos are those of the roles a ticket can go to.
+  assert.deepEqual(reposFor({ roles: [role("builder", "pull-request"), { role: "coordinator", repos: ["o/read"], delivers: "messages" }] }, ""), ["o/r"]);
 });
