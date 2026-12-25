@@ -5,7 +5,7 @@
 //! each, until the client goes.
 //!
 //! The viewer socket is for a group (the web app's): it may `ls`, `show`,
-//! `follow`, read `events` and `stop` a ticket, and nothing else.
+//! `follow`, read `events` and `instance` and `stop` a ticket, and nothing else.
 
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -25,7 +25,7 @@ pub type Ask = (Value, oneshot::Sender<Value>);
 
 /// What the viewer socket may ask.
 pub const VIEWER_OPS: &[&str] = &[
-    "ls", "show", "types", "follow", "events", "stop", "write", "queue", "discard",
+    "ls", "show", "types", "instance", "follow", "events", "stop", "write", "queue", "discard",
 ];
 
 /// What only the viewer socket takes: tickets written from the web app.
@@ -305,6 +305,10 @@ mod tests {
 
         // The viewer may ls, show, follow, events and stop; nothing else.
         assert_eq!(ask(&viewer, json!({"op": "ls"})).await["op"], "ls");
+        assert_eq!(
+            ask(&viewer, json!({"op": "instance"})).await["op"],
+            "instance"
+        );
         assert_eq!(
             ask(&viewer, json!({"op": "stop", "ticket": "t"})).await["op"],
             "stop"

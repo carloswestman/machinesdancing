@@ -84,6 +84,7 @@ fn is_instance_route(segments: &[&str]) -> bool {
     match segments {
         ["tickets"]
         | ["types"]
+        | ["instance"]
         | ["metrics"]
         | ["history"]
         | ["stream"]
@@ -134,6 +135,13 @@ async fn instance_route(
         ["types"] => {
             tool(
                 inst.regisseur.call(&json!({"op": "types"})),
+                &inst.regisseur,
+            )
+            .await
+        }
+        ["instance"] => {
+            tool(
+                inst.regisseur.call(&json!({"op": "instance"})),
                 &inst.regisseur,
             )
             .await

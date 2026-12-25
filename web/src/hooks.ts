@@ -309,6 +309,24 @@ export function useTypes(): Loaded<{ types: import("./fields.ts").Schemas }> {
   return useFetched((s) => api.types(s), 0, "types");
 }
 
+/** The configuration regisseur runs, and the commit it loaded; asked again on a slow timer, which is as often as it changes. */
+export function useInstance(): Loaded<import("./instanceView.ts").InstanceInfo> {
+  return useFetched((s) => api.instance(s), 0, "instance");
+}
+
+/** What barre counted in the last day, for the refusals beside the allow lists; asked once. */
+export function useDayOfEgress(): Loaded<import("./endpoints.ts").Counted> {
+  return useFetched(
+    (s) => {
+      const until = Date.now();
+      return api.egressCounts(undefined, until - 24 * 3600_000, until, 24 * 3600_000, s);
+    },
+    0,
+    "egress-day",
+    false,
+  );
+}
+
 /** The dashboard's numbers for a range; they are computed once on the server, so asking is cheap. */
 export function useMetrics(range: Range): Loaded<Metrics> {
   return useFetched((s) => api.metrics(range, s), 0, `metrics-${range}`);

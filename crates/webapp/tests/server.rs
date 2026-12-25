@@ -492,6 +492,37 @@ async fn types_are_regisseurs_types() {
 }
 
 #[tokio::test]
+async fn each_instance_answers_with_its_own_configuration() {
+    let s = start_two("two-instance", false).await;
+    for name in ["a", "b"] {
+        fake(&s.instance_sock(name, "regisseur"), move |req| {
+            match req["op"].as_str().unwrap() {
+                "instance" => Reply::Lines(vec![
+                    json!({"ok": true, "name": name, "commit": {"short": format!("c-{name}")}, "roles": {}}),
+                ]),
+                op => panic!("{op}"),
+            }
+        });
+    }
+    for name in ["a", "b"] {
+        let r = s.get(&format!("/api/i/{name}/instance"), &[]).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert_eq!(r.json()["name"], name);
+        assert_eq!(r.json()["commit"]["short"], format!("c-{name}"));
+        assert!(r.json().get("ok").is_none());
+    }
+    let r = s.get("/api/i/c/instance", &[]).await;
+    assert_eq!(r.status, 404);
+    assert_eq!(r.json()["error"], "no such instance");
+    // Read-only: no POST.
+    let t = s.token().await;
+    let r = s
+        .post("/api/i/a/instance", "{}", Some(&t), Some(&s.own()))
+        .await;
+    assert_eq!(r.status, 404);
+}
+
+#[tokio::test]
 async fn tickets_and_a_ticket() {
     let s = start("tickets", &[]).await;
     fake(&s.sock("regisseur"), |req| {
@@ -2322,6 +2353,7 @@ async fn the_old_routes_are_refused_with_two_instances_and_name_none() {
         "/api/tickets/t1",
         "/api/tickets/t1/messages",
         "/api/types",
+        "/api/instance",
         "/api/metrics",
         "/api/history?day=2026-11-27",
         "/api/stream",

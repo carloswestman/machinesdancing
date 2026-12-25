@@ -51,3 +51,6 @@ export const egress = (vm: string | undefined, s?: AbortSignal) =>
 /** barre's record of a window counted by endpoint and bucket, for a window with too many lines to send. */
 export const egressCounts = (vm: string | undefined, since: number, until: number, bucket: number, s?: AbortSignal) =>
   getJson<import("./endpoints.ts").Counted>(apiPath(`/egress?${vm ? `vm=${encodeURIComponent(vm)}&` : ""}since=${since}&until=${until}&bucket=${bucket}`), s);
+
+/** The configuration the instance's regisseur runs (see instanceView.ts). */
+export const instance = (s?: AbortSignal) => getJson<import("./instanceView.ts").InstanceInfo>(apiPath("/instance"), s);

@@ -1,0 +1,236 @@
+import type { ReactNode } from "react";
+import { useDayOfEgress, useInstance } from "../hooks.ts";
+import type { TicketList } from "../model.ts";
+import { Badge, Notice, time } from "./ui.tsx";
+import {
+  commitUrl,
+  fileUrl,
+  githubRepo,
+  refusalsByRole,
+  refusalsFor,
+  span,
+  vmRoles,
+  type InstanceInfo,
+  type RoleInfo,
+} from "../instanceView.ts";
+
+function Ext({ href, children }: { href: string | undefined; children: ReactNode }) {
+  return href ? (
+    <a href={href} target="_blank" rel="noreferrer noopener">
+      {children}
+    </a>
+  ) : (
+    <>{children}</>
+  );
+}
+
+function Row({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="grid grid-cols-[8rem_1fr] gap-2">
+      <dt className="text-muted">{label}</dt>
+      <dd className="min-w-0 break-words">{children}</dd>
+    </div>
+  );
+}
+
+function RoleCard({ name, role, info, refused }: { name: string; role: RoleInfo; info: InstanceInfo; refused: Map<string, number> | undefined }) {
+  const { by, also } = refusalsFor(role.allow, refused);
+  const file = role.instructions_file ? fileUrl(info.repo, info.commit.full, role.instructions_file) : undefined;
+  return (
+    <section aria-label={`Role ${name}`} className="panel min-w-0 space-y-3 p-3">
+      <h3 className="text-lg font-semibold">{name}</h3>
+      <dl className="space-y-1 text-sm">
+        <Row label="GitHub App">{role.github_app ?? "none"}</Row>
+        <Row label="Delivers">{role.delivers}</Row>
+        <Row label="Repos">
+          {role.repos.length === 0 ? (
+            "none"
+          ) : (
+            <ul>
+              {role.repos.map((r) => (
+                <li key={r.repo}>
+                  <Ext href={`https://github.com/${r.repo}`}>
+                    <span className="font-mono">{r.repo}</span>
+                  </Ext>{" "}
+                  <span className="text-muted">{r.access}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Row>
+        <Row label="Allow">
+          {role.allow.length === 0 ? (
+            "none"
+          ) : (
+            <ul>
+              {role.allow.map((a) => (
+                <li key={a.rule}>
+                  <span className="font-mono">{a.name}</span>
+                  {a.ports && <span className="font-mono text-muted">:{a.ports}</span>}
+                  {a.credential && (
+                    <>
+                      {" "}
+                      <span className="text-muted">credential</span> <span className="font-mono">{a.credential}</span>
+                    </>
+                  )}
+                  {by.has(a.name) && (
+                    <>
+                      {" "}
+                      <Badge kind="refused">refused {by.get(a.name)} in 24h</Badge>
+                    </>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          {also.length > 0 && (
+            <p className="mt-1 text-muted">
+              also refused: {also.map(([k, n]) => `${k} (${n})`).join(", ")}
+            </p>
+          )}
+        </Row>
+        <Row label="Budget">
+          {role.budget.turns} turns, {role.budget.turn_minutes} min a turn, {role.budget.tokens.toLocaleString("en-US")} tokens
+        </Row>
+        <Row label="Parking">
+          {role.parking ? Object.entries(role.parking).map(([k, s]) => `${k} ${span(s)}`).join(", ") : "none"}
+        </Row>
+        <Row label="Drafts">{role.drafts}</Row>
+        <Row label="Skills">{role.skills.length ? role.skills.join(", ") : "none"}</Row>
+      </dl>
+      <details>
+        <summary className="cursor-pointer text-sm">Instructions</summary>
+        <pre className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap break-words text-xs">{role.instructions}</pre>
+        {file && (
+          <p className="mt-1 text-sm">
+            <Ext href={file}>view on GitHub</Ext>
+          </p>
+        )}
+      </details>
+    </section>
+  );
+}
+
+/** What the instance's regisseur runs, read-only: the configuration, and the commit it loaded. */
+export function InstanceConfig({ list }: { list?: TicketList }) {
+  const q = useInstance();
+  const day = useDayOfEgress();
+  const info = q.data;
+  if (!info) {
+    return q.error ? (
+      <Notice kind="refused" title="regisseur: not available">
+        {q.error.message}
+      </Notice>
+    ) : (
+      <p className="text-muted">Loading…</p>
+    );
+  }
+  const refusals = day.data ? refusalsByRole(day.data, vmRoles(list?.tickets ?? [])) : new Map<string, Map<string, number>>();
+  return <InstanceView info={info} refusals={refusals} stale={q.error?.message} />;
+}
+
+/** The page for an answer: what `GET /api/instance` said, and what barre refused by role. */
+export function InstanceView({ info, refusals, stale }: { info: InstanceInfo; refusals: Map<string, Map<string, number>>; stale?: string }) {
+  const tree = commitUrl(info.repo, info.commit.full);
+  const toml = fileUrl(info.repo, info.commit.full, "instance.toml");
+  const work = githubRepo(info.work);
+  return (
+    <div className="space-y-6">
+      <section aria-labelledby="inst-h" className="space-y-2">
+        <h2 id="inst-h" className="text-lg font-semibold">
+          {info.name}
+        </h2>
+        <p>
+          running{" "}
+          {info.commit.short ? (
+            <Ext href={tree}>
+              <span className="font-mono">{info.commit.short}</span>
+            </Ext>
+          ) : (
+            "unknown commit"
+          )}
+          , loaded <time dateTime={info.loaded_at}>{info.loaded_at.slice(0, 10)} {time(info.loaded_at)} UTC</time>
+          {toml && (
+            <>
+              {" "}
+              · <Ext href={toml}>view instance.toml on GitHub</Ext>
+            </>
+          )}
+        </p>
+        {stale && <p className="text-sm text-muted">Showing the last answer: {stale}</p>}
+        {info.warnings.length > 0 && (
+          <div role="status" className="panel p-3 text-sm">
+            <p className="font-semibold">Warnings</p>
+            <ul className="list-disc pl-5">
+              {info.warnings.map((w) => (
+                <li key={w}>{w}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </section>
+      <section aria-labelledby="roles-h" className="space-y-3">
+        <h2 id="roles-h" className="text-lg font-semibold">
+          Roles
+        </h2>
+        <div className="grid gap-3 md:grid-cols-2">
+          {Object.entries(info.roles).map(([name, role]) => (
+            <RoleCard key={name} name={name} role={role} info={info} refused={refusals.get(name)} />
+          ))}
+        </div>
+      </section>
+      <section aria-labelledby="chan-h" className="space-y-2">
+        <h2 id="chan-h" className="text-lg font-semibold">
+          Channels
+        </h2>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="text-muted">
+              <tr>
+                <th className="pr-3 font-normal">From</th>
+                <th className="pr-3 font-normal">To</th>
+                <th className="font-normal">Types</th>
+              </tr>
+            </thead>
+            <tbody>
+              {info.channels.map((c) => (
+                <tr key={`${c.from}>${c.to}>${c.types.join()}`} className="border-t border-line align-top">
+                  <td className="py-1 pr-3 font-mono">{c.from}</td>
+                  <td className="py-1 pr-3 font-mono">{c.to}</td>
+                  <td className="py-1 font-mono">{c.types.join(", ")}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {info.types.length > 0 && <p className="text-sm text-muted">The instance's own types: {info.types.join(", ")}</p>}
+      </section>
+      <section aria-labelledby="wide-h" className="space-y-2">
+        <h2 id="wide-h" className="text-lg font-semibold">
+          Instance-wide
+        </h2>
+        <dl className="space-y-1 text-sm">
+          <Row label="Max agents">{info.max_agents}</Row>
+          <Row label="Work repo">
+            <Ext href={work}>
+              <span className="font-mono">{info.work}</span>
+            </Ext>
+          </Row>
+          <Row label="Rules">
+            {info.rules.length === 0 ? (
+              "none"
+            ) : (
+              <ul>
+                {info.rules.map((r) => (
+                  <li key={`${r.event}>${r.action}`} className="font-mono">
+                    {r.action} on {r.event}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Row>
+        </dl>
+      </section>
+    </div>
+  );
+}

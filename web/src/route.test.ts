@@ -10,6 +10,7 @@ test("pages live under /i/<name>/", () => {
   assert.deepEqual(parse("/i/a/tickets/t%201"), { page: "ticket", id: "t 1", instance: "a" });
   assert.deepEqual(parse("/i/b/lead"), { page: "lead", instance: "b" });
   assert.deepEqual(parse("/i/b/dashboard"), { page: "dashboard", instance: "b" });
+  assert.deepEqual(parse("/i/b/instance"), { page: "instance", instance: "b" });
   // The old paths have no instance: the app replaces them.
   assert.deepEqual(parse("/tickets/t1"), { page: "ticket", id: "t1" });
   assert.deepEqual(parse("/"), { page: "home" });
