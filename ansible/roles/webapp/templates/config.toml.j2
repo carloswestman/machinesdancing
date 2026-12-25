@@ -22,5 +22,7 @@ mime_socket = "/run/mime/{{ instance.name }}/viewer.sock"
 
 [[barre_hosts]]
 name = "{{ r }}"
-ssh = "{{ 'ssh://' if ':' in md_ssh_names[r] else '' }}webapp@{{ md_ssh_names[r] }}"
+{% set n = md_ssh_names[r] %}
+# Its address, looked up at deploy time: the web app's unit does no DNS.
+ssh = "{{ ('ssh://webapp@' ~ md_ssh_addrs[r] ~ ':' ~ n.split(':')[1]) if ':' in n else ('webapp@' ~ md_ssh_addrs[r]) }}"
 {% endfor %}

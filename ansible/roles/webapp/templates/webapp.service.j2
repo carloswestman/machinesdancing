@@ -28,16 +28,11 @@ IPAddressAllow={{ webapp_listen }}
 {% for range in webapp_client_ranges %}
 IPAddressAllow={{ range }}
 {% endfor %}
-{% if webapp_remote_ips | default([]) | length > 0 %}
+{% for ip in webapp_remote_ips | default([]) %}
 # The other hosts' addresses (none with one host): the ssh the app runs to read
-# their barre's viewers (docs/design/web-app.md, "Every host's barre"). And
-# systemd-resolved's stub, so that ssh can look their names up: the stub does
-# the lookup itself, outside this unit.
-IPAddressAllow=127.0.0.53
-{% for ip in webapp_remote_ips %}
+# their barre's viewers (docs/design/web-app.md, "Every host's barre").
 IPAddressAllow={{ ip }}
 {% endfor %}
-{% endif %}
 RestrictAddressFamilies=AF_INET AF_UNIX
 
 CapabilityBoundingSet=

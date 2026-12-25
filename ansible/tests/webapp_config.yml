@@ -25,6 +25,7 @@
         md_home_name: host-a
         md_remote_hosts: [host-b, host-c]
         md_ssh_names: { host-a: host-a.example.invalid, host-b: host-b.example.invalid, host-c: "host-c.example.invalid:2222" }
+        md_ssh_addrs: { host-b: 100.64.9.9, host-c: 100.64.9.10 }
         pool_ssh_dir: /etc/machinesdancing/ssh
       ansible.builtin.template:
         src: "{{ playbook_dir }}/../roles/webapp/templates/config.toml.j2"
@@ -81,17 +82,16 @@
           - "'home = \"host-a\"' in pool"
           - "'ssh_key = \"/etc/machinesdancing/ssh/webapp\"' in pool"
           - "'ssh_known_hosts = \"/etc/machinesdancing/ssh/known_hosts\"' in pool"
-          - "'name = \"host-b\"\nssh = \"webapp@host-b.example.invalid\"' in pool"
-          - "'name = \"host-c\"\nssh = \"ssh://webapp@host-c.example.invalid:2222\"' in pool"
+          - "'ssh = \"webapp@100.64.9.9\"' in pool"
+          - "'ssh = \"ssh://webapp@100.64.9.10:2222\"' in pool"
+          - "'example.invalid' not in pool.split('[[barre_hosts]]')[1]"
           - pool.index('ssh_known_hosts') < pool.index('[[instances]]')
           - pool.index('home =') < pool.index('[[barre_hosts]]')
           - "'ssh_run_dir = \"/run/webapp\"' in pool"
           - "'ssh_run_dir' not in config"
           # One host: no extra allow. Two: the other's address is let through.
           - unit.splitlines() | select('match', '^IPAddressAllow=') | list | length == 2
-          - pool_unit.splitlines() | select('match', '^IPAddressAllow=') | list | length == 5
-          - "'IPAddressAllow=127.0.0.53' in pool_unit"
-          - "'127.0.0.53' not in unit"
+          - pool_unit.splitlines() | select('match', '^IPAddressAllow=') | list | length == 4
           - "'IPAddressAllow=100.64.9.9' in pool_unit"
           - "'IPAddressAllow=100.64.9.10' in pool_unit"
         quiet: true

@@ -106,7 +106,43 @@
       loop: "{{ md_remote_hosts }}"
       register: pool_host_keys
 
-    - name: Pin the remote hosts' keys, for regisseur and root
+    # Each remote host's address, looked up here once, at deploy time: what a
+    # unit that may not do DNS (the web app's) connects to. A port is dropped.
+    - name: Find each remote host's address
+      when: md_is_home
+      ansible.builtin.command: "getent ahostsv4 {{ md_ssh_names[item].split(':')[0] }}"
+      loop: "{{ md_remote_hosts }}"
+      register: pool_addr_lookup
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Require an address for each
+      when: md_is_home
+      ansible.builtin.assert:
+        that: item.rc == 0 and item.stdout_lines | length > 0
+        fail_msg: "{{ item.item }} ({{ md_ssh_names[item.item] }}) doesn't resolve to an IPv4 address from {{ inventory_hostname }}. Set md_ssh_host to one that does."
+        quiet: true
+      loop: "{{ pool_addr_lookup.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Start the remote hosts' addresses
+      when: md_is_home
+      ansible.builtin.set_fact:
+        md_ssh_addrs: {}
+
+    - name: Keep the remote hosts' addresses
+      when: md_is_home
+      ansible.builtin.set_fact:
+        md_ssh_addrs: "{{ md_ssh_addrs | combine({item.item: item.stdout_lines[0].split()[0]}) }}"
+      loop: "{{ pool_addr_lookup.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    # Under its name and its address, so either reaches it with the key
+    # pinned: regisseur uses the name, the web app the address.
+    - name: Pin the remote hosts' keys, for regisseur, root and the web app
       when: md_is_home
       ansible.builtin.copy:
         dest: "{{ pool_ssh_dir }}/known_hosts"
@@ -115,7 +151,7 @@
         mode: "0644"
         content: |
           {% for r in pool_host_keys.results %}
-          {{ ('[' ~ md_ssh_names[r.item].split(':')[0] ~ ']:' ~ md_ssh_names[r.item].split(':')[1]) if ':' in md_ssh_names[r.item] else md_ssh_names[r.item] }} {{ (r.content | b64decode).split()[0:2] | join(' ') }}
+          {% set n = md_ssh_names[r.item] %}{% set h = n.split(':')[0] %}{% set a = md_ssh_addrs[r.item] %}{% if ':' in n %}[{{ h }}]:{{ n.split(':')[1] }},[{{ a }}]:{{ n.split(':')[1] }}{% else %}{{ h }},{{ a }}{% endif %} {{ (r.content | b64decode).split()[0:2] | join(' ') }}
           {% endfor %}
 
     - name: Read the home host's public keys
