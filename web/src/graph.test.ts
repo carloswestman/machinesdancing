@@ -639,3 +639,37 @@ test("an edge label: no refusals, some, all", () => {
   // The refused count goes with the mark.
   assert.deepEqual(edgeParts(5, 2, false), { passed: "5", refused: "", allRefused: false });
 });
+
+test("Recent: only milestones count, newest first, at most 8, up to the moment watched", () => {
+  const g = new GraphStore(true);
+  const ev = (event: string, min: number, extra: Record<string, unknown> = {}) => g.apply(line("regisseur", `${event}${min}${JSON.stringify(extra)}`, { event, at: T(min), ticket: "t-a", vm: "a", ...extra }));
+  g.apply(spawn("a", "t-a", 0));
+  ev("ticket.state", 1, { from: "draft", to: "queued" });
+  ev("turn.started", 2, { turn: 1 });
+  ev("turn.ended", 3, { turn: 1, tokens: 5 });
+  ev("ticket.state", 4, { from: "queued", to: "draft" });
+  g.apply(line("mime", "m1", { id: "m1", type: "progress", from: "worker:a", to: "human", at: T(5), body: { text: "x" } }));
+  g.apply(line("barre", "b1", { id: "b1", vm: "a", name: "x.test", port: 443, decision: "allow", at: T(6) }));
+  ev("ticket.state", 7, { from: "in-flight", to: "review" });
+  ev("agent.parked", 8, { reason: "idle" });
+  ev("agent.woken", 9);
+  const now = Date.parse(T(10));
+  assert.deepEqual(g.recent(now).map((m) => m.what), ["agent woken", "agent parked", "ready for review", "queued"]);
+  g.setTime(Date.parse(T(7)));
+  assert.deepEqual(g.recent(now).map((m) => m.what), ["ready for review", "queued"], "up to the moment watched");
+  g.watched = undefined;
+  for (let i = 0; i < 12; i++) ev("ticket.state", 20 + i, { to: i % 2 ? "in-flight" : "review" });
+  const r = g.recent(Date.parse(T(40)));
+  assert.equal(r.length, 8);
+  assert.equal(r[0].at, Date.parse(T(31)));
+  assert.equal(g.recent(Date.parse(T(40)) + 2 * 86_400_000).length, 0, "nothing in the last day");
+});
+
+test("Recent: a lead starts and closes", () => {
+  const g = new GraphStore(true);
+  g.apply(line("regisseur", "s", { event: "agent.spawned", at: T(0), vm: "l", ticket: "t-l", role: "lead" }));
+  g.apply(line("regisseur", "r", { event: "agent.removed", at: T(1), vm: "l", ticket: "t-l" }));
+  g.apply(spawn("w", "t-w", 2));
+  g.apply(line("regisseur", "r2", { event: "agent.removed", at: T(3), vm: "w", ticket: "t-w" }));
+  assert.deepEqual(g.recent(Date.parse(T(5))).map((m) => m.what), ["lead closed", "lead started"]);
+});

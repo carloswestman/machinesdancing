@@ -418,6 +418,70 @@ export function waiting(list: Ticket[], now: number): Waiting[] {
 /** One event of a ticket's timeline, as `GET /api/tickets/:id/events` gives it; events from before #84 lack some fields. */
 export type TicketEvent = { id?: string; at?: string; event: string } & Record<string, unknown>;
 
+/** The regisseur events that make a milestone of Recent (Graph tab); every other event, and every message, turn, egress line and progress note, is not one. */
+export const MILESTONE_EVENTS = ["ticket.state", "agent.spawned", "agent.removed", "agent.parked", "agent.woken"] as const;
+
+/** Ticket states that are a milestone when a ticket enters them, and how Recent says it. */
+const MILESTONE_STATES: Record<string, string> = {
+  queued: "queued",
+  "in-flight": "in flight",
+  review: "ready for review",
+  done: "done",
+  merged: "merged",
+  blocked: "blocked",
+  closed: "closed",
+};
+
+/** One line of Recent: what happened to which ticket, and when (ms). */
+export interface Milestone {
+  key: string;
+  at: number;
+  ticket: string;
+  vm?: string;
+  what: string;
+}
+
+/** An event as a milestone, or nothing. `role` is the role of the agent the event names, when known (a lead is told by it). */
+export function milestoneOf(e: TicketEvent, role?: string, index = 0): Milestone | undefined {
+  const at = Date.parse(typeof e.at === "string" ? e.at : "");
+  if (Number.isNaN(at)) return undefined;
+  const ticket = str(e.ticket);
+  const vm = str(e.vm);
+  const lead = (str(e.role) ?? role) === "lead";
+  let what: string | undefined;
+  switch (e.event) {
+    case "ticket.state":
+      what = MILESTONE_STATES[str(e.to) ?? ""];
+      break;
+    case "agent.spawned":
+      // A worker's start is its ticket's move to in flight.
+      if (lead) what = "lead started";
+      break;
+    case "agent.removed":
+      if (lead) what = "lead closed";
+      break;
+    case "agent.parked":
+      what = "agent parked";
+      break;
+    case "agent.woken":
+      what = "agent woken";
+      break;
+  }
+  const name = ticket ?? vm;
+  if (!what || !name) return undefined;
+  return { key: e.id ?? `${e.at}:${index}:${e.event}`, at, ticket: name, vm, what };
+}
+
+/** The last `limit` milestones up to `until` and not older than a day before it, newest first (the later line first among equal moments). `all` is in the order the lines came. */
+export function recentMilestones(all: Milestone[], until: number, limit = 8): Milestone[] {
+  return all
+    .map((m, i) => ({ m, i }))
+    .filter(({ m }) => m.at <= until && m.at > until - 86_400_000)
+    .sort((a, b) => b.m.at - a.m.at || b.i - a.i)
+    .slice(0, limit)
+    .map(({ m }) => m);
+}
+
 export interface TimelineRow {
   key: string;
   at?: string;
