@@ -1,36 +1,50 @@
-//! The relay, on one machine standing in for two hosts: `mime serve` (a child
-//! process) is the home host; `mime relay-serve` runs as a child of a fake
-//! `ssh`, so its standard input and output are the link; `mime relay` runs in
-//! the test process as the VM's host; the VMs' vsock is a Unix socket.
+//! The relay, on one machine standing in for two hosts, all in the test
+//! process (so the tests run on the host runner, with no binary beside them):
+//! `mime serve` is the home host; `relay-serve` runs on one end of an
+//! in-memory stream standing in for the SSH link; `mime relay` runs on the
+//! other, as the VM's host; the VMs' vsock is a Unix socket.
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::fd::AsFd;
-use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use mime::proto::{Channel, Config, Request};
 use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 
 const B_VM: &str = "b0b0b0b0";
 const NAME: &str = "inst";
 
 struct Home {
     dir: PathBuf,
-    child: Child,
+    task: tokio::task::JoinHandle<std::io::Result<()>>,
 }
 
 impl Drop for Home {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        if let Ok(pid) = std::fs::read_to_string(self.dir.join("ssh.pid")) {
-            let _ = Command::new("kill").arg(pid.trim()).status();
-        }
+        self.task.abort();
         let _ = std::fs::remove_dir_all(&self.dir);
     }
+}
+
+fn spawn_serve(dir: &Path) -> tokio::task::JoinHandle<std::io::Result<()>> {
+    let (state, run) = (dir.join("state"), dir.join("run").join(NAME));
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::create_dir_all(&run).unwrap();
+    tokio::spawn(mime::serve::serve_with(
+        mime::serve::Paths {
+            state,
+            run,
+            viewer_group: None,
+        },
+        mime::serve::Options {
+            relay_group: None,
+            home_host: Some("home".into()),
+        },
+    ))
 }
 
 impl Home {
@@ -43,32 +57,23 @@ impl Home {
     fn relay_sock(&self) -> PathBuf {
         self.run().join(NAME).join(mime::RELAY)
     }
-    fn start(&mut self) {
-        let (state, run) = (self.dir.join("state"), self.run().join(NAME));
-        std::fs::create_dir_all(&state).unwrap();
-        std::fs::create_dir_all(&run).unwrap();
-        self.child = Command::new(env!("CARGO_BIN_EXE_mime"))
-            .args(["serve", "--home-host", "home", "--state"])
-            .arg(&state)
-            .arg("--run")
-            .arg(&run)
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
+    async fn ready(&self) {
         for _ in 0..500 {
             if self.control().exists() && self.relay_sock().exists() {
                 return;
             }
-            std::thread::sleep(Duration::from_millis(10));
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
         panic!("mime serve didn't start");
     }
-    fn restart(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+    /// Stops the service and starts it again on the same directories.
+    async fn restart(&mut self) {
+        self.task.abort();
+        let _ = (&mut self.task).await;
         let _ = std::fs::remove_file(self.control());
         let _ = std::fs::remove_file(self.relay_sock());
-        self.start();
+        self.task = spawn_serve(&self.dir);
+        self.ready().await;
     }
     fn records(&self) -> Vec<Value> {
         let mut lines = Vec::new();
@@ -84,13 +89,15 @@ impl Home {
     }
 }
 
-fn home(name: &str) -> Home {
+async fn home(name: &str) -> Home {
     let dir = std::env::temp_dir().join(format!("mime-relay-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let child = Command::new("true").spawn().unwrap();
-    let mut h = Home { dir, child };
-    h.start();
+    let h = Home {
+        task: spawn_serve(&dir),
+        dir,
+    };
+    h.ready().await;
     h
 }
 
@@ -144,15 +151,21 @@ fn attach_remote(h: &Home, vm: &str, host: &str) -> Value {
     control(h, req)
 }
 
-/// A relay for `host`, in this process, whose "ssh" runs `relay-serve` here.
+/// A relay for `host`, in this process, whose link is an in-memory stream to
+/// a `relay-serve` for that host.
 struct Remote {
     dir: PathBuf,
     task: tokio::task::JoinHandle<std::io::Result<()>>,
+    /// The `relay-serve` at the other end of the current link.
+    serve: Arc<Mutex<Option<tokio::task::AbortHandle>>>,
 }
 
 impl Drop for Remote {
     fn drop(&mut self) {
         self.task.abort();
+        if let Some(s) = self.serve.lock().unwrap().take() {
+            s.abort();
+        }
     }
 }
 
@@ -163,33 +176,45 @@ impl Remote {
     fn vm_sock(&self, vm: &str) -> PathBuf {
         self.dir.join(format!("{vm}.sock"))
     }
+    /// Kills the link: its far end goes, as if ssh had died.
+    fn kill_link(&self) {
+        self.serve.lock().unwrap().take().unwrap().abort();
+    }
 }
 
 async fn remote(h: &Home, host: &str) -> Remote {
     let dir = h.dir.join(format!("remote-{host}"));
     std::fs::create_dir_all(&dir).unwrap();
-    let ssh = dir.join("ssh");
-    std::fs::write(
-        &ssh,
-        format!(
-            "#!/bin/sh\necho $$ > {pid}\nexec {mime} relay-serve --instance {NAME} --host {host} --run {run}\n",
-            pid = h.dir.join("ssh.pid").display(),
-            mime = env!("CARGO_BIN_EXE_mime"),
-            run = h.run().display(),
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let serve: Arc<Mutex<Option<tokio::task::AbortHandle>>> = Arc::default();
+    let connect: mime::relay::Connect = {
+        let (serve, host, sock) = (serve.clone(), host.to_string(), h.relay_sock());
+        Arc::new(move || {
+            let (serve, host, sock) = (serve.clone(), host.clone(), sock.clone());
+            Box::pin(async move {
+                let (near, far) = tokio::io::duplex(1 << 20);
+                let (read, write) = tokio::io::split(near);
+                let (far_read, far_write) = tokio::io::split(far);
+                let task = tokio::spawn(mime::relay::relay_serve(far_read, far_write, sock, host));
+                *serve.lock().unwrap() = Some(task.abort_handle());
+                Ok(mime::relay::Transport {
+                    read: Box::new(read),
+                    write: Box::new(write),
+                    guard: Box::new(()),
+                })
+            })
+        })
+    };
     let opts = mime::relay::Options {
+        connect: Some(connect),
         instance: NAME.into(),
         to: "mime-relay@home".into(),
         key: None,
-        ssh: ssh.to_string_lossy().into_owned(),
+        ssh: String::new(),
         ssh_options: Vec::new(),
         run: dir.join("run").join(NAME),
     };
     let task = tokio::spawn(mime::relay::relay(opts));
-    let r = Remote { dir, task };
+    let r = Remote { dir, task, serve };
     for _ in 0..500 {
         if r.control().exists() {
             break;
@@ -240,7 +265,7 @@ fn question() -> Value {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_vm_on_another_host_sends_and_receives_through_its_relay() {
-    let h = home("ok");
+    let h = home("ok").await;
     assert_eq!(attach_remote(&h, B_VM, "b")["ok"], true);
     let ls = control(&h, json!({"op": "ls"}));
     assert_eq!(ls["vms"][0]["host"], "b", "{ls}");
@@ -287,7 +312,7 @@ async fn a_vm_on_another_host_sends_and_receives_through_its_relay() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_relay_for_another_host_is_refused_and_recorded() {
-    let h = home("wrong");
+    let h = home("wrong").await;
     attach_remote(&h, B_VM, "b");
     let c = remote(&h, "c").await;
     attach_to_relay(&c, B_VM);
@@ -310,7 +335,7 @@ async fn a_relay_for_another_host_is_refused_and_recorded() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_vm_not_attached_is_refused() {
-    let h = home("none");
+    let h = home("none").await;
     let b = remote(&h, "b").await;
     attach_to_relay(&b, "dead0000");
     wait_link(&b, "dead0000").await;
@@ -338,7 +363,7 @@ async fn a_vm_not_attached_is_refused() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_relay_socket_takes_open_and_nothing_else() {
-    let h = home("sock");
+    let h = home("sock").await;
     attach_remote(&h, B_VM, "b");
     for req in [
         json!({"op": "log"}),
@@ -397,7 +422,7 @@ async fn the_relay_socket_takes_open_and_nothing_else() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn killing_the_link_drops_connections_and_the_relay_reconnects() {
-    let h = home("kill");
+    let h = home("kill").await;
     attach_remote(&h, B_VM, "b");
     let r = remote(&h, "b").await;
     attach_to_relay(&r, B_VM);
@@ -410,14 +435,7 @@ async fn killing_the_link_drops_connections_and_the_relay_reconnects() {
         call_with(&sock, &json!({"op": "wait", "after": "zzzz"}), None)
     });
     tokio::time::sleep(Duration::from_millis(500)).await;
-    let pid = std::fs::read_to_string(h.dir.join("ssh.pid")).unwrap();
-    assert!(
-        Command::new("kill")
-            .arg(pid.trim())
-            .status()
-            .unwrap()
-            .success()
-    );
+    r.kill_link();
     assert_eq!(waiting.await.unwrap(), None, "dropped, with no answer");
 
     // The next send goes through, once it's back.
@@ -442,10 +460,10 @@ async fn killing_the_link_drops_connections_and_the_relay_reconnects() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn remote_attachments_survive_a_restart_and_detach_removes_them() {
-    let mut h = home("restart");
+    let mut h = home("restart").await;
     attach_remote(&h, B_VM, "b");
     attach_remote(&h, "b0b0b0b1", "b");
-    h.restart();
+    h.restart().await;
     let ls = control(&h, json!({"op": "ls"}));
     assert_eq!(ls["vms"].as_array().unwrap().len(), 2, "{ls}");
     assert_eq!(ls["vms"][0]["host"], "b");
@@ -457,14 +475,14 @@ async fn remote_attachments_survive_a_restart_and_detach_removes_them() {
         control(&h, json!({"op": "detach", "vm": B_VM}))["attached"],
         true
     );
-    h.restart();
+    h.restart().await;
     let ls = control(&h, json!({"op": "ls"}));
     assert_eq!(ls["vms"].as_array().unwrap().len(), 1, "{ls}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn line_and_connection_limits_hold_over_the_relay() {
-    let h = home("limits");
+    let h = home("limits").await;
     attach_remote(&h, B_VM, "b");
     let r = remote(&h, "b").await;
     attach_to_relay(&r, B_VM);
@@ -476,87 +494,145 @@ async fn line_and_connection_limits_hold_over_the_relay() {
     assert!(resp.is_none_or(|v| v["ok"] == false));
     assert_eq!(control(&h, json!({"op": "inbox"}))["messages"], json!([]));
 
-    // relay-serve on its own, as a child: a long data frame, and the cap.
-    let mut child = tokio_child(&h);
+    // relay-serve on its own, over a stream: a long data frame, and the cap.
+    let mut f = Frames::new(&h);
     let long = "x".repeat(mime::proto::VM_LINE_LIMIT + 1);
-    child.send(json!({"op": "open", "conn": 1, "vm": B_VM}));
-    child.send(json!({"op": "data", "conn": 1, "line": long}));
-    let f = child.recv();
-    assert_eq!(f["op"], "data");
-    assert!(f["line"].as_str().unwrap().contains("too long"), "{f}");
-    assert_eq!(child.recv()["op"], "close");
+    f.send(json!({"op": "open", "conn": 1, "vm": B_VM})).await;
+    f.send(json!({"op": "data", "conn": 1, "line": long})).await;
+    let got = f.recv().await;
+    assert_eq!(got["op"], "data");
+    assert!(got["line"].as_str().unwrap().contains("too long"), "{got}");
+    assert_eq!(f.recv().await["op"], "close");
+
+    // One request line per connection: a second ends it.
+    f.send(json!({"op": "open", "conn": 2, "vm": B_VM})).await;
+    let wait = json!({"op": "wait"}).to_string();
+    f.send(json!({"op": "data", "conn": 2, "line": wait})).await;
+    f.send(json!({"op": "data", "conn": 2, "line": wait})).await;
+    let got = f.recv().await;
+    assert_eq!(got["conn"], 2);
+    assert!(
+        got["line"].as_str().unwrap().contains("one request"),
+        "{got}"
+    );
+    assert_eq!(f.recv().await["op"], "close");
 
     for conn in 10..10 + mime::RELAY_CONNS_PER_VM as u64 {
-        child.send(json!({"op": "open", "conn": conn, "vm": B_VM}));
-        child.send(json!({"op": "data", "conn": conn, "line": json!({"op": "wait"}).to_string()}));
+        f.send(json!({"op": "open", "conn": conn, "vm": B_VM}))
+            .await;
+        f.send(json!({"op": "data", "conn": conn, "line": wait}))
+            .await;
     }
-    std::thread::sleep(Duration::from_millis(500));
-    child.send(json!({"op": "open", "conn": 99, "vm": B_VM}));
-    let f = child.recv();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    f.send(json!({"op": "open", "conn": 99, "vm": B_VM})).await;
+    let got = f.recv().await;
     assert_eq!(
-        (f["op"].as_str(), f["conn"].as_u64()),
+        (got["op"].as_str(), got["conn"].as_u64()),
         (Some("data"), Some(99)),
-        "{f}"
+        "{got}"
     );
-    assert!(f["line"].as_str().unwrap().contains("most"), "{f}");
-    assert_eq!(child.recv()["op"], "close");
+    assert!(got["line"].as_str().unwrap().contains("most"), "{got}");
+    assert_eq!(f.recv().await["op"], "close");
     // Closing one makes room.
-    child.send(json!({"op": "close", "conn": 10}));
-    std::thread::sleep(Duration::from_millis(300));
-    child.send(json!({"op": "open", "conn": 100, "vm": B_VM}));
-    child.send(json!({"op": "data", "conn": 100, "line": json!({"op": "types"}).to_string()}));
-    let f = child.recv();
-    assert_eq!(f["conn"], 100, "{f}");
-    assert!(f["line"].as_str().unwrap().contains("\"ok\":true"), "{f}");
+    f.send(json!({"op": "close", "conn": 10})).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    f.send(json!({"op": "open", "conn": 100, "vm": B_VM})).await;
+    f.send(json!({"op": "data", "conn": 100, "line": json!({"op": "types"}).to_string()}))
+        .await;
+    let got = f.recv().await;
+    assert_eq!(got["conn"], 100, "{got}");
+    assert!(
+        got["line"].as_str().unwrap().contains("\"ok\":true"),
+        "{got}"
+    );
 }
 
-struct Serve {
-    child: Child,
-    out: BufReader<std::process::ChildStdout>,
+/// The frames of a `relay-serve` for host b, over a stream.
+struct Frames {
+    w: tokio::io::WriteHalf<tokio::io::DuplexStream>,
+    r: tokio::io::BufReader<tokio::io::ReadHalf<tokio::io::DuplexStream>>,
+    task: tokio::task::JoinHandle<std::io::Result<()>>,
 }
 
-impl Serve {
-    fn send(&mut self, v: Value) {
-        let stdin = self.child.stdin.as_mut().unwrap();
-        writeln!(stdin, "{v}").unwrap();
-        stdin.flush().unwrap();
+impl Frames {
+    fn new(h: &Home) -> Frames {
+        let (near, far) = tokio::io::duplex(1 << 20);
+        let (r, w) = tokio::io::split(near);
+        let (fr, fw) = tokio::io::split(far);
+        let task = tokio::spawn(mime::relay::relay_serve(fr, fw, h.relay_sock(), "b".into()));
+        Frames {
+            w,
+            r: tokio::io::BufReader::new(r),
+            task,
+        }
     }
-    fn recv(&mut self) -> Value {
+    async fn send(&mut self, v: Value) {
+        self.w.write_all(format!("{v}\n").as_bytes()).await.unwrap();
+    }
+    async fn recv(&mut self) -> Value {
         let mut l = String::new();
-        self.out.read_line(&mut l).unwrap();
+        tokio::time::timeout(Duration::from_secs(10), self.r.read_line(&mut l))
+            .await
+            .expect("no frame")
+            .unwrap();
         serde_json::from_str(&l).unwrap_or_else(|e| panic!("{e}: {l:?}"))
     }
 }
 
-impl Drop for Serve {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-fn tokio_child(h: &Home) -> Serve {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_mime"))
-        .args(["relay-serve", "--instance", NAME, "--host", "b", "--run"])
-        .arg(h.run())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let out = BufReader::new(child.stdout.take().unwrap());
-    Serve { child, out }
-}
-
 #[tokio::test(flavor = "multi_thread")]
-async fn relay_serve_exits_when_its_input_closes() {
-    let h = home("exit");
-    let mut s = tokio_child(&h);
-    s.child.stdin.take();
-    for _ in 0..100 {
-        if s.child.try_wait().unwrap().is_some() {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(50));
+async fn relay_serve_ends_its_connections_when_its_input_closes() {
+    let h = home("exit").await;
+    attach_remote(&h, B_VM, "b");
+    let mut f = Frames::new(&h);
+    f.send(json!({"op": "open", "conn": 1, "vm": B_VM})).await;
+    f.send(json!({"op": "data", "conn": 1, "line": json!({"op": "wait"}).to_string()}))
+        .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    f.w.shutdown().await.unwrap();
+    let r = tokio::time::timeout(Duration::from_secs(5), f.task).await;
+    assert!(r.is_ok(), "relay-serve didn't end");
+}
+
+/// `--home-host` and an attach naming the same host: the VM is the service's
+/// own, bound here, not remote.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_home_hosts_name_makes_an_attach_local() {
+    let h = home("homename").await;
+    let control = h.control();
+    let (is_home, other) = tokio::task::spawn_blocking(move || {
+        (
+            mime::client::is_home(&control, "home").unwrap(),
+            mime::client::is_home(&control, "b").unwrap(),
+        )
+    })
+    .await
+    .unwrap();
+    assert!(is_home && !other);
+}
+
+/// The VM is the untrusted party at the relay: past the cap, it's refused
+/// there, before anything crosses the link.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_relay_caps_a_vms_connections_itself() {
+    let h = home("relaycap").await;
+    attach_remote(&h, B_VM, "b");
+    let r = remote(&h, "b").await;
+    attach_to_relay(&r, B_VM);
+    wait_link(&r, B_VM).await;
+    let mut held = Vec::new();
+    for _ in 0..mime::RELAY_CONNS_PER_VM {
+        let s = UnixStream::connect(r.vm_sock(B_VM)).unwrap();
+        (&s).write_all(b"{\"op\":\"wait\"}\n").unwrap();
+        held.push(s);
     }
-    panic!("relay-serve didn't exit");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let resp = vm(&r.vm_sock(B_VM), json!({"op": "types"})).await.unwrap();
+    assert_eq!(resp["ok"], false, "{resp}");
+    assert!(resp["error"].as_str().unwrap().contains("most"), "{resp}");
+    drop(held);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(
+        vm(&r.vm_sock(B_VM), json!({"op": "types"})).await.unwrap()["ok"],
+        true
+    );
 }

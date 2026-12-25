@@ -14,7 +14,7 @@ Group=mime
 # remote hosts' keys. It opens connections for VMs attached on a host, nothing
 # else. Same for it.
 SupplementaryGroups={{ mime_viewer_group }} mime-relay
-ExecStart=/usr/local/bin/mime serve --state /var/lib/mime/%i --run /run/mime/%i --viewer-group {{ mime_viewer_group }} --relay-group mime-relay{% if mime_home_host != '' %} --home-host {{ mime_home_host }}{% endif %}
+ExecStart=/usr/local/bin/mime serve --state /var/lib/mime/%i --run /run/mime/%i --viewer-group {{ mime_viewer_group }} --relay-group mime-relay --home-host {{ mime_home_host }}
 
 Restart=on-failure
 
@@ -24,8 +24,8 @@ Restart=on-failure
 StateDirectory=mime/%i
 StateDirectoryMode=0750
 RuntimeDirectory=mime/%i
-# 0711: the viewer group can reach viewer.sock, and mime-relay relay.sock; the control socket (0600) and
-# vms/ (0700) stay mime's.
+# 0711: the viewer group can reach viewer.sock, and mime-relay relay.sock;
+# the control socket (0600) and vms/ (0700) stay mime's.
 RuntimeDirectoryMode=0711
 RuntimeDirectoryPreserve=yes
 

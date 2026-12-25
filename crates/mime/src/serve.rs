@@ -69,6 +69,16 @@ pub fn hostname() -> String {
         .unwrap_or_default()
 }
 
+struct Listeners(Vec<AbortHandle>);
+
+impl Drop for Listeners {
+    fn drop(&mut self) {
+        for t in &self.0 {
+            t.abort();
+        }
+    }
+}
+
 /// Binds `path` afresh, for its owner and `group`, read and write.
 fn bind(path: &std::path::Path, mode: u32, group: Option<u32>) -> io::Result<UnixListener> {
     match fs::remove_file(path) {
@@ -108,9 +118,12 @@ pub async fn serve_with(paths: Paths, options: Options) -> io::Result<()> {
         Some(g) => bind(&relay, 0o660, Some(g))?,
         None => bind(&relay, 0o600, None)?,
     };
+    // The relay and viewer sockets stop with the service, if it's run in a
+    // task that ends (tests do).
+    let mut listeners = Listeners(Vec::new());
     {
         let bus = bus.clone();
-        tokio::spawn(async move {
+        let task = tokio::spawn(async move {
             loop {
                 match relays.accept().await {
                     Ok((stream, _)) => {
@@ -124,6 +137,7 @@ pub async fn serve_with(paths: Paths, options: Options) -> io::Result<()> {
                 }
             }
         });
+        listeners.0.push(task.abort_handle());
     }
     if let Some(group) = paths.viewer_group {
         let viewer = paths.run.join(crate::VIEWER);
@@ -133,7 +147,7 @@ pub async fn serve_with(paths: Paths, options: Options) -> io::Result<()> {
             viewer.display()
         );
         let bus = bus.clone();
-        tokio::spawn(async move {
+        let task = tokio::spawn(async move {
             loop {
                 match viewers.accept().await {
                     Ok((stream, _)) => {
@@ -147,6 +161,7 @@ pub async fn serve_with(paths: Paths, options: Options) -> io::Result<()> {
                 }
             }
         });
+        listeners.0.push(task.abort_handle());
     }
     fd::notify("READY=1", None)?;
     eprintln!(
@@ -647,7 +662,9 @@ impl Bus {
     }
 
     /// Stops listening for `vm`. Its messages stay in the record, and in its
-    /// inbox. Returns whether it was attached.
+    /// inbox. Returns whether it was attached. Connections already open (a
+    /// remote VM's, through the relay socket, too) finish: each is one
+    /// request, so they end soon, and nothing new is accepted for it.
     pub fn detach(&self, vm: &str) -> bool {
         let old = self.vms.lock().unwrap().remove(vm);
         if config::is_vm_id(vm) {

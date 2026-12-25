@@ -333,7 +333,10 @@ socket goes to a relay instead of `mime@NAME`:
   `AttachRemote { vm, host, config }` with no socket: mime records that VM is attached on HOST, in
   `/run/mime/NAME/vms/<id>.remote.json`, so it survives a restart and goes at reboot. `ls` shows each
   remote VM's host (the first column set is VM, ROLE, HOST); `detach` works for both. `mime serve
-  --home-host NAME` says what the home host is called (default: its hostname).
+  --home-host NAME` says what the home host is called (default: its hostname; Ansible always sets it,
+  to the inventory hostname). **It must be the name regisseur calls its home host:** an attach naming
+  it binds the VM here, and any other name is taken as a remote host's, so nothing would listen for
+  the VM.
 - **`relay.sock`**, `/run/mime/NAME/relay.sock`, mode 0660, for the group of `mime serve
   --relay-group`, takes one request, `{"op": "open", "vm": V, "host": H}`. mime answers `{"ok":
   true}` if V is attached on H and has fewer than 16 connections open, and the stream is then V's own

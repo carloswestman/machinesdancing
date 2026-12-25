@@ -26,6 +26,8 @@ mime_relay_to: ""
 mime_relay_keys: {}
 mime_relay_known_hosts: ""
 
-# This host's name, as the instances' regisseurs call it, if it isn't its
-# hostname (`mime serve --home-host`).
-mime_home_host: ""
+# This host's name, as `mime attach --host` names it. It must be the name the
+# instances' regisseurs call this host (their `[[hosts]]` name, the inventory
+# hostname): an attach naming it binds the VM here; any other name is taken as
+# another host's.
+mime_home_host: "{{ inventory_hostname }}"

@@ -349,6 +349,7 @@ async fn run(cli: Cli) -> io::Result<ExitCode> {
                 key,
                 ssh,
                 ssh_options: ssh_option,
+                connect: None,
             };
             tokio::select! {
                 r = mime::relay::relay(opts) => r?,
@@ -554,8 +555,7 @@ async fn attach(
     };
     if let Some(host) = host {
         // The service knows which host is its own.
-        let r = call(instance, &Request::Ls).await?;
-        if r["home"].as_str() != Some(host.as_str()) {
+        if !mime::client::is_home(&control(instance)?, &host)? {
             let req = Request::AttachRemote {
                 vm: vm.into(),
                 host,
