@@ -300,3 +300,28 @@ test("the picker counts what waits for you in each other instance, and leaves ou
   assert.deepEqual(pickerCounts(lists, "beta"), { alpha: 1 });
   assert.deepEqual(pickerCounts({ alpha: [], beta: undefined }, "gamma"), {});
 });
+
+test("moments: just now, minutes ago, the time of day, the day and time", async () => {
+  const { moment, momentParts, fullTime } = await import("./model.ts");
+  const now = Date.UTC(2026, 11, 25, 15, 30, 0);
+  const ago = (ms: number) => now - ms;
+  assert.equal(moment(ago(5_000), now), "just now");
+  assert.equal(moment(ago(59_000), now), "just now");
+  assert.equal(moment(ago(61_000), now), "1 min ago");
+  assert.equal(moment(ago(59 * 60_000), now), "59 min ago");
+  assert.equal(moment(Date.UTC(2026, 11, 25, 14, 3, 9), now), "14:03");
+  assert.equal(moment(new Date(Date.UTC(2026, 11, 24, 14, 3)).toISOString(), now), "Dec 24, 14:03");
+  assert.equal(moment(Date.UTC(2026, 11, 23, 9, 5), now), "Dec 23, 09:05");
+  assert.equal(moment(ago(-5000), now), "just now");
+  assert.equal(moment("nonsense", now), "");
+  assert.equal(momentParts(Date.UTC(2026, 11, 25, 14, 3), now).clock, true);
+  assert.equal(fullTime(Date.UTC(2026, 11, 23, 14, 3, 5)), "2026-12-23 14:03:05 UTC");
+});
+
+test("in a replay, moments count from the moment watched", async () => {
+  const { moment } = await import("./model.ts");
+  const watched = Date.UTC(2026, 0, 15, 12, 10);
+  assert.equal(moment(Date.UTC(2026, 0, 15, 12, 5), watched), "5 min ago");
+  // The wall clock is far later, but isn't what counts.
+  assert.equal(moment(Date.UTC(2026, 0, 15, 12, 5), Date.UTC(2026, 11, 25)), "Jan 15, 12:05");
+});

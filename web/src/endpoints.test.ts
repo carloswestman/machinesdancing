@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { BarreLine } from "./graph.ts";
-import { DEFAULT_SORT, RECENT_LINES, Tally, ago, bytesWord, clickSort, coversWindow, linesOf, sortRows, sparkPoints, type Counted } from "./endpoints.ts";
+import { DEFAULT_SORT, RECENT_LINES, Tally, bytesWord, clickSort, coversWindow, linesOf, sortRows, sparkPoints, type Counted } from "./endpoints.ts";
 
 const H = 3600_000;
 const NOW = Date.UTC(2026, 0, 15, 12);
@@ -124,10 +124,6 @@ test("when lines alone are enough", () => {
 });
 
 test("words and lines", () => {
-  assert.equal(ago(NOW - 3000, NOW), "just now");
-  assert.equal(ago(NOW - 5 * 60_000, NOW), "5 min ago");
-  assert.equal(ago(NOW - 3 * H, NOW), "3 h ago");
-  assert.equal(ago(NOW - 50 * H, NOW), "2 d ago");
   assert.equal(bytesWord(512), "512 B");
   assert.equal(bytesWord(1500), "1.5 kB");
   assert.equal(bytesWord(3_200_000), "3.2 MB");

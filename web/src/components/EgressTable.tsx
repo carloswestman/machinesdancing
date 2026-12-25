@@ -4,11 +4,11 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useEgress, useEgressCounts, useGraphVersion, type Live } from "../hooks.ts";
-import { DEFAULT_SORT, Tally, WINDOWS, ago, bytesWord, clickSort, coversWindow, linesOf, sortRows, sparkPoints, windowById, type Row, type Sort, type SortKey, type WindowId } from "../endpoints.ts";
+import { DEFAULT_SORT, Tally, WINDOWS, bytesWord, clickSort, coversWindow, linesOf, sortRows, sparkPoints, windowById, type Row, type Sort, type SortKey, type WindowId } from "../endpoints.ts";
 import { isBarreRefusal, type BarreLine } from "../graph.ts";
 import { barreReason, barreTarget } from "../model.ts";
 import { chart } from "../style/tokens.ts";
-import { MEANING, Notice, Scroll, cn, time } from "./ui.tsx";
+import { MEANING, Moment, Notice, Scroll, cn } from "./ui.tsx";
 
 /** The lines of barre's, as text: nothing a VM wrote is anything but text here. */
 export function EgressList({ lines, empty }: { lines: BarreLine[]; empty: string }) {
@@ -29,7 +29,7 @@ export function EgressList({ lines, empty }: { lines: BarreLine[]; empty: string
                 <span className="font-mono">{barreTarget(l)}</span>
                 {barreReason(l) ? <span className="text-muted"> · {barreReason(l)}</span> : null}
               </span>
-              <span className="shrink-0 font-mono text-xs text-muted">{time(typeof l.at === "string" ? l.at : undefined)}</span>
+              <Moment at={typeof l.at === "string" ? l.at : undefined} className="shrink-0 font-mono text-xs text-muted" />
             </li>
           );
         })}
@@ -126,7 +126,7 @@ export function EndpointTable({ rows, lines, now, hub, empty }: { rows: Row[]; l
                   <td className="px-1 py-1.5 text-right font-mono">{r.connections}</td>
                   <td className={cn("px-1 py-1.5 text-right font-mono", r.refusals > 0 && MEANING.refused.text)}>{r.refusals}</td>
                   {bytes && <td className="px-1 py-1.5 text-right font-mono">{r.bytes === undefined ? <span className="text-muted">–</span> : bytesWord(r.bytes)}</td>}
-                  <td className="whitespace-nowrap px-1 py-1.5 text-right text-xs text-muted">{ago(r.last, now)}</td>
+                  <td className="whitespace-nowrap px-1 py-1.5 text-right text-xs text-muted"><Moment at={r.last} now={now} /></td>
                   {hub && <td className="px-1 py-1.5 text-right font-mono">{r.agents.length}</td>}
                 </tr>
                 {isOpen && (

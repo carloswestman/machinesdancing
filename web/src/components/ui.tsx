@@ -1,6 +1,6 @@
-import type { ReactNode } from "react";
+import { createContext, memo, useContext, type ReactNode } from "react";
 import * as ScrollArea from "@radix-ui/react-scroll-area";
-import { safeUrl, type Attention } from "../model.ts";
+import { fullTime, momentParts, safeUrl, type Attention } from "../model.ts";
 
 export function cn(...parts: (string | false | null | undefined)[]): string {
   return parts.filter(Boolean).join(" ");
@@ -66,6 +66,24 @@ export function Notice({ kind, title, children }: { kind: "blocked" | "refused";
     </div>
   );
 }
+
+/** The moment watched, renewed at most every 30 s (the page's clock, or the past's). Absent: the wall clock. */
+export const WatchedNow = createContext<number | undefined>(undefined);
+
+/** One moment: "just now", "N min ago", "14:03" or "Dec 23, 14:03", with the full time (UTC) as its title. `utc` adds " UTC" to a clock time. */
+export const Moment = memo(function Moment({ at, now, utc, className }: { at?: string | number; now?: number; utc?: boolean; className?: string }) {
+  const ctx = useContext(WatchedNow);
+  if (at === undefined || at === "" || at === 0) return null;
+  const p = momentParts(at, now ?? ctx ?? Date.now());
+  if (!p.text) return null;
+  const t = typeof at === "number" ? new Date(at).toISOString() : at;
+  return (
+    <time dateTime={t} title={fullTime(at)} className={className}>
+      {p.text}
+      {utc && p.clock ? " UTC" : ""}
+    </time>
+  );
+});
 
 /** The time of day, in UTC like every time on the page. */
 export function time(at?: string): string {

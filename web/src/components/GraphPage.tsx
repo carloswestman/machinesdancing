@@ -16,7 +16,7 @@ import { AskUnder } from "./Actions.tsx";
 import { AgentRow, type RowData } from "./AgentRow.tsx";
 import { EgressTable } from "./EgressTable.tsx";
 import { Marks, TimeBar } from "./TimeBar.tsx";
-import { Link, MEANING, Notice, Scroll, cn, time } from "./ui.tsx";
+import { Link, MEANING, Moment, Notice, Scroll, cn } from "./ui.tsx";
 
 function useWide(): boolean {
   const q = "(min-width: 1024px)";
@@ -176,7 +176,7 @@ function GraphList({ graph, selected, onSelect, now }: { graph: GraphStore; sele
               const edges = (["human", "system", "barre"] as Hub[])
                 .map((h) => graph.edges.get(`${n.vm}|${h}`))
                 .filter((e): e is Edge => !!e && (graph.count(e, now) > 0 || graph.marked(e.lastRefusal, now)))
-                .map((e) => ({ id: e.id, vm: e.vm, hub: e.hub, count: graph.count(e, now), refused: graph.marked(e.lastRefusal, now) }));
+                .map((e) => ({ id: e.id, vm: e.vm, hub: e.hub, ...graph.counts(e, now), marked: graph.marked(e.lastRefusal, now) }));
               const waited = n.state === "question" && n.question?.at !== undefined ? Math.max(0, now - n.question.at) : undefined;
               const row: RowData = { lead: !!agentLook(n).tag, ticket: n.ticket, vm: n.vm, id: n.id, state: n.state, waited: waited === undefined ? undefined : formatWait(waited), wakeFailing: n.wakeFailing ? n.wakeFailing.error : undefined, parked: n.parked ? { since: n.parked.since !== undefined ? formatWait(Math.max(0, now - n.parked.since)) : undefined, reason: n.parked.reason } : undefined, reason: n.reason, checked: graph.nodeRefusal(n, now), edges, selected: same(selected, sel) ? "node" : edges.find((e) => same(selected, { edge: e.id, vm: e.vm, hub: e.hub }))?.id };
               return <AgentRow key={n.id} row={row} onSelect={onSelect} />;
@@ -315,7 +315,7 @@ function AgentSummary({ id, node, live, now, hosts }: { id: string; node?: Agent
           <ul className="space-y-0.5 text-sm">
             {events.map((e) => (
               <li key={e.key} className="flex min-w-0 items-baseline gap-2">
-                <span className="shrink-0 font-mono text-xs text-muted">{time(e.at)}</span>
+                <Moment at={e.at} className="shrink-0 font-mono text-xs text-muted" />
                 <span className="min-w-0 truncate" title={e.title}>
                   {e.title}
                 </span>
@@ -375,7 +375,7 @@ function EdgeSummary({ id, vm, hub, live }: { id: string; vm: string; hub: Hub; 
           <dt className="text-muted">Messages</dt>
           <dd className="font-mono">{count}</dd>
           <dt className="text-muted">Last</dt>
-          <dd>{last ? <><span className="chip !py-0">{last.type}</span> <span className="font-mono text-xs text-muted">{time(last.at)}</span></> : <span className="text-muted">none</span>}</dd>
+          <dd>{last ? <><span className="chip !py-0">{last.type}</span> <Moment at={last.at} className="font-mono text-xs text-muted" /></> : <span className="text-muted">none</span>}</dd>
         </dl>
       )}
       {d.openable && (
