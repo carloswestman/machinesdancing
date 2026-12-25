@@ -27,13 +27,32 @@ const PROMPT_LIMIT: usize = 100 << 10;
 const RETRY: u64 = 300;
 /// Where a turn's wrapper records its pid in the VM (/run is cleared at boot,
 /// as the VM's processes are).
+/// How many times ending the old turn is tried, and the pause between.
+const END_TRIES: u32 = 3;
+#[cfg(not(test))]
+const END_PAUSE: Duration = Duration::from_secs(3);
+#[cfg(test)]
+const END_PAUSE: Duration = Duration::from_millis(50);
 pub const TURN_PID: &str = "/run/agent-turn.pid";
-/// What ends the turn that pid belongs to: its process group, TERM then KILL.
-pub const END_TURN: &str = "f=/run/agent-turn.pid; [ -s \"$f\" ] || exit 0; p=$(cat \"$f\"); \
-[ -d \"/proc/$p\" ] || exit 0; g=$(awk '{print $5}' \"/proc/$p/stat\"); \
-kill -TERM -- \"-$g\" 2>/dev/null; \
-for i in $(seq 1 50); do [ -d \"/proc/$p\" ] || exit 0; sleep 0.2; done; \
-kill -KILL -- \"-$g\" 2>/dev/null; sleep 0.5; [ ! -d \"/proc/$p\" ]";
+/// What ends the turn that pid belongs to, and what the harness's user (its
+/// first argument) left: the turn's process group gets SIGTERM, then SIGKILL
+/// after 10 s, then every process of the user is killed (tools started in a
+/// group of their own, with setsid, are in none of the turn's). A zombie (state
+/// Z, not yet reaped by a parent that may be on the far side of a cut session)
+/// is gone. Exit 0 when nothing is left; 1, saying what is, if something is.
+pub const END_TURN: &str = r#"f=/run/agent-turn.pid
+[ -s "$f" ] || exit 0
+p=$(cat "$f")
+alive() { st=$(cat "/proc/$1/stat" 2>/dev/null) || return 1; st=${st##*) }; [ "${st%% *}" != Z ]; }
+alive "$p" || exit 0
+st=$(cat "/proc/$p/stat"); st=${st##*) }; set -- "$1" $st; g=$4
+kill -TERM "-$g" 2>/dev/null
+for i in $(seq 1 50); do alive "$p" || break; sleep 0.2; done
+alive "$p" && { kill -KILL "-$g" 2>/dev/null; sleep 0.5; }
+if [ -n "$1" ] && command -v pkill >/dev/null; then pkill -KILL -u "$1"; sleep 0.2; fi
+alive "$p" && { echo "turn $p is still there: $(cat /proc/$p/stat)" >&2; exit 1; }
+exit 0
+"#;
 /// How often an unreachable host is asked whether it answers again.
 #[cfg(not(test))]
 const HOST_POLL: Duration = Duration::from_secs(10);
@@ -522,30 +541,50 @@ impl Runner {
     /// that can't be reached is waited for; any other failure is said and
     /// the redo goes on (best effort: the VM may be gone). False if stopped.
     async fn end_old_turn(&mut self) -> bool {
-        let argv: Vec<String> = ["sh", "-c", END_TURN, "end-turn"]
+        let argv: Vec<String> = ["sh", "-c", END_TURN, "end-turn", &self.harness.user]
             .iter()
             .map(|s| s.to_string())
             .collect();
+        let mut tries = 0;
         loop {
             if self.stopped() {
                 return false;
             }
             match self.vm_host.exec(&self.agent.vm, &argv).await {
                 Ok(out) if out.code == Some(0) => return true,
+                // Something of the old turn is still alive: two harnesses
+                // must never run on one workspace, so try again, and if it
+                // won't end, the turn fails, visibly.
                 Ok(out) => {
+                    tries += 1;
                     eprintln!(
                         "regisseur: {}: ending the old turn: exit {:?}: {}",
                         self.agent.vm,
                         out.code,
                         out.stderr.trim()
                     );
-                    return true;
+                    if tries >= END_TRIES {
+                        self.blocked(
+                            "turn-failed",
+                            format!(
+                                "the previous turn couldn't be ended ({})",
+                                out.stderr.trim()
+                            ),
+                        );
+                        return false;
+                    }
+                    let mut stop = self.stop.clone();
+                    tokio::select! {
+                        _ = tokio::time::sleep(END_PAUSE) => {}
+                        _ = stopping(&mut stop) => return false,
+                    }
                 }
                 Err(e) if crate::host::unreachable(&e) => {
                     if !self.await_host().await {
                         return false;
                     }
                 }
+                // The VM is gone, or can't be run in: nothing to end.
                 Err(e) => {
                     eprintln!("regisseur: {}: ending the old turn: {e}", self.agent.vm);
                     return true;

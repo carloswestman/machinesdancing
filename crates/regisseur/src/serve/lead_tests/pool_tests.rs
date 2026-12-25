@@ -516,3 +516,20 @@ async fn a_turn_cut_by_a_dead_link_is_no_failure_and_is_redone_when_the_host_ans
     // The old turn was ended on the host before the redo.
     assert_eq!(lab.lines_of(&b, "end-turn.log").len(), 1);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_redo_never_starts_while_the_old_turn_cant_be_ended() {
+    let mut lab = Lab::with("pool-end-fails", 60, false, LONG, 5).await;
+    let b = lab.add_remote_host("second");
+    slots(&lab.dir.join("fake"), 2, 2);
+    slots(&b, 3, 0);
+    std::fs::write(lab.dir.join("cut-turn"), "").unwrap();
+    std::fs::write(b.join("end-fails"), "").unwrap();
+    let a = lab.worker("w-1").await;
+    // The turn was cut; the old one won't end: tried three times, then the
+    // agent is blocked, and no second harness ever ran.
+    lab.until_turn().await;
+    assert_eq!(lab.lines_of(&b, "end-turn.log").len(), 3);
+    assert!(!b.join("prompts/1").exists());
+    assert_eq!(lab.r.agents[&a].turns, 0);
+}

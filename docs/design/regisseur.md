@@ -575,7 +575,7 @@ for the tests.
     agent as it is: the turn isn't counted, isn't a failure and is no step toward a limit; it is redone, as
     a turn cut short, once the host's `jete ls` answers again (asked every 10 s) and after the old turn is ended: a turn runs under a wrapper that records its pid in the VM
 (`/run/agent-turn.pid`), and every redo, after a cut link or a regisseur restart, first runs one `jete exec` that
-sends the recorded process group SIGTERM, then SIGKILL after 10 s, and waits until it's gone. sshd ends a
+sends the recorded process group SIGTERM, then SIGKILL after 10 s, then kills every process of the harness user (tools in a group of their own), and waits until it is gone (a zombie is gone). If it can't be ended after three tries the agent is blocked, "the previous turn couldn't be ended", and no second harness runs. sshd ends a
 session with no pty without hanging up its command, so nothing else stops the first harness, which must not run
 beside its redo in the same workspace. The `pool` role's sshd drop-in (`ClientAliveInterval 5` x 3 for the
 `regisseur` user) still frees the far side's session.

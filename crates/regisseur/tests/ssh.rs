@@ -796,7 +796,7 @@ async fn over_a_real_sshd_a_turn_cut_by_a_dead_link_is_ended_by_the_redos_kill_s
     sshd.proxy.freeze(false);
     // Whether sshd's own keepalives ended the session or not, the turn may
     // still run there. The redo's first step ends it, and waits until it's gone.
-    let end: Vec<String> = ["sh", "-c", regisseur::runner::END_TURN, "end-turn"]
+    let end: Vec<String> = ["sh", "-c", regisseur::runner::END_TURN, "end-turn", ""]
         .iter()
         .map(|s| s.to_string())
         .collect();

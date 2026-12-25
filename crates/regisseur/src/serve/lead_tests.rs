@@ -84,7 +84,7 @@ case "$cmd" in
     case " ${*:1:$#-1} " in
       # The skills: a tar on standard input, to the directory after "skills".
       # Ending the old turn before a redo.
-      *"kill -TERM"*) echo "$2" >> "$d/end-turn.log"; exit 0 ;;
+      *"kill -TERM"*) echo "$2" >> "$d/end-turn.log"; if [ -e "$d/end-fails" ]; then echo "turn is still there" >&2; exit 1; fi; exit 0 ;;
       *" skills "*) echo "$*" >> "$d/skills.log"; mkdir -p "$d/skills/$2"; tar -x -C "$d/skills/$2"; exit $? ;;
       *" prepare "*) echo "$*" >> "$d/prepare.log"; exit 0 ;;
       # Bringing a branch up to main (lifecycle::UPDATE); its script says rev-parse too.
