@@ -1,0 +1,14 @@
+# The pool's facts, from the inventory (tests/pool_facts.yml runs this alone).
+# Facts are built with filters and loops, never as a JSON string: Ansible
+# 2.19 and later keep a string a string, so `{{ d | to_json }}` would be one.
+- name: Work out which host this is, and the others
+  ansible.builtin.set_fact:
+    md_is_home: "{{ inventory_hostname == md_home_name }}"
+    md_remote_hosts: "{{ groups['vm_hosts'] | difference([md_home_name]) | sort }}"
+    md_ssh_names: {}
+
+- name: Work out each host's name for SSH
+  ansible.builtin.set_fact:
+    md_ssh_names: "{{ md_ssh_names | combine({item: hostvars[item].md_ssh_host | default(hostvars[item].ansible_host | default(item))}) }}"
+  loop: "{{ groups['vm_hosts'] }}"
+
