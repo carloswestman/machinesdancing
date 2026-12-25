@@ -3,13 +3,13 @@
 // never the live instance, so the page doesn't mix the two.
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useEgress, useEvents, useGraphVersion, useMessages, useTicket, type Live, type Loaded } from "../hooks.ts";
+import { useEvents, useGraphVersion, useMessages, useTicket, type Live, type Loaded } from "../hooks.ts";
 import { CANT_WAKE, askable, endpoints, formatWait, isFinished, mergeMessages, openQuestions, related, safeUrl, type Message, type TicketEvent, type TicketList } from "../model.ts";
-import { STATE_WORD, hubLabel, same, type AgentNode, type Attention, type BarreLine, type Edge, type GraphStore, type Hub, type Selection } from "../graph.ts";
+import { STATE_WORD, hubLabel, same, type AgentNode, type Attention, type Edge, type GraphStore, type Hub, type Selection } from "../graph.ts";
 import { prLabel } from "../metrics.ts";
 import * as write from "../write.ts";
 import { go, pageHref, pushedSelection, setSearch, useSearch } from "../route.ts";
-import { addedSince, attentionKey, between, doingNow, egressSummary, lastEvents, parseSel, plainState, selParam, withSel } from "../summary.ts";
+import { addedSince, attentionKey, between, doingNow, lastEvents, parseSel, plainState, selParam, withSel } from "../summary.ts";
 import { GraphCanvas } from "./GraphCanvas.tsx";
 import { Chat } from "./Chat.tsx";
 import { AskUnder } from "./Actions.tsx";
@@ -387,62 +387,6 @@ function EdgeSummary({ id, vm, hub, live }: { id: string; vm: string; hub: Hub; 
   );
 }
 
-function EgressSummaryView({ vm, live, now }: { vm?: string; live: Live; now: number }) {
-  useGraphVersion(live.graph);
-  const g = live.graph;
-  const recent = useEgress(vm, live.ticks.mime, !live.past);
-  const fetched = recent.data?.lines;
-  const lines = useMemo(() => {
-    const byId = new Map<string, BarreLine>();
-    for (const l of [...(fetched ?? []), ...(vm ? g.egressOf(vm) : g.egressAll())]) byId.set(String(l.id ?? `${l.at}-${l.name}-${byId.size}`), l);
-    return [...byId.values()];
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fetched, vm, g.version]);
-  const minute = Math.floor(now / 60_000) * 60_000;
-  const s = useMemo(() => egressSummary(lines, minute), [lines, minute]);
-  const [all, setAll] = useState(false);
-  return (
-    <div className="space-y-3">
-      {recent.error && <Notice kind="refused" title={`barre: ${recent.error.message}`}>Showing what this page has seen.</Notice>}
-      <section aria-label="Top endpoints" className="space-y-0.5">
-        <h4 className="font-semibold">Top endpoints</h4>
-        {s.top.length === 0 ? (
-          <p className="text-sm text-muted">{recent.data === undefined && !live.past && !recent.error ? "Loading…" : "barre has logged nothing for this in the last 24 hours."}</p>
-        ) : (
-          <table className="w-full text-sm" aria-label="Top endpoints">
-            <thead>
-              <tr className="text-left text-xs text-muted">
-                <th scope="col" className="py-0.5 font-medium">Endpoint</th>
-                <th scope="col" className="py-0.5 text-right font-medium">Connections</th>
-                <th scope="col" className="py-0.5 text-right font-medium">Refused</th>
-              </tr>
-            </thead>
-            <tbody>
-              {s.top.map((r) => (
-                <tr key={r.name}>
-                  <td className="min-w-0 py-0.5 font-mono [overflow-wrap:anywhere]">{r.name}</td>
-                  <td className="py-0.5 text-right font-mono">{r.count}</td>
-                  <td className={cn("py-0.5 text-right font-mono", r.refused > 0 && MEANING.refused.text)}>{r.refused}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </section>
-      <p className={cn("text-sm", s.refusedLastHour > 0 && MEANING.refused.text)}>
-        <span className="text-muted">Refused in the last hour </span>
-        <span className="font-mono">{s.refusedLastHour}</span>
-      </p>
-      <p className="text-sm">
-        <button type="button" className="text-left underline" aria-expanded={all} onClick={() => setAll(!all)}>
-          All egress <span aria-hidden>→</span>
-        </button>
-      </p>
-      {all && <EgressTable vm={vm} live={live} />}
-    </div>
-  );
-}
-
 function HubSummary({ hub, live }: { hub: "human" | "system"; live: Live }) {
   useGraphVersion(live.graph);
   const n = live.past ? live.graph.hubMessagesOf(hub).length : live.mime.filter((m) => m.from === hub || m.to === hub).length;
@@ -463,13 +407,13 @@ function Summary({ sel, live, now, hosts, onClose, count, innerRef }: { sel: Sel
   if ("edge" in sel) {
     title = sel.hub === "barre" ? `Egress of ${sel.vm}` : `Messages between ${sel.vm} and ${sel.hub}`;
     const ticket = sel.ticket ?? g.nodes.get(sel.vm)?.ticket;
-    body = sel.hub === "barre" ? <EgressSummaryView vm={sel.vm} live={live} now={now} /> : ticket ? <EdgeSummary id={ticket} vm={sel.vm} hub={sel.hub} live={live} /> : <p className="text-sm text-muted">This agent is gone.</p>;
+    body = sel.hub === "barre" ? <EgressTable vm={sel.vm} live={live} /> : ticket ? <EdgeSummary id={ticket} vm={sel.vm} hub={sel.hub} live={live} /> : <p className="text-sm text-muted">This agent is gone.</p>;
   } else if (sel.node === "human" || sel.node === "system") {
     title = hubLabel(sel.node);
     body = <HubSummary hub={sel.node} live={live} />;
   } else if (sel.node === "barre") {
     title = hubLabel("barre");
-    body = <EgressSummaryView live={live} now={now} />;
+    body = <EgressTable live={live} />;
   } else {
     const node = [...g.nodes.values()].find((n) => n.id === sel.node);
     title = sel.ticket || node?.ticket || node?.vm || sel.node;

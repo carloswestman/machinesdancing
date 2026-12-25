@@ -16,6 +16,30 @@ import { madeUpLines, streamLine } from "./egress-lines.ts";
 const web = new URL("..", import.meta.url).pathname;
 const fixture = JSON.parse(readFileSync(new URL("./readme-fixture.json", import.meta.url), "utf8")) as Record<string, unknown>;
 
+/** Sparklines on screen: the ones with a size (the phone's and the wide one's are each hidden at the other width). */
+const visibleSparks = (page: Page) => page.locator('table[aria-label="Endpoints"] svg[role="img"]').evaluateAll((s) => s.filter((e) => e.getBoundingClientRect().width > 0).length);
+
+/** The header's line is the sum of the rows' cells: one source. Only when all the rows are shown. */
+async function headerMatchesTable(page: Page) {
+  const head = (await page.getByText(/ connections · /).first().innerText()).match(/^(\d+) connections · (\d+) refused/)!;
+  const open = await page.getByRole("button", { name: /^Show top 5/ }).count();
+  if (!open) return;
+  const sums = await page.locator('table[aria-label="Endpoints"] tbody > tr:not(:has(td[colspan]))').evaluateAll((trs) => {
+    const heads = [...document.querySelectorAll('table[aria-label="Endpoints"] thead th')].filter((h) => (h as HTMLElement).offsetParent !== null).map((h) => h.textContent ?? "");
+    const ci = heads.findIndex((h) => h.startsWith("Connections"));
+    const ri = heads.findIndex((h) => h.startsWith("Refused"));
+    let c = 0;
+    let r = 0;
+    for (const tr of trs) {
+      const tds = [...tr.querySelectorAll("td")].filter((d) => (d as HTMLElement).offsetParent !== null);
+      c += Number(tds[ci].textContent);
+      r += Number(tds[ri].textContent);
+    }
+    return [c, r];
+  });
+  assert.deepEqual([Number(head[1]), Number(head[2])], sums, "the header is the table's sums");
+}
+
 test("the egress panel: endpoints, their order, a row opened", { skip: process.env.CHROMIUM ? false : "CHROMIUM is not set", timeout: 180_000 }, async () => {
   const dist = mkdtempSync(join(tmpdir(), "egress-table-"));
   execFileSync(join(web, "node_modules/.bin/vite"), ["build", "--outDir", dist, "--emptyOutDir"], { cwd: web, stdio: "pipe" });
@@ -64,9 +88,15 @@ test("the egress panel: endpoints, their order, a row opened", { skip: process.e
     await new Promise((r) => setTimeout(r, 2500));
     // barre's hub: every agent's endpoints, last seen first, with the agents that reached each.
     await page.getByRole("button", { name: "barre (egress)" }).first().click();
-    await page.getByRole("button", { name: /^All egress/ }).click();
     await page.locator('table[aria-label="Endpoints"]').waitFor();
-    assert.deepEqual(await keys(), ["new.dev", "registry.npmjs.org", "evil.example", "api.github.com"]);
+    // At once: the window chips, the totals and five rows with sparklines; nothing to click first.
+    assert.equal(await page.getByRole("group", { name: "Window" }).getByRole("button", { pressed: true }).innerText(), "24 h");
+    assert.deepEqual(await keys(), ["new.dev", "registry.npmjs.org", "evil.example", "cdn.example.org", "pypi.org"]);
+    assert.equal(await visibleSparks(page), 5);
+    await page.getByRole("button", { name: "Show all 8 endpoints" }).click();
+    assert.deepEqual(await keys(), ["new.dev", "registry.npmjs.org", "evil.example", "cdn.example.org", "pypi.org", "files.pythonhosted.org", "telemetry.example.net", "api.github.com"]);
+    assert.equal(await page.locator('table[aria-label="Endpoints"]').count(), 1, "the same table, in place");
+    await headerMatchesTable(page);
     const text = await page.locator('table[aria-label="Endpoints"]').innerText();
     assert.match(text, /Agents/);
     assert.equal(await page.getByText("new", { exact: true }).count(), 1, "only new.dev is new");
@@ -112,16 +142,18 @@ test("the egress panel: endpoints, their order, a row opened", { skip: process.e
 
     // Sorting by a header: volume, then name.
     await page.getByRole("button", { name: "Connections" }).click();
-    assert.deepEqual(await keys(), ["registry.npmjs.org", "api.github.com", "evil.example", "new.dev"]);
+    assert.deepEqual(await keys(), ["registry.npmjs.org", "api.github.com", "cdn.example.org", "evil.example", "files.pythonhosted.org", "new.dev", "pypi.org", "telemetry.example.net"]);
     await page.getByRole("button", { name: "Endpoint" }).click();
-    assert.deepEqual(await keys(), ["api.github.com", "evil.example", "new.dev", "registry.npmjs.org"]);
+    assert.deepEqual((await keys()).slice(0, 4), ["api.github.com", "cdn.example.org", "evil.example", "files.pythonhosted.org"]);
     await page.getByRole("button", { name: "Refused" }).click();
     assert.equal((await keys())[0], "evil.example", "sorting by refused puts them first");
 
     // The window: the last hour leaves out what was an hour ago and more.
-    await page.getByRole("group", { name: "Window" }).getByRole("button", { name: "Last hour" }).click();
+    await page.getByRole("group", { name: "Window" }).getByRole("button", { name: "1 h" }).click();
     await until("the last hour", async () => !(await keys()).includes("api.github.com"));
-    await page.getByRole("group", { name: "Window" }).getByRole("button", { name: "24 hours" }).click();
+    assert.deepEqual(await keys(), ["evil.example", "new.dev", "registry.npmjs.org"], "the rows change with the window");
+    await headerMatchesTable(page);
+    await page.getByRole("group", { name: "Window" }).getByRole("button", { name: "24 h" }).click();
     await until("24 hours", async () => (await keys()).includes("api.github.com"));
 
     // A row opens to its lines, newest first.
@@ -137,12 +169,39 @@ test("the egress panel: endpoints, their order, a row opened", { skip: process.e
     // An agent's egress: the same endpoints of that agent alone, with no agents column.
     await page.getByRole("button", { name: /^egress/ }).first().click();
     await until("the agent's egress", async () => (await page.locator("#panel-h").innerText()).startsWith("Egress of"));
-    await page.getByRole("button", { name: /^All egress/ }).click();
     await page.locator('table[aria-label="Endpoints"]').waitFor();
     assert.doesNotMatch(await page.locator('table[aria-label="Endpoints"]').innerText(), /Agents/);
     assert.equal((await keys()).includes("evil.example"), false, "the other agent's refusal isn't here");
     await fits("the agent's egress");
     await shot("agent");
+
+    // On a phone: the same, the sparkline under the name at the width of its cell, names broken at dots only.
+    const phone = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    await phone.goto(base + "/", { waitUntil: "domcontentloaded" });
+    await new Promise((r) => setTimeout(r, 2500));
+    await phone.getByRole("button", { name: /^egress/ }).first().click();
+    await phone.locator('table[aria-label="Endpoints"]').waitFor();
+    assert.equal(await phone.locator('table[aria-label="Endpoints"] tbody > tr:not(:has(td[colspan]))').count(), 5);
+    assert.equal(await visibleSparks(phone), 5);
+    const geo = await phone.locator('table[aria-label="Endpoints"] tbody > tr:not(:has(td[colspan]))').first().evaluate((tr) => {
+      const name = tr.querySelector(".font-mono[title]")!.getBoundingClientRect();
+      const svg = [...tr.querySelectorAll("svg")].find((s) => s.getBoundingClientRect().width > 0)!.getBoundingClientRect();
+      const cell = tr.querySelector("td")!.getBoundingClientRect();
+      return { under: svg.top >= name.bottom - 1, full: cell.width - svg.width < 8, wide: svg.width > 80 };
+    });
+    assert.deepEqual(geo, { under: true, full: true, wide: true });
+    await headerMatchesTable(phone);
+    const tableOverflow = await phone.locator('table[aria-label="Endpoints"]').evaluate((t) => t.parentElement!.scrollWidth - t.parentElement!.clientWidth);
+    assert.equal(tableOverflow, 0, "nothing runs off the panel at 390");
+    const before = await phone.getByText(/ connections · /).first().innerText();
+    await phone.getByRole("group", { name: "Window" }).getByRole("button", { name: "1 h" }).click();
+    await until("the phone's hour", async () => (await phone.getByText(/ connections · /).first().innerText()) !== before);
+    await headerMatchesTable(phone);
+    await phone.getByRole("group", { name: "Window" }).getByRole("button", { name: "24 h" }).click();
+    await phone.getByRole("button", { name: /^Show all \d+ endpoints/ }).click();
+    assert.ok((await phone.locator('table[aria-label="Endpoints"] tbody > tr:not(:has(td[colspan]))').count()) > 5);
+    await headerMatchesTable(phone);
+    if (process.env.EGRESS_SHOTS) await phone.screenshot({ path: join(process.env.EGRESS_SHOTS, "phone.png"), fullPage: true });
   } finally {
     await browser.close();
     server.closeAllConnections();

@@ -158,17 +158,14 @@ test("the Graph tab: glance, check, read", { skip: process.env.CHROMIUM ? false 
       barre();
       await page.getByRole("button", { name: /^egress/ }).first().click();
       await until("?sel= of the egress", async () => sel() === "edge:vm-a:barre");
-      const topTable = page.getByRole("table", { name: "Top endpoints" });
+      const topTable = page.getByRole("table", { name: "Endpoints" });
       await until("the endpoints and their refusals", async () => {
         const t = await topTable.innerText().catch(() => "");
         return t.includes("evil.example.test") && t.includes("api.example.test");
       });
-      const top = await topTable.innerText();
-      assert.ok(top.indexOf("api.example.test") < top.indexOf("evil.example.test"), top);
-      await until("the refusals of the last hour", async () => /3$/.test(await page.getByText("Refused in the last hour").locator("xpath=..").innerText()));
+      await page.getByRole("group", { name: "Window" }).waitFor();
+      await until("the totals of the window", async () => /^11 connections · 3 refused/.test(await page.getByText(/ connections · /).first().innerText()));
       await shot("egress");
-      await page.getByRole("button", { name: /^All egress/ }).click();
-      await page.locator('table[aria-label="Endpoints"]').waitFor();
 
       // Read: Open ticket goes to the page with its Timeline.
       await back.click();

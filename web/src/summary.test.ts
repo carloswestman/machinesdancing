@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plainState, addedSince, attentionKey, between, doingNow, egressSummary, lastEvents, parseSel, selParam, withSel } from "./summary.ts";
-import type { Attention, BarreLine } from "./graph.ts";
+import { plainState, addedSince, attentionKey, between, doingNow, lastEvents, parseSel, selParam, withSel } from "./summary.ts";
+import type { Attention } from "./graph.ts";
 
 const NOW = Date.parse("2026-12-01T12:00:00Z");
 const base = { state: "waiting" as const };
@@ -35,33 +35,6 @@ test("the last three events are the last three rows of the timeline, oldest firs
   assert.deepEqual(rows.map((r) => r.key), ["c", "d", "e"]);
   assert.equal(lastEvents([]).length, 0);
   assert.equal(lastEvents(ev.slice(0, 2)).length, 2);
-});
-
-const line = (name: string, at: number, extra: Partial<BarreLine> = {}): BarreLine => ({ id: `${name}-${at}`, vm: "v", name, port: 443, decision: "allow", at: new Date(at).toISOString(), ...extra });
-
-test("the egress summary has the five busiest endpoints with their refusals", () => {
-  const lines: BarreLine[] = [];
-  const hit = (name: string, n: number, refused = 0) => {
-    for (let i = 0; i < n; i++) lines.push(line(name, NOW - 7_200_000 - i * 1000, i < refused ? { decision: "deny", reason: "not allowed" } : {}));
-  };
-  hit("a.example", 9, 2);
-  hit("b.example", 8);
-  hit("c.example", 7);
-  hit("d.example", 6);
-  hit("e.example", 5);
-  hit("f.example", 1);
-  const s = egressSummary(lines, NOW);
-  assert.deepEqual(s.top.map((r) => r.name), ["a.example", "b.example", "c.example", "d.example", "e.example"]);
-  assert.deepEqual(s.top[0], { name: "a.example", count: 9, refused: 2 });
-  assert.equal(s.refusedLastHour, 0, "those were two hours ago");
-});
-
-test("the refusals in the last hour count only that hour", () => {
-  const s = egressSummary([line("a.example", NOW - 600_000, { decision: "deny" }), line("b.example", NOW - 3_000_000, { decision: "deny" }), line("a.example", NOW - 4_000_000, { decision: "deny" }), line("a.example", NOW - 60_000)], NOW);
-  assert.equal(s.refusedLastHour, 2);
-  assert.equal(s.top[0].name, "a.example");
-  assert.equal(s.top[0].refused, 2);
-  assert.deepEqual(egressSummary([], NOW), { top: [], refusedLastHour: 0 });
 });
 
 test("?sel= round-trips an agent, an edge and a hub", () => {

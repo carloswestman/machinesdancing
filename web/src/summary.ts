@@ -3,8 +3,7 @@
 // components only draw these.
 
 import { CANT_WAKE, formatWait, timelineRows, type Message, type TicketEvent } from "./model.ts";
-import { Tally, sortRows, windowById } from "./endpoints.ts";
-import { HUBS, type AgentNode, type Attention, type BarreLine, type Hub, type Selection } from "./graph.ts";
+import { HUBS, type AgentNode, type Attention, type Hub, type Selection } from "./graph.ts";
 
 /** What an agent is doing now, in one line: its turn, the answer it waits for and since when, why it is parked, or its failing wake. */
 export function doingNow(n: Pick<AgentNode, "state" | "reason" | "parked" | "wakeFailing" | "question" | "review">, now: number): string {
@@ -42,31 +41,6 @@ export function lastEvents(events: TicketEvent[], n = 3): EventLine[] {
   return timelineRows(events)
     .slice(-n)
     .map((r) => ({ key: r.key, at: r.at, title: r.title }));
-}
-
-export interface EgressTop {
-  name: string;
-  count: number;
-  refused: number;
-}
-export interface EgressSummary {
-  top: EgressTop[];
-  /** Refusals in the hour before `now`. */
-  refusedLastHour: number;
-}
-
-/** The VM's busiest endpoints over the table's 24 hours (up to `max`), and its refusals in the last hour. */
-export function egressSummary(lines: BarreLine[], now: number, max = 5): EgressSummary {
-  const day = windowById("24h");
-  const t = new Tally(now - day.ms, now + 1, day.bucket);
-  t.addAll(lines);
-  const top = sortRows(t.rows(), { key: "volume", desc: true })
-    .slice(0, max)
-    .map((r) => ({ name: r.key, count: r.connections, refused: r.refusals }));
-  const hour = windowById("1h");
-  const h = new Tally(now - hour.ms, now + 1, hour.bucket);
-  h.addAll(lines);
-  return { top, refusedLastHour: h.rows().reduce((s, r) => s + r.refusals, 0) };
 }
 
 /** The messages between an agent (by its VM) and a hub, and the last of them. */
