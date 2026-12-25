@@ -56,6 +56,9 @@ every agent that can use it with no prose edited.
 
 ### What the VM may reach
 
+`question`, `answer` and `progress` are regisseur's own types (fixed schemas, `text` required), so
+the sentence below is true of every instance; the channels still decide who may send them.
+
 Beside the `question` sentence, for every role, the contract says what the role's VM may reach,
 generated from the instance's `allow` so it can't drift: the names as written, with no `@credential`
 and no secret ("Your VM may reach: api.anthropic.com, github.com, …. Everything else is refused by

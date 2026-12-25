@@ -17,7 +17,7 @@ code, since it decides what an agent may do.
 | `roles/lead.md` | What the **lead** is told: it talks with you, reads the code, proposes tickets. Delivers messages, no code. |
 | `roles/worker.md` | What the **worker** is told: it takes a ticket and delivers a pull request. |
 | `skills/writing-a-pull-request/` | An example skill: a procedure a role is given, named in the worker's `skills`. A skill is a folder with a `SKILL.md`. |
-| `mime/question.json`, `answer.json`, `progress.json` | The message types the instance defines, as JSON Schema. Every field has a `description` (agents read it) and the type an `x-headline` (the field the web app leads with). regisseur's own types (`task`, `note`, `ready-for-review`, ...) aren't here: they come with it. |
+| `mime/` (not in the template) | Where the instance's own message types go, as JSON Schema files named in `[mime.types]`. Every field has a `description` (agents read it) and the type an `x-headline` (the field the web app leads with). regisseur's own types (`task`, `note`, `question`, `answer`, `progress`, `ready-for-review`, ...) aren't here: they come with it, and defining one is ignored, with a warning. |
 
 The instructions say *how your team works*. The rules of the system (who may send what, where a
 VM may connect, the pull-request lifecycle) are enforced by the tools, and regisseur adds them to

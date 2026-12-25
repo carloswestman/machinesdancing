@@ -49,15 +49,14 @@ roles = ["lead", "worker"]
 # repos:end
 
 # --- Messages ---------------------------------------------------------------
-# Your own types are the files named here; regisseur's own (task, note, reply,
-# ready-for-review, ...) are only named in channels.
+# Your own types are the files named in [mime.types]; regisseur's own (task,
+# note, reply, question, answer, progress, ready-for-review, ...) are only named
+# in channels. Defining one of them here is ignored, with a warning.
 [mime]
 wait_after = ["question"]            # an agent waits for your answer after a question
 
 [mime.types]
-question = "mime/question.json"
-answer = "mime/answer.json"
-progress = "mime/progress.json"
+# None needed to start with. Add one as: name = "mime/name.json"
 
 # You and the lead.
 [[mime.channels]]

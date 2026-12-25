@@ -1170,6 +1170,41 @@ async fn an_answer_goes_to_the_agent_with_the_question_in_refs() {
     );
 }
 
+/// `question`, `answer` and `progress` are the platform's types, with fixed
+/// schemas (regisseur's `types/`): what the app sends fits the answer's, and
+/// the question it answers is shaped as the question's requires.
+#[tokio::test]
+async fn an_answer_fits_the_built_in_types() {
+    // Compiled in: the test may run on another machine than the one that built it.
+    let schema = |n: &str| -> Value {
+        serde_json::from_str(match n {
+            "answer" => include_str!("../../regisseur/types/answer.json"),
+            "question" => include_str!("../../regisseur/types/question.json"),
+            _ => include_str!("../../regisseur/types/progress.json"),
+        })
+        .unwrap()
+    };
+    let (answer, question) = (schema("answer"), schema("question"));
+    let s = start("answer-builtin", &[]).await;
+    let sent = answerable(&s, vec![q("Q1", "worker:vmA", "human", "question")]);
+    let t = s.token().await;
+    let r = s
+        .post("/api/answer", ANSWER, Some(&t), Some(&s.own()))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let sent = sent.lock().unwrap();
+    let body = sent[0]["body"].as_object().unwrap();
+    for f in answer["required"].as_array().unwrap() {
+        assert!(body.contains_key(f.as_str().unwrap()), "{f}");
+    }
+    for k in body.keys() {
+        assert!(answer["properties"].get(k).is_some(), "{k} isn't in answer");
+    }
+    assert_eq!(answer["additionalProperties"], false);
+    assert_eq!(question["required"], json!(["text"]));
+    assert_eq!(schema("progress")["required"], json!(["text"]));
+}
+
 #[tokio::test]
 async fn only_an_open_question_of_the_ticket_is_answered() {
     let s = start("notopen", &[]).await;

@@ -14,7 +14,7 @@
 import { accents, lines as lineColours, surfaces, text } from "./style/tokens.ts";
 import { CANT_WAKE, formatWait } from "./model.ts";
 import { detailAt, type Cam } from "./camera.ts";
-import { edgeParts, agentLook, hubLabel, hubLines, FADE_MS, FLIGHT_MS, HEAT_HALF_MS, HUB_H, HUB_W, NODE_H, NODE_W, REFUSAL_WINDOW_MS, REFUSED_AT, STATE_WORD, TRANSITION_MS, agentRect, centre, edgeEnds, hubRect, type AgentNode, type AgentState, type GraphStore, type Hub, type Selection } from "./graph.ts";
+import { edgeParts, hubLabel, hubLines, FADE_MS, FLIGHT_MS, HEAT_HALF_MS, HUB_H, HUB_W, NODE_H, NODE_W, REFUSAL_WINDOW_MS, REFUSED_AT, STATE_WORD, TRANSITION_MS, agentRect, centre, edgeEnds, hubRect, type AgentNode, type AgentState, type GraphStore, type Hub, type Selection } from "./graph.ts";
 
 const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
 const SANS = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
@@ -184,7 +184,7 @@ export function nodeWord(n: AgentNode, now: number): string {
   return base + (n.parked && n.state !== "waiting" ? " · parked" : "") + (n.wakeFailing ? (n.parked ? "" : " ·") + ` · ${CANT_WAKE}` : "");
 }
 
-function label(ctx: Ctx, n: AgentNode, r: Box, detail: "name" | "full", k: number, now: number, c: string): void {
+function label(ctx: Ctx, n: AgentNode, tag: string | undefined, r: Box, detail: "name" | "full", k: number, now: number, c: string): void {
   const tk = Math.max(1, k);
   const NAME = `12px ${MONO}`;
   const WORD = `600 ${MIN_FONT}px ${SANS}`;
@@ -208,7 +208,6 @@ function label(ctx: Ctx, n: AgentNode, r: Box, detail: "name" | "full", k: numbe
     ctx.fillStyle = text.muted;
     ctx.fillText(fit(ctx, WORD, "ticket unknown", room, WORDZ), r.x + r.w / 2, r.y + 24 * k);
   }
-  const tag = agentLook(n).tag;
   let word = (tag ? `${tag} · ` : "") + nodeWord(n, now);
   // On a node too narrow for the whole word, what matters most is kept: that it can't wake.
   if (n.wakeFailing && width(ctx, WORD, word) > room) word = `${tag ? `${tag} · ` : ""}${CANT_WAKE}`;
@@ -506,13 +505,13 @@ export function drawGraph(ctx: Ctx, g: GraphStore, sel: Selection | undefined, f
       continue;
     }
     body(ctx, n.state, r, res, flat, 1, k, quiet(n), !!n.wakeFailing);
-    if (agentLook(n).doubleOutline) lead(ctx, n.state, r, k);
+    if (g.look(n).doubleOutline) lead(ctx, n.state, r, k);
     if (selected) {
       ctx.lineWidth = 2;
       ctx.strokeStyle = text.fg;
       ctx.strokeRect(r.x - 4, r.y - 4, r.w + 8, r.h + 8);
     }
-    label(ctx, n, r, detail, k, now, c);
+    label(ctx, n, g.look(n).tag, r, detail, k, now, c);
   }
   // The keyboard's focus.
   if (focus && "node" in focus) {
@@ -642,7 +641,7 @@ export function drawMotion(ctx: Ctx, g: GraphStore, clock: number, w: number, h:
     if (detail !== "dot" && n.prev !== undefined && n.changedAt !== undefined && clock - n.changedAt < TRANSITION_MS) {
       body(ctx, n.prev, r, res, false, 1 - (clock - n.changedAt) / TRANSITION_MS, k, quiet(n), !!n.wakeFailing);
       // The old body covers the text under it on the scene: say it again.
-      label(ctx, n, r, detail, k, g.now(), stateColour[n.state]);
+      label(ctx, n, g.look(n).tag, r, detail, k, g.now(), stateColour[n.state]);
       grow(r.x + r.w / 2, r.y + r.h / 2, r.w / 2 + 40 * k);
       moving = true;
     }
@@ -704,5 +703,5 @@ export function describe(g: GraphStore, s: Selection, now = g.now()): string {
   const n = [...g.nodes.values()].find((x) => x.id === s.node);
   if (!n) return "";
   const q = n.state === "question" && n.question?.at !== undefined ? `, ${formatWait(Math.max(0, now - n.question.at))}` : "";
-  return `${agentLook(n).tag ? "lead, " : ""}${n.ticket || n.vm + " (ticket unknown)"}, ${STATE_WORD[n.state].word}${q}`;
+  return `${g.look(n).tag ? `${g.look(n).tag}, ` : ""}${n.ticket || n.vm + " (ticket unknown)"}, ${STATE_WORD[n.state].word}${q}`;
 }

@@ -9,6 +9,7 @@ import { Picker } from "./components/Picker.tsx";
 import { Slots, TicketsPage } from "./components/Tickets.tsx";
 import { TicketView } from "./components/TicketView.tsx";
 import { LeadPage } from "./components/Lead.tsx";
+import { hasLeadTab } from "./lead.ts";
 import { Health, LiveStatus } from "./components/LiveStatus.tsx";
 import { Badge, WatchedNow } from "./components/ui.tsx";
 import { Now, OverTime } from "./components/Dashboard.tsx";
@@ -107,7 +108,7 @@ function InstancePage({ name, names, route }: { name: string; names: string[]; r
         </p>
       )}
       <nav aria-label="Pages" className="mb-5 flex gap-1 border-b border-line">
-        {([["/", "Graph", route.page === "home"], ["/lead", "Lead", route.page === "lead"], ["/tickets", "Tickets", route.page === "tickets"], ["/dashboard", "Dashboard", route.page === "dashboard"], ["/instance", "Instance", route.page === "instance"]] as const).map(([href, label, on]) => (
+        {([["/", "Graph", route.page === "home"], ["/lead", "Lead", route.page === "lead"], ["/tickets", "Tickets", route.page === "tickets"], ["/dashboard", "Dashboard", route.page === "dashboard"], ["/instance", "Instance", route.page === "instance"]] as const).filter(([href]) => href !== "/lead" || hasLeadTab(list.data?.choices)).map(([href, label, on]) => (
           <a
             key={href}
             href={pageHref(href)}

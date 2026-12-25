@@ -151,9 +151,6 @@ github_app = "example-regisseur"
 max_agents = MAX
 RULE
 [mime.types]
-question = "mime/q.json"
-progress = "mime/q.json"
-answer = "mime/q.json"
 
 [[mime.channels]]
 from = "worker"
@@ -288,6 +285,7 @@ impl Lab {
             store: Store::new(&dir.join("state")).unwrap(),
             instance_repo: Checkout::new("https://github.com/o/i", &dir.join("instance-clone")),
             work: Some(work),
+            warned: Default::default(),
             described: Some(inst.describe(
                 "https://github.com/o/i",
                 Some("abcdef0123"),

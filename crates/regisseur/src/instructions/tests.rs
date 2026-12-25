@@ -17,7 +17,7 @@ fn dir(name: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(d.join("mime")).unwrap();
     std::fs::create_dir_all(d.join("roles")).unwrap();
-    for t in ["question", "progress"] {
+    for t in [] as [&str; 0] {
         std::fs::write(
             d.join(format!("mime/{t}.json")),
             r#"{"type": "object", "x-headline": "text", "properties": {"text": {"description": "d", "type": "string"}}}"#,
@@ -29,8 +29,6 @@ fn dir(name: &str) -> PathBuf {
 
 const CHANNELS: &str = r#"
 [mime.types]
-question = "mime/question.json"
-progress = "mime/progress.json"
 
 [[mime.channels]]
 from = "system"
@@ -68,6 +66,20 @@ types = ["note"]
 "#;
 
 fn instance(d: &Path, worker: &str, lead: &str, channels: &str) -> Result<Instance, String> {
+    // Every role needs its credentials to load: give the default ones unless
+    // the test sets `allow` itself.
+    let worker = if worker.contains("allow") {
+        worker.to_string()
+    } else {
+        format!(
+            "{worker}\nallow = [\"api.anthropic.com@claude\", \"github.com@github-git\", \"api.github.com@github-api\"]"
+        )
+    };
+    let lead = if lead.contains("allow") {
+        lead.to_string()
+    } else {
+        format!("{lead}\nallow = [\"api.anthropic.com@claude\"]")
+    };
     std::fs::write(
         d.join("instance.toml"),
         format!(
@@ -407,20 +419,17 @@ fn the_contract_names_the_roles_allow_list_without_credentials() {
     let d = dir("allow");
     let inst = instance(
         &d,
-        "allow = [\"github.com@github-git\", \"registry.npmjs.org:443\"]",
-        "allow = [\"api.anthropic.com\"]",
+        "allow = [\"api.anthropic.com@claude\", \"github.com@github-git\", \"api.github.com@github-api\", \"registry.npmjs.org:443\"]",
+        "allow = [\"api.anthropic.com@claude\"]",
         CHANNELS,
     )
     .unwrap();
     let w = contract(&inst, "worker", &facts("worker", &[]));
     assert!(
-        w.contains("Your VM may reach: github.com, registry.npmjs.org:443. Everything else is refused by policy."),
+        w.contains("Your VM may reach: api.anthropic.com, github.com, api.github.com, registry.npmjs.org:443. Everything else is refused by policy."),
         "{w}"
     );
-    assert!(
-        !w.contains("github-git") && !w.contains("api.anthropic.com"),
-        "{w}"
-    );
+    assert!(!w.contains("github-git") && !w.contains("@claude"), "{w}");
     for s in [
         "isn't an outage: don't retry it or look for a way around it",
         "first use what's there",
@@ -443,7 +452,8 @@ fn the_contract_names_the_roles_allow_list_without_credentials() {
 #[test]
 fn a_role_with_an_empty_allow_reaches_nothing_outside() {
     let d = dir("empty");
-    let inst = instance(&d, "", "", CHANNELS).unwrap();
+    let mut inst = instance(&d, "", "", CHANNELS).unwrap();
+    inst.roles.get_mut("worker").unwrap().allow.clear();
     let w = contract(&inst, "worker", &facts("worker", &[]));
     assert!(w.contains("Your VM may reach nothing outside."), "{w}");
     assert!(!w.contains("Your VM may reach:"), "{w}");

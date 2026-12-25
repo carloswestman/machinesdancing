@@ -5,7 +5,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useEvents, useGraphVersion, useMessages, useTicket, type Live, type Loaded } from "../hooks.ts";
 import { CANT_WAKE, askable, endpoints, formatWait, isFinished, mergeMessages, openQuestions, related, safeUrl, type Message, type TicketEvent, type TicketList } from "../model.ts";
-import { STATE_WORD, hubLabel, agentLook, same, type AgentNode, type Attention, type Edge, type GraphStore, type Hub, type Selection } from "../graph.ts";
+import { STATE_WORD, hubLabel, same, type AgentNode, type Attention, type Edge, type GraphStore, type Hub, type Selection } from "../graph.ts";
 import { prLabel } from "../metrics.ts";
 import * as write from "../write.ts";
 import { go, pageHref, pushedSelection, setSearch, useSearch } from "../route.ts";
@@ -178,7 +178,7 @@ function GraphList({ graph, selected, onSelect, now }: { graph: GraphStore; sele
                 .filter((e): e is Edge => !!e && (graph.count(e, now) > 0 || graph.marked(e.lastRefusal, now)))
                 .map((e) => ({ id: e.id, vm: e.vm, hub: e.hub, ...graph.counts(e, now), marked: graph.marked(e.lastRefusal, now) }));
               const waited = n.state === "question" && n.question?.at !== undefined ? Math.max(0, now - n.question.at) : undefined;
-              const row: RowData = { lead: !!agentLook(n).tag, ticket: n.ticket, vm: n.vm, id: n.id, state: n.state, waited: waited === undefined ? undefined : formatWait(waited), wakeFailing: n.wakeFailing ? n.wakeFailing.error : undefined, parked: n.parked ? { since: n.parked.since !== undefined ? formatWait(Math.max(0, now - n.parked.since)) : undefined, reason: n.parked.reason } : undefined, reason: n.reason, checked: graph.nodeRefusal(n, now), edges, selected: same(selected, sel) ? "node" : edges.find((e) => same(selected, { edge: e.id, vm: e.vm, hub: e.hub }))?.id };
+              const row: RowData = { lead: graph.look(n).tag, ticket: n.ticket, vm: n.vm, id: n.id, state: n.state, waited: waited === undefined ? undefined : formatWait(waited), wakeFailing: n.wakeFailing ? n.wakeFailing.error : undefined, parked: n.parked ? { since: n.parked.since !== undefined ? formatWait(Math.max(0, now - n.parked.since)) : undefined, reason: n.parked.reason } : undefined, reason: n.reason, checked: graph.nodeRefusal(n, now), edges, selected: same(selected, sel) ? "node" : edges.find((e) => same(selected, { edge: e.id, vm: e.vm, hub: e.hub }))?.id };
               return <AgentRow key={n.id} row={row} onSelect={onSelect} />;
             })}
           </ul>
@@ -454,7 +454,10 @@ export const GraphPage = memo(function GraphPage({ live, list }: { live: Live; l
   const [now, setNow] = useState(g.now());
   useEffect(() => {
     // Kept by the graph for when the page goes live again; a page in the past ignores it.
-    if (list.data) g.syncTickets(list.data.tickets);
+    if (list.data) {
+      g.setChoices(list.data.choices);
+      g.syncTickets(list.data.tickets);
+    }
   }, [list.data, g]);
   useEffect(() => {
     setNow(g.now());

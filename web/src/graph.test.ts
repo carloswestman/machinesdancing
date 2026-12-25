@@ -639,3 +639,22 @@ test("an edge label: no refusals, some, all", () => {
   // The refused count goes with the mark.
   assert.deepEqual(edgeParts(5, 2, false), { passed: "5", refused: "", allRefused: false });
 });
+
+test("a lead is drawn by what its role delivers: a messages role named coordinator is a lead, a pull-request role named lead isn't", async () => {
+  const { agentLook, isLeadRole } = await import("./graph.ts");
+  const g = new GraphStore(true);
+  g.apply(line("regisseur", "c1", { event: "agent.spawned", at: T(0), vm: "C", ticket: "coord-1", role: "coordinator" }));
+  g.apply(line("regisseur", "c2", { event: "agent.spawned", at: T(0), vm: "B", ticket: "b-1", role: "lead" }));
+  const choices = { roles: [{ role: "coordinator", delivers: "messages" }, { role: "lead", delivers: "pull-request" }] };
+  g.setChoices(choices);
+  assert.deepEqual(g.look(g.nodes.get("C")!), { doubleOutline: true, tag: "coordinator" });
+  assert.deepEqual(g.look(g.nodes.get("B")!), { doubleOutline: false });
+  assert.deepEqual(agentLook({ role: "coordinator" }, choices), { doubleOutline: true, tag: "coordinator" });
+  // Until the roles are known, the conventional name stands in.
+  assert.equal(isLeadRole("lead"), true);
+  assert.equal(isLeadRole("coordinator"), false);
+  // Two roles that deliver messages are both leads, each tagged with its own name.
+  const two = { roles: [{ role: "a", delivers: "messages" }, { role: "b", delivers: "messages" }] };
+  assert.equal(agentLook({ role: "a" }, two).tag, "a");
+  assert.equal(agentLook({ role: "b" }, two).tag, "b");
+});

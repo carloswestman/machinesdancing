@@ -3,39 +3,52 @@
 // conversation in the app.
 
 import { agentStatus, parkedWord, isDraft, isFinished, waitOf, type Agent, type Ticket, type TicketList } from "./model.ts";
-import { LEAD_ROLE } from "./graph.ts";
+import { LEAD_ROLE, isLeadRole } from "./graph.ts";
 import { firstLines } from "./text.ts";
 
 type Choices = TicketList["choices"];
 
-/** The role that delivers messages in this instance (the lead's), or none. */
+/** Every role that delivers messages in this instance (a lead's role), in the instance's order. */
+export function leadRoles(c: Choices): string[] {
+  return c?.roles.filter((r) => r.delivers === "messages").map((r) => r.role) ?? [];
+}
+
+/** The first role that delivers messages, or none. */
 export function leadRole(c: Choices): string | undefined {
-  return c?.roles.find((r) => r.delivers === "messages")?.role;
+  return leadRoles(c)[0];
 }
 
-/** Whether a ticket is a lead's: its role delivers messages (or is `lead`, when the instance's roles aren't known). */
+/** Whether the Lead tab is shown: not once the instance's roles are known and none delivers messages. */
+export function hasLeadTab(c: Choices): boolean {
+  return c === undefined || leadRoles(c).length > 0;
+}
+
+/** Whether a ticket is a lead's: its role delivers messages (or is `lead`, when the instance's roles aren't known). The graph's rule too. */
 export function isLeadTicket(t: Ticket, c?: Choices): boolean {
-  if (!t.role || t.error) return false;
-  const known = c?.roles.find((r) => r.role === t.role);
-  return known ? known.delivers === "messages" : t.role === LEAD_ROLE;
+  return !!t.role && !t.error && isLeadRole(t.role, c);
 }
 
-/** The lead that is running: queued or starting, or in flight (not finished, not a draft). One at a time. */
-export function runningLead(list: Ticket[], c?: Choices): Ticket | undefined {
-  return list.find((t) => isLeadTicket(t, c) && !isFinished(t) && !isDraft(t));
+/** The leads that are running: queued or starting, or in flight (not finished, not a draft). regisseur allows one running agent per messages role. */
+export function runningLeads(list: Ticket[], c?: Choices): Ticket[] {
+  return list.filter((t) => isLeadTicket(t, c) && !isFinished(t) && !isDraft(t));
 }
 
-/** The list without the running lead (the Tickets page keeps it to its own line). */
+/** The running lead of one role, if it has one. */
+export function runningLead(list: Ticket[], c?: Choices, role?: string): Ticket | undefined {
+  return runningLeads(list, c).find((t) => role === undefined || t.role === role);
+}
+
+/** The list without the running leads (the Tickets page keeps them to their own line). */
 export function withoutRunningLead(list: Ticket[], c?: Choices): Ticket[] {
-  const lead = runningLead(list, c);
-  return lead ? list.filter((t) => t.ticket !== lead.ticket) : list;
+  const running = new Set(runningLeads(list, c).map((t) => t.ticket));
+  return running.size ? list.filter((t) => !running.has(t.ticket)) : list;
 }
 
 const two = (n: number) => String(n).padStart(2, "0");
 
-/** `lead-1203-2031`: UTC month, day, hour, minute. */
-export function leadId(at: Date): string {
-  return `lead-${two(at.getUTCMonth() + 1)}${two(at.getUTCDate())}-${two(at.getUTCHours())}${two(at.getUTCMinutes())}`;
+/** `lead-1203-2031`: the role's name, then UTC month, day, hour, minute. */
+export function leadId(at: Date, role = LEAD_ROLE): string {
+  return `${role}-${two(at.getUTCMonth() + 1)}${two(at.getUTCDate())}-${two(at.getUTCHours())}${two(at.getUTCMinutes())}`;
 }
 
 /** The title of a lead's ticket: the first line of what the human wrote, kept short. */
@@ -44,12 +57,12 @@ export function leadTitle(text: string): string {
   return line.length > 80 ? `${line.slice(0, 79).trimEnd()}…` : line;
 }
 
-/** The request body that starts a lead: a queued ticket for the role, with the text as its task. Undefined if there's no text or no role to start. */
-export function startBody(text: string, c: Choices, at: Date = new Date()) {
-  const role = leadRole(c);
+/** The request body that starts a lead: a queued ticket for the role (`which`, or the first that delivers messages), with the text as its task. Undefined if there's no text or no role to start. */
+export function startBody(text: string, c: Choices, at: Date = new Date(), which?: string) {
+  const role = which ?? leadRole(c);
   const t = text.trim();
   if (!role || !t) return undefined;
-  return { id: leadId(at), title: leadTitle(t), text: t, role, state: "queued" as const };
+  return { id: leadId(at, role), title: leadTitle(t), text: t, role, state: "queued" as const };
 }
 
 /** The VM of the lead, once it has one. */
