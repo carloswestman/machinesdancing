@@ -56,6 +56,16 @@ without a password; see [`ansible/README.md`](../../ansible/README.md)).
   as the cargo *runner*. It copies each compiled test or binary to the host over SSH, runs it there
   with the same arguments, streams the output back and passes the exit code through. `cargo test`
   and `cargo run` on the Mac therefore execute on the host.
+- **Only the test binary travels.** The runner copies the compiled test and nothing else, so a test
+  must not reach for files on the machine that built it:
+  - no `env!("CARGO_BIN_EXE_…")`: that's a path on the build machine. Call the library instead, or
+    test the CLI's parsing in its own crate's unit tests;
+  - no files read at run time through `CARGO_MANIFEST_DIR` (scripts, schemas, fixtures): compile them
+    in with `include_str!`/`include_bytes!` and write them to a temp dir if a program needs a path;
+  - no process searched by a pattern across the whole machine (`pgrep -f`): put a per-run marker in
+    the command line, since several runs may share the host.
+  In a VM (Linux without `MD_HOST`) the binary runs in place, where these paths do exist, so a test
+  that breaks the rule passes there and fails on the host. Run it once with `MD_HOST` before review.
 - **The host needs no GitHub access.** Binaries are copied over SSH. Nothing is cloned there.
 
 The smoke test `crates/jete/tests/host.rs` checks that tests really run on a Linux host with
