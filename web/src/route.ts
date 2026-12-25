@@ -90,3 +90,26 @@ export function useRoute(): Route {
   }, []);
   return parse(path);
 }
+
+/** The address's query, kept current as the page moves (the Graph tab's `?sel=` is in it). */
+export function useSearch(): string {
+  const [search, setSearch] = useState(location.search);
+  useEffect(() => {
+    const on = () => setSearch(location.search);
+    window.addEventListener("popstate", on);
+    return () => window.removeEventListener("popstate", on);
+  }, []);
+  return search;
+}
+
+/** What `setSearch` leaves in `history.state` for an entry it pushed, so closing knows Back goes where the page was. */
+const PUSHED = { pushedSelection: true };
+export const pushedSelection = (): boolean => (history.state as { pushedSelection?: boolean } | null)?.pushedSelection === true;
+
+/** Sets the query of the page being shown: a new entry (`push`) or the same one (`replace`). */
+export function setSearch(search: string, mode: "push" | "replace") {
+  const url = location.pathname + search + location.hash;
+  if (mode === "push") history.pushState(PUSHED, "", url);
+  else history.replaceState(history.state, "", url);
+  window.dispatchEvent(new PopStateEvent("popstate"));
+}

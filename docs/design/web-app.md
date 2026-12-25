@@ -311,7 +311,7 @@ its name, so nothing of one is on the screen when the other is.
    in a box of its own). Attached to the frame's bottom edge, **the time bar** (W4, part 5):
    the page is live, and the bar goes back to any moment of the last 24 hours (or a day picked, as
    far back as the records hold) to watch from there, like a live video with a rewind. Its right
-   end is Live. The graph, its list, its panel and the Live feed follow the bar; the Tickets
+   end is Live. The graph, its list and its summary follow the bar; the Tickets
    page, Now, Finished and the dashboard stay live. How it works is under [Milestones](#milestones)
    (*The time bar*).
 5. **Egress.** Per VM, barre's decisions as they happen: allowed and refused, with names, ports
@@ -699,14 +699,34 @@ old code.
   appears), so the layout doesn't move between updates. The state is shape and light and a glyph
   with a word ([the style guide](../../web/STYLE.md#the-graph)); what needs the human is
   listed first and in order (a question waiting, with how long it has waited; a blocked ticket; a
-  refusal, marked on its edge or node and in the feed). Selecting a node or edge, by pointer or by
-  keyboard (arrows and Enter on the canvas, or the buttons of the list), opens its ticket, its
-  messages or its egress in a panel beside it. The same content is an accessible list in the DOM;
-  the canvas draws ids as text only. In a replay the panel's ticket, messages, timeline and egress
+  refusal, marked on its edge or node). Selecting a node or edge, by pointer or by
+  keyboard (arrows and Enter on the canvas, or the buttons of the list), opens a summary of it in
+  the pane beside it (see *Three levels* below). The same content is an accessible list in the DOM;
+  the canvas draws ids as text only. In a replay the summary's ticket, messages, timeline and egress
   come from the replay's lines, never from the instance, and the live stream isn't opened. The
   canvas redraws when something changed, not on every frame, and not while the tab is hidden; at
   phone width the list comes first and the drawing is behind a button. Measuring on the real page
   is `node spike/measure.mjs --app` (`?replay=generated&tickets=140&from=13&perf=SECONDS`).
+
+- **Three levels of attention** (`components/GraphPage.tsx`, `summary.ts`). The home page holds
+  still unless something needs the human, and reading is a step they choose.
+  **Glance** (nothing selected): the graph and its list on the left; on the right *Needs you*, the
+  pane's full height and sticky, or one quiet line when nothing is waiting. There is no Activity
+  feed on the page: the global feed of everything is gone, and the time bar's Marks (questions,
+  blocks, refusals) are how to jump in the past. **Check** (something selected): the selection takes
+  the whole right pane (on a phone, the place of Needs you under the graph) with "← Needs you", and
+  says what it is in a few lines. An agent: its ticket's title (linked), role, state and host (when
+  there is more than one), what it is doing now, its last three Timeline events (the ticket page's
+  own rows), what it waits on with the actions that exist for it (answer, ask), and "Open ticket →".
+  An edge to a hub: the message count, the last message's type and time. barre, or an agent's
+  egress edge: the top five endpoints, the refusals of the last hour, and "All egress →", which
+  opens the Egress table for that VM in place. The human and `system` hubs: a line and the count of
+  messages since the page opened. **Read** is the ticket's page, with its Timeline.
+  *Moving*: another node or edge switches the summary directly. The selection is in the address
+  (`?sel=agent:<vm>`, `?sel=edge:<vm>:<hub>`, `?sel=hub:<name>`): opening from nothing pushes an
+  entry and switching replaces it, so Back is one step to Needs you, a reload keeps the summary and
+  a link opens it. The back button reads "← Needs you · N" for the N items that joined Needs you
+  since the summary opened.
 
 - **The time bar** (`web/src/timebar.ts`, `components/TimeBar.tsx`; replaces #90's "replay by URL
   only, no control on the page"). **Decision:** the page is live by default and the human goes back
@@ -741,11 +761,10 @@ old code.
   columns of 4 px from them for its width and smooths over three, so the bucket follows the bar's width
   in pixels while the stored data doesn't. Built in tasks of `BUDGET_MS`; live, new lines are fed to
   the same builder (not rebuilt) and published at most four times a second.
-  *What follows the bar*: the graph, its list, the panel and the Live feed (on the Tickets page the
-  feed says it is paused while the bar is in the past, since the live stream is closed then); the
+  *What follows the bar*: the graph, its list and the summary; the
   rest stays live. *Seeking* is `Travel` (`timebar.ts`): going to a moment resets the graph and
   applies that day's lines up to it at once, in tasks of at most 8 ms so the page can draw between
-  them (the feed gets only the last 300 of them), and a forward move within a day applies only the
+  them and a forward move within a day applies only the
   lines in between; the newest seek abandons the one before. While the pointer drags, only the playhead moves; the lines
   are applied when it has been still for 120 ms or lets go. A day is fetched once from
   `/api/history` and kept while the page is open, at most 3 days (the least recently used goes

@@ -60,7 +60,7 @@ test("6 tabs of one browser share one stream", { skip: process.env.CHROMIUM ? fa
   /** One event from regisseur, as the server sends it. */
   const send = (label: string) => {
     const id = `r=R${++n};m=;b=`;
-    const data = JSON.stringify({ source: "regisseur", id: `R${n}`, event: { id: `R${n}`, event: "ticket.state", ticket: label, to: "merged", at: new Date().toISOString() } });
+    const data = JSON.stringify({ source: "regisseur", id: `R${n}`, event: { id: `R${n}`, event: "ticket.state", ticket: label, to: "blocked", why: `${label} stuck`, at: new Date().toISOString() } });
     const frame = `id: ${id}\nevent: regisseur\ndata: ${data}\n\n`;
     log.push(frame);
     for (const r of open) r.write(frame);
@@ -75,7 +75,7 @@ test("6 tabs of one browser share one stream", { skip: process.env.CHROMIUM ? fa
       await p.goto(base + "/", { waitUntil: "domcontentloaded" });
       pages.push(p);
     }
-    const count = (p: Page, text: string) => p.evaluate((t) => (document.body.innerText.match(new RegExp(t, "g")) ?? []).length, text);
+    const count = (p: Page, text: string) => p.evaluate((t) => ((document.body.textContent ?? "").match(new RegExp(t, "g")) ?? []).length, text);
     const until = async (what: string, ok: () => Promise<boolean>, ms = 10_000) => {
       const end = Date.now() + ms;
       while (!(await ok())) {
@@ -91,9 +91,9 @@ test("6 tabs of one browser share one stream", { skip: process.env.CHROMIUM ? fa
 
     // An event sent once reaches every tab once.
     send("first-event");
-    await until("first event in every tab", everyTab(pages, async (p) => (await count(p, "first-event → merged")) > 0));
+    await until("first event in every tab", everyTab(pages, async (p) => (await count(p, "first-event stuck")) > 0));
     await new Promise((r) => setTimeout(r, 500));
-    for (const p of pages) assert.equal(await count(p, "first-event → merged"), 1);
+    for (const p of pages) assert.equal(await count(p, "first-event stuck"), 1);
 
     // Close the tab holding the stream; one of the others takes over, and an event sent meanwhile reaches the rest once.
     const before = asked.length;
@@ -111,10 +111,10 @@ test("6 tabs of one browser share one stream", { skip: process.env.CHROMIUM ? fa
     release();
     await until("a new holder", async () => open.size === 1, 8000);
     send("after-takeover");
-    await until("later events in every remaining tab", everyTab(rest, async (p) => (await count(p, "after-takeover → merged")) > 0));
+    await until("later events in every remaining tab", everyTab(rest, async (p) => (await count(p, "after-takeover stuck")) > 0));
     await new Promise((r) => setTimeout(r, 500));
     for (const p of rest) {
-      for (const label of ["first-event", "while-away", "after-takeover"]) assert.equal(await count(p, `${label} → merged`), 1, `${label} once`);
+      for (const label of ["first-event", "while-away", "after-takeover"]) assert.equal(await count(p, `${label} stuck`), 1, `${label} once`);
       assert.ok((await count(p, "\\blive\\b")) > 0, "live after the takeover");
     }
     assert.equal(asked[asked.length - 1]?.startsWith("r=R1;"), true, `resumed from the last id: ${asked[asked.length - 1]}`);

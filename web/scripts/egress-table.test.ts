@@ -64,15 +64,16 @@ test("the egress panel: endpoints, their order, a row opened", { skip: process.e
     await new Promise((r) => setTimeout(r, 2500));
     // barre's hub: every agent's endpoints, last seen first, with the agents that reached each.
     await page.getByRole("button", { name: "barre (egress)" }).first().click();
+    await page.getByRole("button", { name: /^All egress/ }).click();
     await page.locator('table[aria-label="Endpoints"]').waitFor();
     assert.deepEqual(await keys(), ["new.dev", "registry.npmjs.org", "evil.example", "api.github.com"]);
     const text = await page.locator('table[aria-label="Endpoints"]').innerText();
     assert.match(text, /Agents/);
     assert.equal(await page.getByText("new", { exact: true }).count(), 1, "only new.dev is new");
-    const evil = page.locator("tbody tr", { hasText: "evil.example" }).first();
+    const evil = page.locator(`table[aria-label="Endpoints"] tbody tr`, { hasText: "evil.example" }).first();
     assert.match(await evil.innerText(), /refused · name not allowed/);
-    assert.equal(await page.locator("tbody tr", { hasText: "new.dev" }).first().locator("td").nth(2).innerText(), "2", "a line of the stream is counted with the record's");
-    assert.equal(await page.locator("tbody tr", { hasText: "registry.npmjs.org" }).first().locator("td").nth(2).innerText(), "7", "lookups and connections together, in 24 hours");
+    assert.equal(await page.locator(`table[aria-label="Endpoints"] tbody tr`, { hasText: "new.dev" }).first().locator("td").nth(2).innerText(), "2", "a line of the stream is counted with the record's");
+    assert.equal(await page.locator(`table[aria-label="Endpoints"] tbody tr`, { hasText: "registry.npmjs.org" }).first().locator("td").nth(2).innerText(), "7", "lookups and connections together, in 24 hours");
     assert.ok((await page.locator('svg[role="img"][aria-label*="refused"]').count()) >= 1, "a sparkline says what was refused");
 
     // At the side panel's width nothing overflows it, and a name breaks only after a dot.
@@ -136,6 +137,7 @@ test("the egress panel: endpoints, their order, a row opened", { skip: process.e
     // An agent's egress: the same endpoints of that agent alone, with no agents column.
     await page.getByRole("button", { name: /^egress/ }).first().click();
     await until("the agent's egress", async () => (await page.locator("#panel-h").innerText()).startsWith("Egress of"));
+    await page.getByRole("button", { name: /^All egress/ }).click();
     await page.locator('table[aria-label="Endpoints"]').waitFor();
     assert.doesNotMatch(await page.locator('table[aria-label="Endpoints"]').innerText(), /Agents/);
     assert.equal((await keys()).includes("evil.example"), false, "the other agent's refusal isn't here");
