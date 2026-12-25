@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as api from "./api.ts";
-import { ApiError, LookupRefusals, pickerCounts, addFeed, feedItem, mergeMessages, type FeedItem, type Message, type Source, type Ticket, type TicketEvent, type TicketList, type ToolState } from "./model.ts";
+import { ApiError, pickerCounts, mergeMessages, type Message, type Source, type Ticket, type TicketEvent, type TicketList, type ToolState } from "./model.ts";
 import { type StreamHandlers } from "./sse.ts";
 import { followShared } from "./shared.ts";
 import { apiPath } from "./instance.ts";
@@ -9,7 +9,7 @@ import { saveSpeed, readSpeed } from "./controls.ts";
 import { Travel, type Mark, type Speed, type TravelState, type View } from "./timebar.ts";
 import type { Presence } from "./trend.ts";
 import type { Counted } from "./endpoints.ts";
-import { GraphStore, isBarreRefusal, type BarreLine } from "./graph.ts";
+import { GraphStore, type BarreLine } from "./graph.ts";
 import type { Metrics, Range } from "./metrics.ts";
 
 export interface Loaded<T> {
@@ -18,10 +18,8 @@ export interface Loaded<T> {
   loading: boolean;
 }
 
+/** The mime lines kept for the open conversation. */
 const FEED_MAX = 300;
-const SEED_ITEMS = 30;
-/** What makes a feed row the same row however it arrived: its source, time and words. */
-const sameKey = (i: FeedItem) => `${i.source}|${i.at ?? ""}|${i.text}`;
 
 export interface TimeApi {
   state: TravelState;
@@ -42,7 +40,6 @@ export interface Live {
   connected: boolean;
   why?: string;
   tools: Record<Source, ToolState>;
-  feed: FeedItem[];
   /** Bumps whenever something arrives, per source: views refetch on it. */
   ticks: Record<Source, number>;
   /** mime lines as they arrive, for the open conversation. */
@@ -69,24 +66,21 @@ export function useLive(): Live {
   const [live, setLive] = useState<Omit<Live, "graph" | "time" | "past">>({
     connected: false,
     tools: { regisseur: { available: true }, mime: { available: true } },
-    feed: [],
     ticks: { regisseur: 0, mime: 0 },
     mime: [],
   });
   useEffect(() => {
     // Lines arrive far faster than a page can show them (a replay at 720×, or a busy hour on
     // reconnecting): the graph takes each at once, and the React state is renewed a few times a second.
-    const pending = { feed: [] as FeedItem[], mime: [] as Message[], ticks: { regisseur: 0, mime: 0 } };
+    const pending = { mime: [] as Message[], ticks: { regisseur: 0, mime: 0 } };
     let timer: ReturnType<typeof setTimeout> | undefined;
     const flush = () => {
       timer = undefined;
-      const { feed, mime, ticks } = { feed: pending.feed, mime: pending.mime, ticks: { ...pending.ticks } };
-      pending.feed = [];
+      const { mime, ticks } = { mime: pending.mime, ticks: { ...pending.ticks } };
       pending.mime = [];
       pending.ticks = { regisseur: 0, mime: 0 };
       setLive((l) => ({
         ...l,
-        feed: feed.length ? addFeed(l.feed, feed.filter((i) => !seeded.has(sameKey(i)))).slice(0, FEED_MAX) : l.feed,
         ticks: { regisseur: l.ticks.regisseur + ticks.regisseur, mime: l.ticks.mime + ticks.mime },
         mime: mime.length ? [...l.mime, ...mime].slice(-FEED_MAX) : l.mime,
       }));
@@ -96,19 +90,9 @@ export function useLive(): Live {
     };
     // Whether the lines are the instance's (live) or a moment of the past: only live lines make views refetch.
     let past = replay !== null;
-    const lookups = new LookupRefusals();
-    const seeded = new Set<string>();
-    const seedLookups = new LookupRefusals();
     const apply = (source: Source | "barre", id: string, event: Record<string, unknown>, feed = true) => {
       graph.apply({ source, id, event });
-      if (source === "barre") {
-        // barre's lines: only its refusals are told; all of them are the graph's egress.
-        if (feed && isBarreRefusal(event as BarreLine) && !lookups.repeats(event)) pending.feed.push(feedItem("barre", id, event, (vm) => graph.ticketOfVm(vm))!);
-      } else {
-        // A state change names its pull request when the ticket has one (the graph learned it from the ready-for-review).
-        const pr = source === "regisseur" && event.event === "ticket.state" && typeof event.ticket === "string" && event.pull_request === undefined ? graph.ticket(event.ticket)?.pull_request : undefined;
-        const item = feed ? feedItem(source, id, pr ? { ...event, pull_request: pr } : event) : undefined;
-        if (item) pending.feed.push(item);
+      if (source !== "barre") {
         if (!past) pending.ticks[source]++;
         if (source === "mime" && feed) pending.mime.push(event as unknown as Message);
       }
@@ -146,11 +130,9 @@ export function useLive(): Live {
         loadDay: (day, signal) => load({ day, speed: 1 }, fetch, signal),
         reset: (toPast) => {
           past = toPast;
-          pending.feed = [];
           pending.mime = [];
           pending.ticks = { regisseur: 0, mime: 0 };
-          seeded.clear();
-          setLive((l) => ({ ...l, feed: [], mime: [], connected: toPast, why: undefined }));
+          setLive((l) => ({ ...l, mime: [], connected: toPast, why: undefined }));
           graph.reset(toPast);
         },
         line: (l: ReplayLine, feed) => apply(l.source, l.id, l.event, feed),
@@ -158,28 +140,7 @@ export function useLive(): Live {
           past = false;
           return startLive();
         },
-        seed: (lines) => {
-          // Rows from the history, newest first, after whatever the stream has brought; a line that came both ways stays once.
-          const items: FeedItem[] = [];
-          // The VM's ticket from the history's own lines, for a refusal of a VM the graph doesn't know.
-          const known = new Map<string, string>();
-          for (const l of lines) if (typeof l.event.vm === "string" && typeof l.event.ticket === "string" && l.event.ticket) known.set(l.event.vm, l.event.ticket);
-          const ticketOf = (vm: string) => graph.ticketOfVm(vm) ?? known.get(vm);
-          for (const l of lines) {
-            const item = l.source === "barre" ? (isBarreRefusal(l.event as BarreLine) && !seedLookups.repeats(l.event) ? feedItem("barre", l.id, l.event, ticketOf) : undefined) : feedItem(l.source, l.id, l.event);
-            if (item) items.push(item);
-          }
-          const fresh = addFeed([], items.slice(-SEED_ITEMS));
-          setLive((l) => {
-            const have = new Set(l.feed.map(sameKey));
-            for (const i of fresh) seeded.add(sameKey(i));
-            return { ...l, feed: [...l.feed, ...fresh.filter((i) => !have.has(sameKey(i)))].slice(0, FEED_MAX) };
-          });
-        },
-        say: (text, at) => {
-          pending.feed.push({ key: `note:${at}:${Math.random()}`, source: "regisseur", at: new Date(at).toISOString(), text, kind: "plain" });
-          schedule();
-        },
+        say: () => {},
         still: (on) => (graph.still = on),
         watch: (ms) => graph.setTime(ms),
         onState: setTravelState,

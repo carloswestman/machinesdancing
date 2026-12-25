@@ -28,7 +28,7 @@ test("two instances: the picker, each one's tickets, and a stream per instance",
   const ticket = (name: string) => ({ ticket: `${name}-1`, title: `${name} work`, state: "queued", agents: [], repo: null, role: "worker" });
   const send = (name: string, label: string) => {
     const n = log.get(name)!.length + 1;
-    const data = JSON.stringify({ source: "regisseur", id: `R${n}`, event: { id: `R${n}`, event: "ticket.state", ticket: label, to: "merged", at: new Date().toISOString() } });
+    const data = JSON.stringify({ source: "regisseur", id: `R${n}`, event: { id: `R${n}`, event: "ticket.state", ticket: label, to: "blocked", why: `${label} stuck`, at: new Date().toISOString() } });
     const frame = `id: r=R${n};m=;b=\nevent: regisseur\ndata: ${data}\n\n`;
     log.get(name)!.push(frame);
     for (const r of open.get(name)!) r.write(frame);
@@ -74,7 +74,7 @@ test("two instances: the picker, each one's tickets, and a stream per instance",
         await new Promise((r) => setTimeout(r, 100));
       }
     };
-    const text = (p: Page) => p.evaluate(() => document.body.innerText);
+    const text = (p: Page) => p.evaluate(() => document.body.textContent ?? "");
     const count = async (p: Page, t: string) => (await text(p)).split(t).length - 1;
 
     // An address from before instances goes to the first, keeping the page; the picker is there.
@@ -107,14 +107,14 @@ test("two instances: the picker, each one's tickets, and a stream per instance",
     await b.goto(base + "/i/beta/", { waitUntil: "domcontentloaded" });
     await until("a stream for each instance", () => open.get("alpha")!.size === 1 && open.get("beta")!.size === 1);
     send("alpha", "only-in-alpha");
-    await until("the event in alpha's tab", async () => (await count(a, "only-in-alpha → merged")) > 0);
+    await until("the event in alpha's tab", async () => (await count(a, "only-in-alpha stuck")) > 0);
     send("beta", "only-in-beta");
-    await until("the event in beta's tab", async () => (await count(b, "only-in-beta → merged")) > 0);
+    await until("the event in beta's tab", async () => (await count(b, "only-in-beta stuck")) > 0);
     await new Promise((r) => setTimeout(r, 500));
     assert.equal(await count(a, "only-in-beta"), 0, "alpha's tab has none of beta's");
     assert.equal(await count(b, "only-in-alpha"), 0, "beta's tab has none of alpha's");
-    assert.equal(await count(a, "only-in-alpha → merged"), 1);
-    assert.equal(await count(b, "only-in-beta → merged"), 1);
+    assert.equal(await count(a, "only-in-alpha stuck"), 1);
+    assert.equal(await count(b, "only-in-beta stuck"), 1);
     // A second tab on alpha shares alpha's stream: still one connection each.
     const c: Page = await ctx.newPage();
     await c.goto(base + "/i/alpha/", { waitUntil: "domcontentloaded" });

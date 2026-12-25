@@ -7,7 +7,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { build } from "vite";
 import { colors } from "../src/style/tokens.ts";
 
-type R = (which: "tickets" | "down" | "chat" | "answerable" | "stop" | "actions" | "waiting" | "feed" | "now" | "charts" | "finished" | "timeline" | "markdown" | "review" | "agents" | "ticketspage" | "slots" | "agentrow" | "picker", data?: unknown) => string;
+type R = (which: "tickets" | "down" | "chat" | "answerable" | "stop" | "actions" | "waiting" | "now" | "charts" | "finished" | "timeline" | "markdown" | "review" | "agents" | "ticketspage" | "slots" | "agentrow" | "picker", data?: unknown) => string;
 let render: R;
 
 before(async () => {
@@ -66,10 +66,6 @@ test("a conversation shows refs, open questions and refusals, as text", () => {
   assert.ok(html.includes('href="https://github.com/o/r/pull/3"'));
   assert.ok(!html.includes('href="javascript:'));
   assert.ok(!html.includes("<img"));
-});
-
-test("the feed marks a refusal with a word, not only a colour", () => {
-  assert.match(render("feed", [{ key: "k", source: "mime", text: "a → b: x", kind: "refused" }]), /refused/);
 });
 
 test("only an open question has an answer box, and only where answering is possible", () => {
@@ -210,13 +206,6 @@ test("every finished row has the same lines, says 1 turn, and shows a pull reque
   assert.equal((html.match(/<li/g) ?? []).length, 5);
 });
 
-test("a long unbroken URL in the feed can't widen its row", () => {
-  const url = "https://github.com/o/r/pull/87#pullrequestreview-" + "1".repeat(80);
-  const html = render("feed", [{ key: "k", kind: "plain", text: url, source: "mime", at: "2026-11-29T19:56:20Z" }]);
-  assert.match(html, /overflow-wrap:anywhere/);
-  assert.match(html, /min-w-0/);
-});
-
 test("the timeline words blocks, failed checks and errors, links only https, and can't be widened", () => {
   const long = "x".repeat(300);
   const html = render("timeline", {
@@ -345,12 +334,6 @@ test("a type with no schema falls back to its text, or JSON", () => {
 });
 
 
-test("an error row says error once", () => {
-  const html = render("feed", [{ key: "k", source: "regisseur", kind: "fault", text: "error · GitHub GET /x · 502" }]);
-  assert.equal(html.match(/error/g)?.length, 1);
-  assert.ok(html.includes("error · GitHub GET"));
-});
-
 test("a ticket with no agent shows no Agents section, and a ticket page has no Events tab", async () => {
   assert.equal(render("agents", { ticket: "t", state: "queued" }), "");
   assert.doesNotMatch(render("agents", { ticket: "t", state: "review", agents: [] }), /No agent|Agents/);
@@ -467,7 +450,6 @@ test("the feed has a row for agent.parked, agent.woken and parking.skipped", asy
   assert.equal(text({ event: "agent.parked", ticket: "gui-calm-6", vm: "v", reason: "review" }), "gui-calm-6 parked · review");
   assert.equal(text({ event: "agent.woken", ticket: "gui-calm-6", vm: "v", was_parked_for: "review" }), "gui-calm-6 woken");
   assert.equal(text({ event: "parking.skipped", ticket: "gui-calm-6", vm: "v", why: "question", reason: "disk below 10 GB" }), "parking skipped: disk below 10 GB");
-  assert.match(render("feed", [feedItem("regisseur", "1", { event: "agent.parked", ticket: "gui-calm-6", reason: "review" })]), /gui-calm-6 parked · review/);
 });
 
 test("a refused message shows its reason without mime's schema, and a long headline is not bold", () => {
