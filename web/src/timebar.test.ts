@@ -42,7 +42,6 @@ function rig(days: Record<string, ReplayLine[]>, extra: Partial<TravelDeps> = {}
       log.push("live-open");
       return () => log.push("live-close");
     },
-    say: (text) => log.push(`say:${text}`),
     still: (on) => log.push(`still:${on}`),
     watch: () => {},
     onState: (s) => states.push(s),
@@ -106,12 +105,10 @@ test("a seek applies the day up to the moment at once, with nothing travelling, 
   await r.advance(3_600_000);
   assert.equal(r.state().live, false);
   assert.equal(r.state().playing, true);
-  assert.ok(!(r.log as string[]).some((x) => x.startsWith("say:")));
   // At 600× it reaches now in about 12 s, and goes live by itself.
   r.travel.setSpeed(600);
   await r.advance(14_000);
   assert.equal(r.state().live, true);
-  assert.ok(!(r.log as string[]).some((x) => x.startsWith("say:")), r.log.join("|"));
 });
 
 test("forward in the same day applies only what is between; backward starts again", async () => {
@@ -164,11 +161,9 @@ test("a quiet stretch takes the time it takes: two hours at 1×, 12 s at 600×, 
   r.clear();
   await r.advance(7_199_000);
   assert.ok(!r.log.includes("b"), "no jump");
-  assert.ok(!r.log.some((x) => x.startsWith("say:")));
   assert.ok(Math.abs(r.state().at - at("2026-11-29T10:59:59")) <= 250);
   await r.advance(1_000);
   assert.ok(r.log.includes("b"));
-  assert.ok(!r.log.some((x) => x.startsWith("say:")));
 
   const q = rig({ "2026-11-29": lines });
   q.travel.seek(at("2026-11-29T09:00:00"), false);
@@ -180,7 +175,6 @@ test("a quiet stretch takes the time it takes: two hours at 1×, 12 s at 600×, 
   assert.ok(!q.log.includes("b"));
   await q.advance(200);
   assert.ok(q.log.includes("b"));
-  assert.ok(!q.log.some((x) => x.startsWith("say:")));
 });
 
 test("the playhead is computed from the playback clock, in proportion to time", () => {
@@ -249,7 +243,7 @@ test("pausing stops the lines; a day that can't be loaded is said and the page s
   r.clear();
   await r.advance(60_000);
   assert.deepEqual(r.log, []);
-  const f = new Travel({ ...({} as TravelDeps), loadDay: async () => Promise.reject(new Error("HTTP 503")), reset() {}, line() {}, startLive: () => () => {}, say() {}, still() {}, watch() {}, onState() {}, onMarks() {}, clock: { now: () => 0, setTimeout: () => 0, clearTimeout() {} }, wall: () => T0 });
+  const f = new Travel({ ...({} as TravelDeps), loadDay: async () => Promise.reject(new Error("HTTP 503")), reset() {}, line() {}, startLive: () => () => {}, still() {}, watch() {}, onState() {}, onMarks() {}, clock: { now: () => 0, setTimeout: () => 0, clearTimeout() {} }, wall: () => T0 });
   f.seek(at("2026-11-20T10:00:00"));
   await new Promise((x) => setImmediate(x));
   assert.match(f.state.error ?? "", /2026-11-20 couldn't be loaded: HTTP 503/);
@@ -335,16 +329,4 @@ test("pause while live stops the graph at about now: not live, not playing; Play
   assert.equal(r.state().playing, true);
   assert.equal(r.state().speed, 60);
   assert.equal(r.state().play?.at, s.at);
-});
-
-test("a live page is seeded once with the latest lines of the history, and not a page in the past", async () => {
-  const lines = Array.from({ length: 50 }, (_, i) => mime(`m${i}`, `2026-11-29T10:${String(i).padStart(2, "0")}:00`));
-  const seeds: string[][] = [];
-  const r = rig({ "2026-11-29": lines }, { seed: (l) => seeds.push(l.map((x) => x.id)) });
-  await r.travel.cover();
-  await r.travel.cover();
-  assert.equal(seeds.length, 1);
-  assert.equal(seeds[0].at(-1), "m49");
-  assert.ok(seeds[0].length >= 30);
-  assert.deepEqual(seeds[0], [...seeds[0]].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1))), "oldest first");
 });

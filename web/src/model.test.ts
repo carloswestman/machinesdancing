@@ -1,8 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { timelineRow, formatSeconds, turnTokens, formatWait, ulidTime, waiting, attention, bodyText, feedItem as feedItemOrNone, addFeed, timelineRows, barreTarget, endpoints, mergeMessages, visibleRefs, health, openQuestions, related, safeUrl, sortTickets, splitTickets, type Message, type Ticket, taskUrl, slotCount, waitReason, waitingForYou, pickerCounts } from "./model.ts";
+import { timelineRow, formatSeconds, turnTokens, formatWait, ulidTime, waiting, attention, bodyText, timelineRows, barreTarget, endpoints, mergeMessages, visibleRefs, health, openQuestions, related, safeUrl, sortTickets, splitTickets, type Message, type Ticket, taskUrl, slotCount, waitReason, waitingForYou, pickerCounts } from "./model.ts";
 
-const feedItem = (...a: Parameters<typeof feedItemOrNone>) => feedItemOrNone(...a)!;
 const agent = (o: object = {}) => ({ role: "worker", vm: "vmA", status: "active", turns: 1, tokens: 10, in_turn: false, ...o });
 
 test("a question waiting outranks blocked, which outranks active, which outranks the rest", () => {
@@ -41,21 +40,6 @@ test("an answer closes the question it follows", () => {
 test("merging messages dedupes by id and keeps order", () => {
   const out = mergeMessages([m("2", "a", "b", "x"), m("1", "a", "b", "x")], [m("2", "a", "b", "x"), m("3", "a", "b", "x")]);
   assert.deepEqual(out.map((x) => x.id), ["1", "2", "3"]);
-});
-
-test("feed lines: a refusal is marked", () => {
-  const f = feedItem("mime", "1", { from: "vmA", to: "human", type: "finding", outcome: "rejected", reason: "no source" });
-  assert.equal(f.kind, "refused");
-  assert.match(f.text, /no source/);
-  assert.equal(feedItem("regisseur", "2", { event: "ticket.state", ticket: "t", from: "queued", to: "blocked" }).kind, "blocked");
-});
-
-test("regisseur's errors and notices are not refusals", () => {
-  const kind = (event: string) => feedItem("regisseur", "1", { event, ticket: "t" }).kind;
-  assert.equal(kind("error"), "fault");
-  assert.equal(kind("not-ready"), "told");
-  assert.equal(kind("conflict"), "told");
-  assert.equal(kind("turn.ended"), "plain");
 });
 
 test("a ticket's messages are found by ROLE:VM endpoints", () => {
@@ -195,44 +179,10 @@ test("the timeline merges a turn's start and end, drops ticket seen, and says wr
   assert.equal(rows[6].detail, undefined);
 });
 
-test("feed rows: a turn is one row, a mime message says its text, regisseur's message rows are dropped", () => {
-  const started = feedItem("regisseur", "1", { event: "turn.started", ticket: "lead-1212-0515", vm: "v", turn: 1, at: "2026-12-12T05:15:00Z" });
-  assert.equal(started.text, "lead-1212-0515 is taking a turn");
-  const ended = feedItem("regisseur", "2", { event: "turn.ended", ticket: "lead-1212-0515", vm: "v", turn: 1, seconds: 3, tokens: 954 });
-  assert.equal(ended.text, "lead-1212-0515 took a turn · 3 s · 954 tokens");
-  assert.deepEqual(addFeed(addFeed([], [started]), [ended]).map((f) => f.key), [ended.key]);
-  assert.equal(addFeed([], [started, feedItem("regisseur", "3", { event: "turn.started", ticket: "t", vm: "other", turn: 1 })]).length, 2);
-  assert.equal(feedItemOrNone("regisseur", "4", { event: "message", ticket: "gui-calm-1" }), undefined);
-  assert.equal(feedItem("mime", "5", { from: "human", to: "lead:b6dcda8a", type: "note", body: { text: "try again curl to www.cnn.com" } }).text, "human → lead: try again curl to www.cnn.com");
-  assert.equal(feedItem("mime", "6", { from: "a", to: "human", type: "question", body: { text: "x".repeat(200) } }).text, `a → human: question · ${"x".repeat(80)}…`);
-  // Shapes from the live instance.
-  assert.equal(feedItem("regisseur", "r1", { event: "turn.ended", ticket: "gui-calm-2", vm: "7a9559d4", turn: 1, seconds: 1260, tokens: 142100 }).text, "gui-calm-2 took a turn · 21m 0s · 142.1k tokens");
-  assert.equal(feedItemOrNone("regisseur", "r2", { event: "ticket.seen", ticket: "gui-calm-2", state: "draft" }), undefined);
-  const rv = feedItem("regisseur", "r3", { event: "review", ticket: "gui-calm-1", review: "https://github.com/o/r/pull/130#pullrequestreview-6311755756", state: "commented" });
-  assert.equal(rv.text, "gui-calm-1: review on #130 · commented");
-  assert.equal(rv.url, "https://github.com/o/r/pull/130#pullrequestreview-6311755756");
-  const rfr = feedItem("mime", "m1", { from: "worker:7a9559d4", to: "system", type: "ready-for-review", body: { head: "f26b4a1", pull_request: "https://github.com/o/r/pull/131", summary: "x" } });
-  assert.equal(rfr.text, "worker → system: ready-for-review · PR #131");
-  assert.equal(feedItem("mime", "m2", { from: "system", to: "worker:7a9559d4", type: "task", body: { text: "**GUI** clean-up\n# part 2" } }).text, "system → worker: task · GUI clean-up part 2");
-  assert.equal(feedItem("mime", "m3", { from: "system", to: "w", type: "review", body: { by: "c", pull_request: "https://github.com/o/r/pull/130", review: "https://github.com/o/r/pull/130#r", state: "changes_requested" } }).text, "system → w: review on #130 · changes requested");
-  assert.equal(feedItem("mime", "m4", { from: "system", to: "w", type: "conflict", body: { files: ["a", "b"] } }).text, "system → w: conflict · 2 files");
-  assert.ok(!feedItem("mime", "m5", { from: "a", to: "b", type: "odd", body: { x: 1 } }).text.includes("{"));
-  assert.equal(feedItem("regisseur", "7", { event: "ticket.state", ticket: "gui-calm-1", from: "in-flight", to: "review", pull_request: "https://github.com/o/r/pull/130" }).text, "gui-calm-1 → review · PR #130");
-  assert.equal(feedItem("regisseur", "8", { event: "agent.spawned", ticket: "gui-calm-1", role: "worker" }).text, "gui-calm-1: worker started");
-  assert.equal(feedItem("regisseur", "9", { event: "agent.removed", ticket: "gui-calm-1", role: "worker" }).text, "gui-calm-1: worker finished");
-});
-
 test("a barre refusal falls back to dest and sni, and keeps a name when there is one", () => {
   assert.equal(barreTarget({ dest: "203.0.113.5:443" }), "203.0.113.5:443");
   assert.equal(barreTarget({ dest: "203.0.113.5:443", sni: "x.example" }), "203.0.113.5:443 (x.example)");
   assert.equal(barreTarget({ name: "evil.example", port: 443, dest: "198.18.0.1:443" }), "evil.example:443");
-  assert.match(feedItem("barre", "1", { vm: "a", dest: "203.0.113.5:443", reason: "no rule" }).text, /a → 203\.0\.113\.5:443: no rule/);
-});
-
-test("the refusal row names the ticket, and the VM only when the ticket is unknown", () => {
-  const e = { event: "dns", at: "2026-01-15T12:00:00Z", vm: "b6dcda8a", name: "www.cnn.com", answer: "NXDOMAIN" };
-  assert.equal(feedItemOrNone("barre", "1", e, (vm) => (vm === "b6dcda8a" ? "lead-1212-0515" : undefined))?.text, "barre refused lead-1212-0515 → www.cnn.com: name not allowed");
-  assert.match(feedItemOrNone("barre", "1", e)?.text ?? "", /^barre refused b6dcda8a → /);
 });
 
 test("a review message shows its link once; other refs stay", () => {
@@ -273,13 +223,11 @@ test("the timeline words the wait", () => {
   assert.equal(timelineRow({ event: "wait.ended", type: "ready-for-review", why: "review", vm: "v" }).title, "your review arrived");
 });
 
-test("Activity and the Timeline say a wake keeps failing, and a woken row says since when", () => {
+test("the Timeline says a wake keeps failing, and a woken row says since when", () => {
   const f = { event: "agent.wake-failing", at: "2026-12-17T17:42:00Z", vm: "vmA", ticket: "t-a", error: "no space", retry_seconds: 300 };
   assert.equal(timelineRow(f as never).title, "can't wake: no space, tried every 5 min");
-  assert.equal(feedItem("regisseur", "1", f).text, "t-a can't wake: no space, tried every 5 min");
   const w = { event: "agent.woken", at: "2026-12-17T18:00:00Z", vm: "vmA", ticket: "t-a", failing_since: "2026-12-17T17:42:00Z" };
   assert.equal(timelineRow(w as never).title, "woken after failing since 17:42");
-  assert.equal(feedItem("regisseur", "2", w).text, "t-a woken after failing since 17:42");
   assert.equal(timelineRow({ ...w, failing_since: undefined } as never).title, "woken");
 });
 

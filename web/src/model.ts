@@ -282,33 +282,6 @@ export function related(m: Message, ticket: Ticket, ends: Set<string> = endpoint
   return reviews || !!m.refs?.includes(ticket.ticket) || ends.has(m.from) || (!!m.to && ends.has(m.to));
 }
 
-export interface FeedItem {
-  key: string;
-  source: Source | "barre";
-  at?: string;
-  text: string;
-  kind: "refused" | "human" | "blocked" | "fault" | "told" | "plain";
-  ticket?: string;
-  /** Where the row leads, when it does (a review). */
-  url?: string;
-  /** A turn's row: which turn, and whether it is still running (its end replaces this row). */
-  turn?: { id: string; running: boolean };
-}
-
-/** Puts `items` (oldest first) at the front of `feed` (newest first); a turn's end takes the place of its start. */
-export function addFeed(feed: FeedItem[], items: FeedItem[]): FeedItem[] {
-  let out = feed;
-  for (const item of items) {
-    if (item.turn && !item.turn.running) {
-      const id = item.turn.id;
-      const at = out.findIndex((f) => f.turn?.running && f.turn.id === id);
-      if (at >= 0) out = [...out.slice(0, at), ...out.slice(at + 1)];
-    }
-    out = [item, ...out];
-  }
-  return out;
-}
-
 /** A `dns` line barre refused: `decision: refuse`, or, from before lookups carried one, an NXDOMAIN (barre never forwards a lookup, so NXDOMAIN is always its refusal). */
 export function isDnsRefusal(e: Record<string, unknown>): boolean {
   return e.event === "dns" && (e.decision === "refuse" || (e.decision === undefined && e.answer === "NXDOMAIN"));
@@ -355,40 +328,6 @@ export function barreTarget(e: Record<string, unknown>): string {
   return [dest, asked && asked !== dest ? `(${asked})` : ""].filter(Boolean).join(" ");
 }
 
-/** "3 s", "2m 5s": how long a turn took, in the feed. */
-function feedSeconds(secs: number): string {
-  const t = Math.max(0, Math.round(secs));
-  return t < 60 ? `${t} s` : formatSeconds(t);
-}
-
-/** What an endpoint is called in the feed: "lead:b6dcda8a" is "lead". */
-const endpointWord = (v: string) => v.replace(/:.*$/, "");
-
-/** Markdown's markers taken out of a line of text: `**`, `#`, backticks, list dashes. */
-function plain(text: string): string {
-  return text.replace(/^[\s>#*-]+/gm, "").replace(/[*_`]{1,3}/g, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1");
-}
-
-/** A mime message in a few words: a short form for the structured types, else the first ~80 characters of its text or summary; never a raw JSON object. */
-function messageWords(type: string, e: Record<string, unknown>): string {
-  const b = e.body && typeof e.body === "object" && !Array.isArray(e.body) ? (e.body as Record<string, unknown>) : undefined;
-  const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
-  const pr = str(b?.pull_request);
-  if (type === "ready-for-review") return `ready-for-review${pr ? ` · PR ${prNo(pr)}` : ""}`;
-  if (type === "review") {
-    const link = str(b?.review) ?? pr;
-    const state = str(b?.state)?.replace(/_/g, " ");
-    return `review${link ? ` on ${prNo(pr ?? link)}` : ""}${state ? ` · ${state}` : ""}`;
-  }
-  if (type === "conflict") {
-    const n = Array.isArray(b?.files) ? b.files.length : undefined;
-    return `conflict${n === undefined ? "" : ` · ${n} file${n === 1 ? "" : "s"}`}`;
-  }
-  const text = str(e.body) ?? str(b?.text) ?? str(b?.summary);
-  const words = text ? snippet(plain(text)) : "";
-  return words ? (type === "note" ? words : `${type} · ${words}`) : type;
-}
-
 /** The refs of a message worth showing: not one that is the link its fields already show (the pull request of a ready-for-review, review or conflict; the review's URL). */
 export function visibleRefs(m: { type?: string; body?: unknown; refs?: string[] }): string[] {
   const b = m.body && typeof m.body === "object" && !Array.isArray(m.body) ? (m.body as Record<string, unknown>) : undefined;
@@ -398,67 +337,6 @@ export function visibleRefs(m: { type?: string; body?: unknown; refs?: string[] 
     if (m.type === "review" && typeof b.review === "string") shown.add(b.review);
   }
   return (m.refs ?? []).filter((r) => !shown.has(r));
-}
-
-/** The first ~80 characters of a message's text, on one line. */
-function snippet(text: string): string {
-  const one = text.replace(/\s+/g, " ").trim();
-  return one.length > 80 ? `${one.slice(0, 80).trimEnd()}…` : one;
-}
-
-/** One line of the activity feed from a stream event; undefined for a line that adds nothing (regisseur's `message` rows: the mime line for the same message is the one shown). */
-export function feedItem(source: Source | "barre", id: string | null, e: Record<string, unknown>, ticketOf?: (vm: string) => string | undefined): FeedItem | undefined {
-  const s = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : JSON.stringify(v));
-  const key = `${source}:${id ?? Math.random()}`;
-  if (source === "barre") {
-    const text = `barre refused ${(typeof e.ticket === "string" && e.ticket) || ticketOf?.(s(e.vm)) || s(e.vm)} → ${barreTarget(e)}${barreReason(e) ? `: ${barreReason(e)}` : ""}`;
-    return { key, source, at: s(e.at) || undefined, text, kind: "refused" };
-  }
-  if (source === "mime") {
-    const refused = typeof e.outcome === "string" && e.outcome !== "accepted";
-    const type = s(e.type);
-    const said = messageWords(type, e);
-    const line = `${endpointWord(s(e.from))} → ${endpointWord(s(e.to))}: ${said}${refused ? ` refused${e.reason ? `: ${s(e.reason)}` : ""}` : ""}`;
-    return { key, source, at: s(e.at) || undefined, text: line, kind: refused ? "refused" : e.to === "human" && e.type === "question" ? "human" : "plain" };
-  }
-  const name = s(e.event);
-  if (name === "message" || name === "ticket.seen") return undefined;
-  const at = s(e.at) || undefined;
-  const ticket = s(e.ticket) || undefined;
-  const item = (text: string, kind: FeedItem["kind"] = "plain", turn?: FeedItem["turn"]): FeedItem => ({ key, source, at, text, kind, ticket, turn });
-  if (name === "turn.started" || name === "turn.ended") {
-    const who = ticket || s(e.vm) || "an agent";
-    const turn = { id: `${s(e.vm)}|${s(e.ticket)}|${s(e.turn)}`, running: name === "turn.started" };
-    if (turn.running) return item(`${who} is taking a turn`, "plain", turn);
-    const secs = typeof e.seconds === "number" ? feedSeconds(e.seconds) : "";
-    const tokens = typeof e.tokens === "number" ? `${formatTokens(e.tokens)} tokens` : "";
-    return item([e.failed ? `${who}'s turn failed` : `${who} took a turn`, secs, tokens].filter(Boolean).join(" · "), "plain", turn);
-  }
-  if (name === "ticket.state") {
-    const pr = typeof e.pull_request === "string" ? safeUrl(e.pull_request) : undefined;
-    return item([`${ticket ?? "?"} → ${s(e.to)}`, pr && `PR ${prNo(pr)}`].filter(Boolean).join(" · "), e.to === "blocked" ? "blocked" : "plain");
-  }
-  if (name === "review") {
-    const url = safeUrl(e.review);
-    const state = s(e.state);
-    return { ...item(`${ticket ?? "?"}: review${url ? ` on ${prNo(url)}` : ""}${state ? ` · ${state.replace(/_/g, " ")}` : ""}`), url };
-  }
-  if (name === "agent.spawned" || name === "agent.removed") {
-    return item(`${ticket ?? s(e.vm)}: ${s(e.role) || "agent"} ${name === "agent.spawned" ? "started" : "finished"}`);
-  }
-  const bits: string[] = [];
-  for (const k of ["reason", "error", "review", "state", "role"]) if (e[k] != null) bits.push(s(e[k]));
-  if (name === "agent.parked" || name === "agent.woken") {
-    const who = ticket ?? s(e.vm);
-    return item(name === "agent.parked" ? `${who} ${parkedWord(s(e.reason) || undefined)}` : `${who} ${wokenText(s(e.failing_since) || undefined, hhmm)}`);
-  }
-  if (name === "agent.wake-failing") return item(`${ticket ?? s(e.vm)} ${wakeFailingText(s(e.error) || undefined)}`, "fault");
-  if (name === "parking.skipped") {
-    const why = s(e.reason) || s(e.why);
-    return item(`parking skipped${why ? `: ${why}` : ""}`, "plain");
-  }
-  const blocked = name === "agent.blocked";
-  return item([name, ticket, ...bits].filter(Boolean).join(" · "), blocked ? "blocked" : name === "error" ? "fault" : name === "not-ready" || name === "conflict" ? "told" : "plain");
 }
 
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
