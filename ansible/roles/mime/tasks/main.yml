@@ -54,7 +54,8 @@
 
 # One line per host and instance: the forced command fixes both, so the host
 # is what sshd authenticated, not anything the relay says. Owned by root so the
-# user can't change it. Empty without hosts.
+# user can't change it. Only the comment without hosts: copy refuses an empty
+# content as if none were given.
 - name: Let the remote hosts' relays in, each for its own instance and host
   ansible.builtin.copy:
     dest: /var/lib/mime-relay/.ssh/authorized_keys
@@ -62,6 +63,7 @@
     group: root
     mode: "0644"
     content: |
+      # Written by Ansible (machinesdancing's mime role): one line per remote host and instance.
       {% for h in mime_relay_hosts %}
       {% for inst in md_instance_list if inst.name in h.public_keys %}
       restrict,command="/usr/local/bin/mime relay-serve --instance {{ inst.name }} --host {{ h.name }}" {{ h.public_keys[inst.name] }}
