@@ -144,7 +144,7 @@ const Recent = memo(
           <div className="panel p-3">
             <Rail label="Recent">
               {items.map((m, i) => (
-                <RailRow key={m.key} kind={m.meaning} at={new Date(m.at).toISOString()} prevAt={i > 0 ? new Date(items[i - 1].at).toISOString() : undefined} detail={m.detail}>
+                <RailRow key={m.key} kind={m.meaning} at={new Date(m.at).toISOString()} prevAt={i > 0 ? new Date(items[i - 1].at).toISOString() : undefined} detail={m.meaning === "quiet" ? undefined : m.detail}>
                   <button type="button" onClick={() => onOpen(m)} className="min-w-0 rounded text-left hover:bg-line/30">
                     <span className="mr-2 font-mono font-normal text-fg">{m.ticket}</span>{" "}
                     {m.what}

@@ -101,6 +101,10 @@ test("Recent: milestones under Needs you", { skip: process.env.CHROMIUM ? false 
       assert.match((await glyph("t5").getAttribute("class")) ?? "", /text-blocked/);
       assert.match((await glyph("t1").getAttribute("class")) ?? "", /text-human/);
       assert.match((await glyph("t2").first().getAttribute("class")) ?? "", /text-muted/);
+      // No entrance animation, and no detail line on a quiet row (the vm id), but the reason of a blocked one.
+      assert.equal(await page.locator("section[aria-labelledby=recent-h] li.arrive").count(), 0);
+      assert.equal(await page.locator("section[aria-labelledby=recent-h]").getByText("vm-b").count(), 0);
+      await page.locator("section[aria-labelledby=recent-h]").getByText("no budget left").waitFor();
       if (process.env.GRAPH_RECENT_SHOTS) await page.screenshot({ path: join(process.env.GRAPH_RECENT_SHOTS, `recent-${width}.png`), fullPage: width < 1000 });
 
       // A line opens its agent's summary, which takes the pane: Recent is gone.

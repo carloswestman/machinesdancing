@@ -22,7 +22,7 @@ export function Timeline({ events, pullRequest, truncated, finished }: { events:
       {rows.length === 0 ? (
         <p className="text-sm text-muted">{finished ? "No events: this ticket finished before the 30 days the app keeps." : "No events yet."}</p>
       ) : (
-        <Rail label="Timeline">
+        <Rail label="Timeline" arrive>
           {rows.map((r, i) => (
             <RailRow key={r.key} kind={KIND[r.kind]} at={r.at} prevAt={rows[i - 1]?.at} detail={r.detail}>
               {r.url ? <Link href={r.url}>{r.title}</Link> : r.title}
