@@ -1,5 +1,5 @@
 import { replayBanner } from "./replay.ts";
-import { useLive, useTickets } from "./hooks.ts";
+import { useLive, usePending, useTickets } from "./hooks.ts";
 import { GraphPage } from "./components/GraphPage.tsx";
 import { useEffect, useState } from "react";
 import * as api from "./api.ts";
@@ -64,6 +64,7 @@ function InstancePage({ name, names, route }: { name: string; names: string[]; r
   const live = useLive();
   const list = useTickets(live.ticks.regisseur);
   const now = useNow(1000);
+  const pending = usePending(names, name, live.ticks.regisseur);
   return (
     <div className="mx-auto max-w-7xl overflow-x-clip px-4 py-4">
       <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
@@ -80,7 +81,7 @@ function InstancePage({ name, names, route }: { name: string; names: string[]; r
           </a>
         </h1>
         <div className="flex flex-wrap items-center gap-2" role="status" aria-label="Connections">
-          <Picker names={names} current={name} choose={(n) => go(switchPath(route, n))} />
+          <Picker names={names} current={name} pending={pending} choose={(n) => go(switchPath(route, n))} />
           <Slots list={list.data} />
           {live.connected ? (
             <LiveStatus replay={!!live.replay} past={live.past} goLive={live.time?.goLive} />
@@ -119,7 +120,7 @@ function InstancePage({ name, names, route }: { name: string; names: string[]; r
       </nav>
       <main>
         {route.page === "ticket" ? (
-          <TicketView id={route.id} live={live} choices={list.data?.choices} />
+          <TicketView id={route.id} live={live} choices={list.data?.choices} cap={list.data?.slots?.max} />
         ) : route.page === "dashboard" ? (
           <div className="space-y-6">
             <Now list={list.data} />

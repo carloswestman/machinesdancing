@@ -432,6 +432,29 @@ test("the slot pill counts parked agents apart, and only when there are some", (
   assert.doesNotMatch(render("slots", { tickets: [], slots: { max: 3, used: 1 } }), /parked/);
 });
 
+test("the chip counts every host's slots, not the instance's own, and falls back without them", () => {
+  const chip = (slots: object, queue: string[] = []) => render("slots", { tickets: [], slots, queue }).replace(/<!-- -->/g, "");
+  const one = chip({ max: 2, used: 1, host: { max: 3, used: 2 } });
+  assert.match(one, /slots 2 \/ 3/);
+  assert.match(one, /every agent of every instance, on every host/);
+  assert.match(chip({ max: 2, used: 1, hosts: [{ max: 3, used: 2 }, { max: 2, used: 1 }] }), /slots 3 \/ 5/);
+  assert.match(chip({ max: 3, used: 1, parked: 1, host: { max: 3, used: 2 } }, ["q"]), /slots 2 \/ 3\s*<span[^>]*>· 1 parked.*· 1 queued/);
+  assert.match(chip({ max: 2, used: 1 }), /slots 1 \/ 2/);
+});
+
+test("the Agents card has a Slots line and the instance's cap as its own", () => {
+  const html = flat(render("now", { tickets: [], slots: { max: 2, used: 1, host: { max: 3, used: 2 } } }));
+  assert.match(html, /Slots 2 of 3/);
+  assert.match(html, /this instance may run 2/);
+});
+
+test("a queued ticket shows what holds it back", () => {
+  const html = (waits?: string) => flat(render("tickets", { tickets: [{ ticket: "q-1", state: "queued", waits, agents: [] }], slots: { max: 2, used: 2 }, instance: "alpha" }));
+  assert.match(html("slots"), /waiting for a slot/);
+  assert.match(html("cap"), /waiting: alpha at its cap \(2\)/);
+  assert.doesNotMatch(html(), /waiting/);
+});
+
 test("the dashboard's Agents card says N parked when N > 0", () => {
   const list = (agents: object[]) => ({ tickets: [{ ticket: "t", state: "in-flight", agents }], slots: { max: 3, used: 1, parked: 1 } });
   assert.match(flat(render("now", list([parkedWorker]))), /1 parked/);
@@ -465,4 +488,15 @@ test("the instance picker is shown for two instances or more, and adds nothing f
   assert.match(html, /<option value="beta" selected="">beta<\/option>/);
   // No help text, no icon: the control and its names.
   assert.doesNotMatch(html, /title=|<svg|\?/);
+});
+
+test("the picker shows how many things wait for you in each other instance, and a mark when any does", () => {
+  const html = render("picker", { names: ["alpha", "beta", "gamma"], current: "alpha", pending: { beta: 2, alpha: 5 } });
+  assert.match(html, /<option value="beta">beta \(2\)<\/option>/);
+  assert.match(html, /<option value="alpha" selected="">alpha<\/option>/);
+  assert.match(html, /<option value="gamma">gamma<\/option>/);
+  assert.match(html, /data-testid="picker-mark"/);
+  // Nothing waits elsewhere (the current one's own don't count): no mark.
+  assert.doesNotMatch(render("picker", { names: ["alpha", "beta"], current: "alpha", pending: { alpha: 5 } }), /picker-mark|\(5\)/);
+  assert.doesNotMatch(render("picker", { names: ["alpha", "beta"], current: "alpha" }), /picker-mark/);
 });

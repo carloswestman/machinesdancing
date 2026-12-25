@@ -46,6 +46,7 @@ async fn a_refusal_keeps_the_ticket_queued_with_one_event_and_it_starts_when_a_s
     assert_eq!(count(&es, "error"), 0, "{es:?}");
     let ls = lab.ask(json!({"op": "ls"})).await;
     assert_eq!(ls["tickets"][0]["waiting"], "waits for a slot on the host");
+    assert_eq!(ls["tickets"][0]["waits"], "slots");
 
     free_hand_vm(&lab);
     lab.r.pass().await;
@@ -112,4 +113,43 @@ async fn a_refused_wake_waits_quietly_and_wakes_when_a_slot_frees() {
     lab.r.pass().await;
     lab.r.pass().await;
     assert_eq!(lab.status(&a), Status::Active);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ls_says_whether_a_queued_ticket_waits_for_the_cap_or_for_the_hosts_slots() {
+    // max_agents 1, the host's slots free: the cap holds the second back.
+    let mut lab = Lab::with("waits-cap", 60, false, "", 1).await;
+    host_max(&lab, 3, true);
+    lab.worker("w-1").await;
+    lab.write("w-2", "worker", "queued").await;
+    for _ in 0..3 {
+        lab.r.pass().await;
+    }
+    assert_eq!(lab.state("w-2"), State::Queued);
+    let ls = lab.ask(json!({"op": "ls"})).await;
+    let w2 = ls["tickets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["ticket"] == "w-2")
+        .unwrap();
+    assert_eq!(w2["waits"], "cap", "{ls}");
+    let w1 = ls["tickets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["ticket"] == "w-1")
+        .unwrap();
+    assert!(w1.get("waits").is_none());
+
+    // Every slot in use, the cap not reached: the slots hold it back.
+    let mut lab = Lab::with("waits-slots", 60, false, "", 3).await;
+    hand_vm(&lab);
+    host_max(&lab, 1, true);
+    lab.write("w-1", "worker", "queued").await;
+    for _ in 0..3 {
+        lab.r.pass().await;
+    }
+    let ls = lab.ask(json!({"op": "ls"})).await;
+    assert_eq!(ls["tickets"][0]["waits"], "slots", "{ls}");
 }
