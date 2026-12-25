@@ -759,8 +759,10 @@ old code.
   there is more than one), what it is doing now, its last three Timeline events (the ticket page's
   own rows), what it waits on with the actions that exist for it (answer, ask), and "Open ticket →".
   An edge to a hub: the message count, the last message's type and time. barre, or an agent's
-  egress edge: the top five endpoints, the refusals of the last hour, and "All egress →", which
-  opens the Egress table for that VM in place. The human and `system` hubs: a line and the count of
+  egress edge: one table from the start: the window chips (1 h, 24 h, 7 d; 24 h at first), one
+  line of totals for that window ("N connections · M refused"), and the top five endpoints with a
+  sparkline, connections, refused and last seen each; "Show all N endpoints" expands the same table
+  in place. Totals and rows are one count. On a phone the sparkline sits under the name. The human and `system` hubs: a line and the count of
   messages since the page opened. **Read** is the ticket's page, with its Timeline.
   *Moving*: another node or edge switches the summary directly. The selection is in the address
   (`?sel=agent:<vm>`, `?sel=edge:<vm>:<hub>`, `?sel=hub:<name>`): opening from nothing pushes an
