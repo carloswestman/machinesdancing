@@ -17,9 +17,6 @@ export const DAY_MS = 24 * HOUR_MS;
 export const MARK_LEAD_MS = 10_000;
 /** Days kept while the page is open: the last 24 hours span two, and one more for a day picked. */
 export const MAX_DAYS = 3;
-/** A live page's feed starts with about this many lines of the history. */
-export const SEED_LINES = 30;
-
 /** The feed shows at most this many lines of what a seek applied at once. */
 export const FEED_TAIL = 300;
 /** The longest a task applying lines takes before the page can draw. */
@@ -197,10 +194,6 @@ export interface TravelDeps {
   line(l: ReplayLine, feed: boolean): void;
   /** Opens the live streams; returns what closes them. */
   startLive(): () => void;
-  /** The latest lines of the day's history, oldest first, when the page is live and has just loaded them: the feed starts with them. Optional. */
-  seed?(lines: ReplayLine[]): void;
-  /** Something to say in the feed, at a moment. */
-  say(text: string, at: number): void;
   /** Nothing travels while on. */
   still(on: boolean): void;
   /** The moment the page tells now. */
@@ -232,7 +225,6 @@ export class Travel {
   private w0 = 0;
   private a0 = 0;
   private lastUi = 0;
-  private seeded = false;
   private want = false;
   private scrubTimer: unknown;
   /** The count of agents for the window the bar covers: what was fed to it, per day, and whether it is being built. */
@@ -318,22 +310,7 @@ export class Travel {
     for (let t = dayStart(dayOf(start)); t < end; t += DAY_MS) days.push(dayOf(t));
     await Promise.all(days.map((x) => this.day(x, end - 300_000).catch(() => undefined)));
     this.publishMarks(view);
-    this.seedFeed(end);
     await this.buildTrend(view);
-  }
-
-  /** On a live page, once: the latest lines of the history kept (up to now) go to the feed. */
-  private seedFeed(end: number) {
-    if (this.seeded || !this.s.live || !this.d.seed) return;
-    this.seeded = true;
-    const now = this.d.wall();
-    const out: ReplayLine[] = [];
-    const days = [...this.days.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1));
-    for (let i = days.length - 1; i >= 0 && out.length < SEED_LINES * 3; i--) {
-      const rec = days[i][1];
-      for (let j = rec.lines.length - 1; j >= 0 && out.length < SEED_LINES * 3; j--) if (rec.ats[j] <= Math.min(now, end)) out.push(rec.lines[j]);
-    }
-    this.d.seed(out.reverse());
   }
 
   /**
@@ -450,7 +427,6 @@ export class Travel {
     if (this.s.live) return;
     this.cur = undefined;
     this.d.reset(false);
-    this.seeded = false;
     this.stopLive = this.d.startLive();
     this.set({ live: true, playing: false, play: undefined, busy: false, error: undefined, note: undefined, at: this.d.wall(), view: { day: undefined } });
     void this.cover({});
