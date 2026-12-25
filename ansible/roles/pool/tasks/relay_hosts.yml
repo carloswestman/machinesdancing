@@ -1,0 +1,14 @@
+# mime_relay_hosts from the remote hosts' relay public keys (pool_relay_pub),
+# for the mime role on the home host. tests/pool_facts.yml runs this alone.
+- name: Start the list of relays that may connect to the home host
+  ansible.builtin.set_fact:
+    mime_relay_hosts: []
+
+- name: Say which relays may connect to the home host
+  vars:
+    pool_relay_of: "{{ pool_relay_pub.results | selectattr('item.0', 'equalto', item) | list }}"
+  ansible.builtin.set_fact:
+    mime_relay_hosts: >-
+      {{ mime_relay_hosts + [{'name': item, 'public_keys': dict(pool_relay_of | map(attribute='item.1.name') | zip(pool_relay_of | map(attribute='content') | map('b64decode') | map('trim')))}] }}
+  loop: "{{ md_remote_hosts }}"
+

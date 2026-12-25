@@ -77,6 +77,11 @@ ansible-playbook -i localhost, tests/sudoers.yml
 ansible-playbook -i localhost, tests/webapp_config.yml
 echo "== the pool: regisseur's configuration with one host and with two"
 ansible-playbook -i localhost, tests/pool.yml
+# The inventory's name ends in .yml, or Ansible reads it as INI.
+pool_inv=$(mktemp -d)/inventory.yml
+printf 'vm_hosts:\n  hosts:\n    host-a: {ansible_host: host-a.example.invalid}\n    host-b: {md_ssh_host: "host-b.example.invalid:2222"}\n' > "$pool_inv"
+ansible-playbook -i "$pool_inv" tests/pool_facts.yml
+rm -rf "$(dirname "$pool_inv")"
 echo "== vm_storage"
 ansible-playbook -i localhost, tests/vm_storage.yml
 echo "== the instance scripts (new-instance, md-instances, drill-instances)"
