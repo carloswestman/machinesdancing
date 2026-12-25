@@ -227,7 +227,8 @@ test("the Timeline says a wake keeps failing, and a woken row says since when", 
   const f = { event: "agent.wake-failing", at: "2026-12-17T17:42:00Z", vm: "vmA", ticket: "t-a", error: "no space", retry_seconds: 300 };
   assert.equal(timelineRow(f as never).title, "can't wake: no space, tried every 5 min");
   const w = { event: "agent.woken", at: "2026-12-17T18:00:00Z", vm: "vmA", ticket: "t-a", failing_since: "2026-12-17T17:42:00Z" };
-  assert.equal(timelineRow(w as never).title, "woken after failing since 17:42");
+  assert.equal(timelineRow(w as never, 0, Date.parse("2026-12-17T19:00:00Z")).title, "woken after failing since 17:42");
+  assert.equal(timelineRow(w as never, 0, Date.parse("2026-12-17T17:50:00Z")).title, "woken after failing since 8 min ago");
   assert.equal(timelineRow({ ...w, failing_since: undefined } as never).title, "woken");
 });
 
@@ -313,6 +314,7 @@ test("moments: just now, minutes ago, the time of day, the day and time", async 
   assert.equal(moment(new Date(Date.UTC(2026, 11, 24, 14, 3)).toISOString(), now), "Dec 24, 14:03");
   assert.equal(moment(Date.UTC(2026, 11, 23, 9, 5), now), "Dec 23, 09:05");
   assert.equal(moment(ago(-5000), now), "just now");
+  assert.equal(moment(Date.UTC(2025, 11, 30, 8, 0), now), "Dec 30 2025, 08:00");
   assert.equal(moment("nonsense", now), "");
   assert.equal(momentParts(Date.UTC(2026, 11, 25, 14, 3), now).clock, true);
   assert.equal(fullTime(Date.UTC(2026, 11, 23, 14, 3, 5)), "2026-12-23 14:03:05 UTC");

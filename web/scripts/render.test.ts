@@ -206,6 +206,21 @@ test("every finished row has the same lines, says 1 turn, and shows a pull reque
   assert.equal((html.match(/<li/g) ?? []).length, 5);
 });
 
+test("the timeline tells moments by one rule: min ago, clock, day and time; a day header only for an earlier day", () => {
+  const now = Date.now();
+  const html = render("timeline", {
+    events: [
+      { id: "a", at: new Date(now - 2 * 86_400_000).toISOString(), event: "error", error: "old" },
+      { id: "b", at: new Date(now - 3 * 3_600_000).toISOString(), event: "error", error: "hours" },
+      { id: "c", at: new Date(now - 5 * 60_000).toISOString(), event: "error", error: "recent" },
+    ],
+  });
+  assert.match(html, /5 min ago/);
+  assert.equal((html.match(/ UTC<\/p>/g) ?? []).length, 1, "one day header, for the earlier day");
+  assert.match(html, /\d{4}-\d\d-\d\d(<!-- -->)? UTC<\/p>/);
+  assert.doesNotMatch(html, /\d\d:\d\d:\d\d</, "no seconds in a row");
+});
+
 test("the timeline words blocks, failed checks and errors, links only https, and can't be widened", () => {
   const long = "x".repeat(300);
   const html = render("timeline", {
@@ -221,7 +236,7 @@ test("the timeline words blocks, failed checks and errors, links only https, and
   assert.match(html, /blocked/);
   assert.match(html, /told: check failed/);
   assert.match(html, /error/);
-  assert.match(html, /19:56:20/);
+  assert.match(html, /Nov 29, 19:56/);
   assert.match(html, /2026-11-30(<!-- -->)? UTC/, "a new day is said");
   assert.match(html, /href="https:\/\/github.com\/o\/r\/pull\/3"/);
   assert.doesNotMatch(html, /javascript:/);
@@ -385,7 +400,7 @@ const parkedWorker = { role: "worker", vm: "vm1", status: "parked", parked_since
 
 test("a parked agent: the Agents section says since when and why, in the system's words", () => {
   const html = flat(render("agents", { ticket: "t", state: "in-flight", agents: [parkedWorker, { role: "worker", vm: "vm2", status: "active", turns: 1, tokens: 5, in_turn: true }] }));
-  assert.match(html, /parked since 17:42 · review/);
+  assert.match(html, /parked since .*Dec 17, 17:42.* · review/);
   assert.match(html, /in a turn/);
 });
 

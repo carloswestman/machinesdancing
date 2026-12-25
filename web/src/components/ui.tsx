@@ -84,10 +84,3 @@ export const Moment = memo(function Moment({ at, now, utc, className }: { at?: s
     </time>
   );
 });
-
-/** The time of day, in UTC like every time on the page. */
-export function time(at?: string): string {
-  if (!at) return "";
-  const d = new Date(at);
-  return Number.isNaN(d.getTime()) ? "" : d.toISOString().slice(11, 19);
-}

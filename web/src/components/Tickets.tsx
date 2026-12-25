@@ -2,7 +2,7 @@ import { useState } from "react";
 import { prLabel, plural, utc } from "../metrics.ts";
 import { slotCount, waitReason, agentStatus, parkedOf, wakeFailingOf, attention, isDraft, proposedBy, splitTickets, waiting, ApiError, type Agent, type Ticket, type TicketList } from "../model.ts";
 import type { Loaded } from "../hooks.ts";
-import { Badge, Link, MEANING, Notice, cn, time } from "./ui.tsx";
+import { Badge, Link, MEANING, Moment, Notice, cn } from "./ui.tsx";
 import { inline } from "../markdown.tsx";
 import { go, pageHref } from "../route.ts";
 import { getInstance } from "../instance.ts";
@@ -35,9 +35,9 @@ export function AgentLine({ a, showHost = false }: { a: Agent; showHost?: boolea
       </span>
       {showHost && a.host && <span className="text-xs text-muted">on {a.host}</span>}
       {parked && wf ? (
-        <Badge kind="cant-wake">{["parked · can't wake", wf.since && `since ${time(wf.since).slice(0, 5)}`].filter(Boolean).join(" ")}</Badge>
+        <Badge kind="cant-wake">parked · can't wake{wf.since && <> since <Moment at={wf.since} /></>}</Badge>
       ) : parked ? (
-        <Badge kind="quiet">{["parked", parked.since && `since ${time(parked.since).slice(0, 5)}`].filter(Boolean).join(" ")}{parked.reason ? ` · ${parked.reason}` : ""}</Badge>
+        <Badge kind="quiet">parked{parked.since && <> since <Moment at={parked.since} /></>}{parked.reason ? ` · ${parked.reason}` : ""}</Badge>
       ) : st.blocked ? <Badge kind="blocked" /> : a.in_turn ? <Badge kind="active">in a turn</Badge> : <Badge kind="quiet">waiting</Badge>}
       <Meter label="turns" used={a.turns} max={a.budget?.turns} />
       <Meter label="tokens" used={a.tokens} max={a.budget?.tokens} />
