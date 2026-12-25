@@ -132,17 +132,11 @@ export function wakeFailingOf(a: Agent): { since?: string; error: string } | und
   return { since: w.since ?? undefined, error: w.error || "unknown error" };
 }
 
-/** The time of day (UTC, like every time on the page) of an RFC 3339 time, as "12:03"; the text itself when it isn't one. */
-function hhmm(at: string): string {
-  const d = new Date(at);
-  return Number.isNaN(d.getTime()) ? at : d.toISOString().slice(11, 16);
-}
-
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /**
  * A moment, as the reader wants it: "just now" under a minute, "N min ago" under an hour, then the time
- * of day ("14:03") on the day of `now`, and "Dec 23, 14:03" before it (UTC). `now` is the moment watched,
+ * of day ("14:03") on the day of `now`, and "Dec 23, 14:03" before it ("Jan 15 2027, 13:21" in another year; UTC). `now` is the moment watched,
  * not necessarily the wall clock. `clock` says the text is a time of day (so it may be followed by "UTC").
  */
 export function momentParts(at: string | number, now: number): { text: string; clock: boolean } {
@@ -154,7 +148,8 @@ export function momentParts(at: string | number, now: number): { text: string; c
   const d = new Date(t).toISOString();
   const hm = d.slice(11, 16);
   if (d.slice(0, 10) === new Date(now).toISOString().slice(0, 10)) return { text: hm, clock: true };
-  return { text: `${MONTHS[Number(d.slice(5, 7)) - 1]} ${Number(d.slice(8, 10))}, ${hm}`, clock: true };
+  const year = d.slice(0, 4) === new Date(now).toISOString().slice(0, 4) ? "" : ` ${d.slice(0, 4)}`;
+  return { text: `${MONTHS[Number(d.slice(5, 7)) - 1]} ${Number(d.slice(8, 10))}${year}, ${hm}`, clock: true };
 }
 
 export function moment(at: string | number, now: number): string {
@@ -518,7 +513,7 @@ function prNo(url: string): string {
 }
 
 /** An event as a row of the timeline. Nothing is made up for a field the event lacks. A lone turn event is a row of its own; `timelineRows` merges a turn's two. */
-export function timelineRow(e: TicketEvent, index = 0): TimelineRow {
+export function timelineRow(e: TicketEvent, index = 0, now: number = Date.now()): TimelineRow {
   const key = e.id ?? `${e.at ?? ""}:${index}`;
   const at = str(e.at);
   const row = (kind: TimelineRow["kind"], title: string, detail?: string, url?: string): TimelineRow => ({ key, at, kind, title, detail: detail || undefined, url });
@@ -547,14 +542,14 @@ export function timelineRow(e: TicketEvent, index = 0): TimelineRow {
     case "agent.parked":
       return row("plain", parkedWord(str(e.reason)), vm);
     case "agent.woken":
-      return row("plain", wokenText(str(e.failing_since), hhmm), vm);
+      return row("plain", wokenText(str(e.failing_since), (i) => moment(i, now)), vm);
     case "agent.wake-failing":
       return row("fault", wakeFailingText(str(e.error)), vm);
     case "parking.skipped":
       return row("plain", "parking skipped", str(e.reason));
     case "turn.started":
     case "turn.ended":
-      return timelineRows([e])[0];
+      return timelineRows([e], now)[0];
     case "not-ready": {
       const kind = str(e.kind);
       return row("told", kind === "nudge" ? "told: not ready (nudge)" : kind === "check" ? "told: check failed" : "told: check failed (before kinds)", str(e.reason));
@@ -585,7 +580,7 @@ export function timelineRow(e: TicketEvent, index = 0): TimelineRow {
 }
 
 /** A ticket's events as rows: a turn's start and end are one row, and "ticket seen" is left out. */
-export function timelineRows(events: TicketEvent[]): TimelineRow[] {
+export function timelineRows(events: TicketEvent[], now: number = Date.now()): TimelineRow[] {
   const rows: TimelineRow[] = [];
   /** The turns still running: the index of their row, and what they were for. */
   const open = new Map<string, { at: number; why: string }>();
@@ -593,7 +588,7 @@ export function timelineRows(events: TicketEvent[]): TimelineRow[] {
     const key = e.id ?? `${e.at ?? ""}:${index}`;
     if (e.event === "ticket.seen") return;
     if (e.event !== "turn.started" && e.event !== "turn.ended") {
-      rows.push(timelineRow(e, index));
+      rows.push(timelineRow(e, index, now));
       return;
     }
     const n = num(e.turn);
