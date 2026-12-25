@@ -17,7 +17,7 @@ const win = dom.window as unknown as Window & typeof globalThis;
 
 type Mod = {
   act: (f: () => void | Promise<void>) => Promise<void> | void;
-  mount: (which: "ask" | "chat" | "lead" | "form" | "feed", props: unknown) => () => void;
+  mount: (which: "ask" | "chat" | "lead" | "form", props: unknown) => () => void;
   keptFields: (ticket?: string) => unknown;
 };
 let m: Mod;
@@ -170,16 +170,3 @@ test("a form emptied again is not kept", async () => {
   un();
 });
 
-test("clicking an Activity row moves the time bar to that moment", async () => {
-  const seeks: number[] = [];
-  const items = [
-    { key: "a", source: "mime", kind: "plain", text: "human → lead: try again", at: "2026-11-29T10:00:05Z" },
-    { key: "b", source: "regisseur", kind: "plain", text: "no time here" },
-  ];
-  const un = m.mount("feed", { items, onPick: (at: number) => seeks.push(at) });
-  const rows = [...document.querySelectorAll("li button")] as HTMLButtonElement[];
-  assert.equal(rows.length, 1, "only a row with a time is a button");
-  await m.act(() => void rows[0].click());
-  assert.deepEqual(seeks, [Date.parse("2026-11-29T10:00:05Z")]);
-  un();
-});

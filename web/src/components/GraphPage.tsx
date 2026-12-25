@@ -1,24 +1,22 @@
-// The home page: what needs the human, the graph, the same graph as a list, and a panel beside it
-// for what was selected. In a replay the panel reads the replay's lines (the graph's own store),
+// The home page: the graph, the same graph as a list, and beside them what needs the human, or a
+// summary of what was selected (glance, check; the ticket's page is where to read). In a replay the panel reads the replay's lines (the graph's own store),
 // never the live instance, so the page doesn't mix the two.
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useEvents, useGraphVersion, useMessages, useTicket, type Live, type Loaded } from "../hooks.ts";
-import { CANT_WAKE, askable, endpoints, formatWait, isFinished, mergeMessages, related, safeUrl, type Message, type TicketEvent, type TicketList } from "../model.ts";
-import { STATE_WORD, hubLabel, agentLook, same, type AgentNode, type Attention, type Edge, type GraphStore, type Hub, type Selection } from "../graph.ts";
+import { useEgress, useEvents, useGraphVersion, useMessages, useTicket, type Live, type Loaded } from "../hooks.ts";
+import { CANT_WAKE, askable, endpoints, formatWait, isFinished, mergeMessages, openQuestions, related, safeUrl, type Message, type TicketEvent, type TicketList } from "../model.ts";
+import { STATE_WORD, hubLabel, agentLook, same, type AgentNode, type Attention, type BarreLine, type Edge, type GraphStore, type Hub, type Selection } from "../graph.ts";
 import { prLabel } from "../metrics.ts";
 import * as write from "../write.ts";
-import { go, pageHref } from "../route.ts";
+import { go, pageHref, pushedSelection, setSearch, useSearch } from "../route.ts";
+import { addedSince, attentionKey, between, doingNow, egressSummary, lastEvents, parseSel, selParam, withSel } from "../summary.ts";
 import { GraphCanvas } from "./GraphCanvas.tsx";
 import { Chat } from "./Chat.tsx";
 import { AskUnder } from "./Actions.tsx";
-import { Timeline } from "./Timeline.tsx";
-import { Feed } from "./Feed.tsx";
-import { AgentLine } from "./Tickets.tsx";
 import { AgentRow, type RowData } from "./AgentRow.tsx";
 import { EgressTable } from "./EgressTable.tsx";
 import { Marks, TimeBar } from "./TimeBar.tsx";
-import { Link, MEANING, Notice, Scroll, cn } from "./ui.tsx";
+import { Link, MEANING, Notice, Scroll, cn, time } from "./ui.tsx";
 
 function useWide(): boolean {
   const q = "(min-width: 1024px)";
@@ -262,129 +260,236 @@ function Errors({ errors }: { errors: string[] }) {
     </>
   );
 }
+/** "Open ticket →": the ticket's page, where its Timeline is. A replay has none (the instance isn't what it plays). */
+function OpenTicket({ id }: { id: string }) {
+  const path = `/tickets/${encodeURIComponent(id)}`;
+  return (
+    <a
+      href={pageHref(path)}
+      onClick={(e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+        e.preventDefault();
+        go(path);
+      }}
+    >
+      Open ticket <span aria-hidden>→</span>
+    </a>
+  );
+}
 
-function TicketPanel({ id, node, live, now }: { id: string; node?: AgentNode; live: Live; now: number }) {
+function AgentSummary({ id, node, live, now, hosts }: { id: string; node?: AgentNode; live: Live; now: number; hosts: number }) {
   const d = useTicketData(id, live);
   const t = d.ticket;
+  const agent = t?.agents?.find((a) => a.vm === node?.vm);
+  const events = useMemo(() => lastEvents(d.events ?? []), [d.events]);
+  const questions = useMemo(() => {
+    const open = openQuestions(d.messages ?? []);
+    return (d.messages ?? []).filter((m) => open.has(m.id) && m.to === "human");
+  }, [d.messages]);
+  const pr = safeUrl(node?.review?.pull_request ?? t?.pull_request);
   return (
     <div className="space-y-3">
       <Errors errors={d.errors} />
-      <header className="min-w-0">
-        <h3 className="text-lg font-semibold [overflow-wrap:anywhere]">
-          <span className="font-mono">{id}</span>
-          {t?.title && <span className="ml-2 font-normal">{t.title}</span>}
-        </h3>
-        <p className="mt-1 flex flex-wrap items-center gap-2 text-sm">
+      <header className="min-w-0 space-y-1">
+        <h3 className="text-lg font-semibold [overflow-wrap:anywhere]">{d.openable ? <OpenTicketTitle id={id} title={t?.title} /> : <><span className="font-mono">{id}</span>{t?.title && <span className="ml-2 font-normal">{t.title}</span>}</>}</h3>
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+          {node && <span className="chip">{node.role}</span>}
           {t?.state && <span className="chip">{t.state}</span>}
-          {node ? <StateWord n={node} now={now} /> : <span className="text-muted">no agent is running for it</span>}
+          {node && <StateWord n={node} now={now} />}
+          {hosts > 1 && agent?.host && <span className="text-xs text-muted">on {agent.host}</span>}
         </p>
-        {t?.reason && <p className="mt-1 text-sm text-muted [overflow-wrap:anywhere]">{t.reason}</p>}
-        {t?.pull_request && (
-          <p className="mt-1 text-sm [overflow-wrap:anywhere]">
-            pull request: <Link href={t.pull_request}>{prLabel(t.pull_request)}</Link>
-          </p>
-        )}
-        {d.openable && (
-          <p className="mt-1 text-sm">
-            <a
-              href={pageHref(`/tickets/${encodeURIComponent(id)}`)}
-              onClick={(e) => {
-                if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-                e.preventDefault();
-                go(`/tickets/${encodeURIComponent(id)}`);
-              }}
-            >
-              Open the whole ticket, to stop it or read more
-            </a>
-          </p>
-        )}
       </header>
-      {t?.agents?.map((a) => (
-        <AgentLine key={a.vm} a={a} />
-      ))}
-      <section aria-label="Conversation" className="space-y-1">
-        <h4 className="font-semibold">Conversation</h4>
-        {d.complete === false && <p className="text-xs text-muted">The record is long: only the oldest part of it was searched.</p>}
-        {d.messages ? <Chat messages={d.messages} ticket={id} answer={d.answer} className="h-72" /> : <p className="text-sm text-muted">Loading…</p>}
-        {d.messages && <AskUnder ticket={d.ticket} ask={d.ask} />}
+      <section aria-label="Doing now" className="space-y-0.5">
+        <h4 className="font-semibold">Now</h4>
+        <p className="text-sm [overflow-wrap:anywhere]">{node ? doingNow(node, now) : "no agent is running for it"}</p>
       </section>
-      <section aria-label="Timeline" className="space-y-1">
-        <h4 className="font-semibold">Timeline</h4>
-        {d.events ? <Timeline events={d.events} pullRequest={t?.pull_request} finished={t ? isFinished(t) : false} /> : <p className="text-sm text-muted">Loading…</p>}
+      <section aria-label="Last events" className="space-y-0.5">
+        <h4 className="font-semibold">Last events</h4>
+        {!d.events ? (
+          <p className="text-sm text-muted">Loading…</p>
+        ) : events.length === 0 ? (
+          <p className="text-sm text-muted">No events yet.</p>
+        ) : (
+          <ul className="space-y-0.5 text-sm">
+            {events.map((e) => (
+              <li key={e.key} className="flex min-w-0 items-baseline gap-2">
+                <span className="shrink-0 font-mono text-xs text-muted">{time(e.at)}</span>
+                <span className="min-w-0 truncate" title={e.title}>
+                  {e.title}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
+      {(questions.length > 0 || node?.review || d.ask) && (
+        <section aria-label="Waiting on" className="space-y-1">
+          <h4 className="font-semibold">Waits on you</h4>
+          {node?.review && (
+            <p className="text-sm">
+              review{pr ? <>: <Link href={pr}>{prLabel(pr)}</Link></> : ""}
+            </p>
+          )}
+          {questions.length > 0 && <Chat messages={questions} ticket={id} answer={d.answer} />}
+          {questions.length === 0 && !node?.review && <p className="text-sm text-muted">Nothing.</p>}
+          <AskUnder ticket={d.ticket} ask={d.ask} />
+        </section>
+      )}
+      {d.openable && (
+        <p className="text-sm">
+          <OpenTicket id={id} />
+        </p>
+      )}
     </div>
   );
 }
 
-function EgressPanel({ vm, live }: { vm: string; live: Live }) {
-  return <EgressTable vm={vm} live={live} />;
+function OpenTicketTitle({ id, title }: { id: string; title?: string }) {
+  const path = `/tickets/${encodeURIComponent(id)}`;
+  return (
+    <a
+      href={pageHref(path)}
+      onClick={(e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+        e.preventDefault();
+        go(path);
+      }}
+    >
+      {title ?? <span className="font-mono">{id}</span>}
+    </a>
+  );
 }
 
-function MessagesBetween({ vm, hub, live }: { vm: string; hub: Hub; live: Live }) {
-  useGraphVersion(live.graph);
-  const id = live.graph.nodes.get(vm)?.ticket;
-  if (!id) return <p className="text-sm text-muted">This agent is gone.</p>;
-  return <BetweenBody id={id} vm={vm} hub={hub} live={live} />;
-}
-
-function BetweenBody({ id, vm, hub, live }: { id: string; vm: string; hub: Hub; live: Live }) {
+function EdgeSummary({ id, vm, hub, live }: { id: string; vm: string; hub: Hub; live: Live }) {
   const d = useTicketData(id, live);
-  const who = (s?: string) => s === `worker:${vm}` || (s?.endsWith(`:${vm}`) ?? false);
-  const messages = (d.messages ?? []).filter((m) => (who(m.from) && m.to === hub) || (who(m.to) && m.from === hub));
+  const { count, last } = useMemo(() => between(d.messages ?? [], vm, hub), [d.messages, vm, hub]);
   return (
     <div className="space-y-2">
       <Errors errors={d.errors} />
-      {d.messages ? <Chat messages={messages} ticket={id} className="h-72" /> : <p className="text-sm text-muted">Loading…</p>}
+      {!d.messages ? (
+        <p className="text-sm text-muted">Loading…</p>
+      ) : (
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-sm">
+          <dt className="text-muted">Messages</dt>
+          <dd className="font-mono">{count}</dd>
+          <dt className="text-muted">Last</dt>
+          <dd>{last ? <><span className="chip !py-0">{last.type}</span> <span className="font-mono text-xs text-muted">{time(last.at)}</span></> : <span className="text-muted">none</span>}</dd>
+        </dl>
+      )}
+      {d.openable && (
+        <p className="text-sm">
+          <OpenTicket id={id} />
+        </p>
+      )}
     </div>
   );
 }
 
-function HubPanel({ hub, live }: { hub: Hub; live: Live }) {
+function EgressSummaryView({ vm, live, now }: { vm?: string; live: Live; now: number }) {
   useGraphVersion(live.graph);
   const g = live.graph;
-  if (hub === "barre") {
-    return <EgressTable live={live} />;
-  }
-  const messages = live.past ? g.hubMessagesOf(hub) : live.mime.filter((m) => m.from === hub || m.to === hub);
+  const recent = useEgress(vm, live.ticks.mime, !live.past);
+  const fetched = recent.data?.lines;
+  const lines = useMemo(() => {
+    const byId = new Map<string, BarreLine>();
+    for (const l of [...(fetched ?? []), ...(vm ? g.egressOf(vm) : g.egressAll())]) byId.set(String(l.id ?? `${l.at}-${l.name}-${byId.size}`), l);
+    return [...byId.values()];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fetched, vm, g.version]);
+  const minute = Math.floor(now / 60_000) * 60_000;
+  const s = useMemo(() => egressSummary(lines, minute), [lines, minute]);
+  const [all, setAll] = useState(false);
   return (
-    <div className="space-y-2">
-      {hub === "system" && <p className="text-sm text-muted">regisseur is the control plane: it speaks as <span className="font-mono">system</span> on the bus.</p>}
-      <p className="text-sm text-muted">{live.past ? `The messages to and from ${hub} up to the moment watched.` : `The messages to and from ${hub} since this page was opened.`}</p>
-      <Chat messages={messages.slice(-100)} className="h-96" />
+    <div className="space-y-3">
+      {recent.error && <Notice kind="refused" title={`barre: ${recent.error.message}`}>Showing what this page has seen.</Notice>}
+      <section aria-label="Top endpoints" className="space-y-0.5">
+        <h4 className="font-semibold">Top endpoints</h4>
+        {s.top.length === 0 ? (
+          <p className="text-sm text-muted">{recent.data === undefined && !live.past && !recent.error ? "Loading…" : "barre has logged nothing for this in the last 24 hours."}</p>
+        ) : (
+          <table className="w-full text-sm" aria-label="Top endpoints">
+            <thead>
+              <tr className="text-left text-xs text-muted">
+                <th scope="col" className="py-0.5 font-medium">Endpoint</th>
+                <th scope="col" className="py-0.5 text-right font-medium">Connections</th>
+                <th scope="col" className="py-0.5 text-right font-medium">Refused</th>
+              </tr>
+            </thead>
+            <tbody>
+              {s.top.map((r) => (
+                <tr key={r.name}>
+                  <td className="min-w-0 py-0.5 font-mono [overflow-wrap:anywhere]">{r.name}</td>
+                  <td className="py-0.5 text-right font-mono">{r.count}</td>
+                  <td className={cn("py-0.5 text-right font-mono", r.refused > 0 && MEANING.refused.text)}>{r.refused}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+      <p className={cn("text-sm", s.refusedLastHour > 0 && MEANING.refused.text)}>
+        <span className="text-muted">Refused in the last hour </span>
+        <span className="font-mono">{s.refusedLastHour}</span>
+      </p>
+      <p className="text-sm">
+        <button type="button" className="text-left underline" aria-expanded={all} onClick={() => setAll(!all)}>
+          All egress <span aria-hidden>→</span>
+        </button>
+      </p>
+      {all && <EgressTable vm={vm} live={live} />}
     </div>
   );
 }
 
-function Panel({ sel, live, now, onClose, back, innerRef }: { sel: Selection; live: Live; now: number; onClose: () => void; back: string; innerRef: React.RefObject<HTMLDivElement | null> }) {
+function HubSummary({ hub, live }: { hub: "human" | "system"; live: Live }) {
+  useGraphVersion(live.graph);
+  const n = live.past ? live.graph.hubMessagesOf(hub).length : live.mime.filter((m) => m.from === hub || m.to === hub).length;
+  return (
+    <div className="space-y-1 text-sm">
+      <p>{hub === "human" ? "You: the questions agents ask, and what you answer." : "regisseur, the control plane: it speaks as system on the bus."}</p>
+      <p>
+        <span className="font-mono">{n}</span> <span className="text-muted">{live.past ? "messages up to the moment watched" : "messages since this page was opened"}</span>
+      </p>
+    </div>
+  );
+}
+
+function Summary({ sel, live, now, hosts, onClose, count, innerRef }: { sel: Selection; live: Live; now: number; hosts: number; onClose: () => void; count: number; innerRef: React.RefObject<HTMLDivElement | null> }) {
   const g = live.graph;
   let title: string;
   let body: React.ReactNode;
   if ("edge" in sel) {
     title = sel.hub === "barre" ? `Egress of ${sel.vm}` : `Messages between ${sel.vm} and ${sel.hub}`;
-    body = sel.hub === "barre" ? <EgressPanel vm={sel.vm} live={live} /> : <MessagesBetween vm={sel.vm} hub={sel.hub} live={live} />;
-  } else if (sel.node === "human" || sel.node === "system" || sel.node === "barre") {
+    const ticket = sel.ticket ?? g.nodes.get(sel.vm)?.ticket;
+    body = sel.hub === "barre" ? <EgressSummaryView vm={sel.vm} live={live} now={now} /> : ticket ? <EdgeSummary id={ticket} vm={sel.vm} hub={sel.hub} live={live} /> : <p className="text-sm text-muted">This agent is gone.</p>;
+  } else if (sel.node === "human" || sel.node === "system") {
     title = hubLabel(sel.node);
-    body = <HubPanel hub={sel.node} live={live} />;
+    body = <HubSummary hub={sel.node} live={live} />;
+  } else if (sel.node === "barre") {
+    title = hubLabel("barre");
+    body = <EgressSummaryView live={live} now={now} />;
   } else {
     const node = [...g.nodes.values()].find((n) => n.id === sel.node);
-    title = sel.ticket || node?.vm || sel.node;
-    body = sel.ticket ? (
-      <TicketPanel id={sel.ticket} node={node} live={live} now={now} />
+    title = sel.ticket || node?.ticket || node?.vm || sel.node;
+    const ticket = sel.ticket ?? node?.ticket;
+    body = ticket ? (
+      <AgentSummary id={ticket} node={node} live={live} now={now} hosts={hosts} />
     ) : node ? (
       <p className="text-sm text-muted">The ticket of {node.vm} isn&apos;t known yet: no line has named it. Its channels are in the graph.</p>
     ) : (
       <p className="text-sm text-muted">This agent is gone.</p>
     );
   }
+  const agent = !("edge" in sel) && body !== null && sel.node.startsWith("agent:");
   return (
-    <section ref={innerRef} tabIndex={-1} aria-labelledby="panel-h" className="panel min-w-0 space-y-3 p-3 outline-none focus-visible:outline-active">
+    <section ref={innerRef} tabIndex={-1} aria-labelledby="panel-h" className="panel min-w-0 space-y-3 p-3 outline-none focus-visible:outline-active lg:h-full lg:overflow-auto">
       <div className="flex items-baseline justify-between gap-2">
-        <h2 id="panel-h" className="min-w-0 text-lg font-semibold [overflow-wrap:anywhere]">
+        <h2 id="panel-h" className={cn("min-w-0 text-lg font-semibold [overflow-wrap:anywhere]", agent && "sr-only")}>
           <span className="font-mono">{title}</span>
         </h2>
-        <button type="button" className="btn shrink-0" title="Escape does the same" onClick={onClose}>
+        <button type="button" className="btn ml-auto shrink-0" title="Escape does the same" onClick={onClose}>
           <span aria-hidden>← </span>
-          {back}
+          Needs you{count > 0 ? ` · ${count}` : ""}
         </button>
       </div>
       {body}
@@ -396,8 +501,9 @@ export const GraphPage = memo(function GraphPage({ live, list }: { live: Live; l
   const g = live.graph;
   const version = useGraphVersion(g);
   const wide = useWide();
+  const hosts = list.data?.slots?.hosts?.length ?? 1;
   const [showGraph, setShowGraph] = useState(false);
-  const [sel, setSel] = useState<Selection | undefined>();
+  const search = useSearch();
   const panel = useRef<HTMLDivElement>(null);
   const [now, setNow] = useState(g.now());
   useEffect(() => {
@@ -409,16 +515,34 @@ export const GraphPage = memo(function GraphPage({ live, list }: { live: Live; l
     const t = setInterval(() => setNow(g.now()), 1000);
     return () => clearInterval(t);
   }, [g, version]);
+  // The selection is in the address (`?sel=`): Back closes it, a reload keeps it, a link opens it.
+  const sel = useMemo<Selection | undefined>(() => {
+    const s = parseSel(new URLSearchParams(search).get("sel"));
+    if (!s) return undefined;
+    const vm = "edge" in s ? s.vm : s.node.startsWith("agent:") ? s.node.slice(6) : undefined;
+    const ticket = vm === undefined ? undefined : g.nodes.get(vm)?.ticket;
+    return ticket ? { ...s, ticket } : s;
+  }, [search, g, version]); // eslint-disable-line react-hooks/exhaustive-deps
   const select = useCallback((s: Selection) => {
-    setSel(s);
-    // The panel is where the eye and the keyboard go next.
+    // From nothing a new entry, so Back is one step to Needs you; from another selection, the same entry.
+    setSearch(withSel(location.search, s), new URLSearchParams(location.search).has("sel") ? "replace" : "push");
+    // The summary is where the eye and the keyboard go next.
     setTimeout(() => {
       panel.current?.focus();
       panel.current?.scrollIntoView({ block: "nearest" });
     }, 0);
   }, []);
+  const close = useCallback(() => {
+    if (pushedSelection()) history.back();
+    else setSearch(withSel(location.search, undefined), "replace");
+  }, []);
   // The list is made again once a second at most (a replay changes every wait many times a second).
   const listItems = useMemo(() => g.attention(now), [now, g]); // eslint-disable-line react-hooks/exhaustive-deps
+  // What was in Needs you when the summary opened, to count what came after.
+  const opened = useRef<Set<string> | null>(null);
+  if (!sel) opened.current = null;
+  else if (!opened.current) opened.current = new Set(listItems.map(attentionKey));
+  const added = sel && opened.current ? addedSince(opened.current, listItems) : 0;
   const showCanvas = wide || showGraph;
   const side = useRef<HTMLDivElement>(null);
   // The needs box is as tall as its content. While the graph is in the past, or catching up to live, it
@@ -431,17 +555,17 @@ export const GraphPage = memo(function GraphPage({ live, list }: { live: Live; l
     if (past) setHeld((h) => h ?? box.current?.offsetHeight);
     else if (!catching) setHeld(undefined);
   }, [past, catching]);
-  // Escape goes back from a ticket's detail to what needs you (and not out of a field being typed in).
+  // Escape goes back from a summary to what needs you (and not out of a field being typed in).
   useEffect(() => {
     if (!sel) return;
     const on = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       if (e.key !== "Escape" || e.defaultPrevented || t?.closest("input, textarea, select, [contenteditable]")) return;
-      setSel(undefined);
+      close();
     };
     document.addEventListener("keydown", on);
     return () => document.removeEventListener("keydown", on);
-  }, [sel]);
+  }, [sel, close]);
   const pickRef = useRef<(a: Attention) => void>(() => {});
   const pickStable = useCallback((a: Attention) => pickRef.current(a), []);
   const sig = listItems.map((a) => `${a.kind}|${a.vm}|${a.ticket}|${a.waited === undefined ? "" : formatWait(a.waited)}|${a.kind === "question" ? g.title(a.ticket ?? "") ?? "" : ""}|${a.pull_request ?? ""}|${a.proposed ? 1 : 0}|${a.text}`).join("\n");
@@ -456,15 +580,7 @@ export const GraphPage = memo(function GraphPage({ live, list }: { live: Live; l
     }
   };
   pickRef.current = pick;
-  const seek = useCallback((at: number) => live.time?.seek(at), [live.time]);
-  const activity = (
-    <section aria-labelledby="live-h" className={cn("min-w-0 space-y-3", wide ? "flex min-h-48 flex-1 flex-col" : "order-4")}>
-      <h2 id="live-h" className="text-lg font-semibold">
-        Activity
-      </h2>
-      <Feed items={live.feed} className={wide ? "min-h-0 flex-1" : "h-72"} onPick={live.time ? seek : undefined} />
-    </section>
-  );
+  const summary = sel ? <Summary key={`${live.past ? "past" : "live"}-${selParam(sel)}`} sel={sel} live={live} now={now} hosts={hosts} onClose={close} count={added} innerRef={panel} /> : null;
   return (
     <div className="space-y-3">
       <div className="grid items-start gap-x-6 gap-y-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:[grid-template-areas:'graph_panel''list_panel']">
@@ -484,24 +600,18 @@ export const GraphPage = memo(function GraphPage({ live, list }: { live: Live; l
           </p>
           {live.time && <Marks time={live.time} />}
         </div>
-        <div ref={side} data-steady="panel" className="order-2 min-w-0 lg:order-none lg:[grid-area:panel] lg:sticky lg:top-4 lg:flex lg:h-[calc(100vh-2rem)] lg:flex-col lg:gap-3" aria-live="off">
-          <div className="min-h-0 flex-none space-y-3 lg:max-h-[60%] lg:overflow-auto">
-          {sel ? (
-            <Panel key={live.past ? "past" : "live"} sel={sel} live={live} now={now} onClose={() => setSel(undefined)} back={wide ? "Needs you" : "Close"} innerRef={panel} />
-          ) : wide ? (
-            <NeedsList items={listItems} onSelect={pickStable} graph={g} sig={sig} />
-          ) : null}
+        {wide ? (
+          <div ref={side} data-steady="panel" className="min-w-0 lg:[grid-area:panel] lg:sticky lg:top-4 lg:h-[calc(100vh-2rem)] lg:overflow-auto" aria-live="off">
+            {summary ?? <NeedsList items={listItems} onSelect={pickStable} graph={g} sig={sig} />}
           </div>
-          {wide && activity}
-        </div>
-        {!wide && (
-          // On a phone Needs you is under the time bar and the panel, so what it gains on catching up to live moves only what is below it (the list, Activity).
-          <div ref={box} className="order-2 max-h-56 min-w-0 overflow-auto" style={held === undefined ? undefined : { height: held, maxHeight: "none" }} tabIndex={-1}>
-            <NeedsList items={listItems} onSelect={pickStable} graph={g} sig={sig} />
+        ) : (
+          // On a phone the summary, or Needs you, is under the time bar; what Needs you gains on catching up to live moves only what is below it (the list).
+          <div ref={box} className={cn("order-2 min-w-0", !sel && "max-h-56 overflow-auto")} style={sel || held === undefined ? undefined : { height: held, maxHeight: "none" }} tabIndex={-1}>
+            {summary ?? <NeedsList items={listItems} onSelect={pickStable} graph={g} sig={sig} />}
           </div>
         )}
-        {!wide && activity}
       </div>
     </div>
   );
 });
+

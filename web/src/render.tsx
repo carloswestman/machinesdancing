@@ -10,14 +10,13 @@ import { Timeline } from "./components/Timeline.tsx";
 import { ProposedReview } from "./components/Review.tsx";
 import { latestReview } from "./review.ts";
 import { Markdown } from "./markdown.tsx";
-import { Feed } from "./components/Feed.tsx";
 import { Picker } from "./components/Picker.tsx";
 import { StopButton, Waiting } from "./components/Actions.tsx";
-import type { TicketEvent, Ticket, FeedItem, Message, TicketList, Waiting as W } from "./model.ts";
+import type { TicketEvent, Ticket, Message, TicketList, Waiting as W } from "./model.ts";
 import { setInstance } from "./instance.ts";
 import { ApiError } from "./model.ts";
 
-export function render(which: "tickets" | "down" | "chat" | "answerable" | "stop" | "actions" | "waiting" | "feed" | "now" | "charts" | "finished" | "timeline" | "markdown" | "review" | "agents" | "ticketspage" | "slots" | "agentrow" | "picker", data?: unknown): string {
+export function render(which: "tickets" | "down" | "chat" | "answerable" | "stop" | "actions" | "waiting" | "now" | "charts" | "finished" | "timeline" | "markdown" | "review" | "agents" | "ticketspage" | "slots" | "agentrow" | "picker", data?: unknown): string {
   switch (which) {
     case "tickets":
       if ((data as { instance?: string }).instance) setInstance((data as { instance: string }).instance);
@@ -61,7 +60,5 @@ export function render(which: "tickets" | "down" | "chat" | "answerable" | "stop
     }
     case "agentrow":
       return renderToString(<AgentRow row={data as RowData} onSelect={() => {}} />);
-    case "feed":
-      return renderToString(<Feed items={data as FeedItem[]} />);
   }
 }
