@@ -4,7 +4,7 @@
 // events, a VM's egress), so a replay never reads the live instance. Positions are in the graph's
 // CSS pixels (the graph is as wide as its container), and a node keeps its place for as long as it exists.
 
-import { barreReason, barreTarget, isDnsRefusal, isRefused, LookupRefusals, refsUrl, taskUrl, ulidTime, waitOf, wakeFailingOf, type Agent, type Message, type Ticket, type TicketEvent } from "./model.ts";
+import { MILESTONE_EVENTS, milestoneOf, recentMilestones, barreReason, barreTarget, isDnsRefusal, isRefused, LookupRefusals, refsUrl, taskUrl, ulidTime, waitOf, wakeFailingOf, type Agent, type Message, type Milestone, type Ticket, type TicketEvent } from "./model.ts";
 import type { ReplayLine } from "./replay.ts";
 import { Camera, NAME_ZOOM } from "./camera.ts";
 
@@ -312,6 +312,12 @@ export class GraphStore {
   private removed = new Set<string>();
   private synced = false;
   private tickets = new Map<string, TicketRec>();
+  /** The milestones of the lines seen (in a live page and in a replay), for Recent. */
+  private milestones: Milestone[] = [];
+  /** The last 8 milestones up to the moment watched (or `now`), newest first. */
+  recent(now = this.now()): Milestone[] {
+    return recentMilestones(this.milestones, Math.min(now, this.watched ?? now));
+  }
   private vmTicket = new Map<string, string>();
   /** The URLs of the ticket files a lead sent a `propose-review` on: whole, as two work repos can share a ticket id. */
   private proposedReviews = new Set<string>();
@@ -361,6 +367,7 @@ export class GraphStore {
     this.removed.clear();
     this.synced = false;
     this.tickets.clear();
+    this.milestones = [];
     this.vmTicket.clear();
     this.proposedReviews.clear();
     this.egress.clear();
@@ -711,6 +718,13 @@ export class GraphStore {
       if (r.events.length > MAX_KEPT) r.events.shift();
     }
     let n = vm ? this.nodes.get(vm) : undefined;
+    if ((MILESTONE_EVENTS as readonly string[]).includes(name)) {
+      const m = milestoneOf({ ...e, event: name } as TicketEvent, isLeadRole(str(e.role) || n?.role || "", this.choices), this.lines);
+      if (m && !this.milestones.some((x) => x.key === m.key)) {
+        this.milestones.push(m);
+        if (this.milestones.length > MAX_KEPT) this.milestones.shift();
+      }
+    }
     // proposer.notified / proposal.refused name the proposer's vm, whose role they don't say.
     const proposer = name === "proposer.notified" || name === "proposal.refused";
     if (vm && name !== "agent.removed" && name !== "agent.spawned") n = this.ensure(vm, at, proposer ? undefined : str(e.role) || undefined);

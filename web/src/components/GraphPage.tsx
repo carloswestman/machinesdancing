@@ -4,8 +4,8 @@
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useEvents, useGraphVersion, useMessages, useTicket, type Live, type Loaded } from "../hooks.ts";
-import { CANT_WAKE, askable, endpoints, formatWait, isFinished, mergeMessages, openQuestions, related, safeUrl, type Message, type TicketEvent, type TicketList } from "../model.ts";
-import { STATE_WORD, hubLabel, same, type AgentNode, type Attention, type Edge, type GraphStore, type Hub, type Selection } from "../graph.ts";
+import { CANT_WAKE, askable, endpoints, formatWait, isFinished, mergeMessages, openQuestions, related, safeUrl, type Message, type Milestone, type TicketEvent, type TicketList } from "../model.ts";
+import { STATE_WORD, hubLabel, nodeId, same, type AgentNode, type Attention, type Edge, type GraphStore, type Hub, type Selection } from "../graph.ts";
 import { prLabel } from "../metrics.ts";
 import * as write from "../write.ts";
 import { go, pageHref, pushedSelection, setSearch, useSearch } from "../route.ts";
@@ -127,6 +127,35 @@ const NeedsList = memo(
   );
   },
   (a, b) => a.sig === b.sig && a.onSelect === b.onSelect,
+);
+
+/** The last milestones, newest first: a line opens its ticket's summary, as its node does, or the ticket's page if the agent is gone. Drawn again only when the lines change. */
+const Recent = memo(
+  function Recent({ items, onOpen }: { items: Milestone[]; onOpen: (m: Milestone) => void; sig: string }) {
+    return (
+      <section aria-labelledby="recent-h" className="mt-4 space-y-1.5">
+        <h2 id="recent-h" className="text-lg font-semibold">
+          Recent
+        </h2>
+        {items.length === 0 ? (
+          <p className="text-sm text-muted">Nothing in the last day.</p>
+        ) : (
+          <ul className="space-y-0.5">
+            {items.map((m) => (
+              <li key={m.key}>
+                <button type="button" onClick={() => onOpen(m)} className="flex w-full min-w-0 items-baseline gap-2 rounded px-1 py-0.5 text-left text-sm hover:bg-line/30">
+                  <span className="shrink-0 font-mono">{m.ticket}</span>
+                  <span className="min-w-0 flex-1 truncate">{m.what}</span>
+                  <Moment at={m.at} className="shrink-0 font-mono text-xs text-muted" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    );
+  },
+  (a, b) => a.sig === b.sig && a.onOpen === b.onOpen,
 );
 
 function StateWord({ n, now }: { n: AgentNode; now: number }) {
@@ -529,6 +558,17 @@ export const GraphPage = memo(function GraphPage({ live, list }: { live: Live; l
     }
   };
   pickRef.current = pick;
+  const recent = useMemo(() => g.recent(now), [now, g, version]); // eslint-disable-line react-hooks/exhaustive-deps
+  const recentSig = recent.map((m) => m.key).join("|");
+  const openRef = useRef<(m: Milestone) => void>(() => {});
+  const openStable = useCallback((m: Milestone) => openRef.current(m), []);
+  openRef.current = (m) => {
+    const node = [...g.nodes.values()].find((n) => n.ticket === m.ticket || n.vm === m.vm);
+    if (node) select({ node: node.id, ticket: node.ticket || m.ticket });
+    else if (live.past) select({ node: nodeId(m.vm ?? m.ticket), ticket: m.ticket });
+    else go(`/tickets/${encodeURIComponent(m.ticket)}`);
+  };
+  const recentList = <Recent items={recent} onOpen={openStable} sig={recentSig} />;
   const summary = sel ? <Summary key={`${live.past ? "past" : "live"}-${selParam(sel)}`} sel={sel} live={live} now={now} hosts={hosts} onClose={close} count={added} innerRef={panel} /> : null;
   return (
     <div className="space-y-3">
@@ -551,7 +591,12 @@ export const GraphPage = memo(function GraphPage({ live, list }: { live: Live; l
         </div>
         {wide ? (
           <div ref={side} data-steady="panel" className="min-w-0 lg:[grid-area:panel] lg:sticky lg:top-4 lg:h-[calc(100vh-2rem)] lg:overflow-auto" aria-live="off">
-            {summary ?? <NeedsList items={listItems} onSelect={pickStable} graph={g} sig={sig} />}
+            {summary ?? (
+              <>
+                <NeedsList items={listItems} onSelect={pickStable} graph={g} sig={sig} />
+                {recentList}
+              </>
+            )}
           </div>
         ) : (
           // On a phone the summary, or Needs you, is under the time bar; what Needs you gains on catching up to live moves only what is below it (the list).
@@ -559,6 +604,7 @@ export const GraphPage = memo(function GraphPage({ live, list }: { live: Live; l
             {summary ?? <NeedsList items={listItems} onSelect={pickStable} graph={g} sig={sig} />}
           </div>
         )}
+        {!wide && !sel && <div className="order-2 min-w-0">{recentList}</div>}
       </div>
     </div>
   );
