@@ -4,3 +4,10 @@
 name = "{{ item.name }}"
 instance = "{{ item.repo }}"
 github_app = "{{ item.github_app }}"
+
+# The hosts VMs run on: this one only, the home host, named as the inventory
+# names it. Remote hosts (`ssh = "regisseur@HOST"`) are written here by the
+# SSH transport ticket (pool-ssh), from the other hosts in vm_hosts; until
+# then a host with ssh is refused at load, so none is written.
+[[hosts]]
+name = "{{ inventory_hostname }}"

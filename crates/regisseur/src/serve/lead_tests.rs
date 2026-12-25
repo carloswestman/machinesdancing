@@ -71,6 +71,7 @@ case "$cmd" in
   */jete)
     case "$1" in
       ls)
+        if [ -e "$d/down" ]; then echo "ssh: connect failed" >&2; exit 255; fi
         out=""
         for v in $(cat "$d/vms" 2>/dev/null); do out="$out{\"id\":\"$v\",\"state\":\"running\"},"; done
         for v in $(cat "$d/stopped" 2>/dev/null); do out="$out{\"id\":\"$v\",\"state\":\"stopped\"},"; done
@@ -247,6 +248,7 @@ impl Lab {
         std::fs::set_permissions(&aside, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::rename(&aside, &script).unwrap();
         let host = Host {
+            name: "home".into(),
             sudo: vec![script.to_string_lossy().into_owned()],
             instance: "test".into(),
         };
@@ -280,7 +282,6 @@ impl Lab {
         let clock = Clock::fake();
         let mut r = Regisseur {
             gh: GitHub::fake("app", host.clone()),
-            host: host.clone(),
             store: Store::new(&dir.join("state")).unwrap(),
             instance_repo: Checkout::new("https://github.com/o/i", &dir.join("instance-clone")),
             work: Some(work),
@@ -300,14 +301,12 @@ impl Lab {
             wake: tx,
             reviews: HashMap::new(),
             heads: HashMap::new(),
-            vms: Default::default(),
+            hosts: vec![Pooled::new(host.clone())],
             ctls: HashMap::new(),
             wakes: Vec::new(),
             asking: HashMap::new(),
             wake_tries: HashMap::new(),
             wake_failing: HashMap::new(),
-            host_others: 0,
-            host_refused: false,
             host_waiting: Default::default(),
             woken_for: HashMap::new(),
             said: Default::default(),
@@ -651,7 +650,7 @@ async fn a_leads_proposal_is_a_draft_with_its_origin_under_its_cap() {
 async fn notify_proposer_tells_a_running_proposer_what_became_of_its_ticket() {
     let mut lab = Lab::new("notify", 60, true).await;
     let vm = lab.lead("lead-1").await;
-    lab.r.vms.running.insert(vm.clone());
+    lab.r.hosts[0].vms.running.insert(vm.clone());
     let from = format!("lead:{vm}");
     lab.r.propose(&propose(&from, "p-1", "worker")).await;
     // A draft written is not news: `proposed` said it.
@@ -719,7 +718,7 @@ async fn notify_proposer_tells_a_running_proposer_what_became_of_its_ticket() {
 async fn without_the_rule_nobody_is_told() {
     let mut lab = Lab::new("norule", 60, false).await;
     let vm = lab.lead("lead-1").await;
-    lab.r.vms.running.insert(vm.clone());
+    lab.r.hosts[0].vms.running.insert(vm.clone());
     lab.r
         .propose(&propose(&format!("lead:{vm}"), "p-1", "worker"))
         .await;
@@ -762,6 +761,7 @@ async fn with_its_budget_spent_the_ticket_is_blocked_and_a_note_is_refused() {
 mod host_tests;
 #[cfg(test)]
 mod parking_tests;
+mod pool_tests;
 
 fn skill_files(lab: &Lab, vm: &str) -> Vec<String> {
     let root = lab.dir.join("fake/skills").join(vm);

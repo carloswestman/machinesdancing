@@ -86,6 +86,7 @@ impl Fake {
 
     fn host(&self) -> Host {
         Host {
+            name: "home".into(),
             sudo: vec![self.dir.join("sudo").to_string_lossy().into_owned()],
             instance: "test".into(),
         }
@@ -129,6 +130,7 @@ fn agent() -> Agent {
         workspace: "/home/agent/r".into(),
         harness: "claude-code".into(),
         status: Status::Active,
+        host: None,
         session: None,
         seen: None,
         pending: vec![],
@@ -248,6 +250,7 @@ fn run_with(fake: &Fake, agent: Agent, parked: bool, save: bool) -> Running {
     }
     let runner = Runner {
         host: fake.host(),
+        vm_host: fake.host(),
         agent,
         harness: Harness::get("claude-code").unwrap(),
         budget: Budget::default(),

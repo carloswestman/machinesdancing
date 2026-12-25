@@ -121,7 +121,7 @@ function InstancePage({ name, names, route }: { name: string; names: string[]; r
       </nav>
       <main>
         {route.page === "ticket" ? (
-          <TicketView id={route.id} live={live} choices={list.data?.choices} cap={list.data?.slots?.max} />
+          <TicketView id={route.id} live={live} choices={list.data?.choices} cap={list.data?.slots?.max} hosts={list.data?.slots?.hosts?.length} />
         ) : route.page === "dashboard" ? (
           <div className="space-y-6">
             <Now list={list.data} />

@@ -383,8 +383,9 @@ What the dashboard needs of an event, all additions to `v: 1` (the fields before
 
 `regisseur serve --viewer-group GROUP` also listens on `/run/regisseur/<instance>/viewer.sock`, mode 0660,
 for that group: `ls`, `show`, `types`, `instance`, `follow`, `events`, `stop`, and the three that write tickets, and
-nothing else ([web-app.md](web-app.md)). `ls` says, beside the tickets, the slots (`max_agents`, in use; and the host's, `max_vms`, when jete reports them) and
-the queue in its order, and each agent's budget next to its spend.
+nothing else ([web-app.md](web-app.md)). `ls` says, beside the tickets, the slots (`max_agents`, in use; and each host's, `max_vms`, when jete reports them: `slots.hosts`, see
+[Hosts](#hosts)) and the queue in its order, and each agent's budget next to its spend. Each agent carries
+`host`, the name of the host its VM is on.
 
 The three that write tickets are the viewer socket's alone: the control socket refuses them.
 Each is one commit to the work repo's `main`, made with regisseur's App after the request is
@@ -527,6 +528,48 @@ delivers = "pull-request"           # or "messages": a lead, see lead.md
 A role that `delivers = "messages"` has no branch and no pull request: it waits between turns for
 its next message and stays `in-flight` until the human stops it, and only one ticket of such a role
 runs at a time ([lead.md](lead.md#built-l3-part-2-the-lead-in-regisseur)).
+
+## Hosts
+
+regisseur's own configuration (`/etc/regisseur/<instance>.toml`) may list the hosts VMs run on
+([pool.md](pool.md#p1-in-detail-a-second-host)):
+
+```toml
+[[hosts]]
+name = "home-box"           # no ssh: the home host, where regisseur runs
+# [[hosts]] name = "other"  ssh = "regisseur@other"   # a remote host: refused until pool-ssh
+```
+
+- **No `[[hosts]]`** is one home host, named by the machine's hostname: configurations from before
+  keep working. Exactly one entry has no `ssh`; none or two are refused, and so are repeated names.
+- **An entry with `ssh`** parses but is refused at load, "hosts with ssh need the SSH transport
+  (pool-ssh)", until that ticket. `regisseur check INSTANCE --config FILE` loads the configuration and
+  says the same.
+- **Each host** has its own `Host`: the prefix its commands run under (the home host's is `sudo -n`; a
+  remote one's goes in the same place), its last `jete ls --json` (running, stopped, `max_vms`, running
+  total), the VMs there that aren't this regisseur's, and whether the last look worked. mime, the
+  credentials and GitHub tokens stay on the home host.
+- **An agent records its host** in its state (`host`) when it is placed, and never moves. State from
+  before has none, and means the home host. Every call about its VM (`barre-vm start|stop|rm`, `jete
+  exec`, `mime attach`) goes to that host.
+- **Unreachable** is, for now, a host whose `jete ls` failed. Its free slots count 0, its agents keep
+  their state (nothing is ended or marked gone because their host couldn't be asked), and the next pass
+  looks again. `host.unreachable` is an event once when it goes, `host.reachable` once when it
+  answers. A wake due on it leaves the agent parked with `wake_failing` "host unreachable", and it wakes
+  when the host is back. With one host, a failed look is as it always was: an `error` event, and the pass
+  stops there.
+- **An agent on a host the configuration doesn't list** (removed or renamed) is on an unknown host: it is
+  treated as unreachable, nothing is called for it, one `host.unlisted` event names the host and its
+  agents, and `slots.hosts` shows the host as not reachable. Only an agent with no host recorded is the home
+  host's. Host names are letters, digits, `.`, `_`, `-`, up to 64, not starting with `.`, as mime takes them.
+- **`ls`**: `slots.hosts` is one entry per host, `{"name", "max", "used", "reachable"}`: `max` is null when
+  jete sets no limit, `used` counts every VM running there, others' included. `slots.host` (the home
+  host's) stays one more release for the web app's older reading. A queued ticket's `waits` is `"slots"`
+  when every reachable host is full, `"cap"` when the instance is at `max_agents`.
+- **Placement:** a new agent goes to the reachable host with the most free slots, under `max_agents`.
+  A host without `max_vms` has the most; a tie goes home. A refusal for want of a slot (exit 75) marks
+  that host full and tries the next before the ticket waits. A parked agent wakes on its own host, and
+  "making room" parks an agent on the host the wake needs.
 
 ## Its GitHub App
 

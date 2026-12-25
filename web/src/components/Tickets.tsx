@@ -22,7 +22,8 @@ function Meter({ label, used, max }: { label: string; used: number; max?: number
   );
 }
 
-export function AgentLine({ a }: { a: Agent }) {
+/** `showHost`: the listing has more than one host, so which one it is on is worth saying. */
+export function AgentLine({ a, showHost = false }: { a: Agent; showHost?: boolean }) {
   const st = agentStatus(a);
   const parked = parkedOf(a);
   const wf = wakeFailingOf(a);
@@ -31,6 +32,7 @@ export function AgentLine({ a }: { a: Agent }) {
       <span className="font-mono text-xs">
         {a.role} <span className="text-muted">{a.vm}</span>
       </span>
+      {showHost && a.host && <span className="text-xs text-muted">on {a.host}</span>}
       {parked && wf ? (
         <Badge kind="cant-wake">{["parked · can't wake", wf.since && `since ${time(wf.since).slice(0, 5)}`].filter(Boolean).join(" ")}</Badge>
       ) : parked ? (

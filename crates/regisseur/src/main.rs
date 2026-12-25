@@ -48,6 +48,10 @@ enum Command {
         dir: PathBuf,
         #[arg(long)]
         work: Option<PathBuf>,
+        /// Also a regisseur configuration (/etc/regisseur/NAME.toml): its
+        /// hosts are checked as `serve` checks them
+        #[arg(long)]
+        config: Option<PathBuf>,
     },
     /// Run the service
     Serve {
@@ -115,7 +119,12 @@ async fn run(cli: Cli) -> Result<(), String> {
         Command::Follow => {
             regisseur::control::follow(&socket(instance.as_deref())?).map_err(|e| e.to_string())?
         }
-        Command::Check { dir, work } => {
+        Command::Check { dir, work, config } => {
+            if let Some(path) = config {
+                let c = regisseur::serve::Config::load(&path)?;
+                let hosts: Vec<String> = c.host_list()?.into_iter().map(|h| h.name).collect();
+                println!("{}: ok, hosts {hosts:?}", path.display());
+            }
             let inst = regisseur::instance::Instance::load(&dir)?;
             println!(
                 "{}: ok, roles {:?}",
@@ -246,6 +255,7 @@ mod tests {
         for args in [
             &["regisseur", "check", "inst"][..],
             &["regisseur", "check", "inst", "--work", "w"],
+            &["regisseur", "check", "inst", "--config", "c.toml"],
             &["regisseur", "--instance", "a", "ls"],
             &["regisseur", "ls", "--instance", "a"],
             &["regisseur", "follow"],

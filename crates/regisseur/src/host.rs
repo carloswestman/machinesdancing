@@ -53,7 +53,10 @@ impl Drop for Ending {
 
 #[derive(Clone)]
 pub struct Host {
-    /// What each command runs under: sudo, non-interactive.
+    /// The host's name, as the configuration gives it.
+    pub name: String,
+    /// What each command runs under: sudo, non-interactive. This is the one
+    /// place a remote host's prefix goes (`ssh -T regisseur@HOST sudo -n`, pool-ssh).
     pub sudo: Vec<String>,
     /// The instance's name: which mime it uses (`mime@NAME`), through
     /// `--instance` on every call. The sudoers file names it too.
@@ -62,7 +65,13 @@ pub struct Host {
 
 impl Host {
     pub fn new(instance: &str) -> Host {
+        Host::named("home", instance)
+    }
+
+    /// The home host, as `name`: commands run under `sudo -n`.
+    pub fn named(name: &str, instance: &str) -> Host {
         Host {
+            name: name.to_string(),
             sudo: vec!["/usr/bin/sudo".into(), "-n".into()],
             instance: instance.to_string(),
         }

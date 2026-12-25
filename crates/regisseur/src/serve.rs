@@ -42,6 +42,9 @@ const QUIET: Duration = Duration::from_secs(10 * 60);
 /// How often a VM's GitHub token is replaced; each lasts an hour.
 const REFRESH: Duration = Duration::from_secs(50 * 60);
 
+/// A wake's failure when the agent's host can't be asked.
+const HOST_UNREACHABLE: &str = "host unreachable";
+
 /// Why a parked agent was woken for regisseur's own work (`needs_vm`).
 #[derive(Clone, Debug)]
 struct WokenFor {
@@ -61,12 +64,93 @@ pub struct Config {
     /// The instance's name, from its `instance.toml`: it names its mime
     /// (`mime@NAME`, `--instance NAME`).
     pub name: String,
+    /// The hosts VMs run on. None listed: one home host, named by the
+    /// machine's hostname.
+    #[serde(default)]
+    pub hosts: Vec<HostConfig>,
+}
+
+/// One `[[hosts]]` entry.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostConfig {
+    pub name: String,
+    /// A destination, `user@host`: how a remote host is reached. The entry
+    /// without it is the home host.
+    #[serde(default)]
+    pub ssh: Option<String>,
+}
+
+/// The machine's hostname.
+fn hostname() -> String {
+    std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .or_else(|_| std::fs::read_to_string("/etc/hostname"))
+        .map(|h| h.trim().to_string())
+        .ok()
+        .filter(|h| !h.is_empty())
+        .unwrap_or_else(|| "localhost".into())
+}
+
+impl Config {
+    /// The hosts, home first, checked: exactly one without `ssh`, names
+    /// different, and none with `ssh` until the SSH transport exists.
+    pub fn host_list(&self) -> Result<Vec<HostConfig>, String> {
+        if self.hosts.is_empty() {
+            return Ok(vec![HostConfig {
+                name: hostname(),
+                ssh: None,
+            }]);
+        }
+        let mut names = HashSet::new();
+        for h in &self.hosts {
+            // As mime takes a host's name: it goes on a command line and into its record.
+            if h.name.is_empty()
+                || h.name.len() > 64
+                || h.name.starts_with('.')
+                || !h
+                    .name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+            {
+                return Err(format!(
+                    "host name {:?}: letters, digits, '.', '_' and '-', up to 64, not starting with '.'",
+                    h.name
+                ));
+            }
+            if !names.insert(h.name.as_str()) {
+                return Err(format!("host {:?} is listed twice", h.name));
+            }
+        }
+        let homes: Vec<&HostConfig> = self.hosts.iter().filter(|h| h.ssh.is_none()).collect();
+        match homes.len() {
+            1 => {
+                if let Some(h) = self.hosts.iter().find(|h| h.ssh.is_some()) {
+                    return Err(format!(
+                        "host {:?}: hosts with ssh need the SSH transport (pool-ssh)",
+                        h.name
+                    ));
+                }
+                Ok(self.hosts.clone())
+            }
+            0 => Err("no home host among the hosts: one entry must have no ssh".into()),
+            _ => Err(format!(
+                "more than one home host ({}): only one entry may have no ssh",
+                homes
+                    .iter()
+                    .map(|h| h.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )),
+        }
+    }
 }
 
 impl Config {
     pub fn load(path: &std::path::Path) -> Result<Config, String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let c: Config = toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+        c.host_list()
+            .map_err(|e| format!("{}: {e}", path.display()))?;
         github_repo(&c.instance).ok_or_else(|| {
             format!(
                 "{}: instance must be https://github.com/OWNER/REPO",
@@ -91,8 +175,39 @@ enum Event {
     Ask(Ask),
 }
 
-struct Regisseur {
+/// What regisseur knows of one host, from its last `jete ls`.
+struct Pooled {
     host: Host,
+    vms: Vms,
+    /// VMs of the host that aren't this regisseur's agents', as of the last
+    /// `jete ls`: another instance's, or started by hand.
+    others: usize,
+    /// The host refused a VM this pass: no more are tried until the next.
+    refused: bool,
+    /// Whether the last look at it worked. A failed look is not "the VMs are
+    /// gone": nothing is concluded about its agents.
+    reachable: bool,
+    /// Not in the configuration: only agents recorded on it. Never looked at.
+    unlisted: bool,
+}
+
+impl Pooled {
+    fn new(host: Host) -> Pooled {
+        Pooled {
+            host,
+            vms: Vms::default(),
+            others: 0,
+            refused: false,
+            reachable: true,
+            unlisted: false,
+        }
+    }
+}
+
+struct Regisseur {
+    /// Every host, the home host first: mime, the credentials and GitHub
+    /// tokens are the home host's (`home()`).
+    hosts: Vec<Pooled>,
     gh: GitHub,
     store: Store,
     instance_repo: Checkout,
@@ -116,7 +231,6 @@ struct Regisseur {
     reviews: HashMap<String, Vec<Review>>,
     /// The head of each product repo's main, for update-branches.
     heads: HashMap<String, String>,
-    vms: Vms,
     /// What each runner is told, besides stopping.
     ctls: HashMap<String, mpsc::UnboundedSender<Control>>,
     /// Parked agents whose runners said `wake-needed`, in the order they said it.
@@ -127,11 +241,6 @@ struct Regisseur {
     wake_tries: HashMap<String, (u32, Instant)>,
     /// Wakes that kept failing, still tried: since when, and the last error.
     wake_failing: HashMap<String, (String, String)>,
-    /// VMs of the host that aren't this regisseur's agents', as of the last
-    /// `jete ls`: another instance's, or started by hand.
-    host_others: usize,
-    /// The host refused a VM this pass: no more are tried until the next.
-    host_refused: bool,
     /// Queued tickets waiting for a slot on the host, which said so once.
     host_waiting: HashSet<String>,
     /// Parked agents woken for regisseur's own work in their VM (`needs_vm`):
@@ -166,7 +275,14 @@ struct Regisseur {
 }
 
 pub async fn serve(config: Config, paths: Paths) -> Result<(), String> {
-    let host = Host::new(&config.name);
+    let list = config.host_list()?;
+    // The home host first: a tie in placement goes to it. Every host here is
+    // the home host until pool-ssh gives a remote one its prefix.
+    let pool: Vec<Pooled> = list
+        .iter()
+        .map(|h| Pooled::new(Host::named(&h.name, &config.name)))
+        .collect();
+    let host = pool[0].host.clone();
     let store = Store::new(&paths.state).map_err(|e| format!("{}: {e}", paths.state.display()))?;
     let agents = store.agents().map_err(|e| e.to_string())?;
     let (tx, mut rx) = mpsc::unbounded_channel::<Event>();
@@ -250,7 +366,6 @@ pub async fn serve(config: Config, paths: Paths) -> Result<(), String> {
     let known = store.known();
     let mut r = Regisseur {
         gh: GitHub::new(&config.github_app, host.clone()),
-        host,
         store,
         instance_repo: Checkout::new(&config.instance, &paths.state.join("instance")),
         work: None,
@@ -266,14 +381,12 @@ pub async fn serve(config: Config, paths: Paths) -> Result<(), String> {
         wake: tx.clone(),
         reviews: HashMap::new(),
         heads: HashMap::new(),
-        vms: Default::default(),
+        hosts: pool,
         ctls: HashMap::new(),
         wakes: Vec::new(),
         asking: HashMap::new(),
         wake_tries: HashMap::new(),
         wake_failing: HashMap::new(),
-        host_others: 0,
-        host_refused: false,
         host_waiting: HashSet::new(),
         woken_for: HashMap::new(),
         said: Default::default(),
@@ -292,6 +405,7 @@ pub async fn serve(config: Config, paths: Paths) -> Result<(), String> {
         record,
         state_dir: paths.state.clone(),
     };
+    r.adopt_unlisted();
     eprintln!("regisseur: started, with {} agents", r.agents.len());
     while let Some(event) = rx.recv().await {
         match event {
@@ -509,7 +623,7 @@ impl Regisseur {
             eprintln!("regisseur: saving system's place: {e}");
             return;
         }
-        if let Err(e) = self.host.ack("system", id).await {
+        if let Err(e) = self.home().ack("system", id).await {
             // Skipped by the place meanwhile; the next ack removes it.
             eprintln!("regisseur: acknowledging {id}: {e}");
         }
@@ -575,7 +689,7 @@ impl Regisseur {
         if let Err(e) = &result {
             self.event(json!({"event": "proposal.refused", "ticket": id, "vm": vm, "reason": e}));
         }
-        if let Err(e) = self.host.send("proposed", vm, &refs, &body).await {
+        if let Err(e) = self.home().send("proposed", vm, &refs, &body).await {
             self.event(
                 json!({"event": "error", "vm": vm, "error": format!("sending proposed: {e}")}),
             );
@@ -751,7 +865,7 @@ impl Regisseur {
                     let reason = "You ended your turn without asking a question or sending ready-for-review. Carry on with the task, ask the human if you're blocked, or, when the pull request is open and pushed, send ready-for-review to system.";
                     self.event(not_ready_event(&ticket, &vm, reason, "nudge"));
                     let body = json!({"reason": reason});
-                    if let Err(e) = self.host.send("not-ready", &vm, &[], &body).await {
+                    if let Err(e) = self.home().send("not-ready", &vm, &[], &body).await {
                         self.event(json!({"event": "error", "vm": vm, "error": format!("sending not-ready: {e}")}));
                     }
                 }
@@ -829,7 +943,7 @@ impl Regisseur {
         };
         let place = crate::inbox::place(a);
         let inbox = crate::inbox::Inbox::start(
-            self.host.clone(),
+            self.home().clone(),
             self.reports.clone(),
             vm.to_string(),
             place,
@@ -876,7 +990,7 @@ impl Regisseur {
         let attached = match config {
             Ok(mut c) => {
                 c["closed"] = json!({"note": reason});
-                self.host.attach(&vm, &role, &c).await
+                self.home().attach(&vm, &role, &c).await
             }
             Err(e) => Err(e),
         };
@@ -963,7 +1077,7 @@ impl Regisseur {
                 .agents
                 .get(vm)
                 .is_some_and(|a| a.role == role && a.status == Status::Active)
-                && self.vms.vm_alive(vm);
+                && self.vm_alive(vm);
             if !running {
                 continue;
             }
@@ -995,7 +1109,7 @@ impl Regisseur {
             }
             refs.extend(pr);
             match self
-                .host
+                .home()
                 .send("progress", vm, &refs, &json!({"text": text}))
                 .await
             {
@@ -1064,26 +1178,149 @@ impl Regisseur {
         self.agents.values().filter(|a| a.holds_slot()).count()
     }
 
-    /// The slots the host has free for this regisseur, if jete limits them:
-    /// its `max_vms` less every VM running, others' included.
-    fn host_free(&self) -> Option<usize> {
-        self.vms
-            .host_max
-            .map(|max| max.saturating_sub(self.host_others + self.running()))
+    /// The home host.
+    fn home(&self) -> &Host {
+        &self.hosts[0].host
     }
 
-    /// Whether the host has no slot for another VM, as jete said at the last
+    /// An agent saved on a host the configuration no longer lists (removed,
+    /// or renamed) is on an unknown host: it gets a place-holder that is
+    /// never reachable, so nothing is concluded about it and nothing is
+    /// called for it. One event names each such host and its agents.
+    fn adopt_unlisted(&mut self) {
+        let mut unlisted: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for a in self.agents.values() {
+            if let Some(h) = &a.host
+                && !self.hosts.iter().any(|p| p.host.name == *h)
+            {
+                unlisted.entry(h.clone()).or_default().push(a.vm.clone());
+            }
+        }
+        for (name, vms) in unlisted {
+            let mut p = Pooled::new(Host {
+                name: name.clone(),
+                // Never run: the host is never reachable.
+                sudo: vec!["/bin/false".into()],
+                instance: self.home().instance.clone(),
+            });
+            p.reachable = false;
+            p.unlisted = true;
+            self.hosts.push(p);
+            self.event(json!({"event": "host.unlisted", "host": name, "vms": vms,
+                "error": "agents are recorded on a host the configuration doesn't list; nothing is done for them"}));
+        }
+    }
+
+    /// The index of the host an agent's VM is on: the home host's (0) for an
+    /// agent with none recorded, or one whose host is no longer listed.
+    fn host_index(&self, vm: &str) -> usize {
+        self.agents
+            .get(vm)
+            .and_then(|a| a.host.as_deref())
+            .and_then(|n| self.hosts.iter().position(|h| h.host.name == n))
+            .unwrap_or(0)
+    }
+
+    /// The host the agent's VM is on: every call about a VM goes to it.
+    fn host_of(&self, vm: &str) -> &Host {
+        &self.hosts[self.host_index(vm)].host
+    }
+
+    fn vms_of(&self, vm: &str) -> &Vms {
+        &self.hosts[self.host_index(vm)].vms
+    }
+
+    /// Whether the VM runs, as its host last said. A host that can't be asked
+    /// says nothing: its VMs aren't taken to run, and aren't touched.
+    fn vm_alive(&self, vm: &str) -> bool {
+        let h = &self.hosts[self.host_index(vm)];
+        h.reachable && h.vms.vm_alive(vm)
+    }
+
+    /// Whether the agent's host can be asked.
+    fn reachable(&self, vm: &str) -> bool {
+        self.hosts[self.host_index(vm)].reachable
+    }
+
+    fn mark_stopped(&mut self, vm: &str) {
+        let i = self.host_index(vm);
+        self.hosts[i].vms.running.remove(vm);
+        self.hosts[i].vms.stopped.insert(vm.to_string());
+    }
+
+    fn mark_running(&mut self, vm: &str) {
+        let i = self.host_index(vm);
+        self.hosts[i].vms.stopped.remove(vm);
+        self.hosts[i].vms.running.insert(vm.to_string());
+    }
+
+    /// Agents whose VMs run on host `i`.
+    fn running_on(&self, i: usize) -> usize {
+        self.agents
+            .values()
+            .filter(|a| a.holds_slot() && self.host_index(&a.vm) == i)
+            .count()
+    }
+
+    /// The slots host `i` has free for this regisseur, if jete limits them:
+    /// its `max_vms` less every VM running, others' included. An unreachable
+    /// host has none.
+    fn host_free(&self, i: usize) -> Option<usize> {
+        let h = &self.hosts[i];
+        if !h.reachable {
+            return Some(0);
+        }
+        h.vms
+            .host_max
+            .map(|max| max.saturating_sub(h.others + self.running_on(i)))
+    }
+
+    /// Whether host `i` has no slot for another VM, as jete said at the last
     /// look or by refusing since.
-    fn host_full(&self) -> bool {
-        self.host_refused || self.host_free() == Some(0)
+    fn host_full(&self, i: usize) -> bool {
+        self.hosts[i].refused || self.host_free(i) == Some(0)
+    }
+
+    /// The host a new agent goes to: the reachable one with the most free
+    /// slots (one without a limit has the most), the home host on a tie,
+    /// leaving out those in `tried`. None if no host has a slot.
+    fn pick_host(&self, tried: &[usize]) -> Option<usize> {
+        let mut best: Option<(usize, usize)> = None;
+        for i in 0..self.hosts.len() {
+            if tried.contains(&i) || self.host_full(i) {
+                continue;
+            }
+            let free = self.host_free(i).unwrap_or(usize::MAX);
+            if best.is_none_or(|(_, f)| free > f) {
+                best = Some((i, free));
+            }
+        }
+        best.map(|(i, _)| i)
+    }
+
+    /// Whether a queued ticket could start on some host now: one has a slot
+    /// that no wake that waits is owed.
+    fn some_host_has_slot(&self) -> bool {
+        (0..self.hosts.len()).any(|i| {
+            !self.host_full(i)
+                && self
+                    .host_free(i)
+                    .is_none_or(|free| free > self.waiting_wakes_on(Some(i)))
+        })
     }
 
     /// Wakes that wait for a slot: parked agents with a message, on a ticket
     /// that goes on. A queued ticket doesn't take the slot ahead of them.
     fn waiting_wakes(&self) -> usize {
+        self.waiting_wakes_on(None)
+    }
+
+    /// Those on host `on`, if one is given.
+    fn waiting_wakes_on(&self, on: Option<usize>) -> usize {
         self.wakes
             .iter()
             .filter_map(|vm| self.agents.get(vm))
+            .filter(|a| on.is_none_or(|i| self.host_index(&a.vm) == i))
             .filter(|a| a.status == Status::Parked)
             // One that keeps failing holds back no queued ticket.
             .filter(|a| !self.wake_failing.contains_key(&a.vm))
@@ -1170,14 +1407,13 @@ impl Regisseur {
             self.tell(vm, Control::Go);
             return;
         }
-        if let Err(e) = self.host.vm_stop(vm).await {
+        if let Err(e) = self.host_of(vm).vm_stop(vm).await {
             self.event(json!({"event": "error", "vm": vm, "ticket": a.ticket, "error": format!("parking it: {e}")}));
             self.busy.insert(vm.to_string(), self.clock.instant());
             self.tell(vm, Control::Go);
             return;
         }
-        self.vms.running.remove(vm);
-        self.vms.stopped.insert(vm.to_string());
+        self.mark_stopped(vm);
         self.record_parked(vm, &why);
     }
 
@@ -1225,25 +1461,22 @@ impl Regisseur {
         let config = self.attach_config(a)?;
         let vm = a.vm.as_str();
         // A wake cut short left it running: start again from stopped.
-        if self.vms.vm_alive(vm) {
-            self.host.vm_stop(vm).await?;
-            self.vms.running.remove(vm);
-            self.vms.stopped.insert(vm.to_string());
+        if self.vm_alive(vm) {
+            self.host_of(vm).vm_stop(vm).await?;
+            self.mark_stopped(vm);
         }
-        self.host.vm_start(vm, &rules).await?;
-        self.vms.stopped.remove(vm);
-        self.vms.running.insert(vm.to_string());
+        self.host_of(vm).vm_start(vm, &rules).await?;
+        self.mark_running(vm);
         let ready = async {
-            self.host
+            self.home()
                 .credentials(vm, claude, Some((&app, &scope, read_only)))
                 .await?;
-            self.host.attach(vm, &a.role, &config).await
+            self.host_of(vm).attach(vm, &a.role, &config).await
         }
         .await;
         if let Err(e) = ready {
-            if self.host.vm_stop(vm).await.is_ok() {
-                self.vms.running.remove(vm);
-                self.vms.stopped.insert(vm.to_string());
+            if self.host_of(vm).vm_stop(vm).await.is_ok() {
+                self.mark_stopped(vm);
             }
             return Err(e);
         }
@@ -1313,23 +1546,59 @@ impl Regisseur {
             {
                 continue;
             }
-            if self.running() >= self.max_agents() || self.host_full() {
+            let hi = self.host_index(&vm);
+            // Its disk is on its host: if that host can't be asked, it stays
+            // parked, and says why as its wake failure.
+            if !self.hosts[hi].reachable {
+                if !self
+                    .wake_failing
+                    .get(&vm)
+                    .is_some_and(|f| f.1 == HOST_UNREACHABLE)
+                {
+                    self.wake_failing
+                        .insert(vm.clone(), (self.clock.now(), HOST_UNREACHABLE.into()));
+                    self.event(
+                        json!({"event": "agent.wake-failing", "vm": vm, "ticket": a.ticket,
+                        "error": HOST_UNREACHABLE, "host": self.hosts[hi].host.name,
+                        "retry_seconds": POLL.as_secs()}),
+                    );
+                }
+                continue;
+            }
+            // The host answers again: the failure was that it didn't.
+            if self
+                .wake_failing
+                .get(&vm)
+                .is_some_and(|f| f.1 == HOST_UNREACHABLE)
+            {
+                self.wake_failing.remove(&vm);
+                self.wake_tries.remove(&vm);
+            }
+            let message = !crate::runner::only_proposed(&a.pending);
+            if self.running() >= self.max_agents() {
                 // No slot: the message waits in the inbox, and it stays
                 // parked. Only a message makes room: bringing a branch up,
                 // or a wake that keeps failing, waits for a free slot.
-                let message = !crate::runner::only_proposed(&a.pending);
                 if message && !self.wake_failing.contains_key(&vm) {
-                    self.make_room();
+                    self.make_room(None);
                 }
                 break;
+            }
+            if self.host_full(hi) {
+                // Its own host has none: room is made there, and wakes on
+                // other hosts go on.
+                if message && !self.wake_failing.contains_key(&vm) {
+                    self.make_room(Some(hi));
+                }
+                continue;
             }
             match self.wake(&a).await {
                 Ok(()) => self.wakes.retain(|v| *v != vm),
                 // The host refused: it waits for a slot, as at max_agents.
                 // Not a failure, so no backoff and no error.
                 Err(e) if host::no_slot(&e) => {
-                    self.host_refused = true;
-                    break;
+                    self.hosts[hi].refused = true;
+                    continue;
                 }
                 Err(e) => {
                     let n = self.wake_tries.get(&vm).map_or(0, |t| t.0) + 1;
@@ -1372,7 +1641,7 @@ impl Regisseur {
 
     /// A wake waits and every slot is held by a running agent: parks the one
     /// idle longest, with the same handshake.
-    fn make_room(&mut self) {
+    fn make_room(&mut self, on: Option<usize>) {
         if self
             .asking
             .values()
@@ -1386,7 +1655,8 @@ impl Regisseur {
         let running: Vec<Agent> = self
             .agents
             .values()
-            .filter(|a| a.status == Status::Active && self.vms.vm_alive(&a.vm))
+            .filter(|a| a.status == Status::Active && self.vm_alive(&a.vm))
+            .filter(|a| on.is_none_or(|i| self.host_index(&a.vm) == i))
             .filter(|a| self.ctls.contains_key(&a.vm) && !self.asking.contains_key(&a.vm))
             .cloned()
             .collect();
@@ -1411,7 +1681,7 @@ impl Regisseur {
         let due: Vec<(Agent, &'static str)> = self
             .agents
             .values()
-            .filter(|a| self.vms.vm_alive(&a.vm))
+            .filter(|a| self.vm_alive(&a.vm))
             .filter(|a| crate::runner::only_proposed(&a.pending))
             .filter(|a| {
                 self.busy
@@ -1442,7 +1712,11 @@ impl Regisseur {
         let agents: Vec<Agent> = self.agents.values().cloned().collect();
         for a in agents {
             let vm = a.vm.as_str();
-            let stopped = self.vms.stopped.contains(vm);
+            // Nothing is concluded about a VM its host can't be asked about.
+            if !self.reachable(vm) {
+                continue;
+            }
+            let stopped = self.vms_of(vm).stopped.contains(vm);
             match a.status {
                 Status::Active if stopped => {
                     self.stop_runner(vm);
@@ -1456,12 +1730,9 @@ impl Regisseur {
                         self.wakes.push(vm.to_string());
                     }
                 }
-                Status::Parked if self.vms.vm_alive(vm) && !self.wakes.iter().any(|v| v == vm) => {
-                    match self.host.vm_stop(vm).await {
-                        Ok(()) => {
-                            self.vms.running.remove(vm);
-                            self.vms.stopped.insert(vm.to_string());
-                        }
+                Status::Parked if self.vm_alive(vm) && !self.wakes.iter().any(|v| v == vm) => {
+                    match self.host_of(vm).vm_stop(vm).await {
+                        Ok(()) => self.mark_stopped(vm),
                         Err(e) => self
                             .event(json!({"event": "error", "vm": vm, "ticket": a.ticket,
                             "error": format!("stopping a parked VM that was running: {e}")})),
@@ -1479,7 +1750,7 @@ impl Regisseur {
     /// woken the usual way (`needs_vm`) and parked again once it is
     /// attached.
     async fn ensure_attached(&mut self) {
-        let attached = match self.host.attached().await {
+        let attached = match self.home().attached().await {
             Ok(a) => a,
             Err(e) => {
                 self.event(json!({"event": "error", "error": format!("listing mime's VMs: {e}")}));
@@ -1489,6 +1760,9 @@ impl Regisseur {
         let agents: Vec<Agent> = self.agents.values().cloned().collect();
         for a in agents {
             let vm = a.vm.as_str();
+            if !self.reachable(vm) {
+                continue;
+            }
             if attached.contains(vm) {
                 if self.woken_for.get(vm).is_some_and(|w| w.why == "attach") {
                     self.done_with_vm(vm);
@@ -1496,9 +1770,9 @@ impl Regisseur {
                 continue;
             }
             match a.status {
-                Status::Active if self.vms.vm_alive(vm) => {
+                Status::Active if self.vm_alive(vm) => {
                     let done = match self.attach_config(&a) {
-                        Ok(c) => self.host.attach(vm, &a.role, &c).await,
+                        Ok(c) => self.host_of(vm).attach(vm, &a.role, &c).await,
                         Err(e) => Err(e),
                     };
                     if let Err(e) = done {
@@ -1506,7 +1780,7 @@ impl Regisseur {
                             "error": format!("attaching it to mime: {e}")}));
                     }
                 }
-                Status::Parked if self.vms.stopped.contains(vm) => {
+                Status::Parked if self.vms_of(vm).stopped.contains(vm) => {
                     self.needs_vm(&a, "attach");
                 }
                 _ => {}
@@ -1535,11 +1809,26 @@ impl Regisseur {
                 }
                 let mut slots =
                     json!({"max": max, "used": self.running(), "parked": self.parked()});
-                // The host's, when jete limits them: shared with any other
-                // instance on it.
-                if let Some(host_max) = self.vms.host_max {
+                // Each host's, as jete says them: shared with any other
+                // instance on it. `max` is null when jete sets no limit.
+                slots["hosts"] = json!(
+                    self.hosts
+                        .iter()
+                        .enumerate()
+                        .map(|(i, h)| json!({
+                            "name": h.host.name,
+                            "max": h.vms.host_max,
+                            "used": h.others + self.running_on(i),
+                            "reachable": h.reachable,
+                        }))
+                        .collect::<Vec<_>>()
+                );
+                // The first host's, as before: the web app's `slotCount` reads
+                // both and prefers `hosts`. Kept for one release; a later
+                // ticket can drop it.
+                if let Some(host_max) = self.hosts[0].vms.host_max {
                     slots["host"] =
-                        json!({"max": host_max, "used": self.host_others + self.running()});
+                        json!({"max": host_max, "used": self.hosts[0].others + self.running_on(0)});
                 }
                 json!({
                     "ok": true, "tickets": tickets,
@@ -1768,7 +2057,8 @@ impl Regisseur {
                                     "turn_minutes": r.budget.turn_minutes,
                                 }));
                             json!({
-                                "role": a.role, "vm": a.vm, "status": a.status, "turns": a.turns,
+                                "role": a.role, "vm": a.vm, "host": self.hosts[self.host_index(&a.vm)].host.name,
+                                "status": a.status, "turns": a.turns,
                                 "tokens": a.tokens, "in_turn": a.in_turn, "budget": budget,
                                 "started": a.started,
                                 "waiting_for_answer": if a.in_turn { None } else { a.asked.clone() },
@@ -1797,7 +2087,9 @@ impl Regisseur {
                     // use ("slots"), or the instance runs its `max_agents` while
                     // slots are free ("cap").
                     if t.state == State::Queued {
-                        if self.host_waiting.contains(id) || self.host_free() == Some(0) {
+                        if self.host_waiting.contains(id)
+                            || (0..self.hosts.len()).all(|i| self.host_full(i))
+                        {
                             v["waits"] = json!("slots");
                         } else if self.running() + self.waiting_wakes() >= self.max_agents() {
                             v["waits"] = json!("cap");
@@ -1826,29 +2118,82 @@ impl Regisseur {
         self.notify().await;
     }
 
+    /// Looks at every host (`jete ls --json`). A host that doesn't answer
+    /// counts no free slots, and nothing is concluded about its agents: its
+    /// last look is kept, and the next pass asks again. One event when it
+    /// becomes unreachable and one when it answers again. With one host, a
+    /// failed look is an error event and ends the pass, as it always did
+    /// (false).
+    async fn look(&mut self) -> bool {
+        // All at once: a host that is slow to answer holds up no other.
+        let tasks: Vec<_> = self
+            .hosts
+            .iter()
+            .map(|h| {
+                let (host, unlisted) = (h.host.clone(), h.unlisted);
+                tokio::spawn(async move {
+                    if unlisted {
+                        Err("not in the configuration".to_string())
+                    } else {
+                        host.vms().await
+                    }
+                })
+            })
+            .collect();
+        let mut looks = Vec::new();
+        for t in tasks {
+            looks.push(t.await.unwrap_or_else(|e| Err(format!("looking: {e}"))));
+        }
+        let listed = self.hosts.iter().filter(|h| !h.unlisted).count();
+        for (i, look) in looks.into_iter().enumerate() {
+            let name = self.hosts[i].host.name.clone();
+            match look {
+                Ok(v) => {
+                    let own = self
+                        .agents
+                        .values()
+                        .filter(|a| self.host_index(&a.vm) == i && v.vm_alive(&a.vm))
+                        .count();
+                    let h = &mut self.hosts[i];
+                    h.others = v.host_running.saturating_sub(own);
+                    h.refused = false;
+                    h.vms = v;
+                    if !h.reachable {
+                        h.reachable = true;
+                        if listed > 1 {
+                            self.event(json!({"event": "host.reachable", "host": name}));
+                        }
+                    }
+                }
+                Err(e) => {
+                    let was = std::mem::replace(&mut self.hosts[i].reachable, false);
+                    if listed == 1 {
+                        self.event(json!({"event": "error", "error": format!("listing VMs: {e}")}));
+                        return false;
+                    }
+                    if was {
+                        self.event(json!({"event": "host.unreachable", "host": name, "error": e}));
+                    }
+                }
+            }
+        }
+        // One that was cancelled, or went on another way, isn't waiting.
+        let tickets = &self.tickets;
+        self.host_waiting.retain(|id| {
+            tickets
+                .get(id)
+                .is_some_and(|t| t.as_ref().is_ok_and(|t| t.state == State::Queued))
+        });
+        true
+    }
+
     async fn reconcile(&mut self) {
         if self.polled.is_none_or(|p| self.clock.since(p) >= POLL) {
             self.polled = Some(self.clock.instant());
             self.poll().await;
         }
-        match self.host.vms().await {
-            Ok(v) => {
-                let own = self.agents.values().filter(|a| v.vm_alive(&a.vm)).count();
-                self.host_others = v.host_running.saturating_sub(own);
-                self.host_refused = false;
-                self.vms = v;
-                // One that was cancelled, or went on another way, isn't waiting.
-                let tickets = &self.tickets;
-                self.host_waiting.retain(|id| {
-                    tickets
-                        .get(id)
-                        .is_some_and(|t| t.as_ref().is_ok_and(|t| t.state == State::Queued))
-                });
-            }
-            Err(e) => {
-                self.event(json!({"event": "error", "error": format!("listing VMs: {e}")}));
-                return;
-            }
+        if !self.look().await {
+            return;
         }
         if self.instance.is_none() || self.work.is_none() {
             return;
@@ -1878,15 +2223,14 @@ impl Regisseur {
             let seen = Seen {
                 ticket: &t,
                 agent: agent.as_ref(),
+                // An agent whose host can't be asked is taken to be there.
                 vm_alive: agent.as_ref().is_some_and(|a| {
-                    self.vms.vm_alive(&a.vm) || (a.status == Status::Parked && self.vms.has(&a.vm))
+                    !self.reachable(&a.vm)
+                        || self.vm_alive(&a.vm)
+                        || (a.status == Status::Parked && self.vms_of(&a.vm).has(&a.vm))
                 }),
                 pull: self.pulls.get(&id).and_then(|p| p.as_ref()),
-                slot: self.running() + self.waiting_wakes() < max
-                    && !self.host_refused
-                    && self
-                        .host_free()
-                        .is_none_or(|free| free > self.waiting_wakes()),
+                slot: self.running() + self.waiting_wakes() < max && self.some_host_has_slot(),
                 held_by: held.as_ref().map(|h| h.1.as_str()),
             };
             for d in lifecycle::decide(&seen) {
@@ -2044,7 +2388,7 @@ impl Regisseur {
     /// Messages need nothing of this: any message wakes the agent itself.
     fn needs_vm(&mut self, a: &Agent, why: &'static str) -> bool {
         match a.status {
-            Status::Active => self.vms.vm_alive(&a.vm),
+            Status::Active => self.vm_alive(&a.vm),
             Status::Parked => {
                 if !self.wakes.contains(&a.vm) {
                     self.wakes.push(a.vm.clone());
@@ -2104,7 +2448,7 @@ impl Regisseur {
                 let body =
                     json!({"pull_request": p.url, "review": r.url, "state": state, "by": r.author});
                 let id = self
-                    .host
+                    .home()
                     .send("review", &a.vm, std::slice::from_ref(&p.url), &body)
                     .await?;
                 if let Some(ag) = self.agents.get_mut(&a.vm) {
@@ -2151,7 +2495,7 @@ impl Regisseur {
             argv.push(format!("{k}={email}"));
         }
         argv.extend(["bash", "-c", lifecycle::UPDATE, "update", &a.workspace].map(String::from));
-        let out = self.host.exec(&a.vm, &argv).await?;
+        let out = self.host_of(&a.vm).exec(&a.vm, &argv).await?;
         let result =
             lifecycle::updated(out.code, &String::from_utf8_lossy(&out.stdout), &out.stderr)?;
         if let Some(ag) = self.agents.get_mut(&a.vm) {
@@ -2174,7 +2518,7 @@ impl Regisseur {
                 // It has a turn to take: not parked again.
                 self.woken_for.remove(&a.vm);
                 let body = json!({"pull_request": p.url, "main": head, "files": files});
-                self.host
+                self.home()
                     .send("conflict", &a.vm, std::slice::from_ref(&p.url), &body)
                     .await?;
                 self.event(
@@ -2358,7 +2702,7 @@ impl Regisseur {
                     }
                     Err(why) => {
                         self.event(not_ready_event(&t.id, &a.vm, &why, "check"));
-                        self.host
+                        self.home()
                             .send(
                                 "not-ready",
                                 &a.vm,
@@ -2591,24 +2935,32 @@ impl Regisseur {
 
         // A VM that won't boot blocks the ticket, with why, rather than
         // being tried again every pass.
-        let vm = match self.host.vm_run(&rules).await {
-            Ok(vm) => {
-                self.host_waiting.remove(&t.id);
-                vm
-            }
-            // The host runs all it may: the ticket stays queued and tries
-            // again when a slot frees, as at max_agents. It says so once.
-            Err(e) if host::no_slot(&e) => {
-                self.host_refused = true;
+        // The reachable host with the most free slots; one that refuses is
+        // marked full and the next is tried before the ticket waits.
+        let mut tried = Vec::new();
+        let (vm, host_name) = loop {
+            let Some(hi) = self.pick_host(&tried) else {
+                // Every host runs all it may: the ticket stays queued and
+                // tries again when a slot frees, as at max_agents. It says so once.
                 if self.host_waiting.insert(t.id.clone()) {
                     self.event(json!({"event": "ticket.waiting-for-host", "ticket": t.id,
                         "reason": "the host runs all the VMs it may (max_vms)"}));
                 }
                 return Ok(());
-            }
-            Err(e) => {
-                let reason = format!("its VM didn't start: {e}");
-                return self.set_blocked(t, "spawn-failed", None, reason).await;
+            };
+            match self.hosts[hi].host.vm_run(&rules).await {
+                Ok(vm) => {
+                    self.host_waiting.remove(&t.id);
+                    break (vm, self.hosts[hi].host.name.clone());
+                }
+                Err(e) if host::no_slot(&e) => {
+                    self.hosts[hi].refused = true;
+                    tried.push(hi);
+                }
+                Err(e) => {
+                    let reason = format!("its VM didn't start: {e}");
+                    return self.set_blocked(t, "spawn-failed", None, reason).await;
+                }
             }
         };
         let name = repo.split('/').nth(1).unwrap_or_default().to_string();
@@ -2627,6 +2979,7 @@ impl Regisseur {
             workspace: workspace.clone(),
             harness: r.harness.clone(),
             status: Status::Active,
+            host: Some(host_name),
             session: None,
             seen: None,
             pending: Vec::new(),
@@ -2658,8 +3011,8 @@ impl Regisseur {
         self.event(spawned_event(&vm, &t.id, &role, &repo, &budget));
 
         let prepared = async {
-            self.host.attach(&vm, &role, &config).await?;
-            self.host
+            self.host_of(&vm).attach(&vm, &role, &config).await?;
+            self.home()
                 .credentials(
                     &vm,
                     harness.credentials.iter().any(|c| c == "claude"),
@@ -2677,7 +3030,7 @@ impl Regisseur {
                 .map(|s| s.to_string())
                 .collect();
                 argv.extend(clones.iter().cloned());
-                let out = self.host.exec(&vm, &argv).await?;
+                let out = self.host_of(&vm).exec(&vm, &argv).await?;
                 if out.code != Some(0) {
                     return Err(format!("preparing its clones: {}", out.stderr.trim()));
                 }
@@ -2686,7 +3039,7 @@ impl Regisseur {
                     "ticket": t.id, "title": t.title, "text": t.text,
                     "repos": clones, "workspace": workspace,
                 });
-                return self.host.send("task", &vm, &[url], &body).await.map(drop);
+                return self.home().send("task", &vm, &[url], &body).await.map(drop);
             }
             // Its clone, on the ticket's branch: from the remote if it was
             // pushed before.
@@ -2700,7 +3053,7 @@ impl Regisseur {
             .iter()
             .map(|s| s.to_string())
             .collect();
-            let out = self.host.exec(&vm, &argv).await?;
+            let out = self.host_of(&vm).exec(&vm, &argv).await?;
             if out.code != Some(0) {
                 return Err(format!("preparing its clone: {}", out.stderr.trim()));
             }
@@ -2709,7 +3062,7 @@ impl Regisseur {
                 "ticket": t.id, "title": t.title, "text": t.text, "repo": repo,
                 "branch": t.branch(), "workspace": workspace,
             });
-            self.host.send("task", &vm, &[url], &body).await.map(drop)
+            self.home().send("task", &vm, &[url], &body).await.map(drop)
         }
         .await;
         if let Err(e) = prepared {
@@ -2756,7 +3109,7 @@ impl Regisseur {
         .map(|s| s.to_string())
         .collect();
         argv.extend(names.iter().cloned());
-        let out = self.host.exec_with(vm, &argv, Some(tar)).await?;
+        let out = self.host_of(vm).exec_with(vm, &argv, Some(tar)).await?;
         if out.code != Some(0) {
             return Err(format!("copying its skills: {}", out.stderr.trim()));
         }
@@ -2794,7 +3147,8 @@ impl Regisseur {
         let (ctl_tx, ctl) = mpsc::unbounded_channel();
         let parked = a.status == Status::Parked;
         let runner = Runner {
-            host: self.host.clone(),
+            host: self.home().clone(),
+            vm_host: self.host_of(vm).clone(),
             author: (format!("{} (µVM {})", a.role, a.vm), email),
             agent: a,
             harness,
@@ -2825,9 +3179,9 @@ impl Regisseur {
             .agents
             .values()
             .filter(|a| match a.status {
-                Status::Active => self.vms.vm_alive(&a.vm),
+                Status::Active => self.vm_alive(&a.vm),
                 // A parked agent's runner waits for its messages, with no VM running.
-                Status::Parked => self.vms.has(&a.vm),
+                Status::Parked => self.vms_of(&a.vm).has(&a.vm),
                 Status::Blocked { .. } => false,
             })
             .cloned()
@@ -2853,7 +3207,7 @@ impl Regisseur {
                 // (it keeps credentials in memory, under /run).
                 let (scope, read_only) = self.github_scope(&a.role, &a.repo);
                 match self
-                    .host
+                    .home()
                     .credentials(&a.vm, first, Some((&app, &scope, read_only)))
                     .await
                 {
@@ -2903,8 +3257,14 @@ impl Regisseur {
         self.wake_tries.remove(vm);
         self.wake_failing.remove(vm);
         self.woken_for.remove(vm);
-        if self.vms.has(vm)
-            && let Err(e) = self.host.vm_rm(vm).await
+        // Its host can't be asked: the VM stays, and so does the agent.
+        if !self.reachable(vm) {
+            let host = self.host_of(vm).name.clone();
+            self.event(json!({"event": "error", "vm": vm, "error": format!("removing it: host {host} is unreachable")}));
+            return;
+        }
+        if self.vms_of(vm).has(vm)
+            && let Err(e) = self.host_of(vm).vm_rm(vm).await
         {
             self.event(json!({"event": "error", "vm": vm, "error": format!("removing it: {e}")}));
             return;
@@ -2964,6 +3324,66 @@ mod lead_tests;
 
 #[cfg(test)]
 mod tests {
+    fn config(text: &str) -> Result<Vec<String>, String> {
+        let dir = std::env::temp_dir().join(format!(
+            "regisseur-config-{}-{}",
+            std::process::id(),
+            text.len()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("c.toml");
+        let head = "instance = \"https://github.com/o/i\"\ngithub_app = \"a\"\nname = \"n\"\n";
+        std::fs::write(&path, format!("{head}{text}")).unwrap();
+        let c = Config::load(&path);
+        let _ = std::fs::remove_dir_all(&dir);
+        c?.host_list()
+            .map(|l| l.into_iter().map(|h| h.name).collect())
+    }
+
+    #[test]
+    fn no_hosts_means_one_home_host_named_by_the_machine() {
+        let hosts = config("").unwrap();
+        assert_eq!(hosts, [hostname()]);
+    }
+
+    #[test]
+    fn one_home_host_among_the_entries_is_enough() {
+        let hosts = config("[[hosts]]\nname = \"a\"\n").unwrap();
+        assert_eq!(hosts, ["a"]);
+    }
+
+    #[test]
+    fn a_host_name_is_checked_as_mime_checks_it() {
+        for bad in ["a b", ".a", "a/b", "é", &"x".repeat(65)] {
+            let e = config(&format!("[[hosts]]\nname = \"{bad}\"\n")).unwrap_err();
+            assert!(e.contains("host name"), "{bad}: {e}");
+        }
+        assert!(config("[[hosts]]\nname = \"box-1.lan_x\"\n").is_ok());
+    }
+
+    #[test]
+    fn two_home_hosts_or_none_are_refused() {
+        let e = config("[[hosts]]\nname = \"a\"\n[[hosts]]\nname = \"b\"\n").unwrap_err();
+        assert!(e.contains("more than one home host"), "{e}");
+        let e = config("[[hosts]]\nname = \"a\"\n[[hosts]]\nname = \"a\"\n").unwrap_err();
+        assert!(e.contains("listed twice"), "{e}");
+    }
+
+    #[test]
+    fn an_entry_with_ssh_is_parsed_and_refused_until_the_ssh_transport() {
+        let e = config("[[hosts]]\nname = \"a\"\n[[hosts]]\nname = \"b\"\nssh = \"u@b\"\n")
+            .unwrap_err();
+        assert!(
+            e.contains("hosts with ssh need the SSH transport (pool-ssh)"),
+            "{e}"
+        );
+        let e = config(
+            "[[hosts]]\nname = \"b\"\nssh = \"u@b\"\n[[hosts]]\nname = \"c\"\nssh = \"u@c\"\n",
+        )
+        .unwrap_err();
+        assert!(e.contains("no home host"), "{e}");
+    }
+
     use super::*;
     use crate::events::Spent;
 
@@ -2990,6 +3410,7 @@ mod tests {
             workspace: "/w".into(),
             harness: "claude-code".into(),
             status: Status::Active,
+            host: None,
             session: None,
             seen: None,
             pending: vec![],
@@ -3030,7 +3451,7 @@ mod tests {
         let clock = Clock::fake();
         let mut r = Regisseur {
             gh: GitHub::fake("app", host.clone()),
-            host,
+            hosts: vec![Pooled::new(host)],
             store: Store::new(&dir.join("state")).unwrap(),
             instance_repo: Checkout::new("https://github.com/o/i", &dir.join("instance")),
             work: None,
@@ -3046,14 +3467,11 @@ mod tests {
             wake: tx,
             reviews: HashMap::new(),
             heads: HashMap::new(),
-            vms: Default::default(),
             ctls: HashMap::new(),
             wakes: Vec::new(),
             asking: HashMap::new(),
             wake_tries: HashMap::new(),
             wake_failing: HashMap::new(),
-            host_others: 0,
-            host_refused: false,
             host_waiting: HashSet::new(),
             woken_for: HashMap::new(),
             said: Default::default(),
@@ -3100,7 +3518,7 @@ mod tests {
         let clock = Clock::fake();
         let mut r = Regisseur {
             gh: GitHub::fake("app", host.clone()),
-            host,
+            hosts: vec![Pooled::new(host)],
             store: Store::new(&dir.join("state")).unwrap(),
             instance_repo: Checkout::new("https://github.com/o/i", &dir.join("instance")),
             work: None,
@@ -3116,14 +3534,11 @@ mod tests {
             wake: tx,
             reviews: HashMap::new(),
             heads: HashMap::new(),
-            vms: Default::default(),
             ctls: HashMap::new(),
             wakes: Vec::new(),
             asking: HashMap::new(),
             wake_tries: HashMap::new(),
             wake_failing: HashMap::new(),
-            host_others: 0,
-            host_refused: false,
             host_waiting: HashSet::new(),
             woken_for: HashMap::new(),
             said: Default::default(),
@@ -3151,6 +3566,7 @@ mod tests {
             workspace: "/w".into(),
             harness: "claude-code".into(),
             status: Status::Active,
+            host: None,
             session: None,
             seen: None,
             pending: vec![],
@@ -3394,7 +3810,7 @@ mod tests {
         let clock = Clock::fake();
         let mut r = Regisseur {
             gh: GitHub::fake("app", host.clone()),
-            host,
+            hosts: vec![Pooled::new(host)],
             store: Store::new(&dir.join("state")).unwrap(),
             instance_repo: Checkout::new("https://github.com/o/i", &dir.join("instance")),
             work: None,
@@ -3410,14 +3826,11 @@ mod tests {
             wake: tx,
             reviews: HashMap::new(),
             heads: HashMap::new(),
-            vms: Default::default(),
             ctls: HashMap::new(),
             wakes: Vec::new(),
             asking: HashMap::new(),
             wake_tries: HashMap::new(),
             wake_failing: HashMap::new(),
-            host_others: 0,
-            host_refused: false,
             host_waiting: HashSet::new(),
             woken_for: HashMap::new(),
             said: Default::default(),
@@ -3498,7 +3911,8 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&aside, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::rename(&aside, &script).unwrap();
-        r.host = Host {
+        r.hosts[0].host = Host {
+            name: "home".into(),
             sudo: vec![script.to_string_lossy().into_owned()],
             instance: "test".into(),
         };

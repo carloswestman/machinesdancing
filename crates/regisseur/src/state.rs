@@ -60,6 +60,10 @@ pub struct Agent {
     pub workspace: String,
     pub harness: String,
     pub status: Status,
+    /// The host its VM is on, by name. None for an agent saved before hosts
+    /// were listed: it belongs to the home host. An agent never moves.
+    #[serde(default)]
+    pub host: Option<String>,
     /// The program's session, once it has one.
     #[serde(default)]
     pub session: Option<String>,
@@ -266,5 +270,19 @@ mod tests {
                 kind: "other".into()
             }
         );
+    }
+
+    #[test]
+    fn an_agent_saved_before_hosts_loads_with_no_host() {
+        let dir = std::env::temp_dir().join(format!("regisseur-oldstate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::new(&dir).unwrap();
+        let a = serde_json::json!({"vm": "old", "ticket": "t", "role": "worker", "repo": "o/r",
+            "branch": "b", "workspace": "/w", "harness": "claude-code", "status": "active",
+            "started": "2026-01-01T00:00:00Z"});
+        std::fs::write(dir.join("agents/old.json"), a.to_string()).unwrap();
+        let agents = store.agents().unwrap();
+        assert_eq!(agents.values().next().unwrap().host, None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

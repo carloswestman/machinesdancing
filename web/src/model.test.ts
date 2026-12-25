@@ -324,6 +324,8 @@ test("a thread is matched by the whole URL of the ticket's file: two work repos 
 test("the slot count is the used and the total of one host, and of a list of hosts summed", () => {
   assert.deepEqual(slotCount({ max: 2, used: 1, host: { max: 3, used: 2 } }), { used: 2, total: 3 });
   assert.deepEqual(slotCount({ max: 2, used: 1, hosts: [{ max: 3, used: 2 }, { max: 4, used: 1 }] }), { used: 3, total: 7 });
+  // A host jete sets no limit on adds no total; a host that is down is still listed.
+  assert.deepEqual(slotCount({ max: 2, used: 1, hosts: [{ name: "a", max: 3, used: 2, reachable: true }, { name: "b", max: null, used: 1, reachable: false }] }), { used: 3, total: 3 });
   // Without host numbers (an older regisseur): none, and the chip falls back.
   assert.equal(slotCount({ max: 2, used: 1 }), undefined);
   assert.equal(slotCount(undefined), undefined);
