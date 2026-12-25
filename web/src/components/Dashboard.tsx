@@ -14,6 +14,8 @@ import {
   gaps,
   unavailable,
   nowSummary,
+  hostLines,
+  hostText,
   NOW_GRID,
   ready,
   type Metrics,
@@ -64,6 +66,7 @@ function Card({ title, value, href, children, glow }: { title: string; value: Re
 export function Now({ list }: { list?: TicketList }) {
   const n = nowSummary(list);
   const all = slotCount(n.slots);
+  const hosts = hostLines(n.slots);
   return (
     <section aria-labelledby="now-h" className="space-y-3">
       <h2 id="now-h" className="text-lg font-semibold">
@@ -80,6 +83,12 @@ export function Now({ list }: { list?: TicketList }) {
                 Slots {all.used} of {all.total}
               </p>
             )}
+            {hosts.map((h) => (
+              <p key={h.name} className={h.reachable ? "text-muted" : "text-fg"}>
+                {!h.reachable && <span aria-hidden>✕ </span>}
+                {hostText(h)}
+              </p>
+            ))}
             {n.slots && (
               <p className="text-muted">
                 this instance may run {n.slots.max ?? "any number"}

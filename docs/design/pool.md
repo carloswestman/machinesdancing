@@ -163,8 +163,8 @@ Each leaves the pool working with whatever hosts it has; with one host, nothing 
 3. **mime-relay** (done): `mime relay` and `mime relay-serve`, the `mime-relay` user with its forced command,
    attach naming the host, and the refusal of a line for a VM on another host. Tests with two hosts' relays
    faked on one machine.
-4. **webapp-pool**: each host's barre viewer through SSH, lines tagged with their host, per-host lines on
-   the Dashboard.
+4. **webapp-pool** ✓: each host's barre viewer through SSH (`barre viewer-proxy`, the `webapp` user), lines tagged
+   with their host (`pool_host`), per-host lines on the Dashboard.
 5. **pool-drill**: the second host joins.
    - A ticket runs there while the home host is full.
    - Its messages go through its relay, and a relay speaking for another host's VM is refused.

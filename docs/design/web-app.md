@@ -210,6 +210,46 @@ where it says so.
 | `POST /api/tickets` | `{id, title, text, repo?, role?, state}`: regisseur's `write`, a new ticket as a `draft` or `queued`, or the edit of an existing draft. regisseur checks it against `ticket.json` and the instance; its reason for a refusal (a used id, an unknown role, a state that isn't `draft` or `queued`) comes back as `422 {error, tool: "regisseur"}`. Answers `{ticket, state}` |
 | `POST /api/tickets/:id/queue`, `/discard` | Body `{}`. regisseur's `queue` (a draft becomes `queued`) and `discard` (a draft is deleted). `404` for a ticket it doesn't know; `409` with its words if the ticket isn't a draft |
 
+### Every host's barre
+
+With a pool ([pool.md](pool.md)) each host has its own barre and its own record, and the app reads
+all of them: egress, the stream and the metrics' refusals take lines from every host.
+
+- **The home host's** barre is the local viewer socket, as ever. **Another host's** is `ssh -T -o
+  BatchMode=yes … webapp@HOST`, with the pinned `known_hosts`, `StrictHostKeyChecking=yes` and the
+  web app's key (`ssh_key`, `ssh_known_hosts` at the top of the configuration, as regisseur's), to a
+  forced command, `barre viewer-proxy`, which connects to that host's viewer socket and copies
+  standard input and output both ways. The app speaks the viewer protocol over the session
+  exactly as over the socket; the socket stays the one list of what a viewer may do, and the proxy
+  parses nothing. A `[[barre_hosts]]` table (`name`, `ssh`) names each other host, and `home` the
+  home host (the machine's hostname by default; Ansible sets both from `md_home_name`). With no
+  `[[barre_hosts]]` nothing here is used.
+- **One session per request, over one connection per host.** A `follow` is one long-lived session,
+  asked again with backoff (the stream's retry, doubled up to 30 s) when it drops, from the last id it
+  saw. A request (`recent`, `log`) opens its own session and closes it with the reply. All of them go
+  through one multiplexed connection per host (`ControlMaster=auto`, `ControlPersist=60`, the socket in
+  the service's `RuntimeDirectory`, `/run/webapp`, as regisseur does), so a request costs a channel and
+  not a handshake: `egress` counts a window in up to 40 pages. A dead link ends by
+  `ServerAliveInterval` (15 s), and a stale socket is replaced. The viewer protocol takes one request
+  per connection, which is why a session per request and not one session per host.
+- **The unit lets the ssh out.** `IPAddressDeny=any` covers the whole unit, so the role adds an
+  `IPAddressAllow=` per other host: systemd takes addresses, so the role resolves each host's SSH name
+  on the home host at deploy time and fails, saying which, if it has no IPv4 address.
+- **Tagging and merging.** With more than one host every barre line carries `pool_host`, the host's
+  name (the home host's too); with one, nothing is added. (Not `host`: a barre line's own `host` is
+  the name the VM asked for.) `egress` merges the hosts' lines by their time, as the stream orders
+  regisseur's and mime's; the stream sends each host's lines as they come; `egress?since=` counts
+  all hosts' records and says which hosts each endpoint was reached from (`hosts`), with `through`
+  the newest id read (ids are ULIDs, in time order whichever host made them). The stream's cursor
+  has a part per host: `b=ID` is the home host's, `b:NAME=ID` another's.
+- **A host that can't be reached** doesn't break a page. Its lines stop; egress and the metrics show
+  what the others have, with no error and no toast; the connection is tried again with backoff. It
+  is said in one place: `GET /api/tickets` adds `barre: {reachable, since, error}` to each host of
+  `slots.hosts`, and the Dashboard's Agents card, with more than one host, has a line per host:
+  its name, used of max, and reachable, or "unreachable since …" (regisseur's own look at the host
+  counts too). With one host the card is as it was, and so is the egress table; with more, the
+  table has a Host column.
+
 ### barre's lines and the instance's VMs
 
 barre is shared: one process, with a log of every instance's VMs. Everything the app shows of it
@@ -592,7 +632,8 @@ its own user.
   that reaches it, and `webapp` itself drops a connection from it.
 - Its configuration is the listening address, the allowed host names, barre's socket path and an
   `[[instances]]` table for each instance (`name`, `regisseur_socket`, `mime_socket`), in a file
-  Ansible writes, one entry per `md_instance_list` entry with the sockets at
+  Ansible writes (with a second host, also `home`, `ssh_key`, `ssh_known_hosts` and a `[[barre_hosts]]` entry
+  for each other host: [Every host's barre](#every-hosts-barre)), one entry per `md_instance_list` entry with the sockets at
   `/run/regisseur/<name>/viewer.sock` and `/run/mime/<name>/viewer.sock`. It reads no instance. The names are
   checked as the `instances` role checks them (lowercase letters, digits and dashes, none of the
   tools' own file names), and two entries with one name are refused at start. A file written

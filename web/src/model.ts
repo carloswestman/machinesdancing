@@ -69,6 +69,8 @@ export interface HostSlots {
   name?: string;
   /** False when regisseur couldn't ask the host at its last look; its free slots count 0. */
   reachable?: boolean;
+  /** barre's viewer on that host, as the web app reads it; only with more than one host. Its lines stop while it is unreachable. */
+  barre?: { reachable: boolean; since?: string | null; error?: string | null };
 }
 
 export interface TicketList {

@@ -17,5 +17,10 @@
 
 # Where the home host keeps the SSH identities of the pool and the pinned
 # host keys: regisseur's key (owned by regisseur), root's agent-credentials
-# key (root only) and known_hosts, which regisseur and root both use.
+# key (root only), the web app's key (owned by webapp) and known_hosts, which
+# all three use.
 pool_ssh_dir: /etc/machinesdancing/ssh
+
+# The group the web app's user on a remote host belongs to: barre's viewers'
+# group (the barre role's barre_viewer_group), which may use its viewer socket.
+pool_viewer_group: webapp

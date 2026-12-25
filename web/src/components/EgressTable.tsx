@@ -4,7 +4,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useEgress, useEgressCounts, useGraphVersion, type Live } from "../hooks.ts";
-import { DEFAULT_SORT, Tally, WINDOWS, bytesWord, clickSort, coversWindow, linesOf, sortRows, sparkPoints, windowById, type Row, type Sort, type SortKey, type WindowId } from "../endpoints.ts";
+import { DEFAULT_SORT, Tally, showHosts, WINDOWS, bytesWord, clickSort, coversWindow, linesOf, sortRows, sparkPoints, windowById, type Row, type Sort, type SortKey, type WindowId } from "../endpoints.ts";
 import { isBarreRefusal, type BarreLine } from "../graph.ts";
 import { barreReason, barreTarget } from "../model.ts";
 import { chart } from "../style/tokens.ts";
@@ -28,6 +28,7 @@ export function EgressList({ lines, empty }: { lines: BarreLine[]; empty: string
                 <span className={cn("mr-1 font-semibold", m.text)}>{refused ? "refused" : "ok"}</span>
                 <span className="font-mono">{barreTarget(l)}</span>
                 {barreReason(l) ? <span className="text-muted"> · {barreReason(l)}</span> : null}
+                {typeof l.pool_host === "string" ? <span className="text-muted"> · {l.pool_host}</span> : null}
               </span>
               <Moment at={typeof l.at === "string" ? l.at : undefined} className="shrink-0 font-mono text-xs text-muted" />
             </li>
@@ -69,7 +70,8 @@ export function EndpointTable({ rows, lines, now, hub, empty }: { rows: Row[]; l
   if (rows.length === 0) return <p className="text-sm text-muted">{empty}</p>;
   const bytes = rows.some((r) => r.bytes !== undefined);
   const heads = HEADS.filter((h) => bytes || h.label !== "Bytes");
-  const cols = heads.length + (hub ? 1 : 0);
+  const withHosts = showHosts(rows);
+  const cols = heads.length + (hub ? 1 : 0) + (withHosts ? 1 : 0);
   return (
     <div className="panel overflow-x-auto">
       <table className="w-full text-sm" aria-label="Endpoints">
@@ -89,6 +91,11 @@ export function EndpointTable({ rows, lines, now, hub, empty }: { rows: Row[]; l
                 )}
               </th>
             ))}
+            {withHosts && (
+              <th scope="col" className="px-1 py-1.5 text-left font-medium">
+                Host
+              </th>
+            )}
             {hub && (
               <th scope="col" className="px-1 py-1.5 text-right font-medium">
                 Agents
@@ -127,6 +134,7 @@ export function EndpointTable({ rows, lines, now, hub, empty }: { rows: Row[]; l
                   <td className={cn("px-1 py-1.5 text-right font-mono", r.refusals > 0 && MEANING.refused.text)}>{r.refusals}</td>
                   {bytes && <td className="px-1 py-1.5 text-right font-mono">{r.bytes === undefined ? <span className="text-muted">–</span> : bytesWord(r.bytes)}</td>}
                   <td className="whitespace-nowrap px-1 py-1.5 text-right text-xs text-muted"><Moment at={r.last} now={now} /></td>
+                  {withHosts && <td className="px-1 py-1.5 font-mono text-xs">{r.hosts.join(", ")}</td>}
                   {hub && <td className="px-1 py-1.5 text-right font-mono">{r.agents.length}</td>}
                 </tr>
                 {isOpen && (

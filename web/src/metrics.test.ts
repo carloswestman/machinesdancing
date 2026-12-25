@@ -216,3 +216,32 @@ test("problems per day stack four kinds; none is zero", () => {
   assert.equal(problemTotal(rows), 14);
   assert.equal(problemTotal(problemDays(metrics())), 0);
 });
+
+test("the Agents card has a line per host with two, and none with one", async () => {
+  const { hostLines, hostText } = await import("./metrics.ts");
+  const two = {
+    max: null,
+    used: 3,
+    hosts: [
+      { name: "host-a", max: 4, used: 2, reachable: true, barre: { reachable: true, since: null } },
+      { name: "host-b", max: 2, used: 1, reachable: true, barre: { reachable: false, since: "2026-12-25T10:02:00Z" } },
+    ],
+  };
+  const lines = hostLines(two);
+  assert.deepEqual(
+    lines.map((l) => [l.name, l.used, l.max, l.reachable]),
+    [
+      ["host-a", 2, 4, true],
+      ["host-b", 1, 2, false],
+    ],
+  );
+  assert.equal(hostText(lines[0]), "host-a: 2 of 4 slots, reachable");
+  assert.equal(hostText(lines[1]), "host-b: 1 of 2 slots, unreachable since 2026-12-25 10:02 UTC");
+  // regisseur's own look counts too, and says no time.
+  const reg = hostLines({ ...two, hosts: [two.hosts[0], { name: "host-b", max: 2, used: 0, reachable: false }] });
+  assert.equal(hostText(reg[1]), "host-b: 0 of 2 slots, unreachable");
+  // One host: the card is as it was.
+  assert.deepEqual(hostLines({ max: null, used: 1, hosts: [two.hosts[0]] }), []);
+  assert.deepEqual(hostLines({ max: null, used: 1, host: { max: 4, used: 1 } }), []);
+  assert.deepEqual(hostLines(undefined), []);
+});

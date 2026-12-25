@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream, UnixListener};
 use webapp::App;
+use webapp::barres::Barres;
 use webapp::guard::Guard;
 use webapp::session::Sessions;
 use webapp::upstream::Upstream;
@@ -140,7 +141,7 @@ async fn start_instances(
                 )
             })
             .collect(),
-        barre: Upstream::new("barre", d.join("barre.sock")),
+        barres: Barres::home_only(Upstream::new("barre", d.join("barre.sock"))),
         sessions: Sessions::new(ttl),
         assets,
         retry: Duration::from_millis(50),

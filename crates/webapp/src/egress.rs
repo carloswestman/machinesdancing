@@ -48,6 +48,8 @@ struct Row {
     before: bool,
     reason: String,
     agents: BTreeSet<String>,
+    /// The pool hosts the lines came from; none with one host.
+    hosts: BTreeSet<String>,
 }
 
 /// Counts `lines` (barre's, oldest first) over `[since, until)` in buckets of `bucket` ms;
@@ -94,6 +96,9 @@ pub fn count(lines: &[Value], since: i64, until: i64, bucket: i64) -> Value {
             r.ports.insert(p);
         }
         r.last = r.last.max(at);
+        if let Some(h) = l[crate::upstream::HOST_FIELD].as_str() {
+            r.hosts.insert(h.to_string());
+        }
         if r.agents.len() < MAX_AGENTS {
             r.agents.insert(text(&l["vm"]).to_string());
         }
@@ -102,11 +107,16 @@ pub fn count(lines: &[Value], since: i64, until: i64, bucket: i64) -> Value {
         .into_iter()
         .filter(|(_, r)| !r.conn.is_empty())
         .map(|(key, r)| {
-            json!({
+            let mut e = json!({
                 "key": key, "ports": r.ports, "conn": r.conn, "refused": r.refused,
                 "bytes": r.bytes, "last": r.last, "before": r.before,
                 "reason": r.reason, "agents": r.agents,
-            })
+            });
+            // Only with a pool: with one host, the same as before.
+            if !r.hosts.is_empty() {
+                e["hosts"] = json!(r.hosts);
+            }
+            e
         })
         .collect();
     json!({"since": since, "until": until, "bucket": bucket, "buckets": n, "endpoints": endpoints})

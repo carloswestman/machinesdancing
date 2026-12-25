@@ -257,6 +257,11 @@ Nothing else goes through the socket: no policy, no credential, only the lines b
 The newest 5,000 lines are also kept in memory, as a cache: a viewer that falls behind is caught up
 from it, and `recent` answers from it when it can.
 
+On a host other than the home host, `barre viewer-proxy` is the forced command of the `webapp` SSH
+user ([pool.md](pool.md#barre-the-images-and-the-web-app)): it connects to this socket and copies
+standard input and output both ways, so one SSH session is one viewer connection, and exits when
+either side closes. It adds and parses nothing: what a viewer may do stays what this socket accepts.
+
 ## The record
 
 barre keeps every line it logs on disk, as mime and regisseur keep theirs: `/var/lib/barre/record/YYYY-MM-DD.jsonl`

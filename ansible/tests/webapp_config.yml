@@ -20,6 +20,18 @@
         mode: "0600"
       changed_when: false
 
+    - name: Render it with a second host
+      vars:
+        md_home_name: host-a
+        md_remote_hosts: [host-b, host-c]
+        md_ssh_names: { host-a: host-a.example.invalid, host-b: host-b.example.invalid, host-c: "host-c.example.invalid:2222" }
+        pool_ssh_dir: /etc/machinesdancing/ssh
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../roles/webapp/templates/config.toml.j2"
+        dest: /tmp/webapp-config-test-pool
+        mode: "0600"
+      changed_when: false
+
     - name: Render the unit
       ansible.builtin.template:
         src: "{{ playbook_dir }}/../roles/webapp/templates/webapp.service.j2"
@@ -29,16 +41,28 @@
         webapp_client_ranges: [100.64.0.0/10]
       changed_when: false
 
+    - name: Render the unit with a second host
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../roles/webapp/templates/webapp.service.j2"
+        dest: /tmp/webapp-unit-test-pool
+        mode: "0600"
+      vars:
+        webapp_client_ranges: [100.64.0.0/10]
+        webapp_remote_ips: [100.64.9.9, 100.64.9.10]
+      changed_when: false
+
     - name: Read them
       ansible.builtin.slurp:
         src: "{{ item }}"
       register: files
-      loop: [/tmp/webapp-config-test, /tmp/webapp-unit-test]
+      loop: [/tmp/webapp-config-test, /tmp/webapp-unit-test, /tmp/webapp-config-test-pool, /tmp/webapp-unit-test-pool]
 
     - name: Check them
       vars:
         config: "{{ files.results[0].content | b64decode }}"
         unit: "{{ files.results[1].content | b64decode }}"
+        pool: "{{ files.results[2].content | b64decode }}"
+        pool_unit: "{{ files.results[3].content | b64decode }}"
       ansible.builtin.assert:
         that:
           - config.count('[[instances]]') == 2
@@ -48,11 +72,31 @@
           # Top-level keys come before the tables, or TOML reads them as the last table's.
           - config.index('barre_socket') < config.index('[[instances]]')
           - "'regisseur@a.service mime@a.service regisseur@b.service mime@b.service barre.service' in unit"
+          # One host: nothing about the pool.
+          - "'barre_hosts' not in config"
+          - "'ssh_key' not in config"
+          - "'home =' not in config"
+          # Two remote hosts: the key and pinned keys at the top, then a table each.
+          - pool.count('[[barre_hosts]]') == 2
+          - "'home = \"host-a\"' in pool"
+          - "'ssh_key = \"/etc/machinesdancing/ssh/webapp\"' in pool"
+          - "'ssh_known_hosts = \"/etc/machinesdancing/ssh/known_hosts\"' in pool"
+          - "'name = \"host-b\"\nssh = \"webapp@host-b.example.invalid\"' in pool"
+          - "'name = \"host-c\"\nssh = \"ssh://webapp@host-c.example.invalid:2222\"' in pool"
+          - pool.index('ssh_known_hosts') < pool.index('[[instances]]')
+          - pool.index('home =') < pool.index('[[barre_hosts]]')
+          - "'ssh_run_dir = \"/run/webapp\"' in pool"
+          - "'ssh_run_dir' not in config"
+          # One host: no extra allow. Two: the other's address is let through.
+          - unit.splitlines() | select('match', '^IPAddressAllow=') | list | length == 2
+          - pool_unit.splitlines() | select('match', '^IPAddressAllow=') | list | length == 4
+          - "'IPAddressAllow=100.64.9.9' in pool_unit"
+          - "'IPAddressAllow=100.64.9.10' in pool_unit"
         quiet: true
 
     - name: Remove them
       ansible.builtin.file:
         path: "{{ item }}"
         state: absent
-      loop: [/tmp/webapp-config-test, /tmp/webapp-unit-test]
+      loop: [/tmp/webapp-config-test, /tmp/webapp-unit-test, /tmp/webapp-config-test-pool, /tmp/webapp-unit-test-pool]
       changed_when: false

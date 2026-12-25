@@ -101,6 +101,19 @@ enum Command {
     /// reports in SSH_ORIGINAL_COMMAND, the value on standard input. Only a
     /// VM running here, and a name its policy gives a credential
     CredentialServe,
+    /// The forced command of the `webapp` SSH user on a host that isn't the
+    /// home host: connects to this host's viewer socket and copies standard
+    /// input and output both ways. What a viewer may ask is what the socket
+    /// accepts
+    ViewerProxy {
+        /// The viewer socket
+        #[arg(
+            long,
+            value_name = "PATH",
+            default_value = "/run/barre/viewer/viewer.sock"
+        )]
+        socket: PathBuf,
+    },
     /// The certificate authority for names with credentials
     #[command(subcommand)]
     Ca(CaCommand),
@@ -243,6 +256,16 @@ async fn run(cli: Cli) -> io::Result<()> {
             std::env::var("SSH_ORIGINAL_COMMAND").ok().as_deref(),
             io::stdin(),
         ),
+        Command::ViewerProxy { socket } => {
+            let r =
+                barre::viewer_proxy::proxy(&socket, tokio::io::stdin(), tokio::io::stdout()).await;
+            // Exit here: a read of standard input that is still waiting
+            // would hold the runtime's shutdown.
+            if let Err(e) = &r {
+                eprintln!("barre: {e}");
+            }
+            std::process::exit(i32::from(r.is_err()));
+        }
         Command::Ca(CaCommand::Init) => {
             if ca::init(&cli.ca)? {
                 eprintln!("barre: made {}", cli.ca.join("ca.crt").display());

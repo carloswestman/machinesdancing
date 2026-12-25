@@ -3,6 +3,9 @@
 #
 #   regisseur          home -> remote, as user `regisseur`: its calls, through
 #                      sudo (the same sudoers file as the home host)
+#   webapp             home -> remote, as user `webapp`: a forced command,
+#                      `barre viewer-proxy`, the web app's read of that host's
+#                      barre viewer socket
 #   agent-credentials  home (root) -> remote, as user `agent-credentials`:
 #                      a forced command, `barre credential-serve`
 #   mime-relay         remote -> home, as user `mime-relay`: a forced command
@@ -71,15 +74,16 @@
         group: root
         mode: "0755"
 
-    - name: Make the keys regisseur and root use
+    - name: Make the keys regisseur, root and the web app use
       when: md_is_home
       ansible.builtin.command:
         cmd: "ssh-keygen -q -t ed25519 -N '' -C '{{ item }}@{{ inventory_hostname }}' -f {{ pool_ssh_dir }}/{{ item }}"
         creates: "{{ pool_ssh_dir }}/{{ item }}"
-      loop: [regisseur, agent-credentials]
+      loop: [regisseur, agent-credentials, webapp]
 
     # Made by root. regisseur's is handed to regisseur by the regisseur role,
-    # once the user exists: the private key is its alone.
+    # and the web app's to the webapp user by the webapp role, once the users
+    # exist: each private key is its user's alone.
     - name: Keep root's key for root
       when: md_is_home
       ansible.builtin.file:
@@ -122,7 +126,7 @@
       when: md_is_home
       ansible.builtin.slurp:
         src: "{{ pool_ssh_dir }}/{{ item }}.pub"
-      loop: [regisseur, agent-credentials]
+      loop: [regisseur, agent-credentials, webapp]
       register: pool_home_pub
 
     - name: Read the remote hosts' relay public keys
@@ -167,6 +171,26 @@
         password: "*"
         create_home: false
 
+    # The web app's user on a remote host: in barre's viewers' group (made
+    # here too, as the barre role makes it: the same group), which is all it
+    # is for. It reads barre's viewer socket through `barre viewer-proxy`.
+    - name: Create the viewers' group
+      when: not md_is_home
+      ansible.builtin.group:
+        name: "{{ pool_viewer_group }}"
+        system: true
+
+    - name: Create the webapp user
+      when: not md_is_home
+      ansible.builtin.user:
+        name: webapp
+        group: "{{ pool_viewer_group }}"
+        system: true
+        shell: /bin/sh
+        home: /var/lib/webapp-viewer
+        password: "*"
+        create_home: false
+
     - name: Make their homes
       when: not md_is_home
       ansible.builtin.file:
@@ -180,6 +204,8 @@
         - /var/lib/regisseur/.ssh
         - /var/lib/agent-credentials
         - /var/lib/agent-credentials/.ssh
+        - /var/lib/webapp-viewer
+        - /var/lib/webapp-viewer/.ssh
 
     - name: Let the home host's regisseur in, to run what sudoers allows
       when: not md_is_home
@@ -200,6 +226,18 @@
         mode: "0644"
         content: |
           restrict,command="/usr/bin/sudo -n /usr/local/bin/barre credential-serve" {{ (hostvars[md_home_name].pool_home_pub.results[1].content | b64decode | trim) }}
+
+    # No sudo: the user is in the viewers' group, which is what the socket
+    # allows. The proxy and the socket's own operations are all it can do.
+    - name: Let the home host's web app read barre's viewer, and nothing else
+      when: not md_is_home
+      ansible.builtin.copy:
+        dest: /var/lib/webapp-viewer/.ssh/authorized_keys
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          restrict,command="/usr/local/bin/barre viewer-proxy" {{ (hostvars[md_home_name].pool_home_pub.results[2].content | b64decode | trim) }}
 
     - name: Take the home host's key, for the relays to trust
       when: not md_is_home
@@ -224,7 +262,8 @@
     # session's `sudo jete exec` then gets its hangup and jete-agent kills what
     # it ran, so a turn cut by the link doesn't go on beside its redo. The same
     # 15 s as ssh's ServerAlive on the other end.
-    - name: End the regisseur user's dead sessions
+    # (The web app's follow ends the same way, so barre stops feeding it.)
+    - name: End the regisseur and webapp users' dead sessions
       when: not md_is_home
       ansible.builtin.copy:
         dest: /etc/ssh/sshd_config.d/50-machinesdancing-regisseur.conf
@@ -232,7 +271,7 @@
         group: root
         mode: "0644"
         content: |
-          Match User regisseur
+          Match User regisseur,webapp
               ClientAliveInterval 5
               ClientAliveCountMax 3
       notify: Reload sshd

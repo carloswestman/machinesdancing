@@ -52,6 +52,16 @@ fn name_from_socket(path: &Path) -> String {
         .to_string()
 }
 
+/// Another host's barre, read over SSH as the `webapp` user there.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BarreHostConfig {
+    /// The host's name, as regisseur's `[[hosts]]` names it: what its lines are tagged with.
+    pub name: String,
+    /// `user@host`, or `ssh://user@host:port`.
+    pub ssh: String,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Raw {
@@ -64,6 +74,14 @@ struct Raw {
     regisseur_socket: Option<PathBuf>,
     mime_socket: Option<PathBuf>,
     barre_socket: PathBuf,
+    /// The home host's name, for tagging its lines when there are other hosts.
+    home: Option<String>,
+    ssh_key: Option<PathBuf>,
+    ssh_known_hosts: Option<PathBuf>,
+    /// Where the multiplexed SSH connections' sockets go (the service's run directory).
+    ssh_run_dir: Option<PathBuf>,
+    #[serde(default)]
+    barre_hosts: Vec<BarreHostConfig>,
 }
 
 #[derive(Debug, Clone)]
@@ -75,6 +93,23 @@ pub struct Config {
     /// At least one, in the order the page lists them.
     pub instances: Vec<InstanceConfig>,
     pub barre_socket: PathBuf,
+    /// The home host's name; the machine's hostname unless the file says.
+    pub home: String,
+    /// The key the other hosts' barre is read with, and the pinned host keys.
+    pub ssh_key: Option<PathBuf>,
+    pub ssh_known_hosts: Option<PathBuf>,
+    pub ssh_run_dir: Option<PathBuf>,
+    /// The hosts other than the home host, whose barre is read over SSH.
+    pub barre_hosts: Vec<BarreHostConfig>,
+}
+
+/// The machine's name: the home host's, when the configuration doesn't name it.
+fn hostname() -> String {
+    std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .map(|s| s.trim().to_string())
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "home".into())
 }
 
 impl Config {
@@ -114,6 +149,11 @@ impl Config {
             allowed_hosts: raw.allowed_hosts,
             instances,
             barre_socket: raw.barre_socket,
+            home: raw.home.unwrap_or_else(hostname),
+            ssh_key: raw.ssh_key,
+            ssh_known_hosts: raw.ssh_known_hosts,
+            ssh_run_dir: raw.ssh_run_dir,
+            barre_hosts: raw.barre_hosts,
         })
     }
 
@@ -135,6 +175,7 @@ impl Config {
                 return Err(format!("instances: the name {:?} is used twice", inst.name));
             }
         }
+        self.check_hosts()?;
         for name in &self.allowed_hosts {
             let ok = !name.is_empty()
                 && name
@@ -144,6 +185,46 @@ impl Config {
                 return Err(format!(
                     "allowed_hosts: {name:?} isn't a host name (letters, digits, dots and dashes, no port)"
                 ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// What a host's name may be: it tags lines and cursors, so no `;`, `=` or spaces.
+pub fn valid_host_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+impl Config {
+    fn check_hosts(&self) -> Result<(), String> {
+        if !self.barre_hosts.is_empty() {
+            // Never trust on first use, and never the user's own ssh defaults.
+            if self.ssh_key.is_none() || self.ssh_known_hosts.is_none() {
+                return Err(
+                    "barre_hosts need ssh_key and ssh_known_hosts (the pinned host keys)".into(),
+                );
+            }
+            if !valid_host_name(&self.home) {
+                return Err(format!("home: {:?} isn't a host name", self.home));
+            }
+        }
+        for (i, h) in self.barre_hosts.iter().enumerate() {
+            if !valid_host_name(&h.name) {
+                return Err(format!(
+                    "barre_hosts: {:?} isn't a host name (letters, digits, dashes, dots and underscores)",
+                    h.name
+                ));
+            }
+            if h.name == self.home || self.barre_hosts[..i].iter().any(|p| p.name == h.name) {
+                return Err(format!("barre_hosts: the name {:?} is used twice", h.name));
+            }
+            if h.ssh.is_empty() || h.ssh.starts_with('-') || h.ssh.contains(char::is_whitespace) {
+                return Err(format!("barre_hosts: {:?} isn't an SSH destination", h.ssh));
             }
         }
         Ok(())
@@ -199,7 +280,50 @@ mod tests {
                 mime_socket: "m".into(),
             }],
             barre_socket: "b".into(),
+            home: "host-a".into(),
+            ssh_key: None,
+            ssh_known_hosts: None,
+            ssh_run_dir: None,
+            barre_hosts: vec![],
         }
+    }
+
+    #[test]
+    fn other_hosts_need_the_key_and_pinned_host_keys() {
+        let text = format!(
+            "{HEAD}home = \"host-a\"\nssh_key = \"/k\"\nssh_known_hosts = \"/kh\"\n\
+             [[barre_hosts]]\nname = \"host-b\"\nssh = \"webapp@host-b\"\n\
+             [[instances]]\nname = \"a\"\nregisseur_socket = \"/r\"\nmime_socket = \"/m\"\n"
+        );
+        let c = Config::parse(&text).unwrap();
+        assert!(c.check().is_ok());
+        assert_eq!(
+            (c.home.as_str(), c.barre_hosts[0].name.as_str()),
+            ("host-a", "host-b")
+        );
+        let mut bad = c.clone();
+        bad.ssh_known_hosts = None;
+        assert!(bad.check().is_err(), "no trust on first use");
+        let mut bad = c.clone();
+        bad.barre_hosts[0].ssh = "-oProxyCommand=x".into();
+        assert!(bad.check().is_err(), "a destination is not an option");
+        let mut bad = c.clone();
+        bad.barre_hosts[0].name = "host-a".into();
+        assert!(bad.check().is_err(), "the home host's name is taken");
+        let mut bad = c;
+        bad.barre_hosts[0].name = "a;b".into();
+        assert!(bad.check().is_err());
+    }
+
+    #[test]
+    fn one_host_has_no_other_keys() {
+        let text = format!(
+            "{HEAD}[[instances]]\nname = \"a\"\nregisseur_socket = \"/r\"\nmime_socket = \"/m\"\n"
+        );
+        let c = Config::parse(&text).unwrap();
+        assert!(c.barre_hosts.is_empty() && c.ssh_key.is_none());
+        assert!(!c.home.is_empty(), "the hostname by default");
+        assert!(c.check().is_ok());
     }
 
     #[test]
