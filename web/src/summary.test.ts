@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addedSince, attentionKey, between, doingNow, egressSummary, lastEvents, parseSel, selParam, withSel } from "./summary.ts";
+import { plainState, addedSince, attentionKey, between, doingNow, egressSummary, lastEvents, parseSel, selParam, withSel } from "./summary.ts";
 import type { Attention, BarreLine } from "./graph.ts";
 
 const NOW = Date.parse("2026-12-01T12:00:00Z");
@@ -105,4 +105,13 @@ test("messages between an agent and a hub: the count and the last one", () => {
   assert.equal(r.count, 2);
   assert.equal(r.last?.type, "answer");
   assert.deepEqual(between([], "vm-a", "human"), { count: 0, last: undefined });
+});
+
+test("Now is left out when it only repeats the state chip", () => {
+  assert.equal(plainState({ state: "turn" }), true);
+  assert.equal(plainState({ state: "waiting" }), true);
+  assert.equal(plainState({ state: "waiting", parked: { reason: "idle" } }), false);
+  assert.equal(plainState({ state: "turn", wakeFailing: { error: "x" } }), false);
+  assert.equal(plainState({ state: "question" }), false);
+  assert.equal(plainState({ state: "blocked" }), false);
 });

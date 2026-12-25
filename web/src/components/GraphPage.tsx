@@ -9,7 +9,7 @@ import { STATE_WORD, hubLabel, agentLook, same, type AgentNode, type Attention, 
 import { prLabel } from "../metrics.ts";
 import * as write from "../write.ts";
 import { go, pageHref, pushedSelection, setSearch, useSearch } from "../route.ts";
-import { addedSince, attentionKey, between, doingNow, egressSummary, lastEvents, parseSel, selParam, withSel } from "../summary.ts";
+import { addedSince, attentionKey, between, doingNow, egressSummary, lastEvents, parseSel, plainState, selParam, withSel } from "../summary.ts";
 import { GraphCanvas } from "./GraphCanvas.tsx";
 import { Chat } from "./Chat.tsx";
 import { AskUnder } from "./Actions.tsx";
@@ -295,14 +295,16 @@ function AgentSummary({ id, node, live, now, hosts }: { id: string; node?: Agent
         <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
           {node && <span className="chip">{node.role}</span>}
           {t?.state && <span className="chip">{t.state}</span>}
-          {node && <StateWord n={node} now={now} />}
+          {node ? <StateWord n={node} now={now} /> : <span className="text-muted">no agent is running for it</span>}
           {hosts > 1 && agent?.host && <span className="text-xs text-muted">on {agent.host}</span>}
         </p>
       </header>
-      <section aria-label="Doing now" className="space-y-0.5">
-        <h4 className="font-semibold">Now</h4>
-        <p className="text-sm [overflow-wrap:anywhere]">{node ? doingNow(node, now) : "no agent is running for it"}</p>
-      </section>
+      {node && !plainState(node) && (
+        <section aria-label="Doing now" className="space-y-0.5">
+          <h4 className="font-semibold">Now</h4>
+          <p className="text-sm [overflow-wrap:anywhere]">{doingNow(node, now)}</p>
+        </section>
+      )}
       <section aria-label="Last events" className="space-y-0.5">
         <h4 className="font-semibold">Last events</h4>
         {!d.events ? (

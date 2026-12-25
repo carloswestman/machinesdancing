@@ -26,6 +26,11 @@ export function doingNow(n: Pick<AgentNode, "state" | "reason" | "parked" | "wak
   }
 }
 
+/** Whether `doingNow` only repeats the state chip beside it (in a turn, plain waiting): then the summary leaves the line out. */
+export function plainState(n: Pick<AgentNode, "state" | "parked" | "wakeFailing">): boolean {
+  return !n.wakeFailing && !n.parked && (n.state === "turn" || n.state === "waiting");
+}
+
 export interface EventLine {
   key: string;
   at?: string;

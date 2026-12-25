@@ -39,6 +39,11 @@ test("the Graph tab: glance, check, read", { skip: process.env.CHROMIUM ? false 
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://x");
     const path = unprefixed(url.pathname);
+    // Answers come late and in no set order, as on a slow link: what a test reads must have arrived.
+    if (path.startsWith("/api/") && path !== "/api/stream" && path !== "/api/instances" && !req.headers["x-late"]) {
+      req.headers["x-late"] = "1";
+      return void setTimeout(() => server.emit("request", req, res), 150 + Math.floor(Math.random() * 350));
+    }
     if (path === "/api/instances") return json(res, { instances: ["main"] });
     if (path === "/api/stream") {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
@@ -106,10 +111,14 @@ test("the Graph tab: glance, check, read", { skip: process.env.CHROMIUM ? false 
       await until("?sel= of the agent", async () => sel() === "agent:vm-a");
       await page.getByRole("link", { name: /Open ticket/ }).first().waitFor();
       await back.waitFor();
+      // What each assertion reads has to have arrived: the host (from the ticket list) and the Timeline's rows.
+      await page.getByText("on host-1").waitFor();
+      await until("three last events", async () => (await page.locator('[aria-label="Last events"] li').count()) === 3);
       assert.equal(await page.evaluate(() => history.length), history0 + 1, "opening from nothing is one new entry");
       assert.equal(await page.getByRole("heading", { name: "Needs you" }).count(), 0, "the summary replaces Needs you");
       const text = await page.locator("#panel-h").locator("xpath=..").locator("xpath=..").innerText();
       assert.match(text, /in a turn/);
+      assert.doesNotMatch(text, /Now/, "Now would only repeat the chip");
       assert.match(text, /worker/);
       assert.match(text, /on host-1/, "the host is named, with more than one");
       const rows = await page.locator('[aria-label="Last events"] li').allInnerTexts();
@@ -149,10 +158,14 @@ test("the Graph tab: glance, check, read", { skip: process.env.CHROMIUM ? false 
       barre();
       await page.getByRole("button", { name: /^egress/ }).first().click();
       await until("?sel= of the egress", async () => sel() === "edge:vm-a:barre");
-      await page.getByRole("table", { name: "Top endpoints" }).waitFor();
-      const top = await page.getByRole("table", { name: "Top endpoints" }).innerText();
+      const topTable = page.getByRole("table", { name: "Top endpoints" });
+      await until("the endpoints and their refusals", async () => {
+        const t = await topTable.innerText().catch(() => "");
+        return t.includes("evil.example.test") && t.includes("api.example.test");
+      });
+      const top = await topTable.innerText();
       assert.ok(top.indexOf("api.example.test") < top.indexOf("evil.example.test"), top);
-      assert.match(await page.getByText("Refused in the last hour").locator("xpath=..").innerText(), /3$/);
+      await until("the refusals of the last hour", async () => /3$/.test(await page.getByText("Refused in the last hour").locator("xpath=..").innerText()));
       await shot("egress");
       await page.getByRole("button", { name: /^All egress/ }).click();
       await page.locator('table[aria-label="Endpoints"]').waitFor();
