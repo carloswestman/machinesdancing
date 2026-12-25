@@ -74,7 +74,8 @@ test("two instances: the picker, each one's tickets, and a stream per instance",
         await new Promise((r) => setTimeout(r, 100));
       }
     };
-    const text = (p: Page) => p.evaluate(() => document.body.textContent ?? "");
+    // Without Recent, which tells a blocked ticket's reason a second time.
+    const text = (p: Page) => p.evaluate(() => { const b = document.body.cloneNode(true) as HTMLElement; b.querySelector("section[aria-labelledby=recent-h]")?.remove(); return b.textContent ?? ""; });
     const count = async (p: Page, t: string) => (await text(p)).split(t).length - 1;
 
     // An address from before instances goes to the first, keeping the page; the picker is there.

@@ -421,16 +421,11 @@ export type TicketEvent = { id?: string; at?: string; event: string } & Record<s
 /** The regisseur events that make a milestone of Recent (Graph tab); every other event, and every message, turn, egress line and progress note, is not one. */
 export const MILESTONE_EVENTS = ["ticket.state", "agent.spawned", "agent.removed", "agent.parked", "agent.woken"] as const;
 
-/** Ticket states that are a milestone when a ticket enters them, and how Recent says it. */
-const MILESTONE_STATES: Record<string, string> = {
-  queued: "queued",
-  "in-flight": "in flight",
-  review: "ready for review",
-  done: "done",
-  merged: "merged",
-  blocked: "blocked",
-  closed: "closed",
-};
+/** Ticket states that are a milestone when a ticket enters them. */
+const MILESTONE_STATES = new Set(["queued", "in-flight", "review", "done", "merged", "blocked", "closed"]);
+
+/** What a milestone means, as the rail colours it (a `MEANING`): blocked, needs the human, told, or quiet. */
+export type MilestoneMeaning = "blocked" | "question" | "told" | "quiet";
 
 /** One line of Recent: what happened to which ticket, and when (ms). */
 export interface Milestone {
@@ -438,7 +433,11 @@ export interface Milestone {
   at: number;
   ticket: string;
   vm?: string;
+  /** What happened, in the Timeline's words ("queued → review"). */
   what: string;
+  /** Who and why, as the Timeline's detail line. */
+  detail?: string;
+  meaning: MilestoneMeaning;
 }
 
 /** An event as a milestone, or nothing. `lead` says whether the agent the event names is a lead (the graph knows its roles). */
@@ -447,28 +446,27 @@ export function milestoneOf(e: TicketEvent, lead: boolean, index = 0): Milestone
   if (Number.isNaN(at)) return undefined;
   const ticket = str(e.ticket);
   const vm = str(e.vm);
-  let what: string | undefined;
+  let meaning: MilestoneMeaning | undefined;
   switch (e.event) {
-    case "ticket.state":
-      what = MILESTONE_STATES[str(e.to) ?? ""];
+    case "ticket.state": {
+      const to = str(e.to) ?? "";
+      if (MILESTONE_STATES.has(to)) meaning = to === "blocked" ? "blocked" : to === "review" ? "question" : to === "done" || to === "merged" ? "told" : "quiet";
       break;
+    }
     case "agent.spawned":
-      // A worker's start is its ticket's move to in flight.
-      if (lead) what = "lead started";
-      break;
     case "agent.removed":
-      if (lead) what = "lead closed";
+      // A worker's start is its ticket's move to in flight.
+      if (lead) meaning = "quiet";
       break;
     case "agent.parked":
-      what = "agent parked";
-      break;
     case "agent.woken":
-      what = "agent woken";
+      meaning = "quiet";
       break;
   }
   const name = ticket ?? vm;
-  if (!what || !name) return undefined;
-  return { key: e.id ?? `${e.at}:${index}:${e.event}`, at, ticket: name, vm, what };
+  if (!meaning || !name) return undefined;
+  const row = timelineRow(e, index);
+  return { key: e.id ?? `${e.at}:${index}:${e.event}`, at, ticket: name, vm, what: row.title, detail: row.detail, meaning };
 }
 
 /** The last `limit` milestones up to `until` and not older than a day before it, newest first (the later line first among equal moments). `all` is in the order the lines came. */

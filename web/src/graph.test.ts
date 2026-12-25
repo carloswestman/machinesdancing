@@ -654,9 +654,9 @@ test("Recent: only milestones count, newest first, at most 8, up to the moment w
   ev("agent.parked", 8, { reason: "idle" });
   ev("agent.woken", 9);
   const now = Date.parse(T(10));
-  assert.deepEqual(g.recent(now).map((m) => m.what), ["agent woken", "agent parked", "ready for review", "queued"]);
+  assert.deepEqual(g.recent(now).map((m) => m.what), ["woken", "parked · idle", "in-flight → review", "draft → queued"]);
   g.setTime(Date.parse(T(7)));
-  assert.deepEqual(g.recent(now).map((m) => m.what), ["ready for review", "queued"], "up to the moment watched");
+  assert.deepEqual(g.recent(now).map((m) => m.what), ["in-flight → review", "draft → queued"], "up to the moment watched");
   g.watched = undefined;
   for (let i = 0; i < 12; i++) ev("ticket.state", 20 + i, { to: i % 2 ? "in-flight" : "review" });
   const r = g.recent(Date.parse(T(40)));
@@ -665,13 +665,28 @@ test("Recent: only milestones count, newest first, at most 8, up to the moment w
   assert.equal(g.recent(Date.parse(T(40)) + 2 * 86_400_000).length, 0, "nothing in the last day");
 });
 
+test("Recent: milestones map to the rail's meanings and use the Timeline's words", () => {
+  const g = new GraphStore(true);
+  const st = (min: number, to: string, extra: Record<string, unknown> = {}) => g.apply(line("regisseur", `s${min}`, { event: "ticket.state", at: T(min), ticket: `t${min}`, from: "in-flight", to, ...extra }));
+  st(1, "blocked", { why: "no budget" });
+  st(2, "review");
+  st(3, "merged");
+  st(4, "done");
+  st(5, "queued");
+  g.apply(line("regisseur", "p", { event: "agent.parked", at: T(6), vm: "v", ticket: "t6" }));
+  const r = g.recent(Date.parse(T(10)));
+  assert.deepEqual(r.map((m) => m.meaning), ["quiet", "quiet", "told", "told", "question", "blocked"]);
+  assert.deepEqual(r.map((m) => m.what).slice(1), ["in-flight → queued", "in-flight → done", "in-flight → merged", "in-flight → review", "in-flight → blocked"]);
+  assert.equal(r[5].detail, "no budget");
+});
+
 test("Recent: a lead starts and closes", () => {
   const g = new GraphStore(true);
   g.apply(line("regisseur", "s", { event: "agent.spawned", at: T(0), vm: "l", ticket: "t-l", role: "lead" }));
   g.apply(line("regisseur", "r", { event: "agent.removed", at: T(1), vm: "l", ticket: "t-l" }));
   g.apply(spawn("w", "t-w", 2));
   g.apply(line("regisseur", "r2", { event: "agent.removed", at: T(3), vm: "w", ticket: "t-w" }));
-  assert.deepEqual(g.recent(Date.parse(T(5))).map((m) => m.what), ["lead closed", "lead started"]);
+  assert.deepEqual(g.recent(Date.parse(T(5))).map((m) => m.what), ["agent removed", "lead started"]);
 });
 
 test("a lead is drawn by what its role delivers: a messages role named coordinator is a lead, a pull-request role named lead isn't", async () => {

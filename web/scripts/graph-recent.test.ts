@@ -64,7 +64,7 @@ test("Recent: milestones under Needs you", { skip: process.env.CHROMIUM ? false 
       const until = async (what: string, ok: () => Promise<boolean>) => {
         const end = Date.now() + 10_000;
         while (!(await ok())) {
-          assert.ok(Date.now() < end, `${width}: timed out: ${what}`);
+          assert.ok(Date.now() < end, `${width}: timed out: ${what}: ${JSON.stringify(await lines())}`);
           await new Promise((r) => setTimeout(r, 100));
         }
       };
@@ -77,7 +77,7 @@ test("Recent: milestones under Needs you", { skip: process.env.CHROMIUM ? false 
       send("regisseur", { event: "ticket.state", ticket: "t2", vm: "vm-b", from: "queued", to: "in-flight" });
       await until("a first line", async () => (await lines()).length === 1);
       send("regisseur", { event: "ticket.state", ticket: "t1", vm: "vm-a", from: "in-flight", to: "review" });
-      await until("a second line, at the top", async () => /^t1\s+ready for review/.test((await lines())[0] ?? ""));
+      await until("a second line, at the top", async () => /\nt1 in-flight → review$/.test((await lines())[0] ?? ""));
       assert.equal((await lines()).length, 2);
 
       // A message, an egress line, a turn and a progress note add nothing.
@@ -92,11 +92,23 @@ test("Recent: milestones under Needs you", { skip: process.env.CHROMIUM ? false 
       send("regisseur", { event: "agent.spawned", ticket: "t3", vm: "vm-l", role: "lead" });
       send("regisseur", { event: "ticket.state", ticket: "t4", from: "review", to: "merged" });
       await until("six lines", async () => (await lines()).length === 6);
-      assert.match((await lines())[0], /^t4\s+merged/);
+      assert.match((await lines())[0], /\nt4 review → merged$/);
+      send("regisseur", { event: "ticket.state", ticket: "t5", from: "in-flight", to: "blocked", why: "no budget left" });
+      await until("seven lines", async () => (await lines()).length === 7);
+      // The glyph and colour of a meaning, as on the Timeline: blocked, and a review that needs the human.
+      const glyph = (name: string) => page.locator("section[aria-labelledby=recent-h] li").filter({ hasText: name }).locator("[data-meaning]");
+      assert.equal(await glyph("t5").innerText(), "■");
+      assert.match((await glyph("t5").getAttribute("class")) ?? "", /text-blocked/);
+      assert.match((await glyph("t1").getAttribute("class")) ?? "", /text-human/);
+      assert.match((await glyph("t2").first().getAttribute("class")) ?? "", /text-muted/);
+      // No entrance animation, and no detail line on a quiet row (the vm id), but the reason of a blocked one.
+      assert.equal(await page.locator("section[aria-labelledby=recent-h] li.arrive").count(), 0);
+      assert.equal(await page.locator("section[aria-labelledby=recent-h]").getByText("vm-b").count(), 0);
+      await page.locator("section[aria-labelledby=recent-h]").getByText("no budget left").waitFor();
       if (process.env.GRAPH_RECENT_SHOTS) await page.screenshot({ path: join(process.env.GRAPH_RECENT_SHOTS, `recent-${width}.png`), fullPage: width < 1000 });
 
       // A line opens its agent's summary, which takes the pane: Recent is gone.
-      await page.locator("section[aria-labelledby=recent-h] li").filter({ hasText: "ready for review" }).getByRole("button").click();
+      await page.locator("section[aria-labelledby=recent-h] li").filter({ hasText: "in-flight → review" }).getByRole("button").click();
       await until("?sel=", async () => new URL(page.url()).searchParams.get("sel") === "agent:vm-a");
       await page.getByRole("link", { name: /Open ticket/ }).first().waitFor();
       assert.equal(await page.getByRole("heading", { name: "Recent" }).count(), 0);
