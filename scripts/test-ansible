@@ -7,6 +7,7 @@ set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 export MD_INVENTORY=$repo/templates/inventory/inventory.yml
+two_hosts=$repo/templates/inventory/inventory-two-hosts.yml
 cd "$repo/ansible"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -14,6 +15,12 @@ for p in *.yml; do
   [[ $p == requirements.yml ]] && continue
   echo "== syntax-check $p"
   ansible-playbook --syntax-check "$p"
+done
+# The same, against two hosts, the second remote (the pool).
+for p in *.yml; do
+  [[ $p == requirements.yml ]] && continue
+  echo "== syntax-check $p (two hosts)"
+  MD_INVENTORY=$two_hosts ansible-playbook -i "$two_hosts" --syntax-check "$p"
 done
 # host.yml is meant for an inventory directory beside a machinesdancing
 # checkout: build that layout.
@@ -68,6 +75,8 @@ echo "== ansible_managed only in templates"
 echo "== the sudoers template"
 ansible-playbook -i localhost, tests/sudoers.yml
 ansible-playbook -i localhost, tests/webapp_config.yml
+echo "== the pool: regisseur's configuration with one host and with two"
+ansible-playbook -i localhost, tests/pool.yml
 echo "== vm_storage"
 ansible-playbook -i localhost, tests/vm_storage.yml
 echo "== the instance scripts (new-instance, md-instances, drill-instances)"

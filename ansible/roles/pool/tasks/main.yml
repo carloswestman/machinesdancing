@@ -1,0 +1,278 @@
+# The SSH side of a pool of hosts (docs/design/pool.md, "regisseur reaches a
+# host the way it reaches its own"). Three identities, each for one thing:
+#
+#   regisseur          home -> remote, as user `regisseur`: its calls, through
+#                      sudo (the same sudoers file as the home host)
+#   agent-credentials  home (root) -> remote, as user `agent-credentials`:
+#                      a forced command, `barre credential-serve`
+#   mime-relay         remote -> home, as user `mime-relay`: a forced command
+#                      per instance and host (the mime role)
+#
+# Trust: each host's key is taken by Ansible from the host itself, over the
+# connection Ansible already trusts, and written to known_hosts files, so
+# nothing is trusted on first use at run time.
+#
+# Tasks that act for another host are delegated to it, so each runs where its
+# files are, whichever host's turn it is. In the default (linear) strategy a
+# task runs on every host before the next starts: what the home host makes
+# first is there when the remote hosts read it.
+
+- name: Name the home host
+  ansible.builtin.set_fact:
+    md_home_name: >-
+      {{ md_home_host | default(groups['vm_hosts'][0] if (groups['vm_hosts'] | length) == 1 else '') }}
+
+- name: Refuse a pool with no home host named
+  ansible.builtin.fail:
+    msg: "vm_hosts has {{ groups['vm_hosts'] | length }} hosts: say which one is the home host with md_home_host (in group_vars)."
+  when: md_home_name == ''
+
+- name: Refuse a home host that isn't a VM host
+  ansible.builtin.fail:
+    msg: "md_home_host is {{ md_home_name }}, which isn't in vm_hosts."
+  when: md_home_name not in groups['vm_hosts']
+
+# What the hosts call each other: md_ssh_host (host_vars) if set, else the
+# name Ansible reaches the host by.
+- name: Work out which host this is, the others, and their names for SSH
+  ansible.builtin.set_fact:
+    md_ssh_names: >-
+      {% set d = {} %}{% for h in groups['vm_hosts'] %}{% set _ = d.update({h: hostvars[h].md_ssh_host | default(hostvars[h].ansible_host | default(h))}) %}{% endfor %}{{ d | to_json }}
+    md_is_home: "{{ inventory_hostname == md_home_name }}"
+    md_remote_hosts: "{{ groups['vm_hosts'] | difference([md_home_name]) | sort }}"
+
+# Done here: with one host, nothing below runs.
+- name: The pool's SSH, for a host with others
+  when: md_remote_hosts | length > 0
+  block:
+    - name: Install the SSH client
+      ansible.builtin.apt:
+        name: openssh-client
+        state: present
+
+    # The directory of each remote host's relay keys, made before the home
+    # host makes the keys there.
+    - name: Make the directory of the relay's keys
+      when: not md_is_home
+      ansible.builtin.file:
+        path: /etc/mime-relay
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    # ---- The home host ----
+    - name: Make the SSH directory
+      when: md_is_home
+      ansible.builtin.file:
+        path: "{{ pool_ssh_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Make the keys regisseur and root use
+      when: md_is_home
+      ansible.builtin.command:
+        cmd: "ssh-keygen -q -t ed25519 -N '' -C '{{ item }}@{{ inventory_hostname }}' -f {{ pool_ssh_dir }}/{{ item }}"
+        creates: "{{ pool_ssh_dir }}/{{ item }}"
+      loop: [regisseur, agent-credentials]
+
+    # Made by root. regisseur's is handed to regisseur by the regisseur role,
+    # once the user exists: the private key is its alone.
+    - name: Keep root's key for root
+      when: md_is_home
+      ansible.builtin.file:
+        path: "{{ pool_ssh_dir }}/agent-credentials"
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Make each remote host's relay keys, one per instance, there
+      when: md_is_home
+      ansible.builtin.command:
+        cmd: "ssh-keygen -q -t ed25519 -N '' -C 'mime-relay-{{ item.1.name }}@{{ item.0 }}' -f /etc/mime-relay/{{ item.1.name }}.key"
+        creates: "/etc/mime-relay/{{ item.1.name }}.key"
+      delegate_to: "{{ item.0 }}"
+      loop: "{{ md_remote_hosts | product(md_instance_list) | list }}"
+      loop_control:
+        label: "{{ item.0 }}/{{ item.1.name }}"
+
+    - name: Take each remote host's key, from the host
+      when: md_is_home
+      ansible.builtin.slurp:
+        src: /etc/ssh/ssh_host_ed25519_key.pub
+      delegate_to: "{{ item }}"
+      loop: "{{ md_remote_hosts }}"
+      register: pool_host_keys
+
+    - name: Pin the remote hosts' keys, for regisseur and root
+      when: md_is_home
+      ansible.builtin.copy:
+        dest: "{{ pool_ssh_dir }}/known_hosts"
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          {% for r in pool_host_keys.results %}
+          {{ ('[' ~ md_ssh_names[r.item].split(':')[0] ~ ']:' ~ md_ssh_names[r.item].split(':')[1]) if ':' in md_ssh_names[r.item] else md_ssh_names[r.item] }} {{ (r.content | b64decode).split()[0:2] | join(' ') }}
+          {% endfor %}
+
+    - name: Read the home host's public keys
+      when: md_is_home
+      ansible.builtin.slurp:
+        src: "{{ pool_ssh_dir }}/{{ item }}.pub"
+      loop: [regisseur, agent-credentials]
+      register: pool_home_pub
+
+    - name: Read the remote hosts' relay public keys
+      when: md_is_home
+      ansible.builtin.slurp:
+        src: "/etc/mime-relay/{{ item.1.name }}.key.pub"
+      delegate_to: "{{ item.0 }}"
+      loop: "{{ md_remote_hosts | product(md_instance_list) | list }}"
+      loop_control:
+        label: "{{ item.0 }}/{{ item.1.name }}"
+      register: pool_relay_pub
+
+    # ---- Each remote host ----
+    - name: Create the jete group
+      when: not md_is_home
+      ansible.builtin.group:
+        name: jete
+        system: true
+
+    # The shell is for sshd to run the command line with; `restrict`, the
+    # forced command and sudoers are what limit each. Their homes belong to
+    # root, with the keys in them, so the users can't change them.
+    - name: Create the regisseur user
+      when: not md_is_home
+      ansible.builtin.user:
+        name: regisseur
+        system: true
+        shell: /bin/sh
+        home: /var/lib/regisseur
+        password: "*"
+        create_home: false
+        groups: jete
+        append: true
+
+    - name: Create the agent-credentials user
+      when: not md_is_home
+      ansible.builtin.user:
+        name: agent-credentials
+        system: true
+        shell: /bin/sh
+        home: /var/lib/agent-credentials
+        password: "*"
+        create_home: false
+
+    - name: Make their homes
+      when: not md_is_home
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - /var/lib/regisseur
+        - /var/lib/regisseur/.ssh
+        - /var/lib/agent-credentials
+        - /var/lib/agent-credentials/.ssh
+
+    - name: Let the home host's regisseur in, to run what sudoers allows
+      when: not md_is_home
+      ansible.builtin.copy:
+        dest: /var/lib/regisseur/.ssh/authorized_keys
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          restrict {{ (hostvars[md_home_name].pool_home_pub.results[0].content | b64decode | trim) }}
+
+    - name: Let the home host's root deliver credentials, and nothing else
+      when: not md_is_home
+      ansible.builtin.copy:
+        dest: /var/lib/agent-credentials/.ssh/authorized_keys
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          restrict,command="/usr/bin/sudo -n /usr/local/bin/barre credential-serve" {{ (hostvars[md_home_name].pool_home_pub.results[1].content | b64decode | trim) }}
+
+    - name: Take the home host's key, for the relays to trust
+      when: not md_is_home
+      ansible.builtin.slurp:
+        src: /etc/ssh/ssh_host_ed25519_key.pub
+      delegate_to: "{{ md_home_name }}"
+      register: pool_home_host_key
+
+    # The same file as the home host's, from the same template.
+    - name: Let regisseur run the tools' commands as root, as on the home host
+      when: not md_is_home
+      ansible.builtin.template:
+        src: "{{ role_path }}/../regisseur/templates/sudoers.j2"
+        dest: /etc/sudoers.d/regisseur
+        owner: root
+        group: root
+        mode: "0440"
+        validate: /usr/sbin/visudo -cf %s
+
+    # A dead link must end the session on this side too: sshd notices a dead
+    # client only through its own keepalives, and stock Ubuntu has none. The
+    # session's `sudo jete exec` then gets its hangup and jete-agent kills what
+    # it ran, so a turn cut by the link doesn't go on beside its redo. The same
+    # 15 s as ssh's ServerAlive on the other end.
+    - name: End the regisseur user's dead sessions
+      when: not md_is_home
+      ansible.builtin.copy:
+        dest: /etc/ssh/sshd_config.d/50-machinesdancing-regisseur.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          Match User regisseur
+              ClientAliveInterval 5
+              ClientAliveCountMax 3
+      notify: Reload sshd
+
+    # barre credential-serve writes under /run/barre/credentials, which is
+    # root's: it runs as root, and gets what the forced command was told
+    # (sshd's SSH_ORIGINAL_COMMAND) through sudo.
+    - name: Let the credentials user run barre credential-serve, and only that
+      when: not md_is_home
+      ansible.builtin.copy:
+        dest: /etc/sudoers.d/agent-credentials
+        owner: root
+        group: root
+        mode: "0440"
+        validate: /usr/sbin/visudo -cf %s
+        content: |
+          # {{ 'Managed by Ansible' }}: the forced command of agent-credentials' key.
+          Defaults:agent-credentials env_keep += "SSH_ORIGINAL_COMMAND"
+          agent-credentials ALL=(root) NOPASSWD: /usr/local/bin/barre credential-serve
+
+# ---- What the other roles use ----
+# The mime role's variables for the relay (its defaults say what each is):
+# on the home host, each remote host's relay keys; on a remote host, where to
+# connect, which host key to trust and for which instances. And the home
+# host's name for `mime attach --host`, the same one regisseur's `[[hosts]]`
+# gives it. Set on every host, so each role reads its own.
+- name: The home host's name, for mime
+  ansible.builtin.set_fact:
+    mime_home_host: "{{ md_home_name }}"
+
+- name: Say which relays may connect to the home host
+  when: md_remote_hosts | length > 0 and md_is_home
+  ansible.builtin.set_fact:
+    mime_relay_hosts: >-
+      {% set out = [] %}{% for r in md_remote_hosts %}{% set keys = {} %}{% for x in pool_relay_pub.results if x.item.0 == r %}{% set _ = keys.update({x.item.1.name: (x.content | b64decode | trim)}) %}{% endfor %}{% set _ = out.append({'name': r, 'public_keys': keys}) %}{% endfor %}{{ out | to_json }}
+
+- name: Say how this host's relays connect to the home host
+  when: md_remote_hosts | length > 0 and not md_is_home
+  ansible.builtin.set_fact:
+    mime_relay_to: "mime-relay@{{ md_ssh_names[md_home_name] }}"
+    mime_relay_known_hosts: >-
+      {{ md_ssh_names[md_home_name] }} {{ (pool_home_host_key.content | b64decode).split()[0:2] | join(' ') }}
+    mime_relay_instances: "{{ md_instance_list | map(attribute='name') | list }}"

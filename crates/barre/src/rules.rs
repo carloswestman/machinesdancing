@@ -40,6 +40,11 @@ pub struct Rule {
 }
 
 impl Rule {
+    /// The credential the rule names, if it does (`api.example.com@token`).
+    pub fn credential_name(&self) -> Option<&str> {
+        self.credential.as_deref()
+    }
+
     fn matches_name(&self, name: &str) -> bool {
         match &self.target {
             Target::Name(n) => n == name,

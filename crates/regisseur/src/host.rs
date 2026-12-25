@@ -4,7 +4,9 @@
 //! never through a shell, and secrets only ever on standard input.
 
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 use std::process::Stdio;
+use std::time::Duration;
 
 use serde_json::Value;
 use tokio::io::AsyncWriteExt;
@@ -51,6 +53,65 @@ impl Drop for Ending {
     }
 }
 
+/// How long a call to a remote host may take before it's given up on, as the
+/// host being unreachable. A dead link normally ends sooner: ssh gives up
+/// connecting after `CONNECT_TIMEOUT`, and one that dies mid-call is noticed
+/// by its keepalives (`ServerAliveInterval` x `ServerAliveCountMax`, 15 s).
+/// This is the backstop for a link that stays up while the far side doesn't
+/// answer. Five minutes is longer than anything regisseur runs through
+/// `raw` (booting a VM takes seconds; the longest, copying a workspace in or
+/// cloning a repo, takes under a minute) and short enough that a stuck call
+/// can't hold a turn's tool calls for long. A turn itself (`spawn_exec`)
+/// isn't bound by it: it has its own limit, and the keepalives end it.
+pub const CALL_TIMEOUT: Duration = Duration::from_secs(300);
+/// A look at a host's slots (`jete ls --json`) is asked in the pass's own
+/// time: it's all the pass waits for, so it gets less.
+const LOOK_TIMEOUT: Duration = Duration::from_secs(30);
+const CONNECT_TIMEOUT: u64 = 10;
+
+/// What a call to a remote host's `ssh` exits with when it couldn't connect
+/// (or the link died): the host's, not the command's.
+pub const SSH_FAILED: i32 = 255;
+
+/// What an error says when the host couldn't be reached.
+pub const UNREACHABLE: &str = "host unreachable";
+
+/// Whether an error from `run` or `raw` is the host being unreachable.
+pub fn unreachable(error: &str) -> bool {
+    error.starts_with(UNREACHABLE)
+}
+
+/// How a remote host is reached: `ssh`, as the regisseur user there.
+#[derive(Clone, Debug)]
+pub struct Ssh {
+    /// The ssh program.
+    pub program: String,
+    /// `user@host`, or `ssh://user@host:port`.
+    pub dest: String,
+    /// regisseur's run directory: the multiplexed connections' sockets.
+    pub run_dir: PathBuf,
+    /// The private key, and the pinned host keys (no trust on first use).
+    pub key: Option<PathBuf>,
+    pub known_hosts: Option<PathBuf>,
+    /// How long a call may take (`CALL_TIMEOUT`).
+    pub timeout: Duration,
+    /// sudo, on the far side.
+    pub sudo: String,
+}
+
+/// `s` for a POSIX shell: ssh joins the command's words with spaces and the
+/// far side's shell reads the line, so each word is quoted to arrive as it is.
+pub fn shell_quote(s: &str) -> String {
+    let plain = !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_@%+=:,./-".contains(&b));
+    if plain {
+        s.to_string()
+    } else {
+        format!("'{}'", s.replace('\'', "'\\''"))
+    }
+}
+
 #[derive(Clone)]
 pub struct Host {
     /// The host's name, as the configuration gives it.
@@ -61,6 +122,9 @@ pub struct Host {
     /// The instance's name: which mime it uses (`mime@NAME`), through
     /// `--instance` on every call. The sudoers file names it too.
     pub instance: String,
+    /// A remote host: how it's reached, and the home host, which mints its
+    /// credentials and has the instance's mime.
+    pub remote: Option<(Ssh, Box<Host>)>,
 }
 
 impl Host {
@@ -74,7 +138,45 @@ impl Host {
             name: name.to_string(),
             sudo: vec!["/usr/bin/sudo".into(), "-n".into()],
             instance: instance.to_string(),
+            remote: None,
         }
+    }
+
+    /// A remote host, `name`: every command runs as `ssh -T ... DEST
+    /// /usr/bin/sudo -n ARGV`, with ARGV quoted, over one multiplexed
+    /// connection. `home` has mime and mints credentials.
+    pub fn remote(name: &str, instance: &str, ssh: Ssh, home: &Host) -> Host {
+        let path = ssh.run_dir.join("ssh-%n");
+        let mut sudo: Vec<String> = vec![ssh.program.clone(), "-T".into()];
+        let mut o = |s: String| sudo.extend(["-o".to_string(), s]);
+        o("BatchMode=yes".into());
+        o("ControlMaster=auto".into());
+        o(format!("ControlPath={}", path.display()));
+        o("ControlPersist=10m".into());
+        o(format!("ConnectTimeout={CONNECT_TIMEOUT}"));
+        o("ServerAliveInterval=5".into());
+        o("ServerAliveCountMax=3".into());
+        if let Some(k) = &ssh.known_hosts {
+            o(format!("UserKnownHostsFile={}", k.display()));
+            o("StrictHostKeyChecking=yes".into());
+        }
+        if let Some(k) = &ssh.key {
+            o("IdentitiesOnly=yes".into());
+            sudo.extend(["-i".into(), k.display().to_string()]);
+        }
+        sudo.push(ssh.dest.clone());
+        sudo.extend([ssh.sudo.clone(), "-n".into()]);
+        Host {
+            name: name.to_string(),
+            sudo,
+            instance: instance.to_string(),
+            remote: Some((ssh, Box::new(home.clone()))),
+        }
+    }
+
+    /// The host that has the instance's mime: this one unless it's remote.
+    pub fn home(&self) -> &Host {
+        self.remote.as_ref().map_or(self, |(_, h)| h)
     }
 
     /// `mime SUBCOMMAND --instance NAME`: the instance right after the
@@ -82,6 +184,13 @@ impl Host {
     fn mime<'a>(&'a self, sub: &'a str) -> Vec<&'a str> {
         vec![MIME, sub, "--instance", &self.instance]
     }
+}
+
+/// The host name in an ssh destination (`user@host`, `ssh://user@host:port`),
+/// with its port if it has one: what `agent-credentials --to` takes.
+pub fn ssh_host(dest: &str) -> String {
+    let d = dest.strip_prefix("ssh://").unwrap_or(dest);
+    d.rsplit_once('@').map_or(d, |(_, h)| h).to_string()
 }
 
 impl Default for Host {
@@ -123,6 +232,7 @@ impl Vms {
     }
 }
 
+#[derive(Debug)]
 pub struct Output {
     pub code: Option<i32>,
     pub stdout: Vec<u8>,
@@ -148,15 +258,64 @@ fn lines(out: &[u8]) -> Vec<Value> {
 }
 
 impl Host {
+    /// The command line of `argv` under the host's prefix. On a remote host
+    /// ssh joins the words into one line for a shell, so each is quoted.
+    fn command_line(&self, argv: &[&str]) -> Vec<String> {
+        let mut all = self.sudo.clone();
+        if self.remote.is_some() {
+            all.extend(argv.iter().map(|a| shell_quote(a)));
+        } else {
+            all.extend(argv.iter().map(|a| a.to_string()));
+        }
+        all
+    }
+
     /// Runs `argv` as root, with `stdin` if given, and returns what it did.
+    /// On a remote host an ssh that fails to connect (exit 255), or a call
+    /// that outlasts the host's timeout, is an error saying the host is
+    /// unreachable (`unreachable`), not the command's failure.
     pub async fn raw(&self, argv: &[&str], stdin: Option<&[u8]>) -> Result<Output, String> {
-        let all: Vec<&str> = self
-            .sudo
-            .iter()
-            .map(String::as_str)
-            .chain(argv.iter().copied())
-            .collect();
-        let mut cmd = Command::new(all[0]);
+        let limit = self.remote.as_ref().map(|(s, _)| s.timeout);
+        self.raw_within(argv, stdin, limit).await
+    }
+
+    async fn raw_within(
+        &self,
+        argv: &[&str],
+        stdin: Option<&[u8]>,
+        limit: Option<Duration>,
+    ) -> Result<Output, String> {
+        let all = self.command_line(argv);
+        let call = self.call(&all, argv[0], stdin);
+        let out = match limit {
+            // Dropping the call ends ssh (`Ending`).
+            Some(limit) => tokio::time::timeout(limit, call).await.map_err(|_| {
+                format!(
+                    "{UNREACHABLE}: {}: {} took more than {} s",
+                    self.name,
+                    argv[0],
+                    limit.as_secs()
+                )
+            })??,
+            None => call.await?,
+        };
+        if self.remote.is_some() && out.code == Some(SSH_FAILED) {
+            return Err(format!(
+                "{UNREACHABLE}: {}: ssh: {}",
+                self.name,
+                out.stderr.trim()
+            ));
+        }
+        Ok(out)
+    }
+
+    async fn call(
+        &self,
+        all: &[String],
+        what: &str,
+        stdin: Option<&[u8]>,
+    ) -> Result<Output, String> {
+        let mut cmd = Command::new(&all[0]);
         cmd.args(&all[1..])
             .stdin(if stdin.is_some() {
                 Stdio::piped()
@@ -166,22 +325,43 @@ impl Host {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        let mut child = cmd.spawn().map_err(|e| format!("{}: {e}", argv[0]))?;
+        let mut child = cmd.spawn().map_err(|e| format!("{what}: {e}"))?;
+        let mut guard = Ending(None);
         if let Some(input) = stdin {
             let mut pipe = child.stdin.take().unwrap();
-            pipe.write_all(input)
-                .await
-                .map_err(|e| format!("{}: {e}", argv[0]))?;
+            let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+            guard.0 = Some(child);
+            // Written while the output is read, so a command that prints
+            // before it has read everything can't stop both.
+            let write = async {
+                // A command that ends without reading closes the pipe: its
+                // exit says what happened.
+                let _ = pipe.write_all(input).await;
+                drop(pipe);
+            };
+            let (_, status, out, err) = tokio::join!(
+                write,
+                guard.0.as_mut().unwrap().wait(),
+                read_all(stdout),
+                read_all(stderr)
+            );
+            guard.0 = None;
+            let status = status.map_err(|e| format!("{what}: {e}"))?;
+            return Ok(Output {
+                code: status.code(),
+                stdout: out,
+                stderr: String::from_utf8_lossy(&err).into_owned(),
+            });
         }
         let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
-        let mut guard = Ending(Some(child));
+        guard.0 = Some(child);
         let (status, out, err) = tokio::join!(
             guard.0.as_mut().unwrap().wait(),
             read_all(stdout),
             read_all(stderr)
         );
         guard.0 = None;
-        let status = status.map_err(|e| format!("{}: {e}", argv[0]))?;
+        let status = status.map_err(|e| format!("{what}: {e}"))?;
         Ok(Output {
             code: status.code(),
             stdout: out,
@@ -214,8 +394,17 @@ impl Host {
     }
 
     /// Removes a VM, its policy and credentials, and detaches it from mime.
+    /// On a remote host the VM's relay is detached there (`barre-vm rm`), and
+    /// the home host's mime forgets where it was.
     pub async fn vm_rm(&self, vm: &str) -> Result<(), String> {
-        self.run(&[BARRE_VM, "rm", vm], None).await.map(drop)
+        self.run(&[BARRE_VM, "rm", vm], None).await?;
+        if let Some((_, home)) = &self.remote {
+            let mut argv = home.mime("detach");
+            argv.push(vm);
+            // Best effort: a VM mime doesn't know is already as wanted.
+            let _ = home.run(&argv, None).await;
+        }
+        Ok(())
     }
 
     /// Stops a VM, keeping its disk: its policy and, with it, its barre
@@ -235,7 +424,17 @@ impl Host {
 
     /// The VMs jete has, running and stopped apart (`jete ls --json`).
     pub async fn vms(&self) -> Result<Vms, String> {
-        let out = self.run(&[JETE, "ls", "--json"], None).await?;
+        let argv = [JETE, "ls", "--json"];
+        let limit = self
+            .remote
+            .as_ref()
+            .map(|(s, _)| s.timeout.min(LOOK_TIMEOUT));
+        let out = self.raw_within(&argv, None, limit).await?;
+        let out = if out.code == Some(0) {
+            out.stdout
+        } else {
+            return Err(failed(&argv, &out));
+        };
         let said: Value = serde_json::from_slice(&out)
             .map_err(|e| format!("jete ls --json printed something else: {e}"))?;
         let mut vms = Vms::default();
@@ -267,7 +466,14 @@ impl Host {
         claude: bool,
         github: Option<(&str, &[String], bool)>,
     ) -> Result<(), String> {
+        // Minted on the home host, which delivers them to a remote host
+        // itself (`--to`): the values never pass through here.
+        let to = self.remote.as_ref().map(|(s, _)| ssh_host(&s.dest));
+        let (host, home) = (to.as_deref(), self.home());
         let mut argv = vec![AGENT_CREDENTIALS, vm, "--instance", &self.instance];
+        if let Some(to) = host {
+            argv.extend(["--to", to]);
+        }
         if claude {
             argv.push("--claude");
         }
@@ -278,7 +484,7 @@ impl Host {
             argv.extend(["--github", app]);
             argv.extend(repos.iter().map(String::as_str));
         }
-        self.run(&argv, None).await.map(drop)
+        home.run(&argv, None).await.map(drop)
     }
 
     /// A token for regisseur's own App, narrowed to `repo`: read only, or
@@ -295,8 +501,20 @@ impl Host {
         Ok(t)
     }
 
+    /// Attaches VM `vm` to mime. A VM on the home host is attached there. On
+    /// a remote host it takes two calls: the home host's mime is told the VM
+    /// is on this host (`--host`), with the channels, and then this host's
+    /// `mime attach --relay` binds the VM's socket and hands it to the relay.
     pub async fn attach(&self, vm: &str, role: &str, config: &Value) -> Result<(), String> {
         let config = serde_json::to_vec(config).unwrap();
+        if let Some((_, home)) = &self.remote {
+            let mut argv = home.mime("attach");
+            argv.extend([vm, "--as", role, "--host", &self.name]);
+            home.run(&argv, Some(&config)).await?;
+            let mut argv = self.mime("attach");
+            argv.extend([vm, "--as", role, "--relay"]);
+            return self.run(&argv, Some(&config)).await.map(drop);
+        }
         let mut argv = self.mime("attach");
         argv.extend([vm, "--as", role]);
         self.run(&argv, Some(&config)).await.map(drop)
@@ -401,14 +619,10 @@ impl Host {
     /// Starts `argv` in `vm`, for the caller to wait on or stop: SIGTERM to
     /// it reaches jete through sudo, and jete-agent then kills what it runs.
     pub fn spawn_exec(&self, vm: &str, argv: &[String]) -> Result<tokio::process::Child, String> {
-        let all: Vec<&str> = self
-            .sudo
-            .iter()
-            .map(String::as_str)
-            .chain([JETE, "exec", vm, "--"])
-            .chain(argv.iter().map(String::as_str))
-            .collect();
-        Command::new(all[0])
+        let mut words = vec![JETE, "exec", vm, "--"];
+        words.extend(argv.iter().map(String::as_str));
+        let all = self.command_line(&words);
+        Command::new(&all[0])
             .args(&all[1..])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

@@ -96,6 +96,11 @@ enum Command {
         #[arg(long)]
         rm: bool,
     },
+    /// The forced command of the `agent-credentials` SSH user on a host
+    /// that isn't the home host: sets the credential `VM NAME` that sshd
+    /// reports in SSH_ORIGINAL_COMMAND, the value on standard input. Only a
+    /// VM running here, and a name its policy gives a credential
+    CredentialServe,
     /// The certificate authority for names with credentials
     #[command(subcommand)]
     Ca(CaCommand),
@@ -232,6 +237,12 @@ async fn run(cli: Cli) -> io::Result<()> {
             io::stdin().take(16 * 1024 + 1).read_to_end(&mut line)?;
             credentials::write(&creds, address, &name, &line)
         }
+        Command::CredentialServe => barre::credential_serve::serve(
+            &dir,
+            &creds,
+            std::env::var("SSH_ORIGINAL_COMMAND").ok().as_deref(),
+            io::stdin(),
+        ),
         Command::Ca(CaCommand::Init) => {
             if ca::init(&cli.ca)? {
                 eprintln!("barre: made {}", cli.ca.join("ca.crt").display());
