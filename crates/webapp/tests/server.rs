@@ -1751,6 +1751,14 @@ async fn metrics_are_built_from_both_records_in_pages_and_kept_current() {
     // barre's section is a record's: no "since", no note.
     assert!(m["refusals"]["barre"]["since"].is_null());
     assert!(m["refusals"]["barre"]["note"].is_null());
+    // The reader's `follow` comes right after its last page: wait for it, or it
+    // may land among the requests counted below.
+    for _ in 0..200 {
+        if asked.lock().unwrap().iter().any(|r| r["op"] == "follow") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
     let before = asked.lock().unwrap().len();
     for _ in 0..5 {
         assert_eq!(s.get("/api/metrics?range=30d", &[]).await.status, 200);
