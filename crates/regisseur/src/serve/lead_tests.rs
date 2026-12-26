@@ -72,6 +72,7 @@ case "$cmd" in
     case "$1" in
       ls)
         if [ -e "$d/down" ]; then echo "ssh: connect failed" >&2; exit 255; fi
+        if [ -e "$d/hang" ]; then exec sleep 60; fi
         out=""
         for v in $(cat "$d/vms" 2>/dev/null); do out="$out{\"id\":\"$v\",\"state\":\"running\"},"; done
         for v in $(cat "$d/stopped" 2>/dev/null); do out="$out{\"id\":\"$v\",\"state\":\"stopped\"},"; done
@@ -320,6 +321,8 @@ impl Lab {
             bots: HashMap::new(),
             // Nothing to poll: GitHub isn't there.
             polled: Some(clock.instant()),
+            passes: 0,
+            look_now: Vec::new(),
             dirty: false,
             notices: Default::default(),
             reports: reports_tx,
