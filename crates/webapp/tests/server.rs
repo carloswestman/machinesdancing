@@ -126,6 +126,17 @@ async fn start_instances(
     ttl: Duration,
     metrics: bool,
 ) -> Server {
+    start_instances_replying(name, instances, assets, ttl, metrics, None).await
+}
+
+async fn start_instances_replying(
+    name: &str,
+    instances: &[&str],
+    assets: &'static [(&'static str, &'static [u8])],
+    ttl: Duration,
+    metrics: bool,
+    reply: Option<Duration>,
+) -> Server {
     let d = dir(name);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -134,11 +145,16 @@ async fn start_instances(
         instances: instances
             .iter()
             .map(|i| {
-                webapp::Instance::new(
+                let mut inst = webapp::Instance::new(
                     i,
                     d.join(format!("{i}-regisseur.sock")),
                     d.join(format!("{i}-mime.sock")),
-                )
+                );
+                if let Some(r) = reply {
+                    inst.regisseur = inst.regisseur.with_reply_timeout(r);
+                    inst.mime = inst.mime.with_reply_timeout(r);
+                }
+                inst
             })
             .collect(),
         barres: Barres::home_only(Upstream::new("barre", d.join("barre.sock"))),
@@ -968,6 +984,78 @@ async fn the_stream_asks_again_from_its_cursor_when_a_socket_goes_and_comes_back
     assert_eq!(down.data["available"], false);
 }
 
+/// The next status event of `source`, skipping the rest.
+async fn next_status(ev: &mut Events, source: &str) -> Event {
+    loop {
+        let e = ev.next().await;
+        if e.name.as_deref() == Some("status") && e.data["source"] == source {
+            return e;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_tool_that_stops_answering_is_down_once_and_up_again_once() {
+    let s = start_instances_replying(
+        "stalled",
+        &["main"],
+        &[],
+        webapp::session::TTL,
+        false,
+        Some(Duration::from_millis(300)),
+    )
+    .await;
+    let stalled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stalled2 = stalled.clone();
+    // The socket accepts and follows, but `ls` waits for ever while stalled.
+    fake(&s.sock("regisseur"), move |req| {
+        if req["op"] == "follow" {
+            follow(&req, &[])
+        } else if stalled2.load(std::sync::atomic::Ordering::SeqCst) {
+            Reply::Stream(vec![])
+        } else {
+            Reply::Lines(vec![json!({"ok": true, "tickets": []})])
+        }
+    });
+    fake(&s.sock("mime"), |req| follow(&req, &[]));
+    let mut ev = s.stream("/api/stream", &[]).await;
+    assert_eq!(
+        next_status(&mut ev, "regisseur").await.data["available"],
+        true
+    );
+    assert_eq!(next_status(&mut ev, "mime").await.data["available"], true);
+
+    // A healthy call says nothing.
+    assert_eq!(s.get("/api/tickets", &[]).await.status, 200);
+
+    stalled.store(true, std::sync::atomic::Ordering::SeqCst);
+    for _ in 0..2 {
+        assert_ne!(s.get("/api/tickets", &[]).await.status, 200);
+    }
+    let down = next_status(&mut ev, "regisseur").await;
+    assert_eq!(down.data["available"], false);
+    assert!(
+        down.data["error"]
+            .as_str()
+            .unwrap()
+            .contains("didn't answer"),
+        "{down:?}"
+    );
+
+    stalled.store(false, std::sync::atomic::Ordering::SeqCst);
+    for _ in 0..2 {
+        assert_eq!(s.get("/api/tickets", &[]).await.status, 200);
+    }
+    assert_eq!(
+        next_status(&mut ev, "regisseur").await.data["available"],
+        true
+    );
+
+    // Nothing more: not another down or up, and nothing for mime.
+    let more = tokio::time::timeout(Duration::from_millis(500), ev.next()).await;
+    assert!(more.is_err(), "an extra event: {more:?}");
+}
+
 #[tokio::test]
 async fn the_egress_stream_follows_a_vm_and_resumes() {
     let s = start_with_metrics("egress-stream").await;
@@ -1663,6 +1751,14 @@ async fn metrics_are_built_from_both_records_in_pages_and_kept_current() {
     // barre's section is a record's: no "since", no note.
     assert!(m["refusals"]["barre"]["since"].is_null());
     assert!(m["refusals"]["barre"]["note"].is_null());
+    // The reader's `follow` comes right after its last page: wait for it, or it
+    // may land among the requests counted below.
+    for _ in 0..200 {
+        if asked.lock().unwrap().iter().any(|r| r["op"] == "follow") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
     let before = asked.lock().unwrap().len();
     for _ in 0..5 {
         assert_eq!(s.get("/api/metrics?range=30d", &[]).await.status, 200);

@@ -1,4 +1,5 @@
 // Renders the views to strings, for the render test (scripts/render.test.ts).
+import { WatchedNow } from "./components/ui.tsx";
 import { renderToString } from "react-dom/server";
 import { Charts, Now } from "./components/Dashboard.tsx";
 import type { Metrics } from "./metrics.ts";
@@ -41,7 +42,14 @@ export function render(which: "tickets" | "down" | "chat" | "answerable" | "stop
     case "finished":
       return renderToString(<Finished tickets={data as Ticket[]} />);
     case "timeline":
-      return renderToString(<Timeline {...(data as { events: TicketEvent[]; pullRequest?: string })} />);
+      {
+        const { now, ...rest } = data as { events: TicketEvent[]; pullRequest?: string; now?: number };
+        return renderToString(
+          <WatchedNow.Provider value={now}>
+            <Timeline {...rest} />
+          </WatchedNow.Provider>,
+        );
+      }
     case "rail":
       return renderToString(
         <Rail label="Rail">
