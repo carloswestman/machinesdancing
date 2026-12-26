@@ -2,7 +2,7 @@
 //! host, and a host that can't be asked. Two fake hosts, each its own
 //! directory with the same script standing in for `sudo`.
 
-use super::parking_tests::{count, events};
+use super::parking_tests::{count, events, ready};
 use super::*;
 
 const LONG: &str = "\n[roles.worker.parking]\nin-flight = \"1h\"\n";
@@ -608,4 +608,129 @@ async fn a_redo_never_starts_while_the_old_turn_cant_be_ended() {
     assert_eq!(lab.lines_of(&b, "end-turn.log").len(), 3);
     assert!(!b.join("prompts/1").exists());
     assert_eq!(lab.r.agents[&a].turns, 0);
+}
+
+// ---- A host that hangs holds up nothing ----
+
+/// A lab with a worker on the home host and a second, remote host whose
+/// `jete ls` hangs (past its 2 s timeout), the loop's channel, and the
+/// look tasks running.
+async fn hung(
+    name: &str,
+) -> (
+    Lab,
+    PathBuf,
+    String,
+    mpsc::UnboundedSender<Event>,
+    mpsc::UnboundedReceiver<Event>,
+) {
+    let mut lab = Lab::with(name, 60, false, LONG, 5).await;
+    let b = lab.add_remote_host("second");
+    if let Some((ssh, _)) = lab.r.hosts[1].host.remote.as_mut() {
+        ssh.timeout = Duration::from_secs(2);
+    }
+    slots(&lab.dir.join("fake"), 3, 0);
+    slots(&b, 1, 1);
+    let vm = lab.worker("w-1").await;
+    assert_eq!(lab.host_name(&vm).as_deref(), Some("home"));
+    std::fs::write(b.join("hang"), "").unwrap();
+    let (tx, rx) = mpsc::unbounded_channel();
+    lab.r.wake = tx.clone();
+    lab.r.spawn_looks(&tx);
+    (lab, b, vm, tx, rx)
+}
+
+fn asks(tx: &mpsc::UnboundedSender<Event>, req: Value) -> tokio::sync::oneshot::Receiver<Value> {
+    let (reply, answer) = tokio::sync::oneshot::channel();
+    tx.send(Event::Ask((req, reply))).unwrap();
+    answer
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_viewer_ls_is_answered_at_once_while_a_host_hangs() {
+    let (mut lab, _b, _vm, tx, mut rx) = hung("hang-ls").await;
+    let start = Instant::now();
+    let answer = asks(&tx, json!({"op": "ls"}));
+    assert!(lab.r.step(&mut rx).await);
+    let ls = answer.await.unwrap();
+    assert!(
+        start.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        start.elapsed()
+    );
+    assert_eq!(ls["ok"], true, "{ls}");
+    let passes = lab.r.passes;
+    // Read-only: no pass for it.
+    let answer = asks(&tx, json!({"op": "instance"}));
+    assert!(lab.r.step(&mut rx).await);
+    let _ = answer.await.unwrap();
+    assert_eq!(lab.r.passes, passes);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_for_the_healthy_host_is_handled_while_the_other_hangs() {
+    let (mut lab, _b, vm, tx, mut rx) = hung("hang-bus").await;
+    let start = Instant::now();
+    let mut m = ready("01A00000000000000000000001");
+    m["from"] = json!(format!("worker:{vm}"));
+    tx.send(Event::Bus(vec![m])).unwrap();
+    assert!(lab.r.step(&mut rx).await);
+    // Handled, and the pass after it ran for the agent on the healthy host.
+    assert_eq!(lab.sent("not-ready").len(), 1);
+    // Its turn goes on, too.
+    lab.until_turn().await;
+    assert!(
+        start.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        start.elapsed()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_that_hangs_goes_unreachable_once_with_its_agents_and_reachable_once() {
+    let (mut lab, b, _vm, _tx, mut rx) = hung("hang-events").await;
+    let mut events_rx = lab.r.events.subscribe();
+    // The agent is on the hung host too: moved there by hand.
+    let on_b = lab.r.agents.values().next().unwrap().vm.clone();
+    lab.r.agents.get_mut(&on_b).unwrap().host = Some("second".into());
+    let mut seen = vec![];
+    tokio::time::timeout(Duration::from_secs(15), async {
+        while count(&seen, "host.unreachable") == 0 {
+            assert!(lab.r.step(&mut rx).await);
+            seen.extend(events(&mut events_rx));
+        }
+    })
+    .await
+    .expect("never unreachable");
+    assert!(lab.r.agents.contains_key(&on_b));
+    assert!(!lab.r.reachable(&on_b));
+
+    std::fs::remove_file(b.join("hang")).unwrap();
+    lab.r.look_now[1].notify_one();
+    tokio::time::timeout(Duration::from_secs(15), async {
+        while count(&seen, "host.reachable") == 0 {
+            assert!(lab.r.step(&mut rx).await);
+            seen.extend(events(&mut events_rx));
+        }
+    })
+    .await
+    .expect("never reachable");
+    assert_eq!(count(&seen, "host.unreachable"), 1, "{seen:?}");
+    assert_eq!(count(&seen, "host.reachable"), 1, "{seen:?}");
+    assert!(lab.r.agents.contains_key(&on_b));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_burst_of_bus_messages_costs_one_pass() {
+    let mut lab = Lab::with("burst", 60, false, LONG, 5).await;
+    let vm = lab.worker("w-1").await;
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    for i in 0..20 {
+        let mut m = ready(&format!("01A000000000000000000000{i:02}"));
+        m["from"] = json!(format!("worker:{vm}"));
+        tx.send(Event::Bus(vec![m])).unwrap();
+    }
+    let before = lab.r.passes;
+    assert!(lab.r.step(&mut rx).await);
+    assert_eq!(lab.r.passes - before, 1);
 }
