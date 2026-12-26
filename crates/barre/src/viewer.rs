@@ -266,8 +266,18 @@ async fn connection(viewer: Arc<Viewer>, stream: tokio::net::UnixStream) {
                     }
                 }
             }
+            // The client closing its side (a proxy half-closes when its input
+            // ends) ends the follow, even when nothing is logged to find out.
+            let mut ignored = String::new();
             loop {
-                match live.recv().await {
+                let next = tokio::select! {
+                    n = live.recv() => n,
+                    r = read.read_line(&mut ignored) => match r {
+                        Ok(0) | Err(_) => return,
+                        Ok(_) => { ignored.clear(); continue }
+                    },
+                };
+                match next {
                     Ok(l) => {
                         let id = l["id"].as_str().map(String::from);
                         if matches(&l, vm, refused) && id > last {

@@ -6,7 +6,8 @@
 //!
 //! The proxy adds nothing and parses nothing: what a viewer may ask is what
 //! the socket accepts, and the socket stays the one list of that. It exits
-//! when either side closes.
+//! when the socket closes; input ending only closes the socket's write half,
+//! and the replies still arrive.
 
 use std::io;
 use std::path::Path;
@@ -25,9 +26,9 @@ pub async fn proxy(
         io::Error::new(e.kind(), format!("viewer socket {}: {e}", socket.display()))
     })?;
     let (mut from_socket, mut to_socket) = stream.into_split();
-    // The first side to finish ends the session: a client that goes ends a
-    // `follow` (barre notices the socket closing), and a socket that goes
-    // ends the client's wait.
+    // Input ending half-closes the socket and the replies keep coming until
+    // the socket closes (a client that goes ends a `follow`, since barre
+    // notices the read side closing). The socket closing ends the session.
     let up = async {
         let r = tokio::io::copy(&mut input, &mut to_socket).await;
         let _ = to_socket.shutdown().await;
@@ -38,8 +39,12 @@ pub async fn proxy(
         let _ = output.flush().await;
         r
     };
+    tokio::pin!(up, down);
     tokio::select! {
-        r = up => r.map(|_| ()),
-        r = down => r.map(|_| ()),
+        r = &mut up => {
+            r?;
+            down.await.map(|_| ())
+        }
+        r = &mut down => r.map(|_| ()),
     }
 }
