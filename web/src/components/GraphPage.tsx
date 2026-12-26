@@ -529,11 +529,19 @@ export const GraphPage = memo(function GraphPage({ live, list }: { live: Live; l
   // keeps the height it had in the present, so playing moves nothing; the past's needs scroll in it.
   const box = useRef<HTMLDivElement>(null);
   const [held, setHeld] = useState<number | undefined>();
+  // Recent (on a phone, under the time bar's list) is held the same way: its rows scroll inside.
+  const recentBox = useRef<HTMLDivElement>(null);
+  const [heldRecent, setHeldRecent] = useState<number | undefined>();
   const past = !!live.past;
   const catching = !!live.time?.state.busy;
   useLayoutEffect(() => {
-    if (past) setHeld((h) => h ?? box.current?.offsetHeight);
-    else if (!catching) setHeld(undefined);
+    if (past) {
+      setHeld((h) => h ?? box.current?.offsetHeight);
+      setHeldRecent((h) => h ?? recentBox.current?.offsetHeight);
+    } else if (!catching) {
+      setHeld(undefined);
+      setHeldRecent(undefined);
+    }
   }, [past, catching]);
   // Escape goes back from a summary to what needs you (and not out of a field being typed in).
   useEffect(() => {
@@ -606,7 +614,11 @@ export const GraphPage = memo(function GraphPage({ live, list }: { live: Live; l
             {summary ?? <NeedsList items={listItems} onSelect={pickStable} graph={g} sig={sig} />}
           </div>
         )}
-        {!wide && !sel && <div className="order-2 min-w-0">{recentList}</div>}
+        {!wide && !sel && (
+          <div ref={recentBox} className={cn("order-2 min-w-0", heldRecent !== undefined && "overflow-auto")} style={heldRecent === undefined ? undefined : { height: heldRecent }}>
+            {recentList}
+          </div>
+        )}
       </div>
     </div>
   );
