@@ -49,14 +49,17 @@ roles = ["lead", "worker"]
 # repos:end
 
 # --- Messages ---------------------------------------------------------------
-# Your own types are the files named in [mime.types]; regisseur's own (task,
-# note, reply, question, answer, progress, ready-for-review, ...) are only named
-# in channels. Defining one of them here is ignored, with a warning.
+# Channels say who may send which type to whom. The types named below that you
+# don't define are the platform's: task, note, reply, question, answer, progress,
+# ready-for-review, not-ready, review, conflict, propose-ticket, proposed and
+# propose-review. They come with regisseur: don't add them under [mime.types]
+# (it is ignored, with a warning). What each carries, and who reads it:
+# https://github.com/carloswestman/machinesdancing/blob/main/docs/design/message-types.md
 [mime]
 wait_after = ["question"]            # an agent waits for your answer after a question
 
 [mime.types]
-# None needed to start with. Add one as: name = "mime/name.json"
+# Your own types only, for what only this instance needs; none to start with. Add one as: name = "mime/name.json"
 
 # You and the lead.
 [[mime.channels]]

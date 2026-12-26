@@ -577,7 +577,13 @@ impl Instance {
         let file = mime
             .types
             .get(t)
-            .ok_or_else(|| format!("a mime channel carries {t}, which isn't in [mime.types]"))?;
+            .ok_or_else(|| {
+                format!(
+                    "a mime channel carries {t}, which is neither a platform type nor defined in [mime.types]; \
+                     the platform's types are in {} (an instance's own go in [mime.types])",
+                    crate::message_types::REFERENCE
+                )
+            })?;
         let path = self.dir.join(file);
         let text = std::fs::read_to_string(&path)
             .map_err(|e| format!("mime type {t}: {}: {e}", path.display()))?;
@@ -700,6 +706,16 @@ impl Instance {
             Some(c) => (json!(c.chars().take(7).collect::<String>()), json!(c)),
             None => (Value::Null, Value::Null),
         };
+        // The schema of every type a channel carries, as the text of its file,
+        // and which of them are the platform's.
+        let schemas: BTreeMap<String, String> = match self.all_types() {
+            Ok(Value::Object(m)) => m
+                .into_iter()
+                .map(|(k, v)| (k, serde_json::to_string_pretty(&v).unwrap_or_default()))
+                .collect(),
+            _ => BTreeMap::new(),
+        };
+        let platform: Vec<&str> = BUILTIN.iter().map(|(n, _)| *n).collect();
         json!({
             "ok": true,
             "name": self.name,
@@ -712,6 +728,8 @@ impl Instance {
             "roles": roles,
             "channels": channels,
             "types": types,
+            "platform_types": platform,
+            "schemas": schemas,
             "warnings": self.warnings(),
         })
     }
@@ -888,6 +906,26 @@ types = ["ready-for-review"]
         assert!(w["instructions"].as_str().unwrap().len() > 10);
         assert_eq!(v["channels"][0]["from"], "worker");
         assert_eq!(v["types"], json!(["ask"]));
+        // The platform's types are told apart, and every type's schema is there.
+        assert!(
+            v["platform_types"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("task"))
+        );
+        assert!(
+            !v["platform_types"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("ask"))
+        );
+        assert!(
+            v["schemas"]["task"]
+                .as_str()
+                .unwrap()
+                .contains("\"title\": \"task\"")
+        );
+        assert!(v["schemas"]["ask"].is_string());
         assert!(v["warnings"].is_array());
         // The credential is named; no host path is anywhere in it.
         let text = v.to_string();

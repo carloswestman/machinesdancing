@@ -53,6 +53,9 @@ enum Command {
         #[arg(long)]
         config: Option<PathBuf>,
     },
+    /// Print the reference of the platform's message types, as Markdown
+    /// (docs/design/message-types.md; scripts/gen-message-types writes it)
+    MessageTypes,
     /// Run the service
     Serve {
         /// Its configuration: /etc/regisseur/NAME.toml
@@ -119,6 +122,7 @@ async fn run(cli: Cli) -> Result<(), String> {
         Command::Follow => {
             regisseur::control::follow(&socket(instance.as_deref())?).map_err(|e| e.to_string())?
         }
+        Command::MessageTypes => print!("{}", regisseur::message_types::render()),
         Command::Check { dir, work, config } => {
             if let Some(path) = config {
                 let c = regisseur::serve::Config::load(&path)?;

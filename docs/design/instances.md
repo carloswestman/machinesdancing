@@ -58,6 +58,8 @@ roles = ["worker"]
   first): its `allow` must give the credentials it needs (`@claude` for the claude-code harness;
   `@github-git` and `@github-api` for a role that delivers a pull request), and its name can't be
   `human`, `system` or `barre`, which are mime's own parties.
+- The platform's types, with their fields and who reads each, are in
+  [message-types.md](message-types.md), generated from the schemas.
 - `question`, `answer` and `progress` are platform types, like `note`: named in channels, with
   schemas fixed by regisseur (`text` required; `question` may also carry `options`). An instance
   that still defines one in `[mime.types]` loads, with a warning (from `regisseur check`, and one

@@ -111,6 +111,17 @@ function RoleCard({ name, role, info, refused }: { name: string; role: RoleInfo;
   );
 }
 
+/** A type in a channel: its name (the platform's in muted text, the instance's in full), and its schema as text, collapsed. */
+function TypeSchema({ name, platform, schema }: { name: string; platform: boolean; schema: string | undefined }) {
+  const label = <span className={`font-mono ${platform ? "text-muted" : ""}`}>{name}</span>;
+  return (
+    <details data-type={name} data-origin={platform ? "platform" : "instance"} title={platform ? "platform type" : "instance type"}>
+      <summary className="cursor-pointer">{label}</summary>
+      {schema !== undefined && <pre className="mt-1 max-h-96 overflow-auto whitespace-pre-wrap break-words text-xs">{schema}</pre>}
+    </details>
+  );
+}
+
 /** What the instance's regisseur runs, read-only: the configuration, and the commit it loaded. */
 export function InstanceConfig({ list }: { list?: TicketList }) {
   const q = useInstance();
@@ -197,7 +208,13 @@ export function InstanceView({ info, refusals, stale }: { info: InstanceInfo; re
                 <tr key={`${c.from}>${c.to}>${c.types.join()}`} className="border-t border-line align-top">
                   <td className="py-1 pr-3 font-mono">{c.from}</td>
                   <td className="py-1 pr-3 font-mono">{c.to}</td>
-                  <td className="py-1 font-mono">{c.types.join(", ")}</td>
+                  <td className="py-1">
+                    <div className="flex flex-wrap gap-x-3">
+                      {c.types.map((t) => (
+                        <TypeSchema key={t} name={t} platform={info.platform_types.includes(t)} schema={info.schemas[t]} />
+                      ))}
+                    </div>
+                  </td>
                 </tr>
               ))}
             </tbody>
