@@ -598,7 +598,11 @@ beside its redo in the same workspace. The `pool` role's sshd drop-in (`ClientAl
   their state (nothing is ended or marked gone because their host couldn't be asked), and the next pass
   looks again. `host.unreachable` is an event once when it goes, `host.reachable` once when it
   answers. A wake due on it leaves the agent parked with `wake_failing` "host unreachable", and it wakes
-  when the host is back. With one host, a failed look is as it always was: an `error` event, and the pass
+  when the host is back. An agent to remove (its ticket finished or closed) on such a host stays, VM
+  and disk, and is recorded in memory as pending removal, said once as `agent.remove-waiting`
+  (`vm`, `ticket`, `host`); when `look` finds the host answering, each pending removal on it runs and
+  gives the usual events. Nothing is persisted: after a restart the first reconcile pass removes
+  finished tickets' agents anyway. With one host, a failed look is as it always was: an `error` event, and the pass
   stops there.
 - **An agent on a host the configuration doesn't list** (removed or renamed) is on an unknown host: it is
   treated as unreachable, nothing is called for it, one `host.unlisted` event names the host and its

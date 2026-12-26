@@ -285,6 +285,82 @@ async fn a_host_that_cant_be_asked_counts_no_slots_loses_no_agent_and_its_wake_w
     assert_eq!(count(&es, "host.unreachable"), 0, "{es:?}");
 }
 
+/// A worker on the second host, parked, whose ticket is then cancelled.
+async fn finished_on_second(name: &str) -> (Lab, PathBuf, String) {
+    let mut lab = Lab::with(name, 60, false, LONG, 5).await;
+    let b = lab.add_host("second");
+    slots(&lab.dir.join("fake"), 2, 2);
+    slots(&b, 3, 0);
+    let a = lab.worker("w-1").await;
+    lab.until_turn().await;
+    assert_eq!(lab.host_name(&a).as_deref(), Some("second"));
+    lab.park(&a).await;
+    (lab, b, a)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removal_waiting_on_a_host_that_cant_be_asked_is_said_once_and_done_when_it_answers() {
+    let (mut lab, b, a) = finished_on_second("pool-rm-wait").await;
+    let mut rx = lab.r.events.subscribe();
+    events(&mut rx);
+    std::fs::write(b.join("down"), "").unwrap();
+    passes(&mut lab, 1).await;
+    let s = lab
+        .ask(json!({"op": "stop", "ticket": "w-1", "via": "viewer"}))
+        .await;
+    assert_eq!(s["ok"], true, "{s}");
+    passes(&mut lab, 4).await;
+    let es = events(&mut rx);
+    assert_eq!(count(&es, "agent.remove-waiting"), 1, "{es:?}");
+    let w = es
+        .iter()
+        .find(|e| e["event"] == "agent.remove-waiting")
+        .unwrap();
+    assert_eq!(w["vm"], a.as_str());
+    assert_eq!(w["ticket"], "w-1");
+    assert_eq!(w["host"], "second");
+    assert_eq!(count(&es, "error"), 0, "{es:?}");
+    assert!(lab.r.agents.contains_key(&a), "the agent stays");
+    assert!(
+        lab.lines_of(&b, "rm.log").is_empty(),
+        "no rm while it's down"
+    );
+
+    std::fs::remove_file(b.join("down")).unwrap();
+    passes(&mut lab, 3).await;
+    assert!(!lab.r.agents.contains_key(&a));
+    assert!(lab.lines_of(&b, "rm.log").contains(&a));
+    assert!(lab.r.remove_waiting.is_empty());
+    let es = events(&mut rx);
+    assert_eq!(count(&es, "agent.removed"), 1, "{es:?}");
+    assert_eq!(count(&es, "agent.remove-waiting"), 0, "{es:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn after_a_restart_a_finished_tickets_agent_is_removed_on_the_first_pass() {
+    let (mut lab, b, a) = finished_on_second("pool-rm-restart").await;
+    let mut rx = lab.r.events.subscribe();
+    std::fs::write(b.join("down"), "").unwrap();
+    passes(&mut lab, 1).await;
+    let s = lab
+        .ask(json!({"op": "stop", "ticket": "w-1", "via": "viewer"}))
+        .await;
+    assert_eq!(s["ok"], true, "{s}");
+    passes(&mut lab, 2).await;
+    assert_eq!(count(&events(&mut rx), "agent.remove-waiting"), 1);
+    assert!(lab.r.remove_waiting.contains(&a));
+
+    // Restart: what's in memory is gone, the agent is read from its state file.
+    lab.r.remove_waiting.clear();
+    lab.r.agents = lab.r.store.agents().unwrap().into_iter().collect();
+    lab.r.runners.clear();
+    std::fs::remove_file(b.join("down")).unwrap();
+    passes(&mut lab, 1).await;
+    assert!(!lab.r.agents.contains_key(&a));
+    assert!(lab.lines_of(&b, "rm.log").contains(&a));
+    assert_eq!(count(&events(&mut rx), "agent.removed"), 1);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_new_agent_avoids_a_host_that_cant_be_asked() {
     let mut lab = Lab::with("pool-down-place", 60, false, LONG, 5).await;
