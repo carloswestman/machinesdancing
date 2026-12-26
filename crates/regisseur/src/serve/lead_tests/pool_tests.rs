@@ -43,7 +43,8 @@ impl Lab {
     /// Adds a second host reached over ssh: a fake `ssh` that runs the
     /// command line through `sh -c`, as sshd does, with the host's script as
     /// its sudo. `down` in the lab's directory makes every call exit 255;
-    /// `cut-turn` makes the next turn's call do so.
+    /// `cut-turn` makes the next turn's call do so; `calls-down` makes every
+    /// call but the look do so (the host hasn't been noticed down yet).
     fn add_remote_host(&mut self, name: &str) -> PathBuf {
         let dir = self.add_host(name);
         self.r.hosts.pop();
@@ -58,6 +59,7 @@ while [ $# -gt 0 ]; do case "$1" in -T) shift ;; -o|-i) shift 2 ;; *) break ;; e
 echo "$@" >> "$d/ssh.log"
 shift
 if [ -e "$d/down" ]; then echo "ssh: connect to host failed" >&2; exit 255; fi
+case "$*" in *"jete ls"*) ;; *) if [ -e "$d/calls-down" ]; then echo "ssh: connect to host failed" >&2; exit 255; fi ;; esac
 case "$*" in *"exec env"*) if [ -e "$d/cut-turn" ]; then rm "$d/cut-turn"; echo "ssh: lost" >&2; exit 255; fi ;; esac
 exec sh -c "$*"
 "#,
@@ -568,6 +570,46 @@ async fn a_remote_host_that_exits_255_is_unreachable_and_comes_back_with_an_even
 
     std::fs::remove_file(lab.dir.join("down")).unwrap();
     passes(&mut lab, 3).await;
+    assert_eq!(lab.r.host_free(1), Some(3 - 1));
+    let es = events(&mut rx);
+    assert_eq!(count(&es, "host.reachable"), 1, "{es:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_that_finds_its_host_unreachable_marks_it_at_once_and_a_look_brings_it_back() {
+    let mut lab = Lab::with("pool-call-255", 60, false, LONG, 5).await;
+    let mut rx = lab.r.events.subscribe();
+    let b = lab.add_remote_host("second");
+    slots(&lab.dir.join("fake"), 2, 2);
+    slots(&b, 3, 0);
+    let a = lab.worker("w-1").await;
+    lab.until_turn().await;
+    events(&mut rx);
+    assert_eq!(lab.r.host_free(1), Some(3 - 1));
+
+    // Its look still answers, so nothing knows it's down; its calls fail.
+    std::fs::write(lab.dir.join("calls-down"), "").unwrap();
+    let argv = ["true".to_string()];
+    let err = lab.r.up(&a).unwrap().exec(&a, &argv).await.unwrap_err();
+    assert!(crate::host::unreachable(&err), "{err}");
+    // A second call in the same pass isn't made.
+    let sent = lab.lines_of(&lab.dir, "ssh.log").len();
+    assert!(lab.r.up(&a).is_err());
+    lab.r.absorb_failed_calls();
+    assert_eq!(lab.r.host_free(1), Some(0));
+    assert!(lab.r.agents.contains_key(&a));
+    let es = events(&mut rx);
+    assert_eq!(count(&es, "host.unreachable"), 1, "{es:?}");
+
+    // Nor in the next pass.
+    lab.r.pass_now().await;
+    assert!(lab.r.up(&a).is_err());
+    assert_eq!(lab.lines_of(&lab.dir, "ssh.log").len(), sent);
+    let es = events(&mut rx);
+    assert_eq!(count(&es, "host.unreachable"), 0, "{es:?}");
+
+    // The next look that answers brings it back.
+    lab.r.pass().await;
     assert_eq!(lab.r.host_free(1), Some(3 - 1));
     let es = events(&mut rx);
     assert_eq!(count(&es, "host.reachable"), 1, "{es:?}");

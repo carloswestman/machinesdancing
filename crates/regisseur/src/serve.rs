@@ -215,6 +215,60 @@ struct Pooled {
     unlisted: bool,
 }
 
+/// A host that can be asked, for a call about one of its VMs. A call that
+/// finds the host unreachable is noted, and the loop marks the host so at
+/// once (`absorb_failed_calls`): no call site has to remember.
+struct Up<'a> {
+    host: &'a Host,
+    failed: &'a std::sync::Mutex<Vec<(usize, String)>>,
+    index: usize,
+}
+
+impl Up<'_> {
+    fn seen<T>(&self, r: Result<T, String>) -> Result<T, String> {
+        if let Err(e) = &r
+            && host::unreachable(e)
+        {
+            self.failed.lock().unwrap().push((self.index, e.clone()));
+        }
+        r
+    }
+
+    async fn vm_stop(&self, vm: &str) -> Result<(), String> {
+        self.seen(self.host.vm_stop(vm).await)
+    }
+
+    async fn vm_start(&self, vm: &str, rules: &[String]) -> Result<(), String> {
+        self.seen(self.host.vm_start(vm, rules).await)
+    }
+
+    async fn credentials(
+        &self,
+        vm: &str,
+        claude: bool,
+        github: Option<(&str, &[String], bool)>,
+    ) -> Result<(), String> {
+        self.seen(self.host.credentials(vm, claude, github).await)
+    }
+
+    async fn attach(&self, vm: &str, role: &str, config: &Value) -> Result<(), String> {
+        self.seen(self.host.attach(vm, role, config).await)
+    }
+
+    async fn exec(&self, vm: &str, argv: &[String]) -> Result<host::Output, String> {
+        self.seen(self.host.exec(vm, argv).await)
+    }
+
+    async fn exec_with(
+        &self,
+        vm: &str,
+        argv: &[String],
+        stdin: Option<&[u8]>,
+    ) -> Result<host::Output, String> {
+        self.seen(self.host.exec_with(vm, argv, stdin).await)
+    }
+}
+
 impl Pooled {
     /// Whether the host can be asked: it answered its last look, and has answered one.
     fn usable(&self) -> bool {
@@ -301,6 +355,9 @@ struct Regisseur {
     dirty: bool,
     /// State changes of tickets, for `notify-proposer`: sent at the pass's end.
     notices: std::sync::Mutex<Vec<Value>>,
+    /// Calls that found their host unreachable, not yet applied as a failed
+    /// look (`absorb_failed_calls`): the host, and the error.
+    failed_calls: std::sync::Mutex<Vec<(usize, String)>>,
     reports: mpsc::UnboundedSender<Report>,
     events: broadcast::Sender<Value>,
     /// Every event, kept: the history behind follow.
@@ -468,6 +525,7 @@ pub async fn serve(config: Config, paths: Paths) -> Result<(), String> {
         look_now: Vec::new(),
         dirty: false,
         notices: Default::default(),
+        failed_calls: Default::default(),
         reports,
         events,
         record,
@@ -1298,12 +1356,38 @@ impl Regisseur {
 
     /// The host of a VM, for a call about it: an error, with no call made,
     /// while the host can't be asked. The loop never waits on a host that's down.
-    fn up(&self, vm: &str) -> Result<&Host, String> {
-        let h = &self.hosts[self.host_index(vm)];
-        if h.usable() {
-            Ok(&h.host)
+    fn up(&self, vm: &str) -> Result<Up<'_>, String> {
+        let i = self.host_index(vm);
+        let h = &self.hosts[i];
+        let failed = self
+            .failed_calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(f, _)| *f == i);
+        if h.usable() && !failed {
+            Ok(Up {
+                host: &h.host,
+                failed: &self.failed_calls,
+                index: i,
+            })
         } else {
             Err(format!("host {} is unreachable", h.host.name))
+        }
+    }
+
+    /// Applies the calls that found their host unreachable as failed looks,
+    /// and asks those hosts to look again soon.
+    fn absorb_failed_calls(&mut self) {
+        let failed = std::mem::take(&mut *self.failed_calls.lock().unwrap());
+        let mut seen = HashSet::new();
+        for (i, e) in failed {
+            if seen.insert(i) {
+                self.apply_look(i, Err(e));
+                if let Some(n) = self.look_now.get(i) {
+                    n.notify_one();
+                }
+            }
         }
     }
 
@@ -2193,7 +2277,9 @@ impl Regisseur {
     /// A pass on what the looks last said. Never waits for a look.
     async fn pass_now(&mut self) {
         self.passes += 1;
+        self.absorb_failed_calls();
         self.reconcile().await;
+        self.absorb_failed_calls();
         self.notify().await;
     }
 
@@ -2215,6 +2301,7 @@ impl Regisseur {
         while let Ok(event) = rx.try_recv() {
             pass |= self.on_event(event).await;
         }
+        self.absorb_failed_calls();
         if pass {
             self.pass_now().await;
         }
@@ -3678,6 +3765,7 @@ mod tests {
             look_now: Vec::new(),
             dirty: false,
             notices: Default::default(),
+            failed_calls: Default::default(),
             reports,
             events,
             record: Arc::new(Record::open(&dir.join("events"), clock.clone()).unwrap()),
@@ -3752,6 +3840,7 @@ mod tests {
             look_now: Vec::new(),
             dirty: false,
             notices: Default::default(),
+            failed_calls: Default::default(),
             reports,
             events,
             record: Arc::new(Record::open(&dir.join("events"), clock.clone()).unwrap()),
@@ -4051,6 +4140,7 @@ mod tests {
             look_now: Vec::new(),
             dirty: false,
             notices: Default::default(),
+            failed_calls: Default::default(),
             reports,
             events,
             record: Arc::new(Record::open(&dir.join("events"), clock.clone()).unwrap()),

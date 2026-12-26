@@ -326,6 +326,7 @@ impl Lab {
             look_now: Vec::new(),
             dirty: false,
             notices: Default::default(),
+            failed_calls: Default::default(),
             reports: reports_tx,
             events,
             record: Arc::new(Record::open(&dir.join("events"), clock.clone()).unwrap()),
