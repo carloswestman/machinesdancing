@@ -9,6 +9,8 @@
   vars:
     pool_ssh_dir: /etc/machinesdancing/ssh
     pool_viewer_group: webapp
+    # What the unit template reads its sandbox from, as inside the role.
+    role_path: "{{ playbook_dir }}/../roles/pool"
     md_ssh_names: { host-b: host-b.example.invalid, host-c: "host-c.example.invalid:2222" }
   tasks:
     - name: Render host-b's socket

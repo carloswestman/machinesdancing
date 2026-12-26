@@ -601,8 +601,9 @@ impl Sshd {
     /// The forwarder's ssh, to `name`, with `pinned`'s host key (this sshd's
     /// own, or `other`'s to see a refusal), under systemd-run with the unit's
     /// sandbox. It sends `request` and returns the first line of the reply
-    /// (`None` if there was none).
-    fn forward(&self, name: &str, pinned: &str, request: &Value) -> Option<Value> {
+    /// (`None` if there was none), with what systemd-run and ssh said on
+    /// standard error.
+    fn forward(&self, name: &str, pinned: &str, request: &Value) -> (Option<Value>, String) {
         use std::io::{BufRead, Write};
         use std::process::{Command, Stdio};
         let key = std::fs::read_to_string(self.dir.join(format!("{pinned}.pub"))).unwrap();
@@ -613,16 +614,43 @@ impl Sshd {
             .unwrap()
             .trim()
             .to_string();
-        let mut cmd = Command::new(tool("systemd-run").unwrap());
-        // root's own manager, or the user's.
-        if rustix::process::getuid().as_raw() != 0 {
+        // The unit's own manager is the system's: root's, or through
+        // `sudo -n` if that works. Otherwise the user's, which can't set the
+        // capability properties (it has none to drop; the system unit applies them).
+        let root = rustix::process::getuid().as_raw() == 0;
+        let sudo = !root
+            && Command::new("sudo")
+                .args(["-n", "true"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success());
+        let mut cmd = if sudo {
+            let mut c = Command::new("sudo");
+            c.args(["-n"]).arg(tool("systemd-run").unwrap());
+            c
+        } else {
+            Command::new(tool("systemd-run").unwrap())
+        };
+        if !root && !sudo {
             cmd.arg("--user");
         }
-        cmd.args(["--pipe", "--wait", "--collect", "--quiet"]);
+        cmd.args(["--pipe", "--wait", "--collect"]);
+        if sudo {
+            cmd.arg("-p").arg(format!("User={user}"));
+        }
+        let user_manager = !root && !sudo;
         for line in SANDBOX.lines().map(str::trim) {
-            if !line.is_empty() && !line.starts_with('#') {
-                cmd.arg("-p").arg(line);
+            if line.is_empty() || line.starts_with('#') {
+                continue;
             }
+            if user_manager
+                && (line.starts_with("CapabilityBoundingSet=")
+                    || line.starts_with("AmbientCapabilities="))
+            {
+                continue;
+            }
+            cmd.arg("-p").arg(line);
         }
         let ssh = tool("ssh").unwrap();
         cmd.arg(ssh)
@@ -641,7 +669,7 @@ impl Sshd {
             .arg(format!("{user}@{name}"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit());
+            .stderr(Stdio::piped());
         let mut child = cmd.spawn().unwrap();
         let mut stdin = child.stdin.take().unwrap();
         let _ = writeln!(stdin, "{request}");
@@ -651,8 +679,12 @@ impl Sshd {
             .unwrap_or(0);
         drop(stdin);
         let _ = child.kill();
+        let mut said = String::new();
+        if let Some(mut e) = child.stderr.take() {
+            let _ = std::io::Read::read_to_string(&mut e, &mut said);
+        }
         let _ = child.wait();
-        (n > 0).then(|| serde_json::from_str(&reply).unwrap())
+        ((n > 0).then(|| serde_json::from_str(&reply).unwrap()), said)
     }
 }
 
@@ -678,18 +710,20 @@ async fn the_forwarders_ssh_under_its_sandbox_reaches_the_viewer_by_name_and_pin
 
     // By name, resolved when ssh connects: a viewer answer.
     let name = "localhost";
-    let r = tokio::task::block_in_place(|| sshd.forward(name, "host", &json!({"op": "recent"})))
-        .expect("a reply through the forwarder's ssh");
+    let (r, said) =
+        tokio::task::block_in_place(|| sshd.forward(name, "host", &json!({"op": "recent"})));
+    let r = r.unwrap_or_else(|| panic!("a reply through the forwarder's ssh; it said: {said}"));
     assert_eq!(r["ok"], true, "{r}");
     assert_eq!(r["lines"][0]["name"], "two.io");
 
     // What the viewer refuses stays refused, through the same path.
-    let r = tokio::task::block_in_place(|| sshd.forward(name, "host", &json!({"op": "allow"})))
-        .expect("a refusal is still a reply");
+    let (r, said) =
+        tokio::task::block_in_place(|| sshd.forward(name, "host", &json!({"op": "allow"})));
+    let r = r.unwrap_or_else(|| panic!("a refusal is still a reply; ssh said: {said}"));
     assert_eq!(r["ok"], false, "{r}");
 
     // The pinned key is another's: no trust on first use, no reply.
     let wrong =
         tokio::task::block_in_place(|| sshd.forward(name, "other", &json!({"op": "recent"})));
-    assert!(wrong.is_none(), "a wrong host key is refused: {wrong:?}");
+    assert!(wrong.0.is_none(), "a wrong host key is refused: {wrong:?}");
 }
