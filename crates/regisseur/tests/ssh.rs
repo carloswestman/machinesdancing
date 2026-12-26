@@ -534,7 +534,7 @@ impl Sshd {
         let home = Host::named("home", "test");
         let run = self.dir.join("run");
         std::fs::create_dir_all(&run).unwrap();
-        Host::remote(
+        let host = Host::remote(
             "second",
             "test",
             Ssh {
@@ -547,7 +547,44 @@ impl Sshd {
                 sudo: sudo.to_string_lossy().into_owned(),
             },
             &home,
-        )
+        );
+        self.ready(&host);
+        host
+    }
+
+    /// Waits until the whole path works: one cheap command through the
+    /// client's own destination (the proxy) and key, retried for a few
+    /// seconds. A TCP accept on sshd's port isn't an SSH handshake, so
+    /// `up` alone can leave the first call to meet a link that isn't ready.
+    /// The probe's record is removed, so it isn't counted among the calls
+    /// the test asserts on; its connection is the one the test then reuses.
+    fn ready(&self, host: &Host) {
+        let until = Instant::now() + Duration::from_secs(15);
+        loop {
+            // A thread of its own: the test's runtime can't be blocked.
+            let ok = std::thread::scope(|s| {
+                s.spawn(|| {
+                    tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .unwrap()
+                        .block_on(host.raw(&["true"], None))
+                        .is_ok_and(|o| o.code == Some(0))
+                })
+                .join()
+                .unwrap()
+            });
+            if ok {
+                break;
+            }
+            assert!(Instant::now() < until, "the ssh link never became ready");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if let Ok(rd) = std::fs::read_dir(self.dir.join("calls")) {
+            for e in rd.flatten() {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
     }
 }
 
