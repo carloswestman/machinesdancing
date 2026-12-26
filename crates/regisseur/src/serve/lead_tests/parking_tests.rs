@@ -946,7 +946,7 @@ const REVIEW_POLICY: &str = "\n[roles.worker.parking]\nreview = \"1s\"\n\
     \n[[regisseur.rules]]\non = \"review.submitted\"\ndo = \"send-review\"\n";
 const PR: &str = "https://github.com/o/r/pull/1";
 
-fn ready(id: &str) -> Value {
+pub(super) fn ready(id: &str) -> Value {
     json!({"id": id, "from": "worker:v", "type": "ready-for-review",
         "body": {"pull_request": PR, "head": "abc"}})
 }
