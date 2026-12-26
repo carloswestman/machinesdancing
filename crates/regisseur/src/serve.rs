@@ -191,6 +191,9 @@ enum Event {
     /// A host's `jete ls`, from its look task.
     Look {
         host: usize,
+        /// The host's generation when the look was asked: a look asked before
+        /// a change made here is stale for the VMs it lists.
+        asked: u64,
         result: Result<Vms, String>,
     },
 }
@@ -213,6 +216,11 @@ struct Pooled {
     looked: bool,
     /// Not in the configuration: only agents recorded on it. Never looked at.
     unlisted: bool,
+    /// Bumped by every change regisseur makes to the host's VMs (a start, a
+    /// stop, a removal). A look carries the value it was asked at; one asked
+    /// before the latest change doesn't replace what regisseur knows of the
+    /// VMs, since it can't have seen that change.
+    generation: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl Pooled {
@@ -230,7 +238,14 @@ impl Pooled {
             reachable: true,
             looked: false,
             unlisted: false,
+            generation: Arc::default(),
         }
+    }
+
+    /// A change regisseur made to the host's VMs.
+    fn changed(&self) {
+        self.generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -1311,6 +1326,7 @@ impl Regisseur {
         let i = self.host_index(vm);
         self.hosts[i].vms.running.remove(vm);
         self.hosts[i].vms.stopped.insert(vm.to_string());
+        self.hosts[i].changed();
         self.look_soon(vm);
     }
 
@@ -1318,6 +1334,7 @@ impl Regisseur {
         let i = self.host_index(vm);
         self.hosts[i].vms.stopped.remove(vm);
         self.hosts[i].vms.running.insert(vm.to_string());
+        self.hosts[i].changed();
         self.look_soon(vm);
     }
 
@@ -2247,8 +2264,12 @@ impl Regisseur {
                 let _ = reply.send(answer);
                 !read_only
             }
-            Event::Look { host, result } => {
-                self.apply_look(host, result);
+            Event::Look {
+                host,
+                asked,
+                result,
+            } => {
+                self.apply_look(host, asked, result);
                 self.run_waiting_removals().await;
                 true
             }
@@ -2267,12 +2288,20 @@ impl Regisseur {
             if h.unlisted {
                 continue;
             }
-            let (host, tx) = (h.host.clone(), tx.clone());
+            let (host, tx, generation) = (h.host.clone(), tx.clone(), h.generation.clone());
             tokio::spawn(async move {
                 loop {
+                    let asked = generation.load(std::sync::atomic::Ordering::SeqCst);
                     let result = host.vms().await;
                     let wait = if result.is_ok() { POLL } else { RETRY_LOOK };
-                    if tx.send(Event::Look { host: i, result }).is_err() {
+                    if tx
+                        .send(Event::Look {
+                            host: i,
+                            asked,
+                            result,
+                        })
+                        .is_err()
+                    {
                         return;
                     }
                     tokio::select! {
@@ -2301,12 +2330,13 @@ impl Regisseur {
             .filter(|(_, h)| !h.unlisted)
             .map(|(i, h)| {
                 let host = h.host.clone();
-                (i, tokio::spawn(async move { host.vms().await }))
+                let asked = h.generation.load(std::sync::atomic::Ordering::SeqCst);
+                (i, asked, tokio::spawn(async move { host.vms().await }))
             })
             .collect();
-        for (i, t) in tasks {
+        for (i, asked, t) in tasks {
             let look = t.await.unwrap_or_else(|e| Err(format!("looking: {e}")));
-            self.apply_look(i, look);
+            self.apply_look(i, asked, look);
         }
         self.run_waiting_removals().await;
     }
@@ -2316,12 +2346,37 @@ impl Regisseur {
     /// kept, and the next look asks again. One event when it becomes
     /// unreachable and one when it answers again. With one host, a failed
     /// look is an error event, and the passes wait for the next look.
-    fn apply_look(&mut self, i: usize, look: Result<Vms, String>) {
+    fn apply_look(&mut self, i: usize, asked: u64, look: Result<Vms, String>) {
         let listed = self.hosts.iter().filter(|h| !h.unlisted).count();
         let name = self.hosts[i].host.name.clone();
         self.hosts[i].looked = true;
+        // Asked before a change made here: it says the host answers, but not
+        // what its VMs are now. Keep what regisseur knows, and look again.
+        let stale = asked
+            < self.hosts[i]
+                .generation
+                .load(std::sync::atomic::Ordering::SeqCst);
+        let look = match look {
+            Ok(_) if stale => {
+                if let Some(n) = self.look_now.get(i) {
+                    n.notify_one();
+                }
+                Ok(None)
+            }
+            Ok(v) => Ok(Some(v)),
+            Err(e) => Err(e),
+        };
         match look {
-            Ok(v) => {
+            Ok(None) => {
+                let h = &mut self.hosts[i];
+                if !h.reachable {
+                    h.reachable = true;
+                    if listed > 1 {
+                        self.event(json!({"event": "host.reachable", "host": name}));
+                    }
+                }
+            }
+            Ok(Some(v)) => {
                 let own = self
                     .agents
                     .values()
@@ -3132,6 +3187,13 @@ impl Regisseur {
             match self.hosts[hi].host.vm_run(&rules).await {
                 Ok(vm) => {
                     self.host_waiting.remove(&t.id);
+                    // It runs now: known here before any look can say so,
+                    // and a look asked before this is stale for it.
+                    self.hosts[hi].vms.running.insert(vm.clone());
+                    self.hosts[hi].changed();
+                    if let Some(n) = self.look_now.get(hi) {
+                        n.notify_one();
+                    }
                     break (vm, self.hosts[hi].host.name.clone());
                 }
                 Err(e) if host::no_slot(&e) => {
@@ -3457,6 +3519,12 @@ impl Regisseur {
             return;
         }
         self.remove_waiting.remove(vm);
+        {
+            let i = self.host_index(vm);
+            self.hosts[i].vms.running.remove(vm);
+            self.hosts[i].vms.stopped.remove(vm);
+            self.hosts[i].changed();
+        }
         self.look_soon(vm);
         self.wait_end(vm, "removed", None);
         let ticket = self.agents.remove(vm).map(|a| a.ticket);

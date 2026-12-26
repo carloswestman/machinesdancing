@@ -734,3 +734,42 @@ async fn a_burst_of_bus_messages_costs_one_pass() {
     assert!(lab.r.step(&mut rx).await);
     assert_eq!(lab.r.passes - before, 1);
 }
+
+/// Looks run on their own schedule (#221): a look asked before regisseur
+/// started a VM can arrive after, listing the host without it. That must not
+/// read as "its VM is gone". The production path: passes without a look
+/// before each, and a stale look applied in between.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_look_asked_before_a_start_doesnt_make_the_new_vm_gone() {
+    let mut lab = Lab::with("pool-stale-look", 60, false, LONG, 5).await;
+    let b = lab.add_host("second");
+    slots(&lab.dir.join("fake"), 1, 0);
+    slots(&b, 3, 0);
+    lab.r.look_all().await;
+    // A look of the second host, asked now, before anything starts there.
+    let asked = lab.r.hosts[1]
+        .generation
+        .load(std::sync::atomic::Ordering::SeqCst);
+    lab.write("w-1", "worker", "queued").await;
+    lab.r.pass_now().await;
+    let vm = lab.r.agents.values().next().expect("an agent").vm.clone();
+    assert_eq!(lab.host_name(&vm).as_deref(), Some("second"));
+    assert!(lab.r.vm_alive(&vm), "a VM just started counts as running");
+    // The stale look arrives: it lists nothing of ours.
+    let stale = crate::host::Vms {
+        host_max: Some(3),
+        ..Default::default()
+    };
+    lab.r.apply_look(1, asked, Ok(stale));
+    lab.r.pass_now().await;
+    lab.r.pass_now().await;
+    assert!(lab.r.vm_alive(&vm), "a stale look doesn't drop it");
+    assert_eq!(
+        lab.state("w-1"),
+        State::InFlight,
+        "and the ticket isn't blocked"
+    );
+    // A look asked after the start, which does list it, is applied.
+    lab.r.look_all().await;
+    assert!(lab.r.vm_alive(&vm));
+}
