@@ -31,6 +31,8 @@ use crate::work::{Checkout, Pushed};
 
 /// How often the work repo, the instance and GitHub are read.
 const POLL: Duration = Duration::from_secs(60);
+/// How long a look waits to ask again a host that didn't answer.
+const RETRY_LOOK: Duration = Duration::from_secs(10);
 /// How many times a wake is tried quickly, and how long to wait after each
 /// failure; after that, it's said to be failing (`wake_failing`, for the
 /// human to see) and tried every `WAKE_RETRY` seconds, without end.
@@ -186,6 +188,11 @@ enum Event {
     Bus(Vec<Value>),
     Runner(Box<Report>),
     Ask(Ask),
+    /// A host's `jete ls`, from its look task.
+    Look {
+        host: usize,
+        result: Result<Vms, String>,
+    },
 }
 
 /// What regisseur knows of one host, from its last `jete ls`.
@@ -200,11 +207,20 @@ struct Pooled {
     /// Whether the last look at it worked. A failed look is not "the VMs are
     /// gone": nothing is concluded about its agents.
     reachable: bool,
+    /// Whether a look has answered yet, one way or the other. Until then
+    /// nothing is known of the host: it's not asked, and nothing is
+    /// concluded about its agents.
+    looked: bool,
     /// Not in the configuration: only agents recorded on it. Never looked at.
     unlisted: bool,
 }
 
 impl Pooled {
+    /// Whether the host can be asked: it answered its last look, and has answered one.
+    fn usable(&self) -> bool {
+        self.reachable && self.looked
+    }
+
     fn new(host: Host) -> Pooled {
         Pooled {
             host,
@@ -212,6 +228,7 @@ impl Pooled {
             others: 0,
             refused: false,
             reachable: true,
+            looked: false,
             unlisted: false,
         }
     }
@@ -274,6 +291,10 @@ struct Regisseur {
     refreshed: HashMap<String, Instant>,
     bots: HashMap<String, u64>,
     polled: Option<Instant>,
+    /// Passes run, for the tests.
+    passes: usize,
+    /// Asks each host's look task to look now.
+    look_now: Vec<Arc<tokio::sync::Notify>>,
     /// Commits made this pass, to push at its end.
     dirty: bool,
     /// State changes of tickets, for `notify-proposer`: sent at the pass's end.
@@ -440,6 +461,8 @@ pub async fn serve(config: Config, paths: Paths) -> Result<(), String> {
         refreshed: HashMap::new(),
         bots: HashMap::new(),
         polled: None,
+        passes: 0,
+        look_now: Vec::new(),
         dirty: false,
         notices: Default::default(),
         reports,
@@ -449,24 +472,8 @@ pub async fn serve(config: Config, paths: Paths) -> Result<(), String> {
     };
     r.adopt_unlisted();
     eprintln!("regisseur: started, with {} agents", r.agents.len());
-    while let Some(event) = rx.recv().await {
-        match event {
-            Event::Tick => {}
-            Event::Bus(m) => {
-                let last = m.last().and_then(|m| m["id"].as_str()).map(String::from);
-                r.bus(m).await;
-                if let Some(id) = last {
-                    r.handled(&id).await;
-                }
-            }
-            Event::Runner(report) => r.report(*report).await,
-            Event::Ask((req, reply)) => {
-                let answer = r.ask(&req).await;
-                let _ = reply.send(answer);
-            }
-        }
-        r.pass().await;
-    }
+    r.spawn_looks(&tx);
+    while r.step(&mut rx).await {}
     Ok(())
 }
 
@@ -1247,6 +1254,7 @@ impl Regisseur {
                 remote: None,
             });
             p.reachable = false;
+            p.looked = true;
             p.unlisted = true;
             self.hosts.push(p);
             self.event(json!({"event": "host.unlisted", "host": name, "vms": vms,
@@ -1277,24 +1285,37 @@ impl Regisseur {
     /// says nothing: its VMs aren't taken to run, and aren't touched.
     fn vm_alive(&self, vm: &str) -> bool {
         let h = &self.hosts[self.host_index(vm)];
-        h.reachable && h.vms.vm_alive(vm)
+        h.usable() && h.vms.vm_alive(vm)
     }
 
     /// Whether the agent's host can be asked.
     fn reachable(&self, vm: &str) -> bool {
-        self.hosts[self.host_index(vm)].reachable
+        self.hosts[self.host_index(vm)].usable()
+    }
+
+    /// The host of a VM, for a call about it: an error, with no call made,
+    /// while the host can't be asked. The loop never waits on a host that's down.
+    fn up(&self, vm: &str) -> Result<&Host, String> {
+        let h = &self.hosts[self.host_index(vm)];
+        if h.usable() {
+            Ok(&h.host)
+        } else {
+            Err(format!("host {} is unreachable", h.host.name))
+        }
     }
 
     fn mark_stopped(&mut self, vm: &str) {
         let i = self.host_index(vm);
         self.hosts[i].vms.running.remove(vm);
         self.hosts[i].vms.stopped.insert(vm.to_string());
+        self.look_soon(vm);
     }
 
     fn mark_running(&mut self, vm: &str) {
         let i = self.host_index(vm);
         self.hosts[i].vms.stopped.remove(vm);
         self.hosts[i].vms.running.insert(vm.to_string());
+        self.look_soon(vm);
     }
 
     /// Agents whose VMs run on host `i`.
@@ -1310,7 +1331,7 @@ impl Regisseur {
     /// host has none.
     fn host_free(&self, i: usize) -> Option<usize> {
         let h = &self.hosts[i];
-        if !h.reachable {
+        if !h.usable() {
             return Some(0);
         }
         h.vms
@@ -1450,7 +1471,11 @@ impl Regisseur {
             self.tell(vm, Control::Go);
             return;
         }
-        if let Err(e) = self.host_of(vm).vm_stop(vm).await {
+        let stopped = match self.up(vm) {
+            Ok(h) => h.vm_stop(vm).await,
+            Err(e) => Err(e),
+        };
+        if let Err(e) = stopped {
             self.event(json!({"event": "error", "vm": vm, "ticket": a.ticket, "error": format!("parking it: {e}")}));
             self.busy.insert(vm.to_string(), self.clock.instant());
             self.tell(vm, Control::Go);
@@ -1505,20 +1530,22 @@ impl Regisseur {
         let vm = a.vm.as_str();
         // A wake cut short left it running: start again from stopped.
         if self.vm_alive(vm) {
-            self.host_of(vm).vm_stop(vm).await?;
+            self.up(vm)?.vm_stop(vm).await?;
             self.mark_stopped(vm);
         }
-        self.host_of(vm).vm_start(vm, &rules).await?;
+        self.up(vm)?.vm_start(vm, &rules).await?;
         self.mark_running(vm);
         let ready = async {
-            self.host_of(vm)
+            self.up(vm)?
                 .credentials(vm, claude, Some((&app, &scope, read_only)))
                 .await?;
-            self.host_of(vm).attach(vm, &a.role, &config).await
+            self.up(vm)?.attach(vm, &a.role, &config).await
         }
         .await;
         if let Err(e) = ready {
-            if self.host_of(vm).vm_stop(vm).await.is_ok() {
+            if let Ok(h) = self.up(vm)
+                && h.vm_stop(vm).await.is_ok()
+            {
                 self.mark_stopped(vm);
             }
             return Err(e);
@@ -1592,7 +1619,7 @@ impl Regisseur {
             let hi = self.host_index(&vm);
             // Its disk is on its host: if that host can't be asked, it stays
             // parked, and says why as its wake failure.
-            if !self.hosts[hi].reachable {
+            if !self.hosts[hi].usable() {
                 if !self
                     .wake_failing
                     .get(&vm)
@@ -1774,7 +1801,11 @@ impl Regisseur {
                     }
                 }
                 Status::Parked if self.vm_alive(vm) && !self.wakes.iter().any(|v| v == vm) => {
-                    match self.host_of(vm).vm_stop(vm).await {
+                    let stopped = match self.up(vm) {
+                        Ok(h) => h.vm_stop(vm).await,
+                        Err(e) => Err(e),
+                    };
+                    match stopped {
                         Ok(()) => self.mark_stopped(vm),
                         Err(e) => self
                             .event(json!({"event": "error", "vm": vm, "ticket": a.ticket,
@@ -2156,67 +2187,158 @@ impl Regisseur {
 
     // ---- A pass ----
 
-    async fn pass(&mut self) {
+    /// A pass on what the looks last said. Never waits for a look.
+    async fn pass_now(&mut self) {
+        self.passes += 1;
         self.reconcile().await;
         self.notify().await;
     }
 
-    /// Looks at every host (`jete ls --json`). A host that doesn't answer
-    /// counts no free slots, and nothing is concluded about its agents: its
-    /// last look is kept, and the next pass asks again. One event when it
-    /// becomes unreachable and one when it answers again. With one host, a
-    /// failed look is an error event and ends the pass, as it always did
-    /// (false).
-    async fn look(&mut self) -> bool {
-        // All at once: a host that is slow to answer holds up no other.
+    /// A look at every host, then a pass: how the tests step.
+    #[cfg(test)]
+    async fn pass(&mut self) {
+        self.look_all().await;
+        self.pass_now().await;
+    }
+
+    /// One batch of the loop: waits for an event, handles it and every one
+    /// already waiting, then runs one pass if any of them asked for it.
+    /// False when no event can come any more.
+    async fn step(&mut self, rx: &mut mpsc::UnboundedReceiver<Event>) -> bool {
+        let Some(event) = rx.recv().await else {
+            return false;
+        };
+        let mut pass = self.on_event(event).await;
+        while let Ok(event) = rx.try_recv() {
+            pass |= self.on_event(event).await;
+        }
+        if pass {
+            self.pass_now().await;
+        }
+        true
+    }
+
+    /// Handles one event. Whether a pass should follow: not for a read-only
+    /// ask, which is answered from the state as it is.
+    async fn on_event(&mut self, event: Event) -> bool {
+        match event {
+            Event::Tick => true,
+            Event::Bus(m) => {
+                let last = m.last().and_then(|m| m["id"].as_str()).map(String::from);
+                self.bus(m).await;
+                if let Some(id) = last {
+                    self.handled(&id).await;
+                }
+                true
+            }
+            Event::Runner(report) => {
+                self.report(*report).await;
+                true
+            }
+            Event::Ask((req, reply)) => {
+                let read_only = matches!(
+                    req["op"].as_str(),
+                    Some("ls" | "types" | "instance" | "show" | "follow")
+                );
+                let answer = self.ask(&req).await;
+                let _ = reply.send(answer);
+                !read_only
+            }
+            Event::Look { host, result } => {
+                self.apply_look(host, result);
+                true
+            }
+        }
+    }
+
+    /// One task per listed host, which asks `jete ls --json` on its own
+    /// schedule (every `POLL`; sooner after a change here, or while it
+    /// doesn't answer) and sends what it says to the loop. A host that's
+    /// slow holds up nothing else.
+    fn spawn_looks(&mut self, tx: &mpsc::UnboundedSender<Event>) {
+        self.look_now.clear();
+        for (i, h) in self.hosts.iter().enumerate() {
+            let nudge = Arc::new(tokio::sync::Notify::new());
+            self.look_now.push(nudge.clone());
+            if h.unlisted {
+                continue;
+            }
+            let (host, tx) = (h.host.clone(), tx.clone());
+            tokio::spawn(async move {
+                loop {
+                    let result = host.vms().await;
+                    let wait = if result.is_ok() { POLL } else { RETRY_LOOK };
+                    if tx.send(Event::Look { host: i, result }).is_err() {
+                        return;
+                    }
+                    tokio::select! {
+                        _ = tokio::time::sleep(wait) => {}
+                        _ = nudge.notified() => {}
+                    }
+                }
+            });
+        }
+    }
+
+    /// Asks the host of `vm` to look again soon: something changed there.
+    fn look_soon(&self, vm: &str) {
+        if let Some(n) = self.look_now.get(self.host_index(vm)) {
+            n.notify_one();
+        }
+    }
+
+    /// Looks at every listed host at once and applies each answer.
+    #[cfg(test)]
+    async fn look_all(&mut self) {
         let tasks: Vec<_> = self
             .hosts
             .iter()
-            .map(|h| {
-                let (host, unlisted) = (h.host.clone(), h.unlisted);
-                tokio::spawn(async move {
-                    if unlisted {
-                        Err("not in the configuration".to_string())
-                    } else {
-                        host.vms().await
-                    }
-                })
+            .enumerate()
+            .filter(|(_, h)| !h.unlisted)
+            .map(|(i, h)| {
+                let host = h.host.clone();
+                (i, tokio::spawn(async move { host.vms().await }))
             })
             .collect();
-        let mut looks = Vec::new();
-        for t in tasks {
-            looks.push(t.await.unwrap_or_else(|e| Err(format!("looking: {e}"))));
+        for (i, t) in tasks {
+            let look = t.await.unwrap_or_else(|e| Err(format!("looking: {e}")));
+            self.apply_look(i, look);
         }
+    }
+
+    /// What a host's look says. A host that doesn't answer counts no free
+    /// slots, and nothing is concluded about its agents: its last look is
+    /// kept, and the next look asks again. One event when it becomes
+    /// unreachable and one when it answers again. With one host, a failed
+    /// look is an error event, and the passes wait for the next look.
+    fn apply_look(&mut self, i: usize, look: Result<Vms, String>) {
         let listed = self.hosts.iter().filter(|h| !h.unlisted).count();
-        for (i, look) in looks.into_iter().enumerate() {
-            let name = self.hosts[i].host.name.clone();
-            match look {
-                Ok(v) => {
-                    let own = self
-                        .agents
-                        .values()
-                        .filter(|a| self.host_index(&a.vm) == i && v.vm_alive(&a.vm))
-                        .count();
-                    let h = &mut self.hosts[i];
-                    h.others = v.host_running.saturating_sub(own);
-                    h.refused = false;
-                    h.vms = v;
-                    if !h.reachable {
-                        h.reachable = true;
-                        if listed > 1 {
-                            self.event(json!({"event": "host.reachable", "host": name}));
-                        }
+        let name = self.hosts[i].host.name.clone();
+        self.hosts[i].looked = true;
+        match look {
+            Ok(v) => {
+                let own = self
+                    .agents
+                    .values()
+                    .filter(|a| self.host_index(&a.vm) == i && v.vm_alive(&a.vm))
+                    .count();
+                let h = &mut self.hosts[i];
+                h.others = v.host_running.saturating_sub(own);
+                h.refused = false;
+                h.vms = v;
+                if !h.reachable {
+                    h.reachable = true;
+                    if listed > 1 {
+                        self.event(json!({"event": "host.reachable", "host": name}));
                     }
                 }
-                Err(e) => {
-                    let was = std::mem::replace(&mut self.hosts[i].reachable, false);
-                    if listed == 1 {
-                        self.event(json!({"event": "error", "error": format!("listing VMs: {e}")}));
-                        return false;
-                    }
-                    if was {
-                        self.event(json!({"event": "host.unreachable", "host": name, "error": e}));
-                    }
+            }
+            Err(e) => {
+                let was = std::mem::replace(&mut self.hosts[i].reachable, false);
+                if listed == 1 {
+                    self.event(json!({"event": "error", "error": format!("listing VMs: {e}")}));
+                } else if was {
+                    self.event(json!({"event": "host.unreachable", "host": name, "error": e}));
                 }
             }
         }
@@ -2227,7 +2349,6 @@ impl Regisseur {
                 .get(id)
                 .is_some_and(|t| t.as_ref().is_ok_and(|t| t.state == State::Queued))
         });
-        true
     }
 
     async fn reconcile(&mut self) {
@@ -2235,7 +2356,8 @@ impl Regisseur {
             self.polled = Some(self.clock.instant());
             self.poll().await;
         }
-        if !self.look().await {
+        // With one host, nothing is done while it can't be asked.
+        if self.hosts.iter().filter(|h| !h.unlisted).count() == 1 && !self.hosts[0].usable() {
             return;
         }
         if self.instance.is_none() || self.work.is_none() {
@@ -2543,7 +2665,7 @@ impl Regisseur {
             argv.push(format!("{k}={email}"));
         }
         argv.extend(["bash", "-c", lifecycle::UPDATE, "update", &a.workspace].map(String::from));
-        let out = self.host_of(&a.vm).exec(&a.vm, &argv).await?;
+        let out = self.up(&a.vm)?.exec(&a.vm, &argv).await?;
         let result =
             lifecycle::updated(out.code, &String::from_utf8_lossy(&out.stdout), &out.stderr)?;
         if let Some(ag) = self.agents.get_mut(&a.vm) {
@@ -3052,8 +3174,8 @@ impl Regisseur {
         self.event(spawned_event(&vm, &t.id, &role, &repo, &budget));
 
         let prepared = async {
-            self.host_of(&vm).attach(&vm, &role, &config).await?;
-            self.host_of(&vm).credentials(
+            self.up(&vm)?.attach(&vm, &role, &config).await?;
+            self.up(&vm)?.credentials(
 &vm,
                     harness.credentials.iter().any(|c| c == "claude"),
                     Some((&app, &scope, read_only)),
@@ -3070,7 +3192,7 @@ impl Regisseur {
                 .map(|s| s.to_string())
                 .collect();
                 argv.extend(clones.iter().cloned());
-                let out = self.host_of(&vm).exec(&vm, &argv).await?;
+                let out = self.up(&vm)?.exec(&vm, &argv).await?;
                 if out.code != Some(0) {
                     return Err(format!("preparing its clones: {}", out.stderr.trim()));
                 }
@@ -3093,7 +3215,7 @@ impl Regisseur {
             .iter()
             .map(|s| s.to_string())
             .collect();
-            let out = self.host_of(&vm).exec(&vm, &argv).await?;
+            let out = self.up(&vm)?.exec(&vm, &argv).await?;
             if out.code != Some(0) {
                 return Err(format!("preparing its clone: {}", out.stderr.trim()));
             }
@@ -3149,7 +3271,7 @@ impl Regisseur {
         .map(|s| s.to_string())
         .collect();
         argv.extend(names.iter().cloned());
-        let out = self.host_of(vm).exec_with(vm, &argv, Some(tar)).await?;
+        let out = self.up(vm)?.exec_with(vm, &argv, Some(tar)).await?;
         if out.code != Some(0) {
             return Err(format!("copying its skills: {}", out.stderr.trim()));
         }
@@ -3233,6 +3355,7 @@ impl Regisseur {
                 self.event(json!({"event": "error", "vm": a.vm, "error": format!("starting its runner: {e}")}));
             }
             let due = a.status == Status::Active
+                && self.reachable(&a.vm)
                 && self
                     .refreshed
                     .get(&a.vm)
@@ -3246,10 +3369,14 @@ impl Regisseur {
                 // After a restart, barre may have lost the Claude token too
                 // (it keeps credentials in memory, under /run).
                 let (scope, read_only) = self.github_scope(&a.role, &a.repo);
-                match self.host_of(&a.vm).credentials(
-&a.vm, first, Some((&app, &scope, read_only)))
-                    .await
-                {
+                let sent = match self.up(&a.vm) {
+                    Ok(h) => {
+                        h.credentials(&a.vm, first, Some((&app, &scope, read_only)))
+                            .await
+                    }
+                    Err(e) => Err(e),
+                };
+                match sent {
                     Ok(()) => {
                         self.refreshed.insert(a.vm.clone(), self.clock.instant());
                     }
@@ -3308,6 +3435,7 @@ impl Regisseur {
             self.event(json!({"event": "error", "vm": vm, "error": format!("removing it: {e}")}));
             return;
         }
+        self.look_soon(vm);
         self.wait_end(vm, "removed", None);
         let ticket = self.agents.remove(vm).map(|a| a.ticket);
         self.refreshed.remove(vm);
@@ -3487,7 +3615,10 @@ mod tests {
         let clock = Clock::fake();
         let mut r = Regisseur {
             gh: GitHub::fake("app", host.clone()),
-            hosts: vec![Pooled::new(host)],
+            hosts: vec![Pooled {
+                looked: true,
+                ..Pooled::new(host)
+            }],
             store: Store::new(&dir.join("state")).unwrap(),
             instance_repo: Checkout::new("https://github.com/o/i", &dir.join("instance")),
             work: None,
@@ -3520,6 +3651,8 @@ mod tests {
             refreshed: HashMap::new(),
             bots: HashMap::new(),
             polled: None,
+            passes: 0,
+            look_now: Vec::new(),
             dirty: false,
             notices: Default::default(),
             reports,
@@ -3555,7 +3688,10 @@ mod tests {
         let clock = Clock::fake();
         let mut r = Regisseur {
             gh: GitHub::fake("app", host.clone()),
-            hosts: vec![Pooled::new(host)],
+            hosts: vec![Pooled {
+                looked: true,
+                ..Pooled::new(host)
+            }],
             store: Store::new(&dir.join("state")).unwrap(),
             instance_repo: Checkout::new("https://github.com/o/i", &dir.join("instance")),
             work: None,
@@ -3588,6 +3724,8 @@ mod tests {
             refreshed: HashMap::new(),
             bots: HashMap::new(),
             polled: None,
+            passes: 0,
+            look_now: Vec::new(),
             dirty: false,
             notices: Default::default(),
             reports,
@@ -3848,7 +3986,10 @@ mod tests {
         let clock = Clock::fake();
         let mut r = Regisseur {
             gh: GitHub::fake("app", host.clone()),
-            hosts: vec![Pooled::new(host)],
+            hosts: vec![Pooled {
+                looked: true,
+                ..Pooled::new(host)
+            }],
             store: Store::new(&dir.join("state")).unwrap(),
             instance_repo: Checkout::new("https://github.com/o/i", &dir.join("instance")),
             work: None,
@@ -3881,6 +4022,8 @@ mod tests {
             refreshed: HashMap::new(),
             bots: HashMap::new(),
             polled: None,
+            passes: 0,
+            look_now: Vec::new(),
             dirty: false,
             notices: Default::default(),
             reports,
