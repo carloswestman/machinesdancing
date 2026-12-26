@@ -207,8 +207,10 @@ test("every finished row has the same lines, says 1 turn, and shows a pull reque
 });
 
 test("the timeline tells moments by one rule: min ago, clock, day and time; a day header only for an earlier day", () => {
-  const now = Date.now();
+  // A fixed now, 12:00 UTC, so the rows' days never depend on when the test runs.
+  const now = Date.UTC(2026, 11, 20, 12, 0);
   const html = render("timeline", {
+    now,
     events: [
       { id: "a", at: new Date(now - 2 * 86_400_000).toISOString(), event: "error", error: "old" },
       { id: "b", at: new Date(now - 3 * 3_600_000).toISOString(), event: "error", error: "hours" },
