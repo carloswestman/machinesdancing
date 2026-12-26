@@ -68,7 +68,13 @@ pub fn response(app: &App, sources: Vec<Source>, cursor: Cursor, event_id: Event
     let (tx, mut rx) = mpsc::channel::<Item>(256);
     let cursor = Arc::new(Mutex::new(cursor));
     for source in sources {
-        tokio::spawn(pump(source, cursor.clone(), tx.clone(), app.retry));
+        let state: Arc<Mutex<Option<bool>>> = Arc::default();
+        // Regisseur's and mime's state follows their calls too; barre's stays
+        // the follow's, per host.
+        if source.name != "barre" {
+            tokio::spawn(watch_health(&source, state.clone(), tx.clone()));
+        }
+        tokio::spawn(pump(source, state, cursor.clone(), tx.clone(), app.retry));
     }
     drop(tx);
     // What the browser waits before it reconnects.
@@ -127,8 +133,64 @@ pub fn response(app: &App, sources: Vec<Source>, cursor: Cursor, event_id: Event
 }
 
 /// Keeps one source's lines coming, until the stream's reader is gone.
-async fn pump(source: Source, cursor: Arc<Mutex<Cursor>>, tx: mpsc::Sender<Item>, retry: Duration) {
-    let mut up: Option<bool> = None;
+/// Sends a status if it differs from the last one sent for the source.
+async fn report(
+    state: &Mutex<Option<bool>>,
+    source: &Source,
+    tx: &mpsc::Sender<Item>,
+    error: Option<String>,
+) -> bool {
+    {
+        let mut s = state.lock().unwrap();
+        if *s == Some(error.is_none()) {
+            return true;
+        }
+        *s = Some(error.is_none());
+    }
+    let item = Item::Status {
+        source: source.name,
+        host: source.host.clone(),
+        error,
+    };
+    tx.send(item).await.is_ok()
+}
+
+/// Says when the tool stops answering or answers again, whichever call it was.
+fn watch_health(
+    source: &Source,
+    state: Arc<Mutex<Option<bool>>>,
+    tx: mpsc::Sender<Item>,
+) -> impl Future<Output = ()> + Send + use<> {
+    let mut rx = source.upstream.health.watch();
+    let probe = Source {
+        name: source.name,
+        key: source.key.clone(),
+        host: source.host.clone(),
+        upstream: source.upstream.clone(),
+        request: Box::new(|_| Value::Null),
+        keep: None,
+    };
+    async move {
+        loop {
+            tokio::select! {
+                r = rx.changed() => if r.is_err() { return },
+                _ = tx.closed() => return,
+            }
+            let error = rx.borrow_and_update().clone().map(|(_, e)| e);
+            if !report(&state, &probe, &tx, error).await {
+                return;
+            }
+        }
+    }
+}
+
+async fn pump(
+    source: Source,
+    state: Arc<Mutex<Option<bool>>>,
+    cursor: Arc<Mutex<Cursor>>,
+    tx: mpsc::Sender<Item>,
+    retry: Duration,
+) {
     let mut wait = retry;
     loop {
         let after = cursor.lock().unwrap().get(&source.key).cloned();
@@ -136,16 +198,8 @@ async fn pump(source: Source, cursor: Arc<Mutex<Cursor>>, tx: mpsc::Sender<Item>
         let error = match source.upstream.open(&request).await {
             Ok(mut opened) => {
                 wait = retry;
-                if up != Some(true) {
-                    up = Some(true);
-                    let item = Item::Status {
-                        source: source.name,
-                        host: source.host.clone(),
-                        error: None,
-                    };
-                    if tx.send(item).await.is_err() {
-                        return;
-                    }
+                if !report(&state, &source, &tx, None).await {
+                    return;
                 }
                 loop {
                     let line = tokio::select! {
@@ -182,16 +236,8 @@ async fn pump(source: Source, cursor: Arc<Mutex<Cursor>>, tx: mpsc::Sender<Item>
                 | crate::upstream::Error::Protocol(m) => m,
             },
         };
-        if up != Some(false) {
-            up = Some(false);
-            let item = Item::Status {
-                source: source.name,
-                host: source.host.clone(),
-                error: Some(error),
-            };
-            if tx.send(item).await.is_err() {
-                return;
-            }
+        if !report(&state, &source, &tx, Some(error)).await {
+            return;
         }
         tokio::select! {
             _ = tokio::time::sleep(wait) => {}

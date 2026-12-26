@@ -3,7 +3,7 @@
 
 use std::io;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
@@ -22,26 +22,43 @@ pub const HOST_FIELD: &str = "pool_host";
 
 /// Whether a tool could be reached at its last try, shared by every clone
 /// of its [`Upstream`].
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Health {
-    down: Mutex<Option<(i64, String)>>,
+    down: tokio::sync::watch::Sender<Option<(i64, String)>>,
+}
+
+impl Default for Health {
+    fn default() -> Health {
+        Health {
+            down: tokio::sync::watch::channel(None).0,
+        }
+    }
 }
 
 impl Health {
     fn up(&self) {
-        *self.down.lock().unwrap() = None;
+        self.down.send_if_modified(|d| d.take().is_some());
     }
 
     fn down(&self, error: &str) {
-        let mut d = self.down.lock().unwrap();
-        if d.is_none() {
-            *d = Some((now_ms(), error.to_string()));
-        }
+        self.down.send_if_modified(|d| {
+            if d.is_none() {
+                *d = Some((now_ms(), error.to_string()));
+                true
+            } else {
+                false
+            }
+        });
     }
 
     /// When it went unreachable (ms) and why, if it is.
     pub fn unreachable(&self) -> Option<(i64, String)> {
-        self.down.lock().unwrap().clone()
+        self.down.borrow().clone()
+    }
+
+    /// A receiver that wakes when it goes unreachable or comes back.
+    pub fn watch(&self) -> tokio::sync::watch::Receiver<Option<(i64, String)>> {
+        self.down.subscribe()
     }
 }
 
@@ -62,6 +79,8 @@ pub struct Upstream {
     /// The pool host this is barre of, to tag its lines with.
     tag: Option<String>,
     pub health: Arc<Health>,
+    /// How long a reply may take.
+    reply: Duration,
 }
 
 #[derive(Debug)]
@@ -93,6 +112,7 @@ impl Lines {
                 Ok(None)
             }
             Ok(Some(line)) => {
+                self.health.up();
                 let mut v: Value = serde_json::from_slice(&line)
                     .map_err(|e| Error::Protocol(format!("not JSON: {e}")))?;
                 if let Some(t) = &self.tag
@@ -118,7 +138,14 @@ impl Upstream {
             remote: false,
             tag: None,
             health: Arc::default(),
+            reply: REPLY,
         }
+    }
+
+    /// The same, waiting `reply` for an answer rather than the usual.
+    pub fn with_reply_timeout(mut self, reply: Duration) -> Upstream {
+        self.reply = reply;
+        self
     }
 
     /// `tool`'s viewer on another host: a socket too, the forwarder's
@@ -185,7 +212,7 @@ impl Upstream {
         if let Err(e) = lines.write.write_all(&line).await {
             return Err(Error::Unavailable(format!("{}: {e}", self.tool)));
         }
-        let reply = tokio::time::timeout(REPLY, lines.next())
+        let reply = tokio::time::timeout(self.reply, lines.next())
             .await
             .map_err(|_| Error::Unavailable(format!("{} didn't answer in time", self.tool)))??;
         let Some(mut reply) = reply else {
