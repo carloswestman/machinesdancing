@@ -1,9 +1,12 @@
 //! The web app against two hosts' barre (docs/design/pool.md, "barre, the
 //! images and the web app"): the home host's viewer socket and another
-//! host's, reached through `ssh`, which here is a script that runs the real
-//! `barre viewer-proxy` code against a second test barre's socket. The test
-//! binary is the proxy when `MD_FAKE_SSH_PROXY` is set (see `proxy_main`), so
-//! nothing here names a path from the machine that built it.
+//! host's, which is a socket too: the forwarder's (`barre-remote@.socket`).
+//! Here a stand-in for the forwarder listens on it and passes each
+//! connection to a second test barre's socket through the real
+//! `barre viewer-proxy` code. The host test at the end runs the forwarder's
+//! own `ssh` under `systemd-run`, with the unit's sandbox, to a test sshd.
+//! The test binary is the proxy when `MD_FAKE_SSH_PROXY` is set (see
+//! `proxy_main`), so nothing here names a path from the machine that built it.
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -20,7 +23,7 @@ use webapp::App;
 use webapp::barres::Barres;
 use webapp::guard::Guard;
 use webapp::session::Sessions;
-use webapp::upstream::{Ssh, Upstream};
+use webapp::upstream::Upstream;
 
 // ---- The test binary as `barre viewer-proxy` ----
 
@@ -73,35 +76,51 @@ async fn barre(dir: &Path) -> (Log, PathBuf) {
     (log, path)
 }
 
-fn script(path: &Path, text: &str) {
-    let aside = path.with_extension("new");
-    std::fs::write(&aside, text).unwrap();
-    std::fs::set_permissions(&aside, std::fs::Permissions::from_mode(0o755)).unwrap();
-    std::fs::rename(&aside, path).unwrap();
+/// A stand-in for the forwarder: a socket at `path` whose every connection
+/// is passed to the viewer socket `to`, as the forwarder's ssh passes it to
+/// `barre viewer-proxy` on the far host. Stopping it removes the socket and
+/// ends the connections, as the forwarder's socket going does.
+struct Forwarder {
+    path: PathBuf,
+    to: PathBuf,
+    task: Option<tokio::task::JoinHandle<()>>,
 }
 
-/// An `ssh` that ignores its options and runs the proxy for `socket`. It
-/// notes its pid in `dir/pids`, and fails to connect (exit 255, as ssh does)
-/// while `dir/down` exists.
-fn fake_ssh(dir: &Path, socket: &Path) -> PathBuf {
-    let path = dir.join("ssh");
-    script(
-        &path,
-        &format!(
-            r#"#!/bin/sh
-if [ -e {d}/down ]; then
-  echo "ssh: connect to host far port 22: Connection refused" >&2
-  exit 255
-fi
-echo $$ >> {d}/pids
-MD_FAKE_SSH_PROXY={s} exec {exe}
-"#,
-            d = dir.display(),
-            s = socket.display(),
-            exe = std::env::current_exe().unwrap().display()
-        ),
-    );
-    path
+impl Forwarder {
+    fn start(path: PathBuf, to: PathBuf) -> Forwarder {
+        let mut f = Forwarder {
+            path,
+            to,
+            task: None,
+        };
+        f.up();
+        f
+    }
+
+    fn up(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+        let listener = UnixListener::bind(&self.path).unwrap();
+        let to = self.to.clone();
+        self.task = Some(tokio::spawn(async move {
+            // Dropped with the task: the connections end when it is aborted.
+            let mut conns = tokio::task::JoinSet::new();
+            loop {
+                let (stream, _) = listener.accept().await.unwrap();
+                let to = to.clone();
+                conns.spawn(async move {
+                    let (r, w) = stream.into_split();
+                    let _ = barre::viewer_proxy::proxy(&to, r, w).await;
+                });
+            }
+        }));
+    }
+
+    fn down(&mut self) {
+        if let Some(t) = self.task.take() {
+            t.abort();
+        }
+        let _ = std::fs::remove_file(&self.path);
+    }
 }
 
 /// A regisseur that lists two tickets' agents, one on each host, and holds
@@ -147,19 +166,19 @@ fn fake_tools(dir: &Path) -> (PathBuf, PathBuf) {
 
 struct Pool {
     addr: String,
-    dir: PathBuf,
     home: Log,
     far: Log,
+    forwarder: Option<Forwarder>,
 }
 
-/// The app over a home barre and a far one behind the fake ssh, with the
+/// The app over a home barre and a far one behind a stand-in forwarder, with the
 /// metrics' readers running, as `webapp serve` has them.
 async fn start(name: &str) -> Pool {
     let dir = lab(name);
     let (home, home_sock) = barre(&dir.join("home")).await;
     let (far, far_sock) = barre(&dir.join("far")).await;
     let (reg, mime) = fake_tools(&dir);
-    let ssh = fake_ssh(&dir, &far_sock);
+    let forwarder = Forwarder::start(dir.join("far-forwarder.sock"), far_sock);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let app = Arc::new(App {
@@ -169,16 +188,7 @@ async fn start(name: &str) -> Pool {
             ("home".into(), Upstream::new("barre", home_sock)),
             (
                 "far".into(),
-                Upstream::over_ssh(
-                    "barre",
-                    Ssh {
-                        program: ssh.display().to_string(),
-                        dest: "webapp@far".into(),
-                        key: None,
-                        known_hosts: None,
-                        control_dir: None,
-                    },
-                ),
+                Upstream::remote("barre", forwarder.path.clone()),
             ),
         ]),
         sessions: Sessions::new(webapp::session::TTL),
@@ -189,9 +199,9 @@ async fn start(name: &str) -> Pool {
     tokio::spawn(webapp::serve(listener, app));
     let p = Pool {
         addr: addr.to_string(),
-        dir,
         home,
         far,
+        forwarder: Some(forwarder),
     };
     // A stream shows a VM's lines once the metrics have folded regisseur's
     // record of it (web-app.md, "The gap"): wait for that.
@@ -254,16 +264,6 @@ impl Pool {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         panic!("the far host never became reachable={reachable}");
-    }
-
-    fn kill_ssh(&self) {
-        let pids = std::fs::read_to_string(self.dir.join("pids")).unwrap_or_default();
-        for pid in pids.lines().filter_map(|p| p.parse::<i32>().ok()) {
-            if let Some(pid) = rustix::process::Pid::from_raw(pid) {
-                let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
-            }
-        }
-        std::fs::write(self.dir.join("pids"), "").unwrap();
     }
 }
 
@@ -383,8 +383,8 @@ async fn egress_per_vm_finds_a_vm_on_the_second_host() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn losing_the_far_host_marks_it_and_the_home_hosts_lines_go_on() {
-    let p = start("kill").await;
+async fn stopping_the_forwarder_marks_the_far_host_and_starting_it_brings_it_back() {
+    let mut p = start("kill").await;
     (p.home)(connect_line("aaaaaaa1", "one.io"));
     (p.far)(connect_line("bbbbbbb2", "two.io"));
     let mut ev = p.stream("/api/stream").await;
@@ -398,9 +398,9 @@ async fn losing_the_far_host_marks_it_and_the_home_hosts_lines_go_on() {
     let up = p.far_barre_is(true).await;
     assert!(up["since"].is_null());
 
-    // The link goes, and the host can't be reached again.
-    std::fs::write(p.dir.join("down"), "").unwrap();
-    p.kill_ssh();
+    // The forwarder goes (its ssh would fail the same way), and the host
+    // can't be reached.
+    p.forwarder.as_mut().unwrap().down();
     let down = p.far_barre_is(false).await;
     assert!(
         down["since"].is_string(),
@@ -437,7 +437,7 @@ async fn losing_the_far_host_marks_it_and_the_home_hosts_lines_go_on() {
 
     // It comes back: the lines it made meanwhile arrive, and it is reachable.
     (p.far)(connect_line("bbbbbbb2", "four.io"));
-    std::fs::remove_file(p.dir.join("down")).unwrap();
+    p.forwarder.as_mut().unwrap().up();
     let e = next_barre(&mut ev, "far line after reconnect").await;
     assert_eq!(
         (
@@ -469,9 +469,9 @@ async fn one_host_is_as_it_was() {
     home(connect_line("aaaaaaa1", "one.io"));
     let p = Pool {
         addr: addr.to_string(),
-        dir,
         home,
         far: Arc::new(|_| {}),
+        forwarder: None,
     };
     let (_, r) = p.get("/api/egress").await;
     assert_eq!(r["lines"].as_array().unwrap().len(), 1);
@@ -483,13 +483,20 @@ async fn one_host_is_as_it_was() {
     assert!(ls["slots"]["hosts"][0].get("barre").is_none());
 }
 
-// ---- Against a real sshd ----
+// ---- The forwarder's ssh, against a real sshd ----
 //
 // An unprivileged `sshd` on a high port, as the current user, whose one
 // authorized key forces the command `barre viewer-proxy` (here this test
 // binary, which is the proxy when `MD_FAKE_SSH_PROXY` is set), with `restrict`
-// as the pool role writes it. Run where sshd, ssh and ssh-keygen are (the
-// host); elsewhere it says so and passes, unless MD_REQUIRE_SSHD=1.
+// as the pool role writes it. The forwarder's `ssh` (the options of
+// `barre-remote-HOST@.service`) runs under `systemd-run` with that unit's
+// sandbox properties, to the host by *name* (`localhost`, resolved by ssh
+// when it connects, as the sandbox has no IP filter). Run where sshd, ssh,
+// ssh-keygen and a running systemd are (the host); elsewhere it says so and
+// passes, unless MD_REQUIRE_SSHD=1.
+
+/// The unit's sandbox, the file the pool role's service template includes.
+const SANDBOX: &str = include_str!("../../../ansible/roles/pool/files/barre-remote-sandbox.conf");
 
 fn tool(name: &str) -> Option<PathBuf> {
     [
@@ -506,10 +513,13 @@ fn tool(name: &str) -> Option<PathBuf> {
 }
 
 fn have_sshd() -> bool {
-    let missing: Vec<&str> = ["sshd", "ssh", "ssh-keygen"]
+    let mut missing: Vec<&str> = ["sshd", "ssh", "ssh-keygen", "systemd-run"]
         .into_iter()
         .filter(|t| tool(t).is_none())
         .collect();
+    if !Path::new("/run/systemd/system").exists() {
+        missing.push("a running systemd");
+    }
     if missing.is_empty() {
         return true;
     }
@@ -525,9 +535,6 @@ struct Sshd {
     dir: PathBuf,
     port: u16,
     child: std::process::Child,
-    /// Marks the sessions this sshd's forced command starts, so they can be
-    /// found by it among the host's other processes.
-    marker: String,
 }
 
 impl Sshd {
@@ -543,15 +550,12 @@ impl Sshd {
                 .unwrap();
             assert!(s.success());
         }
-        // A marker unique to this run, in the proxy's environment, for
-        // finding its processes.
-        let marker = format!("md-pool-test-{}-{name}", std::process::id());
         let exe = std::env::current_exe().unwrap();
         let public = std::fs::read_to_string(dir.join("client.pub")).unwrap();
         std::fs::write(
             dir.join("authorized_keys"),
             format!(
-                "restrict,command=\"MD_POOL_MARKER={marker} MD_FAKE_SSH_PROXY={} {}\" {public}",
+                "restrict,command=\"MD_FAKE_SSH_PROXY={} {}\" {public}",
                 socket.display(),
                 exe.display()
             ),
@@ -591,67 +595,96 @@ impl Sshd {
             assert!(std::time::Instant::now() < until, "sshd didn't listen");
             std::thread::sleep(Duration::from_millis(50));
         }
-        Sshd {
-            dir,
-            port,
-            child,
-            marker,
-        }
+        Sshd { dir, port, child }
     }
 
-    /// Pinned: this sshd's own host key, or `other`'s to see a refusal.
-    fn upstream(&self, pinned: &str) -> Upstream {
+    /// The forwarder's ssh, to `name`, with `pinned`'s host key (this sshd's
+    /// own, or `other`'s to see a refusal), under systemd-run with the unit's
+    /// sandbox. It sends `request` and returns the first line of the reply
+    /// (`None` if there was none), with what systemd-run and ssh said on
+    /// standard error.
+    fn forward(&self, name: &str, pinned: &str, request: &Value) -> (Option<Value>, String) {
+        use std::io::{BufRead, Write};
+        use std::process::{Command, Stdio};
         let key = std::fs::read_to_string(self.dir.join(format!("{pinned}.pub"))).unwrap();
         let known = self.dir.join(format!("known_hosts_{pinned}"));
-        std::fs::write(
-            &known,
-            format!("[127.0.0.1]:{} {}\n", self.port, key.trim()),
-        )
-        .unwrap();
-        // A control socket each: a connection pinned to one host key must not serve the other.
-        let control = self.dir.join(format!("ctl-{pinned}"));
-        std::fs::create_dir_all(&control).unwrap();
-        let user = String::from_utf8(
-            std::process::Command::new("id")
-                .arg("-un")
-                .output()
-                .unwrap()
-                .stdout,
-        )
-        .unwrap();
-        Upstream::over_ssh(
-            "barre",
-            Ssh {
-                program: tool("ssh").unwrap().display().to_string(),
-                dest: format!("ssh://{}@127.0.0.1:{}", user.trim(), self.port),
-                key: Some(self.dir.join("client")),
-                known_hosts: Some(known),
-                control_dir: Some(control),
-            },
-        )
-        .tagged("far")
-    }
-
-    /// The proxies this run's sshd started that are still there.
-    fn proxies(&self) -> usize {
-        // The marker is in each proxy's environment.
-        let mut n = 0;
-        if let Ok(rd) = std::fs::read_dir("/proc") {
-            for e in rd.flatten() {
-                if e.file_name()
-                    .to_string_lossy()
-                    .bytes()
-                    .all(|b| b.is_ascii_digit())
-                    && let Ok(env) = std::fs::read(e.path().join("environ"))
-                    && env
-                        .split(|b| *b == 0)
-                        .any(|kv| kv == format!("MD_POOL_MARKER={}", self.marker).as_bytes())
-                {
-                    n += 1;
-                }
-            }
+        // By name, as the pool role writes known_hosts (a port makes the [name]:port form).
+        std::fs::write(&known, format!("[{name}]:{} {}\n", self.port, key.trim())).unwrap();
+        let user = String::from_utf8(Command::new("id").arg("-un").output().unwrap().stdout)
+            .unwrap()
+            .trim()
+            .to_string();
+        // The unit's own manager is the system's: root's, or through
+        // `sudo -n` if that works. Otherwise the user's, which can't set the
+        // capability properties (it has none to drop; the system unit applies them).
+        let root = rustix::process::getuid().as_raw() == 0;
+        let sudo = !root
+            && Command::new("sudo")
+                .args(["-n", "true"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success());
+        let mut cmd = if sudo {
+            let mut c = Command::new("sudo");
+            c.args(["-n"]).arg(tool("systemd-run").unwrap());
+            c
+        } else {
+            Command::new(tool("systemd-run").unwrap())
+        };
+        if !root && !sudo {
+            cmd.arg("--user");
         }
-        n
+        cmd.args(["--pipe", "--wait", "--collect"]);
+        if sudo {
+            cmd.arg("-p").arg(format!("User={user}"));
+        }
+        let user_manager = !root && !sudo;
+        for line in SANDBOX.lines().map(str::trim) {
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if user_manager
+                && (line.starts_with("CapabilityBoundingSet=")
+                    || line.starts_with("AmbientCapabilities="))
+            {
+                continue;
+            }
+            cmd.arg("-p").arg(line);
+        }
+        let ssh = tool("ssh").unwrap();
+        cmd.arg(ssh)
+            .args(["-T", "-F", "/dev/null"])
+            .args(["-o", "BatchMode=yes"])
+            .arg("-o")
+            .arg(format!("UserKnownHostsFile={}", known.display()))
+            .args(["-o", "GlobalKnownHostsFile=/dev/null"])
+            .args(["-o", "StrictHostKeyChecking=yes"])
+            .args(["-o", "IdentitiesOnly=yes"])
+            .arg("-i")
+            .arg(self.dir.join("client"))
+            .args(["-o", "ConnectTimeout=5"])
+            .args(["-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3"])
+            .args(["-p", &self.port.to_string()])
+            .arg(format!("{user}@{name}"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = cmd.spawn().unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let _ = writeln!(stdin, "{request}");
+        let mut reply = String::new();
+        let n = std::io::BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut reply)
+            .unwrap_or(0);
+        drop(stdin);
+        let _ = child.kill();
+        let mut said = String::new();
+        if let Some(mut e) = child.stderr.take() {
+            let _ = std::io::Read::read_to_string(&mut e, &mut said);
+        }
+        let _ = child.wait();
+        ((n > 0).then(|| serde_json::from_str(&reply).unwrap()), said)
     }
 }
 
@@ -666,7 +699,7 @@ impl Drop for Sshd {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn over_a_real_sshd_the_forced_proxy_serves_the_viewer_and_a_wrong_host_key_is_refused() {
+async fn the_forwarders_ssh_under_its_sandbox_reaches_the_viewer_by_name_and_pins_the_host_key() {
     if !have_sshd() {
         return;
     }
@@ -674,46 +707,23 @@ async fn over_a_real_sshd_the_forced_proxy_serves_the_viewer_and_a_wrong_host_ke
     let (log, socket) = barre(&dir).await;
     log(connect_line("bbbbbbb2", "two.io"));
     let sshd = Sshd::start("sshd-viewer", &socket);
-    let up = sshd.upstream("host");
 
-    // A request and its reply, tagged.
-    let r = up
-        .call(&json!({"op": "recent"}))
-        .await
-        .expect("recent over ssh");
+    // By name, resolved when ssh connects: a viewer answer.
+    let name = "localhost";
+    let (r, said) =
+        tokio::task::block_in_place(|| sshd.forward(name, "host", &json!({"op": "recent"})));
+    let r = r.unwrap_or_else(|| panic!("a reply through the forwarder's ssh; it said: {said}"));
+    assert_eq!(r["ok"], true, "{r}");
     assert_eq!(r["lines"][0]["name"], "two.io");
-    assert_eq!(r["lines"][0]["pool_host"], "far");
-    // What the socket refuses stays refused, and is no outage.
-    let e = up.call(&json!({"op": "allow"})).await.unwrap_err();
-    assert!(matches!(e, webapp::upstream::Error::Refused(_)), "{e:?}");
-    assert!(up.health.unreachable().is_none());
 
-    // A follow is a session that stays: it gets the next line, and goes with
-    // the connection's drop.
-    let mut open = up.open(&json!({"op": "follow"})).await.unwrap();
-    assert!(sshd.proxies() >= 1, "the session's proxy runs");
-    log(connect_line("bbbbbbb2", "three.io"));
-    let line = tokio::time::timeout(Duration::from_secs(10), open.lines.next())
-        .await
-        .unwrap()
-        .unwrap()
-        .unwrap();
-    assert_eq!(line["name"], "three.io");
-    drop(open);
-    for _ in 0..100 {
-        if sshd.proxies() == 0 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    assert_eq!(sshd.proxies(), 0, "dropping the follow ends its proxy");
+    // What the viewer refuses stays refused, through the same path.
+    let (r, said) =
+        tokio::task::block_in_place(|| sshd.forward(name, "host", &json!({"op": "allow"})));
+    let r = r.unwrap_or_else(|| panic!("a refusal is still a reply; ssh said: {said}"));
+    assert_eq!(r["ok"], false, "{r}");
 
-    // The pinned key is another host's: no trust on first use, no connection.
-    let wrong = sshd.upstream("other");
-    let e = wrong.call(&json!({"op": "recent"})).await.unwrap_err();
-    assert!(
-        matches!(e, webapp::upstream::Error::Unavailable(_)),
-        "{e:?}"
-    );
-    assert!(wrong.health.unreachable().is_some());
+    // The pinned key is another's: no trust on first use, no reply.
+    let wrong =
+        tokio::task::block_in_place(|| sshd.forward(name, "other", &json!({"op": "recent"})));
+    assert!(wrong.0.is_none(), "a wrong host key is refused: {wrong:?}");
 }

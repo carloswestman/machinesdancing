@@ -5,7 +5,9 @@
 #                      sudo (the same sudoers file as the home host)
 #   webapp             home -> remote, as user `webapp`: a forced command,
 #                      `barre viewer-proxy`, the web app's read of that host's
-#                      barre viewer socket
+#                      barre viewer socket. The key is `barre-remote`'s, on
+#                      the home host: its forwarder units run the ssh, and
+#                      the web app, which holds no key, reads their sockets
 #   agent-credentials  home (root) -> remote, as user `agent-credentials`:
 #                      a forced command, `barre credential-serve`
 #   mime-relay         remote -> home, as user `mime-relay`: a forced command
@@ -70,7 +72,7 @@
         group: root
         mode: "0755"
 
-    - name: Make the keys regisseur, root and the web app use
+    - name: Make the keys regisseur, root and the web app's forwarder use
       when: md_is_home
       ansible.builtin.command:
         cmd: "ssh-keygen -q -t ed25519 -N '' -C '{{ item }}@{{ inventory_hostname }}' -f {{ pool_ssh_dir }}/{{ item }}"
@@ -78,7 +80,7 @@
       loop: [regisseur, agent-credentials, webapp]
 
     # Made by root. regisseur's is handed to regisseur by the regisseur role,
-    # and the web app's to the webapp user by the webapp role, once the users
+    # and the `webapp` key to barre-remote by forwarders.yml, once the users
     # exist: each private key is its user's alone.
     - name: Keep root's key for root
       when: md_is_home
@@ -87,6 +89,10 @@
         owner: root
         group: root
         mode: "0600"
+
+    - name: Make the forwarders, their user and their key, for the remote hosts' barre
+      when: md_is_home
+      ansible.builtin.include_tasks: forwarders.yml
 
     - name: Make each remote host's relay keys, one per instance, there
       when: md_is_home

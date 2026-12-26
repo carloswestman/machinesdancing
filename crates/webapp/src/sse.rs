@@ -197,7 +197,7 @@ async fn pump(source: Source, cursor: Arc<Mutex<Cursor>>, tx: mpsc::Sender<Item>
             _ = tokio::time::sleep(wait) => {}
             _ = tx.closed() => return,
         }
-        // Another host's barre costs an SSH connection each time: back off
+        // Another host's barre costs an ssh connection each time (its forwarder's): back off
         // while it can't be reached, and start again when it can.
         if source.upstream.is_remote() {
             wait = backoff(wait, retry);
