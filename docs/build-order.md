@@ -3,13 +3,13 @@
 What we build, in what order, and where each step stands. [architecture.md](architecture.md) says
 what the pieces are; this says when they come.
 
-**In short:** everything for one team on one host is built and in daily use: agents in their own
+**In short:** everything for one owner's machines is built and in daily use: agents in their own
 µVMs, egress by name with credentials added outside the VM, the message bus, the control plane
-taking tickets to merged pull requests, the web app, a lead that proposes tickets, parking, and
-releases a stranger can install. Next: the control plane's loop made simpler and sturdier, then a
-pool of hosts and several teams on one platform; after that, more agent programs and models on
-your own hardware. The table below is the detailed record: each step, and the milestone that
-showed it working.
+taking tickets to merged pull requests, the web app, a lead that proposes tickets, parking,
+releases a stranger can install, several instances side by side, and a pool of two hosts. Next:
+models on your own hardware. The table below is the detailed record: each step, and the milestone
+that showed it working. [What's next](#whats-next) is the one place for what isn't built yet:
+ranked when it's decided, and otherwise an idea with the need that would make it worth building.
 
 The aim is a thin end-to-end slice early (one worker, one ticket, one pull request), then widening.
 The first real work is on this repo: machinesdancing is built with machinesdancing, as soon as it
@@ -29,47 +29,55 @@ harness can work on other repos later ([instances.md](design/instances.md)).
 | 9. Widening | More rules, more harness adapters (OpenCode first), the Jira connector, a skills disk, jete's daemon and speed (snapshots, a warm pool) when spawning on demand needs them. | Not started. |
 | 10. The lead | Tickets written and queued from the web app; notes to a running agent; then a `lead` role the human works with there, which proposes tickets as drafts and reviews pull requests with evidence, all as drafts the human acts on. | Done: L1 to L4, by 3 December 2026 ([milestones](design/lead.md#milestones)). L1: tickets written, edited and queued from the web app (#99, #101). L2: notes to a running agent, and its replies (#104, #105). L3: proposed tickets as drafts (#106), the `lead` role in regisseur (#112), and the Lead tab (#115). L4: a headless Chromium in the guest image (#117), and the lead's proposed reviews (#118). Since then: the lead approves only a change that leaves things better, not one that merely meets its done-when (#121); the Graph names and draws a lead right, live and in replay (#122, #123); the Lead tab says which slot the lead holds (#124). Designed in [lead.md](design/lead.md). |
 | 11. Parking | An agent's VM stops while it waits, keeping its disk, and boots again when a message comes; slots count running VMs. The ability in jete, barre and regisseur; when to park is the instance's policy. | Done: K1, on hemlock, on 17 December 2026 ([milestone](design/parking.md#milestone)). Built: `jete stop`/`start` and `barre-vm stop`/`start` (#136), regisseur's parked state, handshakes, policy, wake order, making room and reconcile (#139, #141), and the web app's view of it (#143). On a throwaway ticket, failures on purpose: parked a minute after review and woken 4 s after the review was seen, in the same session; a wake cut short and a park cut short (the VM stopped mid-turn) both came back; with one slot, an idle agent was parked to make room; with the policy removed, a parked agent still woke; with barre down, three tries then `wake-failed`, the slot freed (since #146, never given up: shown, and tried every 5 minutes). The instance parks workers after 10 minutes in review or on a question. Not drilled: a real reboot, and the disk floor (both unit-tested). |
+| 12. Several instances | One regisseur and one mime per instance on one host, the host's slots kept by jete, one web app with an instance picker, the Instance tab. | Done: P0, on 24 December 2026 ([instances.md](design/instances.md#two-instances-on-one-host)). Built: mime and regisseur per instance (#186, #189, #191), the web app's picker and per-instance routes (#192, #194), host slots in jete and one slot count for all the work (#188, #198), the Instance tab (#199), `drill-instances` (#197). Drilled with two instances on one host: separation (a send to another instance's VM refused), each agent with its own instance's token, a restart of one regisseur leaving the other's agents running. |
+| 13. The pool | A second host: regisseur places agents by free slots and reaches the other host over SSH; credentials minted on the home host; agents' messages through a mime relay; the web app reads every host's barre through a forwarder unit. | Done: P1, on 26 December 2026 ([pool.md](design/pool.md#p1-in-detail-a-second-host)). Built: the list of hosts and placement (#202), the mime relay (#201), the SSH transport and credentials (#205), every host's barre in the web app (#209, then #219), and the fixes the drill found: the Ansible facts (#216), a loop that waited on a down host (#221, #225), the health indicator (#222), a removal waiting on a down host (#220). Drilled on two hosts: a ticket placed on the second host by free slots, its VM, relay, credentials (through sudo) and egress there; parked and woken there; its egress in the web app; the link to it cut for 2.5 minutes mid-turn: the host unreachable and back, its agent kept, the cut turn ended and redone once, and the web app answering within 0.13 s throughout. |
 
 Steps 3 and 4 finish together: step 3 is done when a real task, from a ticket written as for a
 person, ends in a pull request that the human reviews and merges. That needs step 4.
 
-## Designed, not built
+## What's next
 
-The steps above are built. The design docs describe more than that; this is all of it, so "what's
-left" has one place to look. Not all of it will be built: each waits for a need.
+The one place for what isn't built. **Next** is decided and ranked. **Ideas** wait for the need
+in their last column. Nothing here is a promise: an idea is built when its trigger shows in real
+use, or when it's picked.
 
 **Next, in this order**
 
-| Design | Where | What it is | Notes |
-|---|---|---|---|
-| Open to others | [open-source.md](design/open-source.md) | Binaries, configuration templates and a script to try it: nothing personal in this repo (a pool repo and templates), releases with checksums, a getting-started guide followed on a clean machine | First: the pool's second host is installed the stranger's way. |
-| What an agent is told | [instructions.md](design/instructions.md) | Role instructions and skills from the instance, the contract generated from what's enforced (schemas, channels, lifecycle); no skills in the image | Steps 1–3 built (#150, #152, #153, #154): instructions and skills come from the instance. Step 4, agents proposing skills, waits for a need. |
-| Reconciling | [reconcile.md](design/reconcile.md) | regisseur decides from what's true now, each pass, instead of from events and handshakes: one owner per piece of state, flags worked out from facts, turns started by regisseur, one clock | Step 1 is `ready-in-review`. Steps 3–4 before the pool: several hosts make events less reliable. |
-| The pool | [pool.md](design/pool.md) | One owner's machines as one capacity: slots per host, a daemon per host, placement by regisseur, one web app over all of them | Starts with a second host (a 32 GB Ubuntu machine that also serves a local model). Needs jete's M3, second part. |
-| Several instances | [instances.md](design/instances.md#several-instances), on the pool | regisseur once per instance, an instance picker in the web app | After the pool. All instances on a pool are the same owner's. |
-| Local models | [pool.md](design/pool.md#local-models-later) | Roles on a model served by a host (llama.cpp), through an OpenCode adapter and a narrow barre rule | Later. |
-
-**In question**
-
-| Design | Where | Why in question |
+| What | Why | Where |
 |---|---|---|
-| Agent to agent (mime B2) | [mime.md](design/mime.md#milestones) | The lead and the workers already work together through regisseur: `propose-ticket`, `notify-proposer`, and reviews that reach a worker through GitHub and `send-review`, with the human between them. Direct channels would let one agent's words reach another unseen by the human. Reviewers, workflows and parallel agents were designed on B2, and may not need it. |
-| Reviewer role, workflows, parallel agents | [regisseur.md](design/regisseur.md#later-and-how-it-fits) | The lead's proposed review covers the reviewer for now. Stages and parallel agents wait for work that needs them. |
+| Two instances on the pool (P2) | Both regisseurs already list the second host; check it: a ticket of the second instance placed there, and the separation checks of `drill-instances` across hosts. | [pool.md](design/pool.md#milestones) |
+| Backups and a tested restore of the home host's state | Each instance's message record, regisseur's state and the instance checkouts live on one disk. Losing it loses the history. Cheap, and the one thing where waiting risks what can't be got back. | to design |
+| Local models | The model API is the one thing that still leaves the owner's machines. A role on a model a host serves (llama.cpp), through an OpenCode adapter and a narrow barre rule for one private address. Design first, as the pool's was. | [pool.md](design/pool.md#local-models-later) |
 
-**Later, when a need shows**
+**Ideas, each with the need that would make it worth building**
+
+| Idea | What it is | Trigger |
+|---|---|---|
+| What a lead needs to review and command | Today reviews that rest on evidence (tests run where they really run, live state checked after a deploy) are done by the owner's own Claude Code, outside the platform. A lead in a VM would need: a test runner on the host that takes a commit and returns results (also CI on pull requests); comment-only permission, so its reviews wake workers; a read-only ops view (versions, unit health, slots, recent errors); events about other tickets; a queue policy in the instance. Deploys, host changes, merges and secrets stay the human's. | The owner keeps carrying a terminal session to review and verify. Already true. |
+| Images per role or instance | One guest image carries every tool (Chromium, Rust, Node, an instance's Ruby) for every role: 12 GB, about 15 minutes to build per host. An image named per role, built from a shared base plus that role's packages. | An instance needs something heavy the others don't, or image size or build time hurts. |
+| Deploys that never cut a turn | Drain (start no new turns, let running ones finish, then restart), then turns that survive a regisseur restart (run detached in the VM, reattached after). | Cutting turns at deploy starts costing real work. Today a cut turn resumes its session and loses little. |
+| Notifications | A push when something needs the human: a question, a review, a block. | The owner misses things while away from the page. |
+| The web app's own security | HTTPS (also lifts the browser's six-connection limit on tabs) and a login. | More than the owner can reach it, or the tab limit bites. Designed: [web-app.md](design/web-app.md#later). |
+| The home host going away | The pool's first open question: every regisseur, mime and the web app run on the home host. From a documented move to a standby. | After backups; when a home host outage costs work. |
+| Roles beyond worker and lead | Reviewer, monitor, tester, platform operators; workflows and prompts improved. | A task the owner keeps doing by hand that a role could take. |
+| Placement beyond free slots | A role that needs the GPU host's model nearby; a cache disk per repo for faster first turns. | Local models, or first turns measured slow. |
+| Cost and budget per instance | Tokens and turns per instance and role, over time. | More than one instance's spend matters. |
+| A self-hosted forge | Tickets and pull requests off GitHub, behind the same interfaces. | Owned, not rented, all the way. Large. |
+| Open to others, a second pass | The try-it path, guides a stranger follows, releases, once the big pieces settle. | A talk, or a first outside user. |
+
+**Designed earlier, waiting for a need**
 
 | Design | Where |
 |---|---|
-| jete M4 (snapshots, a warm pool), and a cache disk per repo for faster first turns | [jete.md](design/jete.md#milestones), [parking.md](design/parking.md#prewarming-is-a-separate-question). M3 comes with parking and the pool, above. |
-| Skills on a read-only disk per role, and agents proposing skills | [architecture.md](architecture.md#knowledge-skills) |
+| Agents proposing skills (instructions step 4) | [instructions.md](design/instructions.md) |
+| jete M4 (snapshots, a warm pool) | [jete.md](design/jete.md#milestones), [parking.md](design/parking.md#prewarming-is-a-separate-question) |
+| Skills on a read-only disk per role | [architecture.md](architecture.md#knowledge-skills) |
 | Signed commits, by the host per VM | [repo-access.md](design/repo-access.md#later-signed-commits) |
-| *Before* rules, such as checking that tests pass before `ready-for-review` is accepted | [architecture.md](architecture.md#workflows-events-rules-and-actions) |
+| *Before* rules, such as tests passing before `ready-for-review` is accepted | [architecture.md](architecture.md#workflows-events-rules-and-actions) |
 | Dependencies (`after`) and priority, schedules, archiving finished tickets | [regisseur.md](design/regisseur.md#later-and-how-it-fits) |
 | Connectors: Jira or GitHub Issues as trackers | [architecture.md](architecture.md#connectors) |
-| Production access through `request-action`, approved by the human per action | [regisseur.md](design/regisseur.md#later-and-how-it-fits) |
-| Harness adapters beyond Claude Code (OpenCode first) | [architecture.md](architecture.md#harnesses-plug-and-play) |
-| Web app: an identity layer for more than one human, TLS, notifications, a three.js view | [web-app.md](design/web-app.md#later) |
-| barre's durable record | [Known gaps](#known-gaps), below |
+| Production access through `request-action`, approved per action | [regisseur.md](design/regisseur.md#later-and-how-it-fits) |
+| Agent to agent (mime B2) | [mime.md](design/mime.md#milestones). In question: direct channels would let one agent's words reach another unseen by the human. |
 
 ## Building the harness with the harness
 
@@ -97,18 +105,14 @@ git over HTTPS fetches and pushes through it without change.
 
 Small things that don't block a step, recorded so they're not forgotten.
 
-- **A regisseur restart during an agent's first turn loses its task**: the turn is redone with only
-  "carry on", in a new session. A deploy that restarts regisseur can do it. Ticket
-  `turn-cut-short`.
+- **A turn cut during an agent's first turn starts over**: with no session yet to resume, the redo
+  begins a new one, with the task again but not what the cut turn had done. Later turns resume
+  their session. A deploy that restarts regisseur, or a cut link to a host, can do it.
 - **A wake waiting for a slot isn't shown**: the agent reads "parked", with the message in its
-  inbox, until a slot frees. Rare with three slots; to show if it happens.
-- **A wake that keeps failing isn't in the web app's Needs you yet.** regisseur tries it again
-  every 5 minutes and shows it (`wake_failing` in `regisseur ls`, the event
-  `agent.wake-failing`); the web app is to show it in Needs you, with the reason and no button:
-  waking is the system's job.
-- **barre keeps no durable record.** Its viewer holds recent lines in memory, so a replayed day
-  shows only the connections barre refused, which `/api/history` keeps.
+  inbox, until a slot frees. Rare with seven slots; to show if it happens.
 - **What a lead reads first** ([lead.md](design/lead.md#open-questions), question 4): each lead
   starts from nothing and spends turns finding its way around the project.
-- **The Lead tab:** `LeadDrafts` takes `slots` and `queue` props it doesn't use, and the slot line
-  appears only once the ticket list loads, moving the page below it down by a line.
+- **A stale look can flap a host's reachability**: a look asked before a call found the host down,
+  answered before it died, marks it reachable again until the next look fails (two extra events).
+- **A real-sshd test is flaky**: `over_a_real_sshd_calls_arrive_whole…` failed once in 20 runs, on
+  its first connection, likely the test sshd or its proxy not ready yet.
