@@ -47,9 +47,18 @@ export function made(name: string, full = FULL): InstanceInfo {
     },
     channels: [
       { from: "system", to: "worker", types: ["task", "not-ready"] },
+      { from: "lead", to: "worker", types: ["deploy-window"] },
       { from: "worker", to: "system", types: ["ready-for-review", "propose-ticket"] },
     ],
-    types: [],
+    types: ["deploy-window"],
+    platform_types: ["task", "not-ready", "ready-for-review", "propose-ticket"],
+    schemas: {
+      task: '{\n  "title": "task",\n  "description": "The work, from the system."\n}',
+      "not-ready": '{\n  "title": "not-ready"\n}',
+      "ready-for-review": '{\n  "title": "ready-for-review"\n}',
+      "propose-ticket": '{\n  "title": "propose-ticket"\n}',
+      "deploy-window": '{\n  "title": "deploy-window",\n  "description": "Made up: an instance\'s own type <b>x</b>."\n}',
+    },
     warnings: ["type question: no x-headline (the field its message leads with)"],
   };
 }

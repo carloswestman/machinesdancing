@@ -51,7 +51,7 @@ test("the page: roles, access, the allow list with credentials, channels, the co
   const info = made("alpha");
   const un = m.mount(info, new Map([["worker", new Map([["api.anthropic.com", 12], ["evil.example", 2]])]]));
   const text = document.body.textContent ?? "";
-  for (const t of ["alpha", "worker", "lead", "alpha-worker", "pull-request", "messages", "example/alpha-app", "registry.npmjs.org", ":443", "github-git", "claude", "Channels", "ready-for-review, propose-ticket", "Max agents", "send-review on review.submitted"]) assert.ok(text.includes(t), t);
+  for (const t of ["alpha", "worker", "lead", "alpha-worker", "pull-request", "messages", "example/alpha-app", "registry.npmjs.org", ":443", "github-git", "claude", "Channels", "ready-for-review", "propose-ticket", "Max agents", "send-review on review.submitted"]) assert.ok(text.includes(t), t);
   assert.ok(/example\/alpha-app\s*write/.test(text) && /example\/alpha-app\s*read/.test(text), "write for the worker, read for the lead");
   assert.ok(text.includes("running 0123456"), text);
   assert.ok(text.includes("refused 12 in 24h"), "a refusal beside its name");
@@ -69,7 +69,7 @@ test("the page: roles, access, the allow list with credentials, channels, the co
 
 test("instructions are collapsed, and text: a <script> in them is shown, never run", () => {
   const un = m.mount(made("alpha"), new Map());
-  const details = [...document.querySelectorAll("details")];
+  const details = [...document.querySelectorAll<HTMLDetailsElement>("details:not([data-type])")];
   assert.equal(details.length, 2);
   assert.ok(details.every((d) => !d.open), "collapsed");
   assert.equal(document.querySelectorAll("script").length, 0);
@@ -77,6 +77,23 @@ test("instructions are collapsed, and text: a <script> in them is shown, never r
   assert.ok(pre.textContent!.includes("<script>window.pwned = 1</script>"));
   assert.equal(pre.children.length, 0);
   assert.equal((globalThis as Record<string, unknown>).pwned, undefined);
+  un();
+});
+
+test("the channels mark each type as the platform's or the instance's, and a schema opens as text", () => {
+  const un = m.mount(made("alpha"), new Map());
+  const of = (t: string) => document.querySelector(`details[data-type="${t}"]`)!;
+  assert.equal(of("task").getAttribute("data-origin"), "platform");
+  assert.equal(of("ready-for-review").getAttribute("data-origin"), "platform");
+  assert.equal(of("deploy-window").getAttribute("data-origin"), "instance");
+  assert.ok(!(of("task") as HTMLDetailsElement).open, "collapsed");
+  const pre = of("deploy-window").querySelector("pre")!;
+  assert.ok(pre.textContent!.includes('"title": "deploy-window"'));
+  assert.equal(pre.children.length, 0, "text, not markup");
+  assert.equal(of("task").querySelector("pre")!.textContent!.includes('"title": "task"'), true);
+  // The line lists only the instance's own types.
+  assert.ok(document.body.textContent!.includes("The instance's own types: deploy-window"));
+  
   un();
 });
 

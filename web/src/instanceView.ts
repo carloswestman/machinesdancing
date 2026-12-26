@@ -33,7 +33,12 @@ export interface InstanceInfo {
   rules: { event: string; action: string }[];
   roles: Record<string, RoleInfo>;
   channels: { from: string; to: string; types: string[] }[];
+  /** The instance's own types. */
   types: string[];
+  /** The platform's types (all of them, not only those the channels carry). */
+  platform_types: string[];
+  /** The schema of each type a channel carries, as the text of its file. */
+  schemas: Record<string, string>;
   warnings: string[];
 }
 

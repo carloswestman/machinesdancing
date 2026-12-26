@@ -1,0 +1,7 @@
+#!/bin/sh
+# gen-message-types: writes docs/design/message-types.md from the schemas in
+# crates/regisseur/types/. A test in regisseur fails when the file is out of date.
+set -eu
+cd "$(dirname "$0")/.."
+cargo run -q -p regisseur -- message-types > docs/design/message-types.md.new
+mv docs/design/message-types.md.new docs/design/message-types.md

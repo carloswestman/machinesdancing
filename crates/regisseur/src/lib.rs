@@ -18,6 +18,7 @@ pub mod inbox;
 pub mod instance;
 pub mod instructions;
 pub mod lifecycle;
+pub mod message_types;
 pub mod parking;
 pub mod runner;
 pub mod serve;
