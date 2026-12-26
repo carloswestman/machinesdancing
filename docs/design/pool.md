@@ -176,6 +176,8 @@ Each leaves the pool working with whatever hosts it has; with one host, nothing 
 
 ## Local models, later
 
+Notes toward the design, and the spike that starts it: [local-models.md](local-models.md).
+
 A host can serve a model to agents: the second machine runs llama.cpp's server (Qwen) on its GPU.
 Two things are needed, neither of them now:
 
