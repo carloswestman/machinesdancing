@@ -1,0 +1,14 @@
+# {{ ansible_managed }}
+[Unit]
+Description=The web app's way to {{ pool_forward_host }}'s barre viewer (a socket; each connection is an ssh)
+
+[Socket]
+ListenStream=/run/barre-remote/{{ pool_forward_host }}.sock
+Accept=yes
+MaxConnections=128
+SocketUser=barre-remote
+SocketGroup={{ pool_viewer_group }}
+SocketMode=0660
+
+[Install]
+WantedBy=sockets.target

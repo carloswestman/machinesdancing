@@ -136,7 +136,8 @@ An agent reaches mime over vsock: its VM's vsock connections arrive on a Unix so
 - **barre** runs on every host, as now. `barre-vm` there loads the VM's policy. Its record is that host's.
 - **The guest image** is built on each host (`scripts/build-rootfs` with `MD_HOST`), with the same pins.
   The manifest says which image a VM booted, so two hosts' images can be compared.
-- **The web app** reads each remote host's barre viewer through SSH, as user `webapp`, with a
+- **The web app** reads each remote host's barre viewer through a Unix socket whose forwarder unit (user
+  `barre-remote`, on the home host) runs ssh as user `webapp` there, with a
   forced-command key (`barre viewer-proxy`, read-only, the viewer socket's own operations). It merges
   them into egress, the stream and metrics, each line tagged with its host. The Dashboard's Agents card
   gains a line per host (used of max, reachable or not).
@@ -163,7 +164,7 @@ Each leaves the pool working with whatever hosts it has; with one host, nothing 
 3. **mime-relay** (done): `mime relay` and `mime relay-serve`, the `mime-relay` user with its forced command,
    attach naming the host, and the refusal of a line for a VM on another host. Tests with two hosts' relays
    faked on one machine.
-4. **webapp-pool** ✓: each host's barre viewer through SSH (`barre viewer-proxy`, the `webapp` user), lines tagged
+4. **webapp-pool** ✓: each host's barre viewer through a socket per host (a forwarder's ssh to `barre viewer-proxy`, the `webapp` user there), lines tagged
    with their host (`pool_host`), per-host lines on the Dashboard.
 5. **pool-drill**: the second host joins.
    - A ticket runs there while the home host is full.

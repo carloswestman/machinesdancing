@@ -137,7 +137,7 @@ The optional roles `access`, `base`, `tailscale` and `network_wired` are in `tem
 | `guest_images` | Installs the pinned guest kernel (checksum-verified) as `/var/lib/vms/images/kernels/vmlinux`, installs `mmdebstrap` for building root filesystems, creates `/var/lib/vms/images/rootfs`. |
 | `jete` | Installs the `jete` CLI from a release build on the Mac as `/usr/local/bin/jete`. Applied by `jete.yml`, not `site.yml`. |
 | `barre` | Installs barre, the egress gateway, from a release build on the Mac, and runs it as the `barre` service (its own user, no capabilities, systemd sandboxing) on port `barre_port` (15001). Creates `/run/barre/policies` and `/run/barre/credentials` at boot, keeps its record of every line it logs in `/var/lib/barre/record` (a file per day, `barre_record_days` days, 90 by default), makes its certificate authority once (`/etc/barre/ca.key` and `ca.crt`, for names with credentials; the guest image trusts `ca.crt`), and installs `barre-vm`, which starts a VM behind barre with a policy and removes both. Applied by `barre.yml`, not `site.yml`. |
-| `webapp` | Installs webapp, the web app's server, from a release build on the Mac, and runs it as the `webapp` service (user `webapp`, group `webapp`, which owns the tools' viewer sockets), on the host's tailnet address and `webapp_port` (8080), from `/etc/webapp/config.toml`. Sandboxed: read-only filesystem, a system call filter, `IPAddressDeny=any` and `AF_INET AF_UNIX` only. Applied by `webapp.yml`, not `site.yml`. |
+| `webapp` | Installs webapp, the web app's server, from a release build on the Mac, and runs it as the `webapp` service (user `webapp`, group `webapp`, which owns the tools' viewer sockets), on the host's tailnet address and `webapp_port` (8080), from `/etc/webapp/config.toml`. Sandboxed: read-only filesystem, a system call filter, `IPAddressDeny=any` and `AF_INET AF_UNIX` only: with a second host it reads that host's barre through a socket (below), and runs no ssh. Applied by `webapp.yml`, not `site.yml`. |
 
 ## A second host (a pool)
 
@@ -147,11 +147,18 @@ first run: makes regisseur's and root's SSH keys on the home host and each insta
 host; takes the other host's SSH host key **from the host itself, over Ansible's own connection** (not
 `ssh-keyscan` at run time, and no trust on first use) into `/etc/machinesdancing/ssh/known_hosts`; and puts
 each public key where its other end accepts it (the `regisseur` and `agent-credentials` users on the other
-host, with `restrict` and, for credentials, a forced `barre credential-serve`; the relay's key in
+host, with `restrict` and, for credentials, a forced `barre credential-serve`; the `webapp` key, handed to the home host's `barre-remote` user, for the web app's forwarders; the relay's key in
 `mime-relay`'s `authorized_keys` on the home host). The other host gets the same sudoers file as the home
 host, jete, barre, the relay and the guest image, and no regisseur, mime service or web app. Each host must
 reach the other by the name in `md_ssh_host` (default `ansible_host`). Run `site.yml` for both hosts in one
-play, so the keys one host makes are there for the other. Design: `docs/design/pool.md`.
+play, so the keys one host makes are there for the other.
+
+The web app reads the other host's barre through a socket, `/run/barre-remote/HOST.sock`, one
+`barre-remote-HOST.socket` unit per remote host (none with one host). Each connection runs an `ssh` as the
+`barre-remote` user, which holds the key (the web app holds none). **Names are resolved when connecting**
+(by that ssh, and by regisseur's), from `md_ssh_host`: no address is stored anywhere, so a host whose address
+changes needs nothing redone. After a deploy, `systemctl status barre-remote-HOST.socket` says it is
+listening; a failing ssh shows in `journalctl -u 'barre-remote-HOST@*'`. Design: `docs/design/pool.md`.
 
 If your hosts' sshd restricts who may log in (`AllowUsers`, `AllowGroups`), it has to admit `regisseur` and
 `agent-credentials` on each remote host and `mime-relay` on the home host. The pool role adds a drop-in on

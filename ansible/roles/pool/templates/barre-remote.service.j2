@@ -1,0 +1,34 @@
+# {{ ansible_managed }}
+# One connection to barre-remote-{{ pool_forward_host }}.socket: its ssh to
+# {{ pool_forward_name }}, whose forced command is `barre viewer-proxy`. The
+# connection is the ssh's standard input and output.
+[Unit]
+Description=ssh to {{ pool_forward_host }}'s barre viewer, for one connection
+
+[Service]
+User=barre-remote
+Group={{ pool_viewer_group }}
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+# By name, resolved when it connects: no address is stored anywhere. Nothing
+# from the user's ssh configuration, and the pinned host keys only (no trust
+# on first use).
+ExecStart=/usr/bin/ssh -T -F /dev/null -o BatchMode=yes \
+    -o UserKnownHostsFile={{ pool_ssh_dir }}/known_hosts -o GlobalKnownHostsFile=/dev/null \
+    -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -i {{ pool_ssh_dir }}/webapp \
+    -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 \
+    -o ControlMaster=auto -o ControlPath=/run/barre-remote/ctl/%%C -o ControlPersist=60 \
+{% if ':' in pool_forward_name %}
+    -p {{ pool_forward_name.split(':')[1] }} webapp@{{ pool_forward_name.split(':')[0] }}
+{% else %}
+    webapp@{{ pool_forward_name }}
+{% endif %}
+# The multiplexing master outlives this connection's ssh, for the next
+# connection to use (ControlPersist): leave it when the ssh ends.
+KillMode=process
+
+# Writable: the shared directory of the multiplexed connections' sockets.
+ReadWritePaths=/run/barre-remote/ctl
+PrivateTmp=yes
+{{ lookup('ansible.builtin.file', role_path ~ '/files/barre-remote-sandbox.conf') }}

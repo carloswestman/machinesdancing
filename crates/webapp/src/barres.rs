@@ -1,6 +1,6 @@
 //! barre's viewers, one per host of the pool: the home host's is a socket,
-//! another host's is `ssh` to the `webapp` user there, whose forced command
-//! is `barre viewer-proxy` (docs/design/web-app.md, "Every host's barre").
+//! another host's is its forwarder's socket, `barre-remote@.socket`, whose ssh
+//! reaches `barre viewer-proxy` there (docs/design/web-app.md, "Every host's barre").
 //! With more than one host each line is tagged with the host it came from;
 //! with one, nothing is added.
 
@@ -9,7 +9,7 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use crate::config::Config;
-use crate::upstream::{Ssh, Upstream};
+use crate::upstream::Upstream;
 
 #[derive(Clone)]
 pub struct BarreHost {
@@ -63,19 +63,7 @@ impl Barres {
             Upstream::new("barre", &config.barre_socket),
         )];
         for h in &config.barre_hosts {
-            hosts.push((
-                h.name.clone(),
-                Upstream::over_ssh(
-                    "barre",
-                    Ssh {
-                        program: "ssh".into(),
-                        dest: h.ssh.clone(),
-                        key: config.ssh_key.clone(),
-                        known_hosts: config.ssh_known_hosts.clone(),
-                        control_dir: config.ssh_run_dir.clone(),
-                    },
-                ),
-            ));
+            hosts.push((h.name.clone(), Upstream::remote("barre", &h.socket)));
         }
         Barres::new(hosts)
     }

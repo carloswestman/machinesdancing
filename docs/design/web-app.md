@@ -215,26 +215,43 @@ where it says so.
 With a pool ([pool.md](pool.md)) each host has its own barre and its own record, and the app reads
 all of them: egress, the stream and the metrics' refusals take lines from every host.
 
-- **The home host's** barre is the local viewer socket, as ever. **Another host's** is `ssh -T -o
-  BatchMode=yes … webapp@HOST`, with the pinned `known_hosts`, `StrictHostKeyChecking=yes` and the
-  web app's key (`ssh_key`, `ssh_known_hosts` at the top of the configuration, as regisseur's), to a
-  forced command, `barre viewer-proxy`, which connects to that host's viewer socket and copies
-  standard input and output both ways. The app speaks the viewer protocol over the session
-  exactly as over the socket; the socket stays the one list of what a viewer may do, and the proxy
-  parses nothing. A `[[barre_hosts]]` table (`name`, `ssh`) names each other host, and `home` the
-  home host (the machine's hostname by default; Ansible sets both from `md_home_name`). With no
-  `[[barre_hosts]]` nothing here is used.
-- **One session per request, over one connection per host.** A `follow` is one long-lived session,
-  asked again with backoff (the stream's retry, doubled up to 30 s) when it drops, from the last id it
-  saw. A request (`recent`, `log`) opens its own session and closes it with the reply. All of them go
-  through one multiplexed connection per host (`ControlMaster=auto`, `ControlPersist=60`, the socket in
-  the service's `RuntimeDirectory`, `/run/webapp`, as regisseur does), so a request costs a channel and
-  not a handshake: `egress` counts a window in up to 40 pages. A dead link ends by
-  `ServerAliveInterval` (15 s), and a stale socket is replaced. The viewer protocol takes one request
-  per connection, which is why a session per request and not one session per host.
-- **The unit lets the ssh out.** `IPAddressDeny=any` covers the whole unit, so the role adds an
-  `IPAddressAllow=` per other host: systemd takes addresses, so the role resolves each host's SSH name
-  on the home host at deploy time and fails, saying which, if it has no IPv4 address.
+- **Every host's barre is a Unix socket.** The home host's is the local viewer socket, as ever.
+  **Another host's** is a socket too: its forwarder's, `/run/barre-remote/NAME.sock`. The app
+  speaks the viewer protocol over it exactly as over the others; it runs no `ssh` and holds no SSH key.
+  A `[[barre_hosts]]` table (`name`, `socket`) names each other host, and `home` the home host (the
+  machine's hostname by default; Ansible sets both from `md_home_name`). With no `[[barre_hosts]]`
+  nothing here is used.
+- **Why a forwarder.** The unit promises no network but its own address and the tools' Unix sockets
+  (`IPAddressDeny=any`), and a unit shouldn't hold an SSH key. An `ssh` inside it couldn't resolve
+  the other host's name (the filter blocks DNS), and allowing addresses meant looking them up at
+  deploy time, which a host whose address changed would fall out of. So the ssh moved out, as mime's
+  relay keeps transport (SSH) apart from the service (sockets). The pool role makes, on the home
+  host, a user `barre-remote` (in the viewers' group, which holds the one key: `/etc/machinesdancing/ssh/webapp`,
+  0600) and a socket unit per remote host, `barre-remote-NAME.socket`, `Accept=yes`, owned by
+  `barre-remote` and writable by the viewers' group (0660). Each connection starts
+  `barre-remote-NAME@.service`: `ssh -T -F /dev/null -o BatchMode=yes … webapp@NAME` with its standard
+  input and output on the connection, by **name**, resolved when it connects, to the forced command
+  `barre viewer-proxy` on the remote host (unchanged there). The pinned `known_hosts` is by name only.
+  No address is stored anywhere. (One socket unit per host, rather than one template `barre-remote@.socket`:
+  with `Accept=yes` systemd names a connection's service after the socket's prefix and a counter, so a
+  template service can't know which host its socket was for.)
+- **The forwarder's sandbox** (`ansible/roles/pool/files/barre-remote-sandbox.conf`, which the
+  host test also runs ssh under): no capabilities, no new privileges, `ProtectSystem=strict`,
+  `ProtectHome`, `PrivateDevices`, the kernel protections, a system call filter as the web app's, and
+  `AF_INET AF_UNIX` only. It has **no IP filter**: it must reach the remote host and resolve its name.
+  The only writable path is the multiplexing directory.
+- **One connection per request.** A `follow` is one long-lived connection, asked again with backoff
+  (the stream's retry, doubled up to 30 s) when it drops, from the last id it saw. A request
+  (`recent`, `log`) opens its own and closes it with the reply: `egress` counts a window in up to 40
+  pages. Each connection is an ssh, so the services multiplex (`ControlMaster=auto`,
+  `ControlPersist=60`, the sockets in `/run/barre-remote/ctl`, owned by `barre-remote`) and
+  `KillMode=process` lets the master outlive the connection's ssh. A dead link ends by
+  `ServerAliveInterval` (15 s) and the web app sees the connection close. Whether the master really
+  survives its instance under `Accept=yes` is checked on the host after deploy; when it doesn't, ssh
+  falls back to a handshake per connection and nothing else changes.
+- **Reachable means the socket answers.** A host is unreachable when connecting to its socket or
+  reading its reply fails, which includes the forwarder's ssh failing (the connection closes with
+  no reply; the reason is in the journal of `barre-remote-NAME@*.service`).
 - **Tagging and merging.** With more than one host every barre line carries `pool_host`, the host's
   name (the home host's too); with one, nothing is added. (Not `host`: a barre line's own `host` is
   the name the VM asked for.) `egress` merges the hosts' lines by their time, as the stream orders
@@ -632,7 +649,7 @@ its own user.
   that reaches it, and `webapp` itself drops a connection from it.
 - Its configuration is the listening address, the allowed host names, barre's socket path and an
   `[[instances]]` table for each instance (`name`, `regisseur_socket`, `mime_socket`), in a file
-  Ansible writes (with a second host, also `home`, `ssh_key`, `ssh_known_hosts` and a `[[barre_hosts]]` entry
+  Ansible writes (with a second host, also `home` and a `[[barre_hosts]]` entry (`name`, `socket`)
   for each other host: [Every host's barre](#every-hosts-barre)), one entry per `md_instance_list` entry with the sockets at
   `/run/regisseur/<name>/viewer.sock` and `/run/mime/<name>/viewer.sock`. It reads no instance. The names are
   checked as the `instances` role checks them (lowercase letters, digits and dashes, none of the

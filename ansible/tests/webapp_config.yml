@@ -1,5 +1,6 @@
 # The webapp role's configuration: one [[instances]] entry per instance, with
-# its sockets, and barre's socket once. Run by scripts/test-ansible.
+# its sockets, and barre's socket once; with other hosts, a socket each for
+# their barre (the forwarders'), and no network for the unit beyond its own. Run by scripts/test-ansible.
 - name: Render webapp's configuration for two instances
   hosts: localhost
   connection: local
@@ -48,7 +49,7 @@
         mode: "0600"
       vars:
         webapp_client_ranges: [100.64.0.0/10]
-        webapp_remote_ips: [100.64.9.9, 100.64.9.10]
+        md_remote_hosts: [host-b, host-c]
       changed_when: false
 
     - name: Read them
@@ -76,22 +77,21 @@
           - "'barre_hosts' not in config"
           - "'ssh_key' not in config"
           - "'home =' not in config"
-          # Two remote hosts: the key and pinned keys at the top, then a table each.
+          # Two remote hosts: the home host's name at the top, then a table each, with a socket.
           - pool.count('[[barre_hosts]]') == 2
           - "'home = \"host-a\"' in pool"
-          - "'ssh_key = \"/etc/machinesdancing/ssh/webapp\"' in pool"
-          - "'ssh_known_hosts = \"/etc/machinesdancing/ssh/known_hosts\"' in pool"
-          - "'name = \"host-b\"\nssh = \"webapp@host-b.example.invalid\"' in pool"
-          - "'name = \"host-c\"\nssh = \"ssh://webapp@host-c.example.invalid:2222\"' in pool"
-          - pool.index('ssh_known_hosts') < pool.index('[[instances]]')
+          - "'name = \"host-b\"\nsocket = \"/run/barre-remote/host-b.sock\"' in pool"
+          - "'name = \"host-c\"\nsocket = \"/run/barre-remote/host-c.sock\"' in pool"
+          - pool.index('home =') < pool.index('[[instances]]')
           - pool.index('home =') < pool.index('[[barre_hosts]]')
-          - "'ssh_run_dir = \"/run/webapp\"' in pool"
-          - "'ssh_run_dir' not in config"
-          # One host: no extra allow. Two: the other's address is let through.
+          # The web app holds no key and runs no ssh: nothing of one in its configuration.
+          - "'ssh' not in pool.replace('The web app holds no SSH key and runs no ssh.', '')"
+          - "'example.invalid' not in pool"
+          # No outbound network but its own address and its clients', with one host or two.
           - unit.splitlines() | select('match', '^IPAddressAllow=') | list | length == 2
-          - pool_unit.splitlines() | select('match', '^IPAddressAllow=') | list | length == 4
-          - "'IPAddressAllow=100.64.9.9' in pool_unit"
-          - "'IPAddressAllow=100.64.9.10' in pool_unit"
+          - pool_unit.splitlines() | select('match', '^IPAddressAllow=') | list | length == 2
+          - pool_unit == unit
+          - "'IPAddressDeny=any' in pool_unit"
         quiet: true
 
     - name: Remove them
