@@ -191,8 +191,8 @@ Two things are needed, neither of them now:
 | | Goal | Done when |
 |---|---|---|
 | P0 ✓ | Two instances on one host | Built ([instances.md](instances.md#two-instances-on-one-host)): one regisseur and one mime per instance, the host's slots kept by jete, one web app with a picker, and a drill that checks the separation. |
-| P1 | A second host | The second machine is in the pool with its budget. A ticket queued while the host's slots are full runs on it: its VM is there (`jete ls` there), its messages reach the human and `system` through its host's relay, a relay speaking for a VM it doesn't host is refused, its pull request is reviewed and merged as any other, and the web app shows it with the rest. Parking and waking work on it. |
-| P2 | Two instances on the pool | Two instances, each with its regisseur, place agents on both hosts; the web app's picker shows each; neither sees the other's tickets, messages or credentials. |
+| P1 ✓ | A second host | The second machine is in the pool with its budget. A ticket queued while the host's slots are full runs on it: its VM is there (`jete ls` there), its messages reach the human and `system` through its host's relay, a relay speaking for a VM it doesn't host is refused, its pull request is reviewed and merged as any other, and the web app shows it with the rest. Parking and waking work on it. Done 26 December 2026 ([build-order.md](../build-order.md), step 13). |
+| P2 ✓ | Two instances on the pool | Two instances, each with its regisseur, place agents on both hosts; the web app's picker shows each; neither sees the other's tickets, messages or credentials. Done 26 December 2026: an agent of each instance placed on the second host by free slots and running there at once; a `mime send` from each to the other's VM refused through that host's relays ("no recipient"), in both directions; each VM with its own instance's policy and GitHub credential; `drill-instances`'s isolation and web checks passing. |
 
 ## Open questions
 
