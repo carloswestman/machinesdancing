@@ -3,87 +3,22 @@
 
 use std::io;
 use std::path::PathBuf;
-use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
-use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 use tokio::net::unix::OwnedWriteHalf;
-use tokio::process::{Child, ChildStderr, ChildStdin, Command};
 
 /// The longest reply line taken: a full page of mime's record.
 const LINE_LIMIT: usize = 64 << 20;
 const CONNECT: Duration = Duration::from_secs(5);
 const REPLY: Duration = Duration::from_secs(30);
-/// How long `ssh` tries to connect, and how long a silent link lives: a dead
-/// one ends the session, so a `follow` over it ends and is asked again.
-const SSH_CONNECT: u64 = 5;
-const SSH_ALIVE: u64 = 5;
-
 /// The field a line from a pool host gets, with the host's name, when the
 /// pool has more than one host. Not `host`: a barre line's own `host` is the
 /// name the VM asked for.
 pub const HOST_FIELD: &str = "pool_host";
-
-/// How a remote host's barre viewer is reached: `ssh -T DEST`, as the
-/// `webapp` user there, whose forced command is `barre viewer-proxy`. The
-/// session's standard input and output are the viewer protocol, exactly as
-/// over the socket. One session per connection (a `follow` keeps its own),
-/// all over one multiplexed connection per host when `control_dir` is set
-/// (`ControlMaster=auto`, as regisseur does): a request then costs a channel,
-/// not a handshake, and a counted window's many pages stay quick. A dead link
-/// ends through `ServerAliveInterval`, and a stale control socket is replaced.
-#[derive(Clone, Debug)]
-pub struct Ssh {
-    pub program: String,
-    /// `user@host`, or `ssh://user@host:port`.
-    pub dest: String,
-    /// The private key, and the pinned host keys (no trust on first use).
-    pub key: Option<PathBuf>,
-    pub known_hosts: Option<PathBuf>,
-    /// Where the multiplexed connection's socket goes: the service's run directory.
-    pub control_dir: Option<PathBuf>,
-}
-
-impl Ssh {
-    fn command(&self) -> Command {
-        let mut c = Command::new(&self.program);
-        c.arg("-T");
-        // Nothing from the user's ssh configuration, and no shared connection.
-        c.args(["-F", "/dev/null"]);
-        let mut o = |s: String| {
-            c.args(["-o", &s]);
-        };
-        o("BatchMode=yes".into());
-        match &self.control_dir {
-            Some(d) => {
-                o("ControlMaster=auto".into());
-                o(format!("ControlPath={}/ssh-%C", d.display()));
-                o("ControlPersist=60".into());
-            }
-            None => {
-                o("ControlMaster=no".into());
-                o("ControlPath=none".into());
-            }
-        }
-        o(format!("ConnectTimeout={SSH_CONNECT}"));
-        o(format!("ServerAliveInterval={SSH_ALIVE}"));
-        o("ServerAliveCountMax=3".into());
-        if let Some(k) = &self.known_hosts {
-            o(format!("UserKnownHostsFile={}", k.display()));
-            o("GlobalKnownHostsFile=/dev/null".into());
-            o("StrictHostKeyChecking=yes".into());
-        }
-        if let Some(k) = &self.key {
-            o("IdentitiesOnly=yes".into());
-            c.arg("-i").arg(k);
-        }
-        c.arg(&self.dest);
-        c
-    }
-}
 
 /// Whether a tool could be reached at its last try, shared by every clone
 /// of its [`Upstream`].
@@ -116,17 +51,14 @@ fn now_ms() -> i64 {
         .map_or(0, |d| d.as_millis() as i64)
 }
 
-#[derive(Clone, Debug)]
-enum Way {
-    Socket(PathBuf),
-    Ssh(Ssh),
-}
-
 /// A tool and where its viewer socket is.
 #[derive(Clone, Debug)]
 pub struct Upstream {
     pub tool: &'static str,
-    way: Way,
+    path: PathBuf,
+    /// Whether it is another host's, through a forwarder (its ssh is the
+    /// slow part of reaching it, so a sick one is asked less often).
+    remote: bool,
     /// The pool host this is barre of, to tag its lines with.
     tag: Option<String>,
     pub health: Arc<Health>,
@@ -144,21 +76,11 @@ pub enum Error {
 
 type Reader = BufReader<Box<dyn AsyncRead + Send + Unpin>>;
 
-/// What a connection holds open: the socket's write half, or the `ssh`
-/// session (killed when dropped). mime takes the write half closing for the
-/// client going; the remote barre's proxy takes the session's standard input
-/// closing the same way.
-#[allow(dead_code)]
-enum Hold {
-    Socket(OwnedWriteHalf),
-    Ssh(Box<Child>, ChildStdin),
-}
-
 /// An open request: its reply was read, more lines may follow.
 pub struct Lines {
     reader: Reader,
-    _hold: Hold,
-    stderr: Option<ChildStderr>,
+    /// The socket's write half: mime takes it closing for the client going.
+    write: OwnedWriteHalf,
     tag: Option<String>,
     health: Arc<Health>,
 }
@@ -186,45 +108,31 @@ impl Lines {
             }
         }
     }
-
-    /// What `ssh` said on its standard error, for the reason a session
-    /// ended without a reply.
-    async fn said(&mut self) -> Option<String> {
-        let mut err = self.stderr.take()?;
-        let mut buf = vec![0u8; 512];
-        let n = tokio::time::timeout(Duration::from_secs(1), err.read(&mut buf))
-            .await
-            .ok()?
-            .ok()?;
-        let text = String::from_utf8_lossy(&buf[..n]);
-        let text = text.trim();
-        (!text.is_empty()).then(|| text.lines().last().unwrap_or(text).to_string())
-    }
 }
 
 impl Upstream {
     pub fn new(tool: &'static str, path: impl Into<PathBuf>) -> Upstream {
         Upstream {
             tool,
-            way: Way::Socket(path.into()),
+            path: path.into(),
+            remote: false,
             tag: None,
             health: Arc::default(),
         }
     }
 
-    /// `tool`'s viewer on another host, through `ssh`.
-    pub fn over_ssh(tool: &'static str, ssh: Ssh) -> Upstream {
+    /// `tool`'s viewer on another host: a socket too, the forwarder's
+    /// (`barre-remote@.socket`), whose ssh runs when it is connected to.
+    pub fn remote(tool: &'static str, path: impl Into<PathBuf>) -> Upstream {
         Upstream {
-            tool,
-            way: Way::Ssh(ssh),
-            tag: None,
-            health: Arc::default(),
+            remote: true,
+            ..Upstream::new(tool, path)
         }
     }
 
-    /// Whether it is another host's, over SSH.
+    /// Whether it is another host's.
     pub fn is_remote(&self) -> bool {
-        matches!(self.way, Way::Ssh(_))
+        self.remote
     }
 
     /// The same, its lines tagged `pool_host: name`.
@@ -250,46 +158,21 @@ impl Upstream {
     }
 
     async fn connect(&self) -> Result<Lines, Error> {
-        let (reader, hold, stderr): (Box<dyn AsyncRead + Send + Unpin>, _, _) = match &self.way {
-            Way::Socket(path) => {
-                let stream = tokio::time::timeout(CONNECT, UnixStream::connect(path))
-                    .await
-                    .map_err(|_| {
-                        Error::Unavailable(format!("{}: connecting timed out", self.tool))
-                    })?
-                    .map_err(|e| {
-                        Error::Unavailable(format!(
-                            "{}'s viewer socket, {}: {e}",
-                            self.tool,
-                            path.display()
-                        ))
-                    })?;
-                let (read, write) = stream.into_split();
-                (Box::new(read), Hold::Socket(write), None)
-            }
-            Way::Ssh(ssh) => {
-                let mut child = ssh
-                    .command()
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::piped())
-                    .kill_on_drop(true)
-                    .spawn()
-                    .map_err(|e| {
-                        Error::Unavailable(format!("{}: {}: {e}", self.tool, ssh.program))
-                    })?;
-                let (stdin, stdout, stderr) = (
-                    child.stdin.take().unwrap(),
-                    child.stdout.take().unwrap(),
-                    child.stderr.take(),
-                );
-                (Box::new(stdout), Hold::Ssh(Box::new(child), stdin), stderr)
-            }
-        };
+        let path = &self.path;
+        let stream = tokio::time::timeout(CONNECT, UnixStream::connect(path))
+            .await
+            .map_err(|_| Error::Unavailable(format!("{}: connecting timed out", self.tool)))?
+            .map_err(|e| {
+                Error::Unavailable(format!(
+                    "{}'s viewer socket, {}: {e}",
+                    self.tool,
+                    path.display()
+                ))
+            })?;
+        let (read, write) = stream.into_split();
         Ok(Lines {
-            reader: BufReader::new(reader),
-            _hold: hold,
-            stderr,
+            reader: BufReader::new(Box::new(read)),
+            write,
             tag: self.tag.clone(),
             health: self.health.clone(),
         })
@@ -299,27 +182,18 @@ impl Upstream {
         let mut lines = self.connect().await?;
         let mut line = serde_json::to_vec(req).map_err(|e| Error::Protocol(e.to_string()))?;
         line.push(b'\n');
-        let sent = match &mut lines._hold {
-            Hold::Socket(w) => w.write_all(&line).await,
-            Hold::Ssh(_, w) => w.write_all(&line).await,
-        };
-        if let Err(e) = sent {
-            let said = lines.said().await;
-            return Err(Error::Unavailable(format!(
-                "{}: {}",
-                self.tool,
-                said.unwrap_or_else(|| e.to_string())
-            )));
+        if let Err(e) = lines.write.write_all(&line).await {
+            return Err(Error::Unavailable(format!("{}: {e}", self.tool)));
         }
         let reply = tokio::time::timeout(REPLY, lines.next())
             .await
             .map_err(|_| Error::Unavailable(format!("{} didn't answer in time", self.tool)))??;
         let Some(mut reply) = reply else {
-            let said = lines.said().await;
-            return Err(Error::Unavailable(match said {
-                Some(s) => format!("{}: {s}", self.tool),
-                None => format!("{} closed the connection", self.tool),
-            }));
+            // Over a forwarder this is its ssh failing: the reason is in its journal.
+            return Err(Error::Unavailable(format!(
+                "{} closed the connection",
+                self.tool
+            )));
         };
         if reply["ok"] == true {
             if self.tag.is_some()

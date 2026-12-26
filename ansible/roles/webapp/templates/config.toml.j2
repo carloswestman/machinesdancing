@@ -3,13 +3,10 @@ listen = "{{ webapp_listen }}:{{ webapp_port }}"
 allowed_hosts = {{ webapp_hosts | to_json }}
 barre_socket = "{{ webapp_barre_socket }}"
 {% if md_remote_hosts | default([]) | length > 0 %}
-# The other hosts' barre, read over SSH as the webapp user there: the key and
-# the pinned host keys, and the home host's name, which tags its lines.
+# The other hosts' barre is read through their forwarders' sockets (the pool
+# role's barre-remote-HOST.socket), and the home host's name tags its lines.
+# The web app holds no SSH key and runs no ssh.
 home = "{{ md_home_name }}"
-ssh_key = "{{ pool_ssh_dir }}/webapp"
-ssh_known_hosts = "{{ pool_ssh_dir }}/known_hosts"
-# The multiplexed connections' sockets: the unit's RuntimeDirectory.
-ssh_run_dir = "/run/webapp"
 {% endif %}
 {% for instance in md_instance_list %}
 
@@ -22,5 +19,5 @@ mime_socket = "/run/mime/{{ instance.name }}/viewer.sock"
 
 [[barre_hosts]]
 name = "{{ r }}"
-ssh = "{{ 'ssh://' if ':' in md_ssh_names[r] else '' }}webapp@{{ md_ssh_names[r] }}"
+socket = "/run/barre-remote/{{ r }}.sock"
 {% endfor %}

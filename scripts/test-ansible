@@ -75,6 +75,16 @@ echo "== ansible_managed only in templates"
 echo "== the sudoers template"
 ansible-playbook -i localhost, tests/sudoers.yml
 ansible-playbook -i localhost, tests/webapp_config.yml
+echo "== the pool's forwarders: none with one host, a socket unit per remote host"
+ansible-playbook -i localhost, tests/forwarders.yml
+# With one host (no remote hosts) the role makes no forwarder units and no
+# barre-remote user: its forwarders.yml is included once, inside the block that
+# needs remote hosts, and only on the home host.
+[[ $(grep -c 'forwarders.yml' roles/pool/tasks/main.yml) == 1 ]]
+awk '/^- name: The pool.s SSH, for a host with others/{b=1} b && /when: md_remote_hosts \| length > 0/{ok=1} b && /include_tasks: forwarders.yml/{inc=1} END{exit !(ok && inc)}' roles/pool/tasks/main.yml
+grep -B3 'include_tasks: forwarders.yml' roles/pool/tasks/main.yml | grep -q 'when: md_is_home'
+! grep -rn 'barre-remote' roles/webapp roles/regisseur roles/barre | grep -v '^roles/webapp/templates/config.toml.j2'
+! grep -rn 'IPAddressAllow' roles/pool
 echo "== the pool: regisseur's configuration with one host and with two"
 ansible-playbook -i localhost, tests/pool.yml
 # The inventory's name ends in .yml, or Ansible reads it as INI.

@@ -87,9 +87,14 @@ regisseur's SSH tests (`crates/regisseur/tests/ssh.rs`) run an unprivileged `ssh
 current user, with a fake `sudo` that records its argv, and test the remote `Host` and `agent-credentials
 --to` against it. They need `sshd`, `ssh` and `ssh-keygen`, as the host has; where they're missing the tests
 say so and pass, unless `MD_REQUIRE_SSHD=1` is set, which makes that a failure. The web app's
-(`crates/webapp/tests/pool.rs`) do the same for its read of another host's barre: a fake `ssh` that runs the real
-`barre viewer-proxy` code against a second test barre (the test binary is the proxy when `MD_FAKE_SSH_PROXY` is
-set), and one real `sshd` whose forced command is that proxy.
+(`crates/webapp/tests/pool.rs`) test its read of another host's barre two ways. The pool tests put a
+stand-in for the forwarder's socket in front of a second test barre (through the real `barre viewer-proxy`
+code), and stopping and starting it makes the host unreachable and reachable. The host test (also gated
+by `MD_REQUIRE_SSHD=1`, and needing `systemd-run` and a running systemd) runs the forwarder's `ssh` under
+`systemd-run` with the forwarder unit's sandbox properties, to a test `sshd` whose forced command is the test
+binary acting as the proxy, by the name `localhost`, and checks a viewer answer and that a wrong pinned
+host key is refused. Run it through `scripts/host-run` (`MD_HOST`); as root it uses the system manager,
+otherwise the user's.
 
 The network tests (`crates/jete/tests/net.rs`) also need IPv4 forwarding on the host (the
 `network` Ansible role) and internet access from it: a networked VM reaches `1.1.1.1`. barre's

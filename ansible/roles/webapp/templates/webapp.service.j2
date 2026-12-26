@@ -28,11 +28,6 @@ IPAddressAllow={{ webapp_listen }}
 {% for range in webapp_client_ranges %}
 IPAddressAllow={{ range }}
 {% endfor %}
-{% for ip in webapp_remote_ips | default([]) %}
-# The other hosts' addresses (none with one host): the ssh the app runs to read
-# their barre's viewers (docs/design/web-app.md, "Every host's barre").
-IPAddressAllow={{ ip }}
-{% endfor %}
 RestrictAddressFamilies=AF_INET AF_UNIX
 
 CapabilityBoundingSet=

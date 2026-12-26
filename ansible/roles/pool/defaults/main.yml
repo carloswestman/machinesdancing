@@ -17,8 +17,8 @@
 
 # Where the home host keeps the SSH identities of the pool and the pinned
 # host keys: regisseur's key (owned by regisseur), root's agent-credentials
-# key (root only), the web app's key (owned by webapp) and known_hosts, which
-# all three use.
+# key (root only), the web app's forwarder's key (the `webapp` file, owned by
+# barre-remote) and known_hosts, which all three use.
 pool_ssh_dir: /etc/machinesdancing/ssh
 
 # The group the web app's user on a remote host belongs to: barre's viewers'
