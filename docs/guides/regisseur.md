@@ -342,6 +342,10 @@ in-flight = "30m"    # the ticket is in flight, and the agent is between turns
   policy on, an agent that is idle again is parked again. A parked agent parked since the host
   booted is left alone by a regisseur restart.
 - A ticket that is done or cancelled removes its parked VM.
+- **A removal on a host that can't be asked** (the ticket is done or cancelled, its host is down)
+  waits: the VM and its agent stay, and one `agent.remove-waiting` event (`vm`, `ticket`, `host`) says
+  so, not one per pass. When the host answers, the removal runs with the usual events. It is kept in
+  memory only: a restarted regisseur removes it on its first pass.
 - **Main moves while an agent in review is parked**: it's woken for it (`agent.woken` says `for:
   "main moved"`), its branch is brought up to main, and it's parked again at once if nothing came
   of it, without spending a turn. A conflict sends it `conflict`, as for a running agent, and it

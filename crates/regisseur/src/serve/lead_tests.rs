@@ -309,6 +309,7 @@ impl Lab {
             wake_tries: HashMap::new(),
             wake_failing: HashMap::new(),
             host_waiting: Default::default(),
+            remove_waiting: Default::default(),
             woken_for: HashMap::new(),
             said: Default::default(),
             busy: HashMap::new(),

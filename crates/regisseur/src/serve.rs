@@ -258,6 +258,8 @@ struct Regisseur {
     wake_failing: HashMap<String, (String, String)>,
     /// Queued tickets waiting for a slot on the host, which said so once.
     host_waiting: HashSet<String>,
+    /// VMs to remove once their host answers, which said so once.
+    remove_waiting: HashSet<String>,
     /// Parked agents woken for regisseur's own work in their VM (`needs_vm`):
     /// why, and their turn count then. Parked again at once if nothing came
     /// of it (`done_with_vm`).
@@ -430,6 +432,7 @@ pub async fn serve(config: Config, paths: Paths) -> Result<(), String> {
         wake_tries: HashMap::new(),
         wake_failing: HashMap::new(),
         host_waiting: HashSet::new(),
+        remove_waiting: HashSet::new(),
         woken_for: HashMap::new(),
         said: Default::default(),
         busy: HashMap::new(),
@@ -2220,6 +2223,16 @@ impl Regisseur {
                 }
             }
         }
+        // Removals that waited on a host that answers now.
+        let mut pending: Vec<String> = self.remove_waiting.iter().cloned().collect();
+        pending.sort();
+        for vm in pending {
+            if !self.agents.contains_key(&vm) {
+                self.remove_waiting.remove(&vm);
+            } else if self.reachable(&vm) {
+                self.remove(&vm).await;
+            }
+        }
         // One that was cancelled, or went on another way, isn't waiting.
         let tickets = &self.tickets;
         self.host_waiting.retain(|id| {
@@ -3298,8 +3311,11 @@ impl Regisseur {
         self.woken_for.remove(vm);
         // Its host can't be asked: the VM stays, and so does the agent.
         if !self.reachable(vm) {
-            let host = self.host_of(vm).name.clone();
-            self.event(json!({"event": "error", "vm": vm, "error": format!("removing it: host {host} is unreachable")}));
+            if self.remove_waiting.insert(vm.to_string()) {
+                let host = self.host_of(vm).name.clone();
+                let ticket = self.agents.get(vm).map(|a| a.ticket.clone());
+                self.event(json!({"event": "agent.remove-waiting", "vm": vm, "ticket": ticket, "host": host}));
+            }
             return;
         }
         if self.vms_of(vm).has(vm)
@@ -3308,6 +3324,7 @@ impl Regisseur {
             self.event(json!({"event": "error", "vm": vm, "error": format!("removing it: {e}")}));
             return;
         }
+        self.remove_waiting.remove(vm);
         self.wait_end(vm, "removed", None);
         let ticket = self.agents.remove(vm).map(|a| a.ticket);
         self.refreshed.remove(vm);
@@ -3510,6 +3527,7 @@ mod tests {
             wake_tries: HashMap::new(),
             wake_failing: HashMap::new(),
             host_waiting: HashSet::new(),
+            remove_waiting: HashSet::new(),
             woken_for: HashMap::new(),
             said: Default::default(),
             busy: HashMap::new(),
@@ -3578,6 +3596,7 @@ mod tests {
             wake_tries: HashMap::new(),
             wake_failing: HashMap::new(),
             host_waiting: HashSet::new(),
+            remove_waiting: HashSet::new(),
             woken_for: HashMap::new(),
             said: Default::default(),
             busy: HashMap::new(),
@@ -3871,6 +3890,7 @@ mod tests {
             wake_tries: HashMap::new(),
             wake_failing: HashMap::new(),
             host_waiting: HashSet::new(),
+            remove_waiting: HashSet::new(),
             woken_for: HashMap::new(),
             said: Default::default(),
             busy: HashMap::new(),
