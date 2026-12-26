@@ -161,3 +161,31 @@ async fn refuses_nothing_the_socket_accepts_and_passes_nothing_it_refuses() {
     let r: Value = serde_json::from_str(&via_proxy(&socket, r#"{"op":"allow"}"#).await).unwrap();
     assert_eq!(r["ok"], false);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn delivers_the_reply_after_the_client_closes_its_input() {
+    let d = dir("half-close");
+    let (log, socket) = serving(&d).await;
+    for i in 0..3 {
+        log(json!({"event": "connect", "vm": "aaaaaaaa", "name": format!("x{i}.io")}));
+    }
+    for req in [r#"{"op":"recent","limit":1}"#, r#"{"op":"log","limit":2}"#] {
+        let want = direct(&socket, req).await;
+        let (mut tx, mut rx, task) = proxied(&socket);
+        tx.write_all(req.as_bytes()).await.unwrap();
+        tx.write_all(b"\n").await.unwrap();
+        drop(tx);
+        let mut got = String::new();
+        tokio::time::timeout(Duration::from_secs(5), rx.read_to_string(&mut got))
+            .await
+            .expect("the reply, then the end")
+            .unwrap();
+        assert!(!want.is_empty(), "{req}: the socket answers");
+        assert_eq!(want, got, "{req}");
+        tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .expect("exits when the socket closes")
+            .unwrap()
+            .unwrap();
+    }
+}
