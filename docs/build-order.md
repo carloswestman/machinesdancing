@@ -117,5 +117,10 @@ Small things that don't block a step, recorded so they're not forgotten.
   starts from nothing and spends turns finding its way around the project.
 - **A stale look can flap a host's reachability**: a look asked before a call found the host down,
   answered before it died, marks it reachable again until the next look fails (two extra events).
-- **A real-sshd test is flaky**: `over_a_real_sshd_calls_arrive_whole…` failed once in 20 runs, on
-  its first connection, likely the test sshd or its proxy not ready yet.
+- **Taking a host out of the pool leaves its forwarder**: the web app role installs a
+  `barre-remote-<host>.socket` per host but never removes one for a host no longer listed, so it
+  stays listening, unused (and is reused if the host comes back). Separately, every forwarded
+  connection that ends in an SSH error (exit 255, as through a cut link) leaves a failed unit
+  instance until `systemctl reset-failed`; after a two-day pool, over a hundred.
+  `CollectMode=inactive-or-failed` on the template, and the role removing unlisted hosts' units,
+  would close both. Matters when a host leaves for good.
