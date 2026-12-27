@@ -45,8 +45,9 @@ use, or when it's picked.
 
 | What | Why | Where |
 |---|---|---|
-| Backups and a tested restore of the home host's state | Each instance's message record, regisseur's state and the instance checkouts live on one disk. Losing it loses the history. Cheap, and the one thing where waiting risks what can't be got back. | to design |
+| Operating, step 1: reads and proposals | Agents operate as well as build: read what they may, propose what they want changed. Step 1 is schedules as a ticket source, a role that reports instead of opening a pull request, reads through barre, and proposed tickets as drafts. No writes. The need: an instance's recurring check on its data pipeline's output, proposing a fix when quality drops. Later steps: approvals, silos, autonomy earned from the record. | [operating.md](design/operating.md) (notes) |
 | Verified delivery | Merging and deploying wait on the human because nothing independent of the agent verifies its work. An independent test runner (also CI), a reviewer role and merging by rule for low-risk classes, staging with scripted drills, automatic deploy with drain and rollback. Absorbs "what a lead needs to review and command". | [verified-delivery.md](design/verified-delivery.md) (notes) |
+| Backups and a tested restore of the home host's state | Each instance's message record, regisseur's state and the instance checkouts live on one disk. Losing it loses the history. Cheap, and the one thing where waiting risks what can't be got back. Not urgent while the history is young. | to design |
 | Local models | The model API is the one thing that still leaves the owner's machines. A spike first (which models, which roles), then the design: a tool-less model endpoint, a narrow gateway, a second harness, images per role. Uses verified delivery's gates to accept or reject a weaker model's work. | [local-models.md](design/local-models.md) (notes) |
 
 **Ideas, each with the need that would make it worth building**
@@ -57,13 +58,16 @@ use, or when it's picked.
 | Images per role or instance | One guest image carries every tool for every role: 12 GB, about 15 minutes to build per host. A role names its image, built from a shared base plus that role's tools; not an image per ticket. Notes in [local-models.md](design/local-models.md#images-per-role). | An instance needs something heavy the others don't, image size or build time hurts, or local models need a second harness in the image. |
 | Deploys that never cut a turn | Drain (start no new turns, let running ones finish, then restart), then turns that survive a regisseur restart (run detached in the VM, reattached after). | Cutting turns at deploy starts costing real work. Today a cut turn resumes its session and loses little. |
 | Notifications | A push when something needs the human: a question, a review, a block. | The owner misses things while away from the page. |
+| Voice with the lead | Speech to text and text to speech on a pool host: push-to-talk in the web app, the lead's reply as a short spoken summary beside the full text. Speech becomes text in the human's inbox; no new primitive. CPU first; a GPU if the first version shows it's needed (hands-free listening, voice quality). Needs HTTPS (browsers allow the microphone only on secure pages). | The owner wants to steer the lead away from the desk. |
+| One view of every instance | The "All" view [instances.md](design/instances.md) planned: one graph and one timeline across instances, grouped or coloured by instance. | A third instance, or switching instances to see what's going on. |
+| Taking a host out without a deploy | Today a host leaves the pool by editing the pool and deploying. A cordon (no new agents placed there, existing ones left or moved) would do it at once. | Hosts taken out for maintenance more than occasionally. |
 | The web app's own security | HTTPS (also lifts the browser's six-connection limit on tabs) and a login. | More than the owner can reach it, or the tab limit bites. Designed: [web-app.md](design/web-app.md#later). |
 | The home host going away | The pool's first open question: every regisseur, mime and the web app run on the home host. From a documented move to a standby. | After backups; when a home host outage costs work. |
 | Roles beyond worker and lead | Reviewer, monitor, tester, platform operators; workflows and prompts improved. | A task the owner keeps doing by hand that a role could take. |
 | Placement beyond free slots | A role that needs the GPU host's model nearby; a cache disk per repo for faster first turns. | Local models, or first turns measured slow. |
 | Cost and budget per instance | Tokens and turns per instance and role, over time. | More than one instance's spend matters. |
 | A self-hosted forge | Tickets and pull requests off GitHub, behind the same interfaces. | Owned, not rented, all the way. Large. |
-| Open to others, a second pass | The try-it path, guides a stranger follows, releases, once the big pieces settle. | A talk, or a first outside user. |
+| Open to others, a second pass | The try-it path, guides a stranger follows, releases, once the big pieces settle. A showcase mode for the graph (moving, draggable) for demos; the everyday graph stays calm. | A talk, or a first outside user. |
 
 **Designed earlier, waiting for a need**
 
