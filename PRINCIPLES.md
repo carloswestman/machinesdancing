@@ -47,7 +47,9 @@ there; the goal is that nothing an agent needs has to leave it, the model includ
 
 8. **Human authority is not delegable.** Designated actions (merges, deploys, production writes)
    need the human's approval, per action. The system issues an approval for one specific action;
-   it cannot be relayed, reused or inferred.
+   it cannot be relayed, reused or inferred. Which actions are designated is itself the human's
+   decision, recorded in git: a class of action the human declares safe may run without asking,
+   within limits the system enforces, and the declaration can be withdrawn at any time.
 
 9. **The record is the decision.** Durable records are the truth: tickets and their state in
    git, code and reviews on the code host, and every message in the bus's log. Messages point at
