@@ -37,6 +37,45 @@ that already exists.
    host-side executor for actions that aren't HTTP.
 3. **What isn't declared doesn't exist.** Deny by default (principle 4).
 
+## Reads, in practice
+
+Reads aren't only for an analyst: a worker fixing code that handles production data needs samples
+of it, and needs to check its fix against the real thing.
+
+- **Read-only comes from the credential.** barre's rules are whole hosts and ports; it adds a
+  credential's header but doesn't filter by path or method. So the credential itself is read-only:
+  an API key that can only read, a database user with only `SELECT`, a cluster service account
+  allowed only `get`, `list`, `watch` and logs. The system that owns the data enforces it, which is
+  the stronger guarantee. (Path and method rules in barre, for an API with no read-only key, would
+  be a small addition: it already terminates TLS for names that carry a credential.)
+- **Load is bounded by the owner of the data:** a replica where there is one, statement timeouts on
+  the database user, rate limits on the key.
+- **Databases aren't HTTP.** barre proxies HTTP(S). For SQL, in order of preference: start with the
+  HTTP APIs and see whether SQL is missed; then a narrow read gateway (read-only SQL over HTTP, with
+  timeouts and row limits) reached through barre; a database path in barre last.
+- **What a read brings in is untrusted.** Content from outside (web pages, documents) can carry
+  instructions. An agent that reads it holds no write credentials and reaches only declared hosts,
+  and its output is reviewed.
+
+## Actions, declared once
+
+A write is never a free-form command from an agent. Each action is declared in the instance: a
+name (`rerun-job`), its parameters with their checks (a job id, a commit), the command template
+the host runs, and whether it needs approval. The agent asks for the action by name with
+parameters; the host validates them, and runs the template with credentials the agent never
+sees. A one-off command the human approves word for word is the only exception. The instance's
+runbooks (procedures) are where the templates come from: each runbook that touches production is a
+sequence of reads and actions.
+
+Code that describes infrastructure (manifests, infrastructure as code) isn't an action: it's a
+change in a pull request. Where the infrastructure syncs from the repository, the human's merge is
+the approval; where it doesn't, applying it is an action.
+
+**Until approvals exist,** the same flow works by hand: the agent asks the human with a
+`question` ("please rerun job X with commit Y") and is parked; the human runs it (or has their own
+terminal agent run it) and answers with the result; the agent wakes and goes on. Which actions come
+up most, in those questions, says which to declare first.
+
 ## Silos: autonomy inside enforced limits
 
 Over time some operators need to act without asking. A **silo** is a declared boundary inside which
@@ -69,6 +108,25 @@ the human's approval.
   audit after the fact.
 - **Autonomy depends on the model.** A weaker model (a local one, see
   [local-models.md](local-models.md)) may hold a smaller silo than a stronger one.
+
+### A break-glass operator
+
+The broadest silo: an operator that runs commands without asking, for a bounded time. An agent goes
+wrong worst when it combines three things: input someone untrusted can shape, power over important
+systems, and acting without a check. Allow at most two (the "rule of two"). So:
+
+| Safeguard | What it means |
+|---|---|
+| Only the human commands it | Its inbox takes the human alone; no other agent can ask it for anything (principle 7) |
+| No untrusted input | It doesn't read outside content; agents without its power do |
+| Time-boxed | Granted for a window, then it expires and its credentials are revoked |
+| Irreversible actions still ask | Deleting data, destroying infrastructure, touching backups |
+| Credentials outside the VM | Commands run through the host's executor: it can use the credentials, not take them |
+| Watched and recorded | Every command and its output in the record, live in the web app, with a stop |
+
+It's what a human already has with a terminal agent running on their own credentials, made safer:
+the keys stay out of the agent, the grant ends, and nothing else can reach it. It comes after
+approvals, when the approval record shows where the line between "runs" and "asks" belongs.
 
 **How it maps onto what exists:** the instance is the outer wall (its own credentials, egress and
 conversation, drilled in P2); a role is who acts; barre is where reach, limits and the stop are
