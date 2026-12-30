@@ -37,7 +37,21 @@ case "$cmd" in
   */agent-credentials) echo "$*" >> "$d/creds.log"; exit 0 ;;
   */mime)
     case "$1" in
-      log) exit 0 ;;
+      log)
+        # What the test wrote in log.jsonl, as mime prints its record.
+        [ -e "$d/log.jsonl" ] || exit 0
+        shift; from=""; last=""
+        while [ $# -gt 0 ]; do
+          case "$1" in
+            --from) from="$2"; shift 2 ;;
+            -n) last="$2"; shift 2 ;;
+            *) shift ;;
+          esac
+        done
+        if [ -n "$from" ]; then out=$(grep "\"from\":\"[a-z]*:$from\"" "$d/log.jsonl"); else out=$(cat "$d/log.jsonl"); fi
+        if [ -n "$last" ]; then out=$(printf '%s\n' "$out" | tail -n "$last"); fi
+        [ -n "$out" ] && printf '%s\n' "$out"
+        exit 0 ;;
       ack) echo "$*" >> "$d/ack.log"; exit 0 ;;
       attach) echo "$*" >> "$d/attach.log"; echo "$4" >> "$d/attached"; cat > "$d/attach/$(next)"; exit 0 ;;
       ls) echo "VM  ROLE"; sed 's/$/  worker/' "$d/attached" 2>/dev/null; exit 0 ;;
@@ -839,6 +853,103 @@ async fn copy_to_lead_with_no_lead_running_sends_nothing_and_fails_nothing() {
         assert_ne!(e["event"], "error", "{e}");
         assert_ne!(e["event"], "lead.copied", "{e}");
     }
+}
+
+/// One line of mime's record.
+fn record(id: &str, from: &str, to: &str, ty: &str, outcome: &str, text: &str) -> String {
+    format!(
+        "{}\n",
+        json!({"id": id, "from": from, "to": to, "type": ty, "outcome": outcome, "body": {"text": text}})
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_turn_copies_what_mimes_record_says_it_sent_the_human() {
+    use std::io::Write;
+    let mut lab = Lab::with("copy-record", 60, false, COPY, 3).await;
+    std::fs::write(lab.dir.join("fake/deliver"), "").unwrap();
+    std::fs::write(lab.dir.join("fake/hold"), "").unwrap();
+    let (_lead, worker) = lead_and_worker(&mut lab).await;
+    let w = format!("worker:{worker}");
+    // Before the turn starts: an old question, and the record's last line
+    // (the mark the runner takes at the turn's start).
+    let log = lab.dir.join("fake/log.jsonl");
+    std::fs::write(
+        &log,
+        record(
+            "01L00000000000000000000010",
+            &w,
+            "human",
+            "question",
+            "accepted",
+            "old",
+        ) + &record(
+            "01L00000000000000000000050",
+            "system",
+            &w,
+            "task",
+            "accepted",
+            "t",
+        ),
+    )
+    .unwrap();
+    // Pump until the worker's turn is running (held).
+    for _ in 0..100 {
+        let n = std::fs::read_dir(lab.dir.join("fake/prompts"))
+            .unwrap()
+            .count();
+        if n >= 2 {
+            break;
+        }
+        if let Ok(Some(rep)) =
+            tokio::time::timeout(Duration::from_millis(100), lab.reports.recv()).await
+        {
+            lab.r.report(rep).await;
+        }
+    }
+    // What it sends during the turn.
+    let mut f = std::fs::OpenOptions::new().append(true).open(&log).unwrap();
+    for line in [
+        record(
+            "01L00000000000000000000060",
+            &w,
+            "human",
+            "question",
+            "accepted",
+            "first",
+        ),
+        record(
+            "01L00000000000000000000061",
+            &w,
+            "human",
+            "question",
+            "refused",
+            "refused",
+        ),
+        record(
+            "01L00000000000000000000062",
+            &w,
+            "system",
+            "propose-ticket",
+            "accepted",
+            "p",
+        ),
+    ] {
+        f.write_all(line.as_bytes()).unwrap();
+    }
+    drop(f);
+    std::fs::remove_file(lab.dir.join("fake/hold")).unwrap();
+    for _ in 0..60 {
+        if let Ok(Some(rep)) =
+            tokio::time::timeout(Duration::from_millis(100), lab.reports.recv()).await
+        {
+            lab.r.report(rep).await;
+        }
+    }
+    let told = lab.sent("progress");
+    assert_eq!(told.len(), 1, "{}", lab.fake("sent.log"));
+    assert_eq!(told[0].1[0], "01L00000000000000000000060");
+    assert!(told[0].2["text"].as_str().unwrap().ends_with("first"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
