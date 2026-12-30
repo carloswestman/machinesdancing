@@ -53,9 +53,9 @@ case "$cmd" in
         body=$(cat | tr -d '\n')
         echo "$ty|$to|${refs# }|$body" >> "$d/sent.log"
         id=$(printf '01M%023d' "$(next)")
-        if [ "$ty" = task ]; then
+        if [ "$ty" = task ] || { [ "$ty" = progress ] && [ -e "$d/deliver" ]; }; then
           mkdir -p "$d/inbox/$to"
-          printf '{"id":"%s","from":"system","type":"task","body":%s}\n' "$id" "$body" > "$d/inbox/$to/$id"
+          printf '{"id":"%s","from":"system","type":"%s","body":%s}\n' "$id" "$ty" "$body" > "$d/inbox/$to/$id"
         fi
         echo "$id"; exit 0 ;;
       wait)
@@ -718,6 +718,208 @@ async fn notify_proposer_tells_a_running_proposer_what_became_of_its_ticket() {
         .await;
     lab.r.notify().await;
     assert_eq!(lab.sent("progress").len(), 3);
+}
+
+const COPY: &str = r#"
+[[regisseur.rules]]
+on = "worker.message"
+do = "copy-to-lead"
+types = ["question", "progress"]
+
+[[mime.channels]]
+from = "worker"
+to = "human"
+types = ["progress", "reply"]
+"#;
+
+fn from_human(worker: &str, id: &str, ty: &str, text: &str) -> Value {
+    json!({"id": id, "from": format!("worker:{worker}"), "to": "human", "type": ty,
+        "body": {"text": text}, "outcome": "accepted"})
+}
+
+fn turn_of(vm: &str, to_human: Vec<Value>) -> Report {
+    Report::Turn {
+        vm: vm.into(),
+        outcome: None,
+        asked: None,
+        ready: None,
+        to_human: to_human.into(),
+        seconds: 1,
+        moved: true,
+    }
+}
+
+/// A lead running, and a worker on `w-1` (in review, with a pull request).
+async fn lead_and_worker(lab: &mut Lab) -> (String, String) {
+    let lead = lab.lead("lead-1").await;
+    lab.r.hosts[0].vms.running.insert(lead.clone());
+    lab.write("w-1", "worker", "queued").await;
+    lab.r.pass().await;
+    lab.r.pass().await;
+    let worker = lab
+        .r
+        .agents
+        .values()
+        .find(|a| a.ticket == "w-1")
+        .expect("the worker's agent")
+        .vm
+        .clone();
+    let t = lab.r.tickets["w-1"].as_ref().unwrap().clone();
+    let pr = "https://github.com/o/r/pull/7";
+    lab.r
+        .set(&t, State::Review, Some(pr.into()), None, "ready")
+        .await
+        .unwrap();
+    (lead, worker)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn copy_to_lead_sends_a_workers_message_to_the_running_lead() {
+    let mut lab = Lab::with("copy", 60, false, COPY, 3).await;
+    let (lead, worker) = lead_and_worker(&mut lab).await;
+    let q = from_human(
+        &worker,
+        "01Q00000000000000000000001",
+        "question",
+        "Which flag?",
+    );
+    lab.r.report(turn_of(&worker, vec![q])).await;
+    let told = lab.sent("progress");
+    assert_eq!(told.len(), 1, "{}", lab.fake("sent.log"));
+    assert_eq!(told[0].0, lead);
+    assert_eq!(
+        told[0].1,
+        vec![
+            "01Q00000000000000000000001".to_string(),
+            "https://github.com/o/work/blob/HEAD/tickets/w-1.md".into(),
+            "https://github.com/o/r/pull/7".into(),
+        ]
+    );
+    let text = told[0].2["text"].as_str().unwrap();
+    assert!(
+        text.contains("w-1")
+            && text.contains(&worker)
+            && text.contains("question")
+            && text.contains("Which flag?"),
+        "{text}"
+    );
+
+    // A type the rule doesn't name isn't copied.
+    let n = from_human(&worker, "01Q00000000000000000000002", "reply", "fyi");
+    lab.r.report(turn_of(&worker, vec![n])).await;
+    assert_eq!(lab.sent("progress").len(), 1);
+    // Nor is the lead's own message.
+    let own = from_human(&lead, "01Q00000000000000000000003", "progress", "mine");
+    let own = json!({"id": own["id"], "from": format!("lead:{lead}"), "to": "human", "type": "progress", "body": {"text": "mine"}});
+    lab.r.report(turn_of(&lead, vec![own])).await;
+    assert_eq!(lab.sent("progress").len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn copy_to_lead_with_no_lead_running_sends_nothing_and_fails_nothing() {
+    let mut lab = Lab::with("copy-none", 60, false, COPY, 3).await;
+    let (lead, worker) = lead_and_worker(&mut lab).await;
+    let mut events = lab.r.events.subscribe();
+    lab.r.remove(&lead).await;
+    let q = from_human(
+        &worker,
+        "01Q00000000000000000000001",
+        "question",
+        "Which flag?",
+    );
+    lab.r.report(turn_of(&worker, vec![q.clone()])).await;
+    assert!(lab.sent("progress").is_empty());
+    // A lead that is blocked gets none either.
+    let lead2 = lab.lead("lead-2").await;
+    lab.r.hosts[0].vms.running.insert(lead2.clone());
+    lab.r.block(&lead2, "turn-failed", "x".into());
+    lab.r.report(turn_of(&worker, vec![q])).await;
+    assert!(lab.sent("progress").is_empty());
+    while let Ok(e) = events.try_recv() {
+        assert_ne!(e["event"], "error", "{e}");
+        assert_ne!(e["event"], "lead.copied", "{e}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn copies_sent_during_a_lead_turn_wake_it_once() {
+    let mut lab = Lab::with("copy-batch", 60, false, COPY, 3).await;
+    std::fs::write(lab.dir.join("fake/hold"), "").unwrap();
+    std::fs::write(lab.dir.join("fake/deliver"), "").unwrap();
+    let (_lead, worker) = lead_and_worker(&mut lab).await;
+    // The lead is in its first turn, held.
+    for _ in 0..100 {
+        if lab.dir.join("fake/prompts/1").exists() {
+            break;
+        }
+        if let Ok(Some(rep)) =
+            tokio::time::timeout(Duration::from_millis(100), lab.reports.recv()).await
+        {
+            lab.r.report(rep).await;
+        }
+    }
+    assert!(lab.dir.join("fake/prompts/1").exists(), "no first turn");
+    let msgs: Vec<Value> = (1..=3)
+        .map(|i| {
+            from_human(
+                &worker,
+                &format!("01Q0000000000000000000000{i}"),
+                "question",
+                &format!("q{i}"),
+            )
+        })
+        .collect();
+    lab.r.report(turn_of(&worker, msgs)).await;
+    assert_eq!(lab.sent("progress").len(), 3);
+    // They reach regisseur's inbox for the lead while it's still in its turn.
+    for _ in 0..30 {
+        if let Ok(Some(rep)) =
+            tokio::time::timeout(Duration::from_millis(100), lab.reports.recv()).await
+        {
+            lab.r.report(rep).await;
+        }
+    }
+    std::fs::remove_file(lab.dir.join("fake/hold")).unwrap();
+    // The turn ends, and the next one takes all three.
+    // The lead's turn on the task ends, and its next takes all three (the
+    // worker's own first turn is in the same directory).
+    let mut copies: Vec<String> = Vec::new();
+    for _ in 0..100 {
+        if let Ok(Some(rep)) =
+            tokio::time::timeout(Duration::from_millis(100), lab.reports.recv()).await
+        {
+            lab.r.report(rep).await;
+        }
+        copies = std::fs::read_dir(lab.dir.join("fake/prompts"))
+            .unwrap()
+            .filter_map(|e| std::fs::read_to_string(e.unwrap().path()).ok())
+            .filter(|p| p.contains("sent the human a question"))
+            .collect();
+        if !copies.is_empty() {
+            break;
+        }
+    }
+    assert_eq!(copies.len(), 1, "one turn on the three copies");
+    assert_eq!(
+        copies[0].matches("From system, progress").count(),
+        3,
+        "{}",
+        copies[0]
+    );
+    // And no turn after it.
+    for _ in 0..10 {
+        if let Ok(Some(rep)) =
+            tokio::time::timeout(Duration::from_millis(100), lab.reports.recv()).await
+        {
+            lab.r.report(rep).await;
+        }
+    }
+    let after = std::fs::read_dir(lab.dir.join("fake/prompts"))
+        .unwrap()
+        .filter_map(|e| std::fs::read_to_string(e.unwrap().path()).ok())
+        .filter(|p| p.contains("sent the human a question"))
+        .count();
+    assert_eq!(after, 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]

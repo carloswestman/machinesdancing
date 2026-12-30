@@ -70,6 +70,7 @@ async fn stopping(stop: &mut watch::Receiver<bool>) {
 
 /// What the runner tells regisseur.
 #[derive(Debug)]
+#[allow(clippy::large_enum_variant)] // one per turn: boxing it buys nothing
 pub enum Report {
     /// Its own fields of the agent changed: save them.
     Progress(Box<Progress>),
@@ -94,6 +95,9 @@ pub enum Report {
         /// Its ready-for-review this turn, if it sent one. mime hands
         /// system's copy over once; this one is from the record.
         ready: Option<Value>,
+        /// What it sent the human this turn, from the record: for
+        /// `copy-to-lead`.
+        to_human: Box<[Value]>,
         /// How long the turn took.
         seconds: u64,
         /// For a turn of notes only: whether its workspace's HEAD moved
@@ -433,6 +437,11 @@ impl Runner {
                 .rev()
                 .find(|m| m["type"] == "ready-for-review")
                 .cloned();
+            let to_human: Box<[Value]> = sent
+                .iter()
+                .filter(|m| m["to"] == "human")
+                .cloned()
+                .collect();
             let failed = match &outcome {
                 None => Some("its output wasn't what the harness prints".to_string()),
                 Some(o) if o.failed => Some(o.result.clone()),
@@ -448,6 +457,7 @@ impl Runner {
                 outcome,
                 asked,
                 ready,
+                to_human,
                 seconds,
                 moved,
             });

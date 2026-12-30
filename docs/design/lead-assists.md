@@ -134,6 +134,20 @@ rule). The lead's instructions in each instance say what to do with a copy.
 | A2 | Proposed answers | The lead sends `propose-answer`; the ticket shows it under the question with Send, Edit and Ignore; Send delivers the human's `answer` to the worker with `proposal` in the record; a typed answer retires it. |
 | A3 | Reviews posted through regisseur | Post on a proposed review posts it on GitHub as regisseur's App, after the checks above; a moved head, a ticket not in review, or an instance without `post_reviews` is refused with the reason; `review.posted` is recorded; "changes" reaches the worker through `send-review`. |
 
+**Built (A1).** `copy-to-lead` on `worker.message`, with `types` (required, checked at load against
+what a worker may send to the human), and the `system → lead: progress` channel (required, as for
+`notify-proposer`). Differences from the sketch above:
+
+- `worker.message` isn't an event on the bus: regisseur reads a worker's accepted messages to the
+  human from mime's record when the worker's turn ends, so a copy leaves at the turn's end, not
+  the moment of sending. A question ends the turn anyway; mid-turn `progress` waits.
+- No new batching: the runner already hands all pending messages to the next turn together; a
+  test shows three copies sent in a lead turn make one more turn.
+- Only an active lead with a live VM gets copies; a parked lead gets none (as `notify-proposer`).
+- The lead's own messages to the human are never copied back to it.
+- `lead.copied` is the event recorded. The lead's contract has one added sentence when the rule
+  is on; `regisseur check`'s warnings for half-configured parts are left for A2.
+
 A1 stands alone and is worth doing first: it is most of the value, and it shows whether the copies
 are useful or noise before the buttons are built.
 

@@ -302,6 +302,19 @@ pub fn contract(inst: &Instance, role: &str, f: &Facts) -> String {
     if !can_ask {
         lines.extend(egress(inst, role, false));
     }
+    if messages
+        && inst
+            .regisseur
+            .as_ref()
+            .is_some_and(|s| s.has_rule("copy-to-lead"))
+    {
+        lines.push(
+            "You get copies of workers' messages to the human, as `progress` from system. You \
+             can't reach a worker: tell the human what you suggest with `reply`, or nothing, \
+             when there's nothing to add."
+                .into(),
+        );
+    }
     if messages {
         lines.push(
             "There's no ready-for-review for you. When you've said what you have to say, end your \

@@ -891,6 +891,7 @@ impl Regisseur {
                 outcome,
                 asked,
                 ready,
+                to_human,
                 seconds,
                 moved,
             } => {
@@ -968,6 +969,9 @@ impl Regisseur {
                     ready.is_some(),
                 );
                 self.event(ended);
+                for m in &to_human {
+                    self.copy_to_lead(&vm, m).await;
+                }
                 if back && let Some(Ok(t)) = self.tickets.get(&ticket).cloned() {
                     let pr = t.pull_request.clone();
                     if let Err(e) = self
@@ -1243,6 +1247,63 @@ impl Regisseur {
                     json!({"event": "error", "vm": vm, "error": format!("sending progress: {e}")}),
                 ),
             }
+        }
+    }
+
+    /// `copy-to-lead`: a worker's message to the human, of a type the rule
+    /// names, goes to the running lead as `progress` from system. No lead
+    /// running, or blocked: nothing is sent. mime queues it behind a turn
+    /// the lead is in, and regisseur's runner hands everything queued to
+    /// its next turn together.
+    async fn copy_to_lead(&mut self, from: &str, m: &Value) {
+        let Some(inst) = self.instance.as_ref() else {
+            return;
+        };
+        let ty = m["type"].as_str().unwrap_or_default().to_string();
+        if !inst.settings().copied_types().contains(&ty.as_str()) {
+            return;
+        }
+        let Some(a) = self.agents.get(from) else {
+            return;
+        };
+        // The lead's own messages aren't copied to itself.
+        if inst.delivers_messages(&a.role) {
+            return;
+        }
+        let (id, role) = (a.ticket.clone(), a.role.clone());
+        let lead = self
+            .agents
+            .values()
+            .find(|l| inst.delivers_messages(&l.role) && l.status == Status::Active)
+            .map(|l| l.vm.clone());
+        let Some(lead) = lead.filter(|l| self.vm_alive(l)) else {
+            return;
+        };
+        let said = m["body"]["text"]
+            .as_str()
+            .map(String::from)
+            .unwrap_or_else(|| m["body"].to_string());
+        let text = format!("On {id}, {role} {from} sent the human a {ty}:\n\n{said}");
+        let mut refs: Vec<String> = m["id"].as_str().map(String::from).into_iter().collect();
+        if let Some(r) = self.work.as_ref().and_then(|w| github_repo(&w.url)) {
+            refs.push(format!("https://github.com/{r}/blob/HEAD/tickets/{id}.md"));
+        }
+        refs.extend(
+            self.tickets
+                .get(&id)
+                .and_then(|t| t.as_ref().ok())
+                .and_then(|t| t.pull_request.clone()),
+        );
+        match self
+            .home()
+            .send("progress", &lead, &refs, &json!({"text": text}))
+            .await
+        {
+            Ok(_) => self.event(json!({"event": "lead.copied", "ticket": id, "vm": from,
+                "lead": lead, "message": m["id"], "type": ty})),
+            Err(e) => self.event(
+                json!({"event": "error", "vm": lead, "error": format!("sending progress: {e}")}),
+            ),
         }
     }
 
@@ -4247,6 +4308,7 @@ mod tests {
             outcome: None,
             asked: asked.map(String::from),
             ready: None,
+            to_human: Box::new([]),
             seconds: 1,
             moved: true,
         }

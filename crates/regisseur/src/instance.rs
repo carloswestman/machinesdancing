@@ -45,6 +45,7 @@ pub const RULES: &[(&str, &str, &str)] = &[
     ("review.submitted", "send-review", "review"),
     ("main.updated", "update-branches", "conflict"),
     ("ticket.state", "notify-proposer", "progress"),
+    ("worker.message", "copy-to-lead", "progress"),
 ];
 
 /// The rules that concern pull requests: a role that delivers messages never
@@ -209,12 +210,25 @@ pub struct Rule {
     pub on: String,
     #[serde(rename = "do")]
     pub action: String,
+    /// For `copy-to-lead`: the types of a worker's message to the human
+    /// that are copied.
+    #[serde(default)]
+    pub types: Vec<String>,
 }
 
 impl Settings {
     /// Whether the instance turns on the rule with this action.
     pub fn has_rule(&self, action: &str) -> bool {
         self.rules.iter().any(|r| r.action == action)
+    }
+
+    /// The types `copy-to-lead` copies (none when the rule is off).
+    pub fn copied_types(&self) -> Vec<&str> {
+        self.rules
+            .iter()
+            .filter(|r| r.action == "copy-to-lead")
+            .flat_map(|r| r.types.iter().map(String::as_str))
+            .collect()
     }
 }
 
@@ -421,6 +435,48 @@ impl Instance {
                 ));
             }
         }
+        for r in &settings.rules {
+            if r.action != "copy-to-lead" {
+                if !r.types.is_empty() {
+                    return Err(format!(
+                        "the rule {} on {} takes no types: only copy-to-lead does",
+                        r.action, r.on
+                    ));
+                }
+                continue;
+            }
+            // The types a worker may send the human, on its channels.
+            let mime = self
+                .mime
+                .as_ref()
+                .ok_or("no [mime] section: regisseur's agents are on the bus")?;
+            if !self.roles.values().any(|r| r.delivers == "messages") {
+                return Err("the rule copy-to-lead needs a role that delivers messages (the lead) to copy to".into());
+            }
+            if r.types.is_empty() {
+                return Err("the rule copy-to-lead needs types: the types of a worker's message to the human to copy".into());
+            }
+            let allowed: BTreeSet<&str> = mime
+                .channels
+                .iter()
+                .filter(|c| {
+                    c.to == "human"
+                        && self
+                            .roles
+                            .get(&c.from)
+                            .is_some_and(|r| r.delivers != "messages")
+                })
+                .flat_map(|c| c.types.iter().map(String::as_str))
+                .collect();
+            for t in &r.types {
+                if !allowed.contains(t.as_str()) {
+                    return Err(format!(
+                        "the rule copy-to-lead copies {t}, which no worker may send to the human; they may send: {}",
+                        allowed.into_iter().collect::<Vec<_>>().join(", ")
+                    ));
+                }
+            }
+        }
         for r in &self.repos {
             github_repo(&r.url).ok_or_else(|| {
                 format!("repo url must be https://github.com/OWNER/REPO: {}", r.url)
@@ -484,6 +540,8 @@ impl Instance {
             for (_, action, ty) in RULES {
                 if settings.has_rule(action)
                     && (*action != "notify-proposer" || proposes)
+                    // copy-to-lead writes to the lead only.
+                    && (*action != "copy-to-lead" || role.delivers == "messages")
                     && !(role.delivers == "messages" && PULL_REQUEST_RULES.contains(action))
                     && !mime.channels.iter().any(|c| {
                         c.from == "system" && c.to == *name && c.types.iter().any(|t| t == ty)
@@ -1198,6 +1256,51 @@ types = ["propose-ticket"]
         let bad = "\n[[regisseur.rules]]\non = \"main.updated\"\ndo = \"notify-proposer\"\n";
         let e = with(&to_lead("\"task\", \"proposed\", \"progress\""), bad).unwrap_err();
         assert!(e.contains("no rule notify-proposer on main.updated"), "{e}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    const WORKER_ASKS: &str =
+        "\n[[mime.channels]]\nfrom = \"worker\"\nto = \"human\"\ntypes = [\"question\"]\n";
+
+    #[test]
+    fn copy_to_lead_needs_types_a_worker_may_send_and_a_channel_to_the_lead() {
+        let dir = std::env::temp_dir().join(format!("regisseur-copy-{}", std::process::id()));
+        let with = |lead: &str, types: &str| {
+            let rule = format!(
+                "\n[[regisseur.rules]]\non = \"worker.message\"\ndo = \"copy-to-lead\"\n{types}"
+            );
+            sample(
+                &dir,
+                "",
+                &format!("{SYSTEM}{LEAD}{WORKER_ASKS}{}{rule}", to_lead(lead)),
+            )
+        };
+        let lead = "\"task\", \"proposed\", \"progress\"";
+        let ok = with(lead, "types = [\"question\"]\n").unwrap();
+        assert_eq!(ok.settings().copied_types(), vec!["question"]);
+        let e = with("\"task\", \"proposed\"", "types = [\"question\"]\n").unwrap_err();
+        assert!(
+            e.contains(
+                "the rule copy-to-lead needs a mime channel from system to lead carrying progress"
+            ),
+            "{e}"
+        );
+        let e = with(lead, "types = [\"ready-for-review\"]\n").unwrap_err();
+        assert!(
+            e.contains("copies ready-for-review, which no worker may send to the human"),
+            "{e}"
+        );
+        let e = with(lead, "").unwrap_err();
+        assert!(e.contains("copy-to-lead needs types"), "{e}");
+        let e = with(lead, "types = []\n").unwrap_err();
+        assert!(e.contains("copy-to-lead needs types"), "{e}");
+        let bad = sample(
+            &dir,
+            "",
+            &format!("{SYSTEM}{LEAD}{}\n[[regisseur.rules]]\non = \"ticket.state\"\ndo = \"notify-proposer\"\ntypes = [\"question\"]\n", to_lead("\"task\", \"proposed\", \"progress\"")),
+        )
+        .unwrap_err();
+        assert!(bad.contains("takes no types"), "{bad}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -415,6 +415,26 @@ fn the_lead_is_told_to_propose_each_ticket_not_only_outside_work() {
 }
 
 #[test]
+fn the_lead_is_told_of_copies_only_when_the_rule_is_on() {
+    let d = dir("lead-copies");
+    let rule = "\n[[regisseur.rules]]\non = \"worker.message\"\ndo = \"copy-to-lead\"\ntypes = [\"question\"]\n";
+    let sentence = "You get copies of workers' messages to the human";
+    let with = |channels: &str| instance(&d, "", "", channels).unwrap();
+    let on = with(&format!("{rule}{CHANNELS}"));
+    let l = contract(&on, "lead", &facts("lead", &[]));
+    assert!(l.contains(sentence), "{l}");
+    assert!(
+        l.contains("can't reach a worker") && l.contains("with `reply`"),
+        "{l}"
+    );
+    let w = contract(&on, "worker", &facts("worker", &[]));
+    assert!(!w.contains(sentence), "{w}");
+    let off = with(CHANNELS);
+    let l = contract(&off, "lead", &facts("lead", &[]));
+    assert!(!l.contains(sentence), "{l}");
+}
+
+#[test]
 fn the_contract_names_the_roles_allow_list_without_credentials() {
     let d = dir("allow");
     let inst = instance(

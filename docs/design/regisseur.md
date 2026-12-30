@@ -298,6 +298,26 @@ do = "notify-proposer"              # `progress` from `system` to the proposing 
 - **`notify-proposer`.** A sentence saying what happened, with the ticket's file URL and its pull
   request in `refs`. Its channel is `system → <role>: progress`, for each role that may propose.
 
+A fourth, from [lead-assists.md](lead-assists.md) (A1):
+
+```toml
+[[regisseur.rules]]
+on = "worker.message"               # a worker sent the human a message
+do = "copy-to-lead"                 # `progress` from `system` to the running lead
+types = ["question", "progress"]    # required: which types are copied
+```
+
+- **`copy-to-lead`.** When a worker's message to the human is one of `types`, the running agent of
+  the role that delivers `messages` (the lead; at most one) gets a `progress` from `system`: which
+  ticket, which agent, the type and the worker's text. Its `refs` are the worker's message id (as
+  the web app and `mime` address it), the ticket's file URL, and the pull request if there is one.
+  No lead running (or it is blocked): nothing is sent and nothing fails. Recorded as `lead.copied`.
+  `types` is checked at load: each must be a type some worker role may send to `human`. The
+  rule needs `system → <lead role>: progress`. regisseur reads a worker's messages from mime's
+  record when its turn ends, so a copy leaves then. mime and regisseur's inbox already hold
+  messages for an agent in a turn and hand them over together at its next, so copies sent during
+  a lead turn wake it once (tested). The lead's contract gains a sentence when the rule is on.
+
 Events, to start: `ticket.<state>`, `main.updated`, `review.submitted`, `pr.merged`, `pr.closed`,
 `message.<type>` (to `system`), `turn.ended`. Actions, to start: `update-branches`, `send-review`,
 `comment` (on the ticket's pull request). More come as rules need them.
