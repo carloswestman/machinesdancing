@@ -225,6 +225,40 @@ The runner and the asks, in [regisseur.md](regisseur.md#ticket-rooms):
   room question.
 - A turn started by another waking post doesn't end the wait or count as a missing question.
 
+## Followers
+
+A lead follows the tickets it proposed: it is their `proposer`, so it reads their rooms, is woken
+by their questions, and hears what became of them (`notify-proposer`). A ticket the human wrote has
+no proposer, so no lead follows it, even when the human would like one to review it. **A follower**
+is a lead the human attaches to such a ticket, after the fact.
+
+- **Recorded on the ticket.** `followers`, a list of lead ticket ids in the ticket's front matter
+  (`types/ticket.json`, next to `origin`): `followers: [lead-1231-0651]`. A follower is the running
+  agent of that lead ticket; when the lead ticket ends, it follows nothing, and the entry can stay as
+  a record. At most three per ticket. Like `origin`, set by regisseur on the human's action, never by
+  an author, and committed to the work repo as the human's change.
+- **The human's action.** A viewer operation, `follow` / `unfollow` with the ticket and the lead
+  ticket. regisseur refuses a lead ticket that isn't of a role that delivers `messages`, isn't
+  running, or is the ticket itself, and a ticket that's done or cancelled.
+- **In the room.** The template names it as it names the proposer: `who = "follower"`, with its own
+  rights (typically the proposer's: reads, woken by `question`, posts nothing). The reconcile pass
+  joins and removes followers as it does the other members; an instance without a `follower`
+  member in its template takes the action and records it, and `regisseur check` warns that it has no
+  effect there.
+- **The news.** `notify-proposer` also tells each running follower what became of the ticket
+  (queued, in review with its pull request, done, blocked, cancelled), so a following lead reviews it
+  when it reaches review, as it would its own.
+- **The contract.** A role that may be a follower (a `messages` role named by a template's
+  `follower` member) is told, as the proposer is: "You read room:ticket:ID of each ticket you
+  follow, while it runs: you can't post there."
+- **In the web app.** The conversation's header, next to who's in the room, has **Follow with**
+  and the running leads to choose from, and the lead's name with a way to stop following. The lead's
+  own conversation lists the tickets it follows beside those it proposed.
+
+| | Goal | Done when |
+|---|---|---|
+| F1 | Followers | `follow`/`unfollow` write `followers` on the ticket with the checks above; the reconcile joins a running follower with the template's `follower` rights and removes it when unfollowed or when its lead ticket ends; `notify-proposer` tells followers; the contract sentence; `check`'s warning; the web app's Follow with. Tests on the real `Regisseur` with the fake host, and the real-bus test (`tests/rooms_bus.rs`) extended with a follower. |
+
 ## Open questions
 
 1. **Several agents on one ticket.** Today it's one at a time. With more, `re` on answers will
