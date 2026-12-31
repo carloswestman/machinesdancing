@@ -15,6 +15,7 @@ pub mod config;
 pub mod fd;
 pub mod proto;
 pub mod relay;
+pub mod rooms;
 pub mod serve;
 pub mod store;
 

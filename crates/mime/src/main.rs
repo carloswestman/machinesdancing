@@ -48,12 +48,15 @@ enum Command {
     Send {
         #[arg(value_name = "TYPE")]
         type_: String,
-        /// human, system, or a VM's id
+        /// human, system, a VM's id, or room:NAME
         #[arg(long)]
         to: String,
         /// What the message concerns: a URL, a commit, a path. Repeatable
         #[arg(long = "ref", value_name = "REF")]
         refs: Vec<String>,
+        /// The message this answers: its id
+        #[arg(long, value_name = "ID")]
+        re: Option<String>,
         /// On the host: human (the default) or system
         #[arg(long = "as")]
         as_: Option<String>,
@@ -114,6 +117,13 @@ enum Command {
     },
     /// On the host: the attached VMs
     Ls,
+    /// The rooms this VM is in, with its rights
+    Rooms,
+    /// On the host, as root: rooms and their members
+    Room {
+        #[command(subcommand)]
+        command: RoomCommand,
+    },
     /// On the host, as root: the record, one JSON line per message, accepted
     /// or refused
     Log {
@@ -184,6 +194,32 @@ enum Command {
     },
 }
 
+#[derive(Subcommand)]
+enum RoomCommand {
+    /// Make a room (nothing changes if it's there)
+    Create { name: String },
+    /// Add MEMBER (human, or ROLE:VM-ID) with these rights, replacing any it had
+    Join {
+        name: String,
+        member: String,
+        /// Types it may post (implies reading)
+        #[arg(long, value_delimiter = ',', value_name = "TYPE,..")]
+        post: Vec<String>,
+        /// It gets the room's posts
+        #[arg(long)]
+        read: bool,
+        /// Types that wake it
+        #[arg(long, value_delimiter = ',', value_name = "TYPE,..")]
+        wake: Vec<String>,
+    },
+    /// Remove MEMBER
+    Leave { name: String, member: String },
+    /// No more posts; the record keeps the room
+    Close { name: String },
+    /// Every room, its members and their rights, as JSON
+    Ls,
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -212,6 +248,7 @@ async fn run(cli: Cli) -> io::Result<ExitCode> {
             type_,
             to,
             refs,
+            re,
             as_,
         } => {
             let mut text = String::new();
@@ -230,6 +267,7 @@ async fn run(cli: Cli) -> io::Result<ExitCode> {
                     type_,
                     to,
                     refs,
+                    re,
                     body,
                     as_,
                 },
@@ -287,6 +325,38 @@ async fn run(cli: Cli) -> io::Result<ExitCode> {
                     v["role"].as_str().unwrap_or(""),
                     v["host"].as_str().unwrap_or(home)
                 );
+            }
+        }
+        Command::Rooms => {
+            let mut r = call(instance, &Request::Rooms).await?;
+            r.as_object_mut().map(|o| o.remove("ok"));
+            println!("{}", serde_json::to_string_pretty(&r)?);
+        }
+        Command::Room { command } => {
+            let req = match command {
+                RoomCommand::Create { name } => Request::RoomCreate { name },
+                RoomCommand::Join {
+                    name,
+                    member,
+                    post,
+                    read,
+                    wake,
+                } => Request::RoomJoin {
+                    name,
+                    member,
+                    post,
+                    read,
+                    wake,
+                },
+                RoomCommand::Leave { name, member } => Request::RoomLeave { name, member },
+                RoomCommand::Close { name } => Request::RoomClose { name },
+                RoomCommand::Ls => Request::RoomLs,
+            };
+            control(instance)?;
+            let mut r = call(instance, &req).await?;
+            if r.get("rooms").is_some() {
+                r.as_object_mut().map(|o| o.remove("ok"));
+                println!("{}", serde_json::to_string_pretty(&r)?);
             }
         }
         Command::Log {
