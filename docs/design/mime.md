@@ -360,6 +360,37 @@ socket goes to a relay instead of `mime@NAME`:
 Nothing runs on a host unless its Ansible variables name remote hosts (`mime_relay_hosts` on the home
 host, `mime_relay_to` and `mime_relay_keys` on a remote one).
 
+## Rooms
+
+A room is a named conversation with members, each with rights. Design: [rooms.md](rooms.md).
+Direct messages and channels are unchanged.
+
+- **Addresses.** `room:<name>` (`mime send question --to room:ticket:fix-login`). A room's name is
+  lowercase letters, digits and `- : _ .`, at most 64. A member is `worker:<vm>`, `lead:<vm>`
+  (any `role:vm-id`) or `human`; `system` can't be one.
+- **Rights.** `post` (types; implies reading), `read`, `wake` (types that start a turn for the
+  member). A member's `read` is true whenever `post` isn't empty.
+- **Control socket and CLI** (root, on the host), each idempotent: `mime room create NAME`,
+  `join NAME MEMBER [--post T,..] [--read] [--wake T,..]` (replaces the member's rights),
+  `leave NAME MEMBER`, `close NAME`, `ls`. Joining a closed room is refused; closing is final;
+  creating a room that exists (closed or not) changes nothing; leaving as a non-member succeeds.
+  A VM member's role must match the attached VM's, if it's attached.
+- **Posting**, from a VM, or as human on the control socket. Refused, and recorded with the reason,
+  unless the room exists and is open, the sender is a member with the type in `post`, and the body
+  matches the type's schema (the sender's own; for the human, those of the member VMs that have
+  the type, which must include one). The post is recorded once, `to: "room:NAME"`; each member
+  that reads, but the sender, gets a copy with `wake: true|false`. `re`, an optional message id
+  (a ULID), is carried as given, on direct messages too.
+- **Detached members** stay members and get no copies while detached: a VM's inbox is read by
+  that VM, and a VM attached again is under the same id only after a restart of mime, when it's
+  back before anything is posted.
+- **`mime rooms`** in a VM lists its rooms with `post`, `read`, `wake` and `closed`. `mime types`
+  shows the same under `rooms`, and adds each open room's postable types to `send`, with
+  `to: "room:NAME"` and the schema.
+- **Storage.** `/var/lib/mime/NAME/rooms/<name>.json`: the room, `closed`, and its members' rights.
+  Unlike attachments they survive a reboot.
+- **Not yet**: the viewer socket's `rooms` and room `send` (R1, part 2); asks (regisseur's record).
+
 ## Running it
 
 Like barre: a static binary installed by Ansible (`scripts/install-mime`), `mime serve` as a

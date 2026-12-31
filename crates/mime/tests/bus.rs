@@ -643,3 +643,372 @@ async fn two_services_keep_their_own_vms_and_messages() {
     assert_eq!(records(&one).len(), 2);
     assert_eq!(records(&two).len(), 0);
 }
+
+const LEAD: &str = "1ead1234";
+const OTHER: &str = "0aa01234";
+
+fn room_ok(r: &Value) {
+    assert_eq!(r["ok"], true, "{r}");
+}
+
+async fn join(bus: &Bus, room: &str, member: &str, rights: Value) -> Value {
+    let mut req = json!({"op": "room-join", "name": room, "member": member});
+    req.as_object_mut()
+        .unwrap()
+        .extend(rights.as_object().unwrap().clone());
+    call(&bus.control, req).await
+}
+
+/// A room `r` with the worker posting question and reply-ish types, a lead
+/// that only reads (woken by question), and the human posting answer.
+async fn room_bus(name: &str) -> (Bus, PathBuf) {
+    let bus = bus(name).await;
+    let lead = bus.dir.join("lead.sock_1025");
+    attach_as(&bus.control, &lead, LEAD);
+    room_ok(
+        &call(
+            &bus.control,
+            json!({"op": "room-create", "name": "ticket:t1"}),
+        )
+        .await,
+    );
+    room_ok(
+        &join(
+            &bus,
+            "ticket:t1",
+            &format!("worker:{VM}"),
+            json!({"post": ["question", "note"], "wake": ["answer"]}),
+        )
+        .await,
+    );
+    room_ok(
+        &join(
+            &bus,
+            "ticket:t1",
+            &format!("worker:{LEAD}"),
+            json!({"read": true, "wake": ["question"]}),
+        )
+        .await,
+    );
+    room_ok(
+        &join(
+            &bus,
+            "ticket:t1",
+            "human",
+            json!({"post": ["answer"], "wake": ["question"]}),
+        )
+        .await,
+    );
+    (bus, lead)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_post_reaches_each_reader_but_the_sender_with_its_wake() {
+    let (bus, lead) = room_bus("room-post").await;
+    let sent = call(
+        &bus.vm,
+        json!({"op": "send", "type": "question", "to": "room:ticket:t1",
+               "body": {"text": "Which?"}}),
+    )
+    .await;
+    room_ok(&sent);
+    let id = sent["id"].as_str().unwrap();
+    let h = call(&bus.control, json!({"op": "inbox"})).await;
+    assert_eq!(h["messages"][0]["id"], id);
+    assert_eq!(h["messages"][0]["to"], "room:ticket:t1");
+    assert_eq!(h["messages"][0]["wake"], true);
+    let l = call(&lead, json!({"op": "inbox"})).await;
+    assert_eq!(l["messages"][0]["id"], id);
+    assert_eq!(l["messages"][0]["wake"], true);
+    let own = call(&bus.vm, json!({"op": "inbox"})).await;
+    assert_eq!(own["messages"], json!([]));
+    // Recorded once.
+    let rec: Vec<_> = records(&bus)
+        .into_iter()
+        .filter(|l| l["to"] == "room:ticket:t1")
+        .collect();
+    assert_eq!(rec.len(), 1);
+    assert_eq!(rec[0]["outcome"], "accepted");
+
+    // The human's answer (checked against the members' schemas) wakes the
+    // worker, not the lead; `re` is carried.
+    let a = call(
+        &bus.control,
+        json!({"op": "send", "type": "answer", "to": "room:ticket:t1", "re": id,
+               "body": {"text": "This"}}),
+    )
+    .await;
+    room_ok(&a);
+    let w = call(&bus.vm, json!({"op": "inbox"})).await;
+    assert_eq!(w["messages"][0]["wake"], true);
+    assert_eq!(w["messages"][0]["re"], id);
+    let l = call(&lead, json!({"op": "inbox"})).await;
+    assert_eq!(l["messages"][1]["type"], "answer");
+    assert_eq!(l["messages"][1]["wake"], false);
+    // A note isn't in anyone's wake.
+    room_ok(
+        &call(
+            &bus.vm,
+            json!({"op": "send", "type": "note", "to": "room:ticket:t1", "body": {"text": "x"}}),
+        )
+        .await,
+    );
+    let h = call(&bus.control, json!({"op": "inbox"})).await;
+    assert_eq!(h["messages"][1]["wake"], false);
+    // Not an id.
+    let bad = call(
+        &bus.vm,
+        json!({"op": "send", "type": "note", "to": "room:ticket:t1", "re": "nope",
+               "body": {"text": "x"}}),
+    )
+    .await;
+    assert_eq!(bad["ok"], false);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn refused_posts_are_recorded_with_the_reason() {
+    let (bus, lead) = room_bus("room-refuse").await;
+    let post = |sock: PathBuf, type_: &'static str, to: &'static str, body: Value| async move {
+        call(
+            &sock,
+            json!({"op": "send", "type": type_, "to": to, "body": body}),
+        )
+        .await
+    };
+    // A read-only member.
+    let r = post(
+        lead.clone(),
+        "question",
+        "room:ticket:t1",
+        json!({"text": "x"}),
+    )
+    .await;
+    assert_eq!(r["ok"], false);
+    assert!(r["error"].as_str().unwrap().contains("nothing"), "{r}");
+    // A non-member.
+    let other = bus.dir.join("o.sock_1025");
+    attach_as(&bus.control, &other, OTHER);
+    let r = post(other, "question", "room:ticket:t1", json!({"text": "x"})).await;
+    assert!(
+        r["error"].as_str().unwrap().contains("isn't a member"),
+        "{r}"
+    );
+    // A type it may not post.
+    let r = post(
+        bus.vm.clone(),
+        "answer",
+        "room:ticket:t1",
+        json!({"text": "x"}),
+    )
+    .await;
+    assert!(
+        r["error"]
+            .as_str()
+            .unwrap()
+            .contains("may post: note, question"),
+        "{r}"
+    );
+    // A schema failure, with the error.
+    let r = post(
+        bus.vm.clone(),
+        "question",
+        "room:ticket:t1",
+        json!({"text": ""}),
+    )
+    .await;
+    assert!(r["error"].as_str().unwrap().contains("schema"), "{r}");
+    // Unknown room.
+    let r = post(
+        bus.vm.clone(),
+        "question",
+        "room:nope",
+        json!({"text": "x"}),
+    )
+    .await;
+    assert!(r["error"].as_str().unwrap().contains("no room"), "{r}");
+    // Closed.
+    room_ok(
+        &call(
+            &bus.control,
+            json!({"op": "room-close", "name": "ticket:t1"}),
+        )
+        .await,
+    );
+    let r = post(
+        bus.vm.clone(),
+        "question",
+        "room:ticket:t1",
+        json!({"text": "x"}),
+    )
+    .await;
+    assert!(r["error"].as_str().unwrap().contains("closed"), "{r}");
+    // system can't be a member.
+    let r = join(&bus, "ticket:t1", "system", json!({"read": true})).await;
+    assert_eq!(r["ok"], false);
+
+    let refused: Vec<_> = records(&bus)
+        .into_iter()
+        .filter(|l| l["outcome"] == "refused")
+        .collect();
+    assert_eq!(refused.len(), 6);
+    assert!(refused.iter().all(|l| l["reason"].is_string()));
+    // Nothing was delivered to anyone.
+    assert_eq!(
+        call(&bus.control, json!({"op": "inbox"})).await["messages"],
+        json!([])
+    );
+    assert_eq!(
+        call(&lead, json!({"op": "inbox"})).await["messages"],
+        json!([])
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn room_operations_are_idempotent_and_rights_are_replaced() {
+    let bus = bus("room-idem").await;
+    let ctl = |req: Value| call(&bus.control, req);
+    for _ in 0..2 {
+        room_ok(&ctl(json!({"op": "room-create", "name": "r1"})).await);
+        room_ok(&join(&bus, "r1", "human", json!({"post": ["answer"]})).await);
+    }
+    let ls = ctl(json!({"op": "room-ls"})).await;
+    assert_eq!(ls["rooms"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        ls["rooms"][0]["members"]["human"]["post"],
+        json!(["answer"])
+    );
+    assert_eq!(ls["rooms"][0]["members"]["human"]["read"], true);
+    // Different rights replace.
+    room_ok(&join(&bus, "r1", "human", json!({"read": true})).await);
+    let ls = ctl(json!({"op": "room-ls"})).await;
+    assert_eq!(ls["rooms"][0]["members"]["human"]["post"], json!([]));
+    for _ in 0..2 {
+        room_ok(&ctl(json!({"op": "room-leave", "name": "r1", "member": "human"})).await);
+        room_ok(&ctl(json!({"op": "room-close", "name": "r1"})).await);
+    }
+    // Create again after close is no change; joins are refused.
+    room_ok(&ctl(json!({"op": "room-create", "name": "r1"})).await);
+    assert_eq!(
+        join(&bus, "r1", "human", json!({"read": true})).await["ok"],
+        false
+    );
+    let ls = ctl(json!({"op": "room-ls"})).await;
+    assert_eq!(ls["rooms"][0]["closed"], true);
+    assert_eq!(ls["rooms"][0]["members"], json!({}));
+    // Bad names and unknown rooms.
+    assert_eq!(
+        ctl(json!({"op": "room-create", "name": "../x"})).await["ok"],
+        false
+    );
+    assert_eq!(
+        ctl(json!({"op": "room-close", "name": "none"})).await["ok"],
+        false
+    );
+    // A VM can't run them.
+    let r = call(&bus.vm, json!({"op": "room-create", "name": "r2"})).await;
+    assert_eq!(r["ok"], false);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_vm_sees_its_rooms_and_rights_in_rooms_and_types() {
+    let (bus, lead) = room_bus("room-vm").await;
+    let r = call(&bus.vm, json!({"op": "rooms"})).await;
+    assert_eq!(
+        r["rooms"],
+        json!([{"room": "ticket:t1", "closed": false, "post": ["note", "question"],
+                "read": true, "wake": ["answer"]}])
+    );
+    let t = call(&bus.vm, json!({"op": "types"})).await;
+    assert_eq!(t["rooms"], r["rooms"]);
+    let sends: Vec<_> = t["send"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["to"] == "room:ticket:t1")
+        .collect();
+    assert_eq!(sends.len(), 2);
+    assert!(
+        sends
+            .iter()
+            .any(|s| s["type"] == "question" && s["schema"].is_object())
+    );
+    let t = call(&lead, json!({"op": "types"})).await;
+    assert_eq!(t["rooms"][0]["post"], json!([]));
+    assert_eq!(t["rooms"][0]["wake"], json!(["question"]));
+    // The human's.
+    let t = call(&bus.control, json!({"op": "types"})).await;
+    assert_eq!(t["rooms"][0]["post"], json!(["answer"]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_detached_member_gets_no_copies_and_stays_a_member() {
+    let (bus, lead) = room_bus("room-detach").await;
+    call(&bus.control, json!({"op": "detach", "vm": LEAD})).await;
+    room_ok(
+        &call(
+            &bus.vm,
+            json!({"op": "send", "type": "question", "to": "room:ticket:t1", "body": {"text": "x"}}),
+        )
+        .await,
+    );
+    assert!(!bus.dir.join("state/inbox").join(LEAD).exists());
+    let ls = call(&bus.control, json!({"op": "room-ls"})).await;
+    assert!(
+        ls["rooms"][0]["members"]
+            .get(format!("worker:{LEAD}"))
+            .is_some()
+    );
+    drop(lead);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rooms_survive_a_restart() {
+    let dir = std::env::temp_dir().join(format!("mime-bus-room-restart-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (state, run) = (dir.join("state"), dir.join("run"));
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::create_dir_all(&run).unwrap();
+    let control = run.join(mime::CONTROL);
+    let start = || {
+        let _ = std::fs::remove_file(run.join(mime::CONTROL));
+        tokio::spawn(mime::serve::serve(mime::serve::Paths {
+            state: state.clone(),
+            run: run.clone(),
+            viewer_group: None,
+        }))
+    };
+    let task = start();
+    for _ in 0..100 {
+        if control.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    room_ok(&call(&control, json!({"op": "room-create", "name": "keep"})).await);
+    let m = format!("worker:{VM}");
+    room_ok(
+        &call(
+            &control,
+            json!({"op": "room-join", "name": "keep", "member": m, "post": ["question"], "wake": ["answer"]}),
+        )
+        .await,
+    );
+    room_ok(&call(&control, json!({"op": "room-create", "name": "gone"})).await);
+    room_ok(&call(&control, json!({"op": "room-close", "name": "gone"})).await);
+    let before = call(&control, json!({"op": "room-ls"})).await;
+    task.abort();
+    let _ = task.await;
+    let task = start();
+    for _ in 0..100 {
+        if control.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let after = call(&control, json!({"op": "room-ls"})).await;
+    assert_eq!(before, after);
+    assert_eq!(after["rooms"].as_array().unwrap().len(), 2);
+    assert_eq!(after["rooms"][0]["closed"], true);
+    task.abort();
+    let _ = std::fs::remove_dir_all(dir);
+}

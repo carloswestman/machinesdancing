@@ -11,6 +11,12 @@ click instead of typing or copying.
 It answers [lead.md](lead.md#open-questions)'s open question 2 (posting reviews) without its
 objection: nothing the lead writes reaches a worker unless the human sends it.
 
+**Rooms first (2026-12).** A1 as first built (#238) copied worker messages to "the lead" in
+regisseur's code, which coupled a role to the platform and broke with two leads. It's replaced by
+[rooms.md](rooms.md): the ticket's room has the proposer as a reading member, woken by questions,
+unable to post. A1 is then a template change in the instance, and the rule below isn't built.
+A2's `propose-answer` stays as designed, shown in the Messages console.
+
 ## What stays true
 
 - **Agents never talk to each other.** The lead reads copies of worker messages and proposes

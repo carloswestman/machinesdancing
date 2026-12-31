@@ -27,6 +27,9 @@ pub enum Request {
         to: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         refs: Vec<String>,
+        /// The message this answers, carried as it is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        re: Option<String>,
         body: Value,
         /// On the control socket: `human` (the default) or `system`.
         #[serde(default, rename = "as", skip_serializing_if = "Option::is_none")]
@@ -73,6 +76,28 @@ pub enum Request {
     /// it). After mime's `{"ok": true}`, the stream carries the VM's own
     /// request and response lines.
     Open { vm: String, host: String },
+    /// A VM: the rooms it's in, with its rights.
+    Rooms,
+    /// Control only: makes a room. Nothing changes if it's there.
+    RoomCreate { name: String },
+    /// Control only: gives `member` these rights in the room, replacing any
+    /// it had.
+    RoomJoin {
+        name: String,
+        member: String,
+        #[serde(default)]
+        post: Vec<String>,
+        #[serde(default)]
+        read: bool,
+        #[serde(default)]
+        wake: Vec<String>,
+    },
+    /// Control only.
+    RoomLeave { name: String, member: String },
+    /// Control only: no more posts; the record keeps the room.
+    RoomClose { name: String },
+    /// Control only: every room, its members and their rights.
+    RoomLs,
     /// Control or viewer: the attached VMs.
     Ls,
     /// Control or viewer: the record, after a message id, oldest first, at
@@ -129,6 +154,13 @@ pub struct Message {
     pub type_: String,
     #[serde(default)]
     pub refs: Vec<String>,
+    /// The message this answers, if it says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub re: Option<String>,
+    /// In a room's post, as it reaches a member's inbox: whether it wakes
+    /// that member.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wake: Option<bool>,
     pub body: Value,
 }
 
