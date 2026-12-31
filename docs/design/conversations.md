@@ -79,3 +79,14 @@ The "Waiting for you" section moves out: Messages puts what's waiting first.
 | C3 | The board | Tickets is the board above; the ticket page's address redirects to the conversation; the board's tickets link to it. |
 
 Then [lead-assists.md](lead-assists.md)'s A3 adds Post to the proposed review's card.
+
+## Built (C1)
+
+- A proposed review (`propose-review`, its `pull_request` naming the PR) in a room waits on the
+  human until the first of: the human posts anything in that room after it (answer or note); the
+  ticket whose `pull_request` is that PR is no longer in `review` (or isn't listed); a later
+  ready-for-review naming that PR is recorded. Questions are unchanged: they wait until answered.
+- One place per side: `room_waits` / `review_stands` in crates/webapp/src/api.rs (the summaries of
+  `GET /api/rooms` and the metrics use it; the server holds the latest ready-for-review per PR),
+  and `standing` / `withRoomWaits` in web/src/rooms.ts, which re-applies the ticket-state part to
+  the page's own tickets list. The room's `waiting` carries the proposal's `pull_request`.
