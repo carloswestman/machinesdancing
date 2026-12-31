@@ -90,10 +90,10 @@ async fn bus(name: &str) -> Bus {
     tokio::spawn(mime::serve::serve(mime::serve::Paths {
         state,
         run,
-        viewer_group: None,
+        viewer_group: Some(rustix::process::getgid().as_raw()),
     }));
     for _ in 0..100 {
-        if control.exists() {
+        if control.exists() && control.with_file_name(mime::VIEWER).exists() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -1011,4 +1011,127 @@ async fn rooms_survive_a_restart() {
     assert_eq!(after["rooms"][0]["closed"], true);
     task.abort();
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_viewer_lists_rooms_and_posts_in_them_as_the_human() {
+    let (bus, lead) = room_bus("room-viewer").await;
+    let viewer = bus.control.with_file_name(mime::VIEWER);
+    let r = call(&viewer, json!({"op": "rooms"})).await;
+    room_ok(&r);
+    assert_eq!(r["rooms"][0]["name"], "ticket:t1");
+    assert_eq!(r["rooms"][0]["closed"], false);
+    assert_eq!(r["rooms"][0]["members"]["human"]["post"], json!(["answer"]));
+    assert_eq!(
+        r["rooms"],
+        call(&bus.control, json!({"op": "room-ls"})).await["rooms"]
+    );
+
+    // A question from the worker, then the human's answer through the viewer,
+    // claiming to be someone else, with `re`.
+    let q = call(
+        &bus.vm,
+        json!({"op": "send", "type": "question", "to": "room:ticket:t1", "body": {"text": "q"}}),
+    )
+    .await;
+    room_ok(&q);
+    let sent = call(
+        &viewer,
+        json!({"op": "send", "type": "answer", "to": "room:ticket:t1", "as": "human",
+               "re": q["id"], "body": {"text": "a"}}),
+    )
+    .await;
+    room_ok(&sent);
+    let line = records(&bus)
+        .into_iter()
+        .find(|l| l["id"] == sent["id"])
+        .unwrap();
+    assert_eq!(line["from"], "human");
+    assert_eq!(line["via"], "viewer");
+    assert_eq!(line["outcome"], "accepted");
+    assert_eq!(line["re"], q["id"]);
+    for sock in [&bus.vm, &lead] {
+        let inbox = call(sock, json!({"op": "inbox"})).await;
+        let got = inbox["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["id"] == sent["id"])
+            .unwrap_or_else(|| panic!("{inbox}"));
+        assert_eq!(got["from"], "human");
+        assert_eq!(got["re"], q["id"]);
+    }
+    // Another sender is refused, not taken.
+    let r = call(
+        &viewer,
+        json!({"op": "send", "type": "answer", "to": "room:ticket:t1", "as": "system",
+               "body": {"text": "a"}}),
+    )
+    .await;
+    assert!(
+        r["error"].as_str().unwrap().contains("as the human only"),
+        "{r}"
+    );
+
+    // A type outside the human's post, a room it isn't in, a closed room.
+    room_ok(&call(&bus.control, json!({"op": "room-create", "name": "other"})).await);
+    let refused = |to: &'static str, type_: &'static str| {
+        let viewer = viewer.clone();
+        async move {
+            call(
+                &viewer,
+                json!({"op": "send", "type": type_, "to": to, "body": {"text": "x"}}),
+            )
+            .await
+        }
+    };
+    let r = refused("room:ticket:t1", "note").await;
+    assert!(
+        r["error"].as_str().unwrap().contains("may post: answer"),
+        "{r}"
+    );
+    let r = refused("room:other", "answer").await;
+    assert!(
+        r["error"].as_str().unwrap().contains("isn't a member"),
+        "{r}"
+    );
+    room_ok(
+        &call(
+            &bus.control,
+            json!({"op": "room-close", "name": "ticket:t1"}),
+        )
+        .await,
+    );
+    let r = refused("room:ticket:t1", "answer").await;
+    assert!(r["error"].as_str().unwrap().contains("closed"), "{r}");
+    let n = records(&bus)
+        .into_iter()
+        .filter(|l| l["outcome"] == "refused" && l["via"] == "viewer")
+        .count();
+    assert_eq!(n, 4);
+
+    // Direct sends still allow answer and note only, and `re` passes.
+    let r = call(
+        &viewer,
+        json!({"op": "send", "type": "question", "to": VM, "body": {"text": "x"}}),
+    )
+    .await;
+    assert!(
+        r["error"]
+            .as_str()
+            .unwrap()
+            .contains("answer and note only"),
+        "{r}"
+    );
+    let r = call(
+        &viewer,
+        json!({"op": "send", "type": "note", "to": VM, "re": q["id"], "body": {"text": "x"}}),
+    )
+    .await;
+    room_ok(&r);
+    let line = records(&bus)
+        .into_iter()
+        .find(|l| l["id"] == r["id"])
+        .unwrap();
+    assert_eq!(line["re"], q["id"]);
 }
