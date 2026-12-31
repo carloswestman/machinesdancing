@@ -30,11 +30,11 @@ import { ChartFrame, DayBars, NameBars, type Cell } from "./Charts.tsx";
 function TicketLink({ id }: { id: string }) {
   return (
     <a
-      href={pageHref(`/tickets/${encodeURIComponent(id)}`)}
+      href={pageHref(`/messages/${encodeURIComponent(id)}`)}
       onClick={(e) => {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
         e.preventDefault();
-        go(`/tickets/${encodeURIComponent(id)}`);
+        go(`/messages/${encodeURIComponent(id)}`);
       }}
       className="font-mono text-sm"
     >

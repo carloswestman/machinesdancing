@@ -180,3 +180,21 @@ export function conversations(rooms: Room[] | undefined, tickets: Ticket[], choi
 export function closedCount(rooms: Room[] | undefined, tickets: Ticket[], choices?: TicketList["choices"]): number {
   return conversations(rooms, tickets, choices, true).length - conversations(rooms, tickets, choices, false).length;
 }
+
+/** A ticket's conversation when it has no room and isn't a lead's: what the address opens for a draft or a queued ticket. */
+export function ticketConversation(t: Ticket): Conversation {
+  const closed = isFinished(t);
+  return { key: t.ticket, id: t.ticket, title: t.title || t.ticket, role: t.role ?? undefined, ticket: t, last: moved(t), waiting: false, closed };
+}
+
+/**
+ * The room's members in words, one line: "worker · you · lead (reads)". The agent's role (the name's part before
+ * `:`), "you" for the human, "(reads)" for a member that can't post. Undefined with no members.
+ */
+export function membersLine(room: Room): string | undefined {
+  const words = Object.entries(room.members ?? {}).map(([name, rights]) => {
+    const who = name === "human" ? "you" : name.split(":")[0];
+    return rights.post && rights.post.length > 0 ? who : `${who} (reads)`;
+  });
+  return words.length > 0 ? words.join(" · ") : undefined;
+}

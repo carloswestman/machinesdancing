@@ -107,7 +107,7 @@ test("Ctrl+Enter and Cmd+Enter save as a draft", async () => {
 test("a draft card shows two lines of text and links to the view", () => {
   const un = m.mount("card", { t: draft({ text: "one\n\ntwo\nthree\nfour" }), edit() {} });
   assert.equal(document.querySelector("p.text-muted.line-clamp-2")?.textContent, "one\ntwo");
-  assert.equal(document.querySelector("a")?.getAttribute("href"), "/tickets/d1");
+  assert.equal(document.querySelector("a")?.getAttribute("href"), "/messages/d1");
   assert.ok(!document.querySelector("textarea"));
   un();
 });

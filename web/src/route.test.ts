@@ -55,3 +55,14 @@ test("the console's address names a conversation, and the Lead tab's address red
   // A conversation is one instance's: choosing another goes to its list.
   assert.equal(switchPath(parse("/i/a/messages/lead-1"), "b"), "/i/b/messages");
 });
+
+test("the old ticket page's address redirects to the conversation, keeping the instance and the id", async () => {
+  const { parse, redirectOf } = await import("./route.ts");
+  const { pagePath } = await import("./instance.ts");
+  const r = parse("/i/alpha/tickets/t%201");
+  assert.equal(redirectOf(r), "/messages/t%201");
+  assert.equal(pagePath(redirectOf(r)!, r.instance), "/i/alpha/messages/t%201");
+  // An id nobody has still goes to the conversation, which says there is no such ticket.
+  assert.equal(redirectOf(parse("/i/beta/tickets/nope")), "/messages/nope");
+  assert.equal(redirectOf(parse("/i/alpha/tickets")), undefined);
+});

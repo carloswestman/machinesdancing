@@ -84,11 +84,11 @@ const NeedsList = memo(
                       <>
                         <span aria-hidden>·</span>
                         <a
-                          href={pageHref(`/tickets/${encodeURIComponent(a.ticket)}`)}
+                          href={pageHref(`/messages/${encodeURIComponent(a.ticket)}`)}
                           onClick={(e) => {
                             if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
                             e.preventDefault();
-                            go(`/tickets/${encodeURIComponent(a.ticket ?? "")}`);
+                            go(`/messages/${encodeURIComponent(a.ticket ?? "")}`);
                           }}
                         >
                           the lead proposed a review
@@ -275,7 +275,7 @@ function Errors({ errors }: { errors: string[] }) {
 }
 /** "Open ticket →": the ticket's page, where its Timeline is. A replay has none (the instance isn't what it plays). */
 function OpenTicket({ id }: { id: string }) {
-  const path = `/tickets/${encodeURIComponent(id)}`;
+  const path = `/messages/${encodeURIComponent(id)}`;
   return (
     <a
       href={pageHref(path)}
@@ -360,7 +360,7 @@ function AgentSummary({ id, node, live, now, hosts }: { id: string; node?: Agent
 }
 
 function OpenTicketTitle({ id, title }: { id: string; title?: string }) {
-  const path = `/tickets/${encodeURIComponent(id)}`;
+  const path = `/messages/${encodeURIComponent(id)}`;
   return (
     <a
       href={pageHref(path)}
@@ -558,7 +558,7 @@ export const GraphPage = memo(function GraphPage({ live, list }: { live: Live; l
     const node = [...g.nodes.values()].find((n) => n.ticket === m.ticket || n.vm === m.vm);
     if (node) select({ node: node.id, ticket: node.ticket || m.ticket });
     else if (live.past) select({ node: nodeId(m.vm ?? m.ticket), ticket: m.ticket });
-    else go(`/tickets/${encodeURIComponent(m.ticket)}`);
+    else go(`/messages/${encodeURIComponent(m.ticket)}`);
   };
   const recentList = <Recent items={recent} onOpen={openStable} sig={recentSig} />;
   const summary = sel ? <Summary key={`${live.past ? "past" : "live"}-${selParam(sel)}`} sel={sel} live={live} now={now} hosts={hosts} onClose={close} count={added} innerRef={panel} /> : null;

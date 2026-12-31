@@ -172,7 +172,7 @@ test("the Graph tab: glance, check, read", { skip: process.env.CHROMIUM ? false 
       await until("closed", async () => sel() === null);
       await page.getByRole("button", { name: "t1", exact: true }).click();
       await page.getByRole("link", { name: /Open ticket/ }).first().click();
-      await page.waitForURL(`${base}/i/main/tickets/t1`);
+      await page.waitForURL(`${base}/i/main/messages/t1`);
       await page.getByRole("heading", { name: "Timeline" }).waitFor();
       await page.close();
     }

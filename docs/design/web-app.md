@@ -194,7 +194,7 @@ where it says so.
 
 | Route | Gives |
 |---|---|
-| `GET /api/tickets`, `/api/tickets/:id` | regisseur's `ls` and `show`, which also say `work`, the instance's work repo (`https://github.com/OWNER/REPO`): what a ticket's file URL, `<work>/blob/HEAD/tickets/<id>.md`, starts with. `/api/tickets?finished=N` (0 to 200, 20 by default) also lists the N most recently finished tickets, newest first, after the others; the tickets view shows them below, quieter, each opening its ticket view |
+| `GET /api/tickets`, `/api/tickets/:id` | regisseur's `ls` and `show`, which also say `work`, the instance's work repo (`https://github.com/OWNER/REPO`): what a ticket's file URL, `<work>/blob/HEAD/tickets/<id>.md`, starts with. `/api/tickets?finished=N` (0 to 200, 20 by default) also lists the N most recently finished tickets, newest first, after the others; the board shows them below, quieter, each opening its conversation |
 | `GET /api/instance` | regisseur's `instance`: the configuration it runs, read-only, and the commit it loaded ([regisseur.md](regisseur.md#watching-it)). The instance's, as set out in its repo's `instance.toml` and role files: it names credentials and holds none |
 | `GET /api/tickets/:id/messages` | The ticket's conversation: mime's record, for the ticket's agents and `system`/`human` messages with its refs. A `task` or `propose-review` is the ticket's when its refs hold the whole URL of the ticket's file in this instance's work repo, not the ending `/tickets/<id>.md`, which two work repos can share |
 | `GET /api/rooms` | mime's viewer `rooms` ([rooms.md](rooms.md)): `{rooms, complete}`, each `{name, members, human, closed, last, waiting}`: the members with their rights, the human's own rights (`null` if it isn't a member), `closed`, the time of the last accepted post, and what it waits on the human for (`{message, type, from}`, else `null`): its oldest ask, a `question` from a member or a `propose-…` post, that no later accepted `answer` of the human's closes (an answer closes the asks its `re` or refs name, or, naming none, the earlier ones). A closed room waits on nothing. Answered from what the app holds, like `/api/metrics`: the last post and the asks are summaries built on start from mime's record (the metrics' 30 days) and kept current from `follow`, so a request reads no record (only mime's `rooms`); `complete` is `false` until the first read has begun. Only a ticket's rooms are listed in the console |
@@ -315,11 +315,11 @@ the tools' records on start, so a restart of the app loses nothing.
 **The instance picker.** With two or more instances on the host, the header has a small control
 that lists them, plain text as the other header controls are (no help text, no icon). With one,
 nothing is added, and the page looks as it did. The URL keeps the choice: pages live under
-`/i/<name>/…` (`/i/acme/` is the graph, then `/i/acme/tickets`, `/i/acme/tickets/<id>`,
-`/i/acme/messages` and `/i/acme/dashboard`), and an address from before instances (`/tickets`) is replaced by the same
+`/i/<name>/…` (`/i/acme/` is the graph, then `/i/acme/tickets` (the board),
+`/i/acme/messages`, `/i/acme/messages/<id>` (a ticket's conversation; `/i/acme/tickets/<id>` redirects to it) and `/i/acme/dashboard`), and an address from before instances (`/tickets`) is replaced by the same
 page under the first instance, the only one when there is one. Choosing another instance keeps the
-page (tickets stay tickets) and drops what belongs to the one left: a ticket's page becomes the
-other instance's tickets, and the graph's selected agent, the open conversation, the stream and
+page (tickets stay tickets) and drops what belongs to the one left: a conversation becomes the
+other instance's Messages, and the graph's selected agent, the open conversation, the stream and
 the unsent texts (kept per instance) are the instance's own, started afresh. An unknown name in the
 address is replaced by the first instance's home. Each instance's page is its own tree, keyed by
 its name, so nothing of one is on the screen when the other is.
@@ -360,7 +360,7 @@ its name, so nothing of one is on the screen when the other is.
    a VM that is gone has no role, so its refusals aren't on the page. Editing is in the instance
    repo, which is reviewed like code; the repo's latest commit beside the running one waits for the
    checkout's update policy ([instances.md](instances.md)).
-3. **Ticket view.** A chat: the `task`, the agent's progress and questions, the human's answers
+3. **Ticket view** (since C3 of [conversations.md](conversations.md) the conversation in Messages is this view; Tickets is the planning board, and `/i/<name>/tickets/<id>` redirects to `/i/<name>/messages/<id>`). A chat: the `task`, the agent's progress and questions, the human's answers
    inline with a box to answer an open question, reviews, conflicts and the checks (`not-ready`
    with its reason), each with its refs; the ticket's state changes and turns as a timeline beside
    it, the pull request linked out. A stop button, with a confirmation.

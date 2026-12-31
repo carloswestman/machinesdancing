@@ -1,13 +1,14 @@
 import { useId, useState } from "react";
 import { useEvents, type Live, type Loaded } from "../hooks.ts";
 import { isFinished, type Ticket, type TicketList } from "../model.ts";
-import { conversations, closedCount, type Conversation, type Room } from "../rooms.ts";
+import { conversations, closedCount, membersLine, ticketConversation, type Conversation, type Room } from "../rooms.ts";
 import { isLeadTicket, leadProposed, leadLine, leadRoles, slotLine } from "../lead.ts";
 import * as write from "../write.ts";
 import { AskUnder } from "./Actions.tsx";
 import { Chat } from "./Chat.tsx";
 import { LeadDrafts, LeadStart } from "./Lead.tsx";
-import { TicketActions, TicketAgents } from "./TicketView.tsx";
+import { TicketActions, TicketAgents } from "./TicketFacts.tsx";
+import { WaitReason } from "./Tickets.tsx";
 import { Timeline } from "./Timeline.tsx";
 import { boxFor } from "../thread.ts";
 import { Badge, Moment, Notice, cn } from "./ui.tsx";
@@ -97,7 +98,7 @@ export function NewConversation({ choices, started, cancel, writeTicket = write.
 }
 
 /** The selected conversation: the thread (messages, events and proposals in time order) with the one box the human's types allow, and, for a ticket's, its facts. */
-function Pane({ conv, ticket, live, choices, slots, queue, tickets, hosts }: { conv: Conversation; ticket?: Ticket; live: Live; choices: TicketList["choices"]; slots?: TicketList["slots"]; queue?: string[]; tickets?: Ticket[]; hosts?: number; cap?: number | null }) {
+function Pane({ conv, ticket, live, choices, slots, queue, tickets, hosts, cap }: { conv: Conversation; ticket?: Ticket; live: Live; choices: TicketList["choices"]; slots?: TicketList["slots"]; queue?: string[]; tickets?: Ticket[]; hosts?: number; cap?: number | null }) {
   const { msgs, all, answer, ask, room } = useConversation(conv.id, ticket, live);
   const timeline = useEvents(conv.id, live.ticks.regisseur);
   const events = Array.isArray(timeline.data?.events) ? timeline.data.events : undefined;
@@ -114,16 +115,19 @@ function Pane({ conv, ticket, live, choices, slots, queue, tickets, hosts }: { c
       <header className="min-w-0 space-y-1">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="min-w-0 text-xl font-semibold [overflow-wrap:anywhere]">{conv.title}</h2>
-          <AppLink to={`/tickets/${encodeURIComponent(conv.id)}`} className="text-sm">
-            ticket page
-          </AppLink>
         </div>
         <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted">
           <span className="font-mono">{conv.id}</span>
           {conv.role && <span className="chip">{conv.role}</span>}
+          {ticket && <WaitReason t={ticket} cap={cap} />}
           {ticket && <span className="chip">{ticket.state}</span>}
           {conv.waiting && <Badge kind="question">{conv.waitFor ?? "waiting for you"}</Badge>}
         </p>
+        {conv.room && membersLine(conv.room) && (
+          <p className="text-sm text-muted" aria-label="Who is in the room">
+            {membersLine(conv.room)}
+          </p>
+        )}
         {lead && ticket && (
           <p className="text-sm text-muted" role="status">
             {leadLine(ticket)}
@@ -186,8 +190,9 @@ export function MessagesPage({ live, list, rooms, selected }: { live: Live; list
   const [started, setStarted] = useState<string>();
   const items = conversations(rooms.data, tickets, choices, showClosed);
   const closed = closedCount(rooms.data, tickets, choices);
-  const conv = selected === undefined ? undefined : items.find((c) => c.key === selected) ?? conversations(rooms.data, tickets, choices, true).find((c) => c.key === selected);
   const ticket = tickets.find((t) => t.ticket === selected);
+  // A ticket with no room and no lead role (a draft, a queued ticket) is still a conversation: its facts and its thread.
+  const conv = selected === undefined ? undefined : items.find((c) => c.key === selected) ?? conversations(rooms.data, tickets, choices, true).find((c) => c.key === selected) ?? (ticket ? ticketConversation(ticket) : undefined);
   const canStart = leadRoles(choices).length > 0;
   const detail = creating || selected !== undefined;
   const check = useId();
@@ -246,14 +251,14 @@ export function MessagesPage({ live, list, rooms, selected }: { live: Live; list
           ) : selected === undefined ? (
             <p className="panel p-4 text-muted">Choose a conversation.</p>
           ) : conv ? (
-            <Pane key={conv.key} conv={conv} ticket={ticket} live={live} choices={choices} slots={list.data?.slots} queue={list.data?.queue} tickets={tickets} hosts={list.data?.slots?.hosts?.length} />
+            <Pane key={conv.key} conv={conv} ticket={ticket} live={live} choices={choices} slots={list.data?.slots} queue={list.data?.queue} tickets={tickets} hosts={list.data?.slots?.hosts?.length} cap={list.data?.slots?.max} />
           ) : (
             <div className="space-y-3">
               <AppLink to="/messages" className="text-sm md:hidden">
                 ← Messages
               </AppLink>
               <p role="status" className="panel p-4 text-muted">
-                {started === selected || (!list.data && !rooms.data) ? "Starting the lead…" : <>No conversation <span className="font-mono">{selected}</span>.</>}
+                {started === selected || (!list.data && !rooms.data) ? "Starting the lead…" : <>No such ticket: <span className="font-mono">{selected}</span>.</>}
               </p>
             </div>
           )}

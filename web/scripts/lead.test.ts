@@ -98,7 +98,7 @@ test("the tickets it proposed are listed, each linking its reading view; a count
   const d = (n: number) => ({ ticket: `d${n}`, title: `Draft ${n}`, state: "draft", origin: "lead:vmL" });
   let un = m.mount("drafts", { drafts: [d(1), d(2)] });
   const links = [...document.querySelectorAll("a")].map((a) => [a.textContent, a.getAttribute("href")]);
-  assert.deepEqual(links, [["Draft 1", "/tickets/d1"], ["Draft 2", "/tickets/d2"]]);
+  assert.deepEqual(links, [["Draft 1", "/messages/d1"], ["Draft 2", "/messages/d2"]]);
   assert.match(text(), /Tickets it proposed/);
   assert.equal([...document.querySelectorAll(".chip")].filter((c) => c.textContent === "draft").length, 2, "each row has its state");
   assert.ok(!/\(2\)/.test(text()));
@@ -140,13 +140,13 @@ test("with two roles that deliver messages, New conversation asks which", async 
   un();
 });
 
-test("the Tickets page lists a running lead like any other ticket", () => {
+test("the board doesn't list a running lead: a count links to Messages", () => {
   const state = { loading: false, data: { tickets: [lead(), { ticket: "w1", title: "Work", state: "in-flight", role: "worker", agents: [] }], choices } } as never;
   const un = m.mount("tickets", { state });
   const links = [...document.querySelectorAll("a")].map((a) => [a.textContent, a.getAttribute("href")]);
-  assert.ok(links.some(([t]) => t === "w1"));
-  assert.ok(links.some(([t]) => t === "lead-1203-2031"), "the lead is a card");
-  assert.ok(!links.some(([, h]) => h === "/lead"), "no line for the Lead tab");
+  assert.ok(links.some(([, h]) => h === "/messages/w1"), "the work ticket opens its conversation");
+  assert.ok(!links.some(([t]) => t === "lead-1203-2031"), "the lead isn't a line");
+  assert.ok(links.some(([t, h]) => t === "1 lead running" && h === "/messages"));
   un();
 });
 
