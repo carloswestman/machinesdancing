@@ -10,8 +10,6 @@ import { AgentLine, DraftActions, ProposedBy, WaitReason } from "./Tickets.tsx";
 import { TicketForm, keptFields } from "./NewTicket.tsx";
 import { Markdown } from "../markdown.tsx";
 import { Chat } from "./Chat.tsx";
-import { ProposedReview } from "./Review.tsx";
-import { latestReview } from "../review.ts";
 import { Timeline } from "./Timeline.tsx";
 import { prLabel } from "../metrics.ts";
 import { withRoomWaits } from "../rooms.ts";
@@ -71,7 +69,6 @@ export function TicketView({ id, live, choices, cap, hosts = 1, tickets }: { id:
   const { msgs, all, answer, ask, room, rooms } = useConversation(id, t.data?.ticket, live);
   // What its room waits on counts as the agent waiting, as a direct question does.
   const ticket = useMemo(() => (t.data?.ticket ? withRoomWaits([t.data.ticket], rooms)[0] : undefined), [t.data?.ticket, rooms]);
-  const review = ticket ? latestReview(all, ticket) : undefined;
 
   return (
     <div className="space-y-4">
@@ -114,7 +111,6 @@ export function TicketView({ id, live, choices, cap, hosts = 1, tickets }: { id:
           )}
         </header>
       )}
-      {review && <ProposedReview review={review} />}
       <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <section aria-labelledby="chat-h" className="space-y-2">
           <h3 id="chat-h" className="text-lg font-semibold">

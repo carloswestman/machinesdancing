@@ -34,13 +34,13 @@ export function VerdictChip({ verdict }: { verdict: Review["verdict"] }) {
 }
 
 /** The lead's proposed review: verdict, text, when and for which commit, and the button that copies it and opens the pull request. */
-export function ProposedReview({ review, hands = browser }: { review: Review; hands?: Hands }) {
+export function ProposedReview({ review, hands = browser, id, from = "lead" }: { review: Review; hands?: Hands; id?: string; from?: string }) {
   const [said, setSaid] = useState<string>();
   return (
-    <section aria-labelledby="review-h" className="panel min-w-0 space-y-2 p-4">
+    <section aria-labelledby={`review-h-${id ?? ""}`} className="panel min-w-0 space-y-2 p-4">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h3 id="review-h" className="text-lg font-semibold">
-          The lead's review
+        <h3 id={`review-h-${id ?? ""}`} className="text-lg font-semibold">
+          {from === "lead" ? "The lead's review" : "Proposed review"}
         </h3>
         <VerdictChip verdict={review.verdict} />
         <span className="text-xs text-muted">

@@ -115,11 +115,22 @@ export interface Conversation {
   last?: string;
   /** An open question or proposal waits on the human. */
   waiting: boolean;
+  /** For what, in words: "question", "review to post", "review". */
+  waitFor?: string;
   /** A closed room, or a finished ticket's direct conversation. */
   closed: boolean;
 }
 
 const TICKET_ROOM = "ticket:";
+
+/** What a conversation waits on the human for, in words: its room's oldest ask, else what its agents wait on. */
+export function waitFor(room: Room | undefined, ticket: Ticket | undefined): string | undefined {
+  const w = room?.waiting;
+  if (w) return w.type === "propose-review" ? "review to post" : "question";
+  const kinds = (ticket?.agents ?? []).map(waitOf);
+  if (kinds.some((k) => k?.kind === "question")) return "question";
+  return kinds.some((k) => k?.kind === "review") ? "review" : undefined;
+}
 
 /** The key of a room's conversation in the address. */
 export const conversationKey = (room: Room): string => room.name.slice(TICKET_ROOM.length);
@@ -152,6 +163,7 @@ export function conversations(rooms: Room[] | undefined, tickets: Ticket[], choi
       room,
       last: room.last ?? undefined,
       waiting: !closed && (!!room.waiting || !!ticket?.agents?.some((a) => waitOf(a))),
+      waitFor: closed ? undefined : waitFor(room, ticket),
       closed,
     });
   }
@@ -159,7 +171,7 @@ export function conversations(rooms: Room[] | undefined, tickets: Ticket[], choi
     if (taken.has(t.ticket) || !isLeadTicket(t, choices) || isDraft(t)) continue;
     const closed = isFinished(t);
     if (closed && !showClosed) continue;
-    out.push({ key: t.ticket, id: t.ticket, title: t.title || t.ticket, role: t.role ?? undefined, ticket: t, last: moved(t), waiting: !closed && !!t.agents?.some((a) => waitOf(a)), closed });
+    out.push({ key: t.ticket, id: t.ticket, title: t.title || t.ticket, role: t.role ?? undefined, ticket: t, last: moved(t), waiting: !closed && !!t.agents?.some((a) => waitOf(a)), waitFor: closed ? undefined : waitFor(undefined, t), closed });
   }
   return out.sort((a, b) => Number(b.waiting) - Number(a.waiting) || (b.last ?? "").localeCompare(a.last ?? "") || b.key.localeCompare(a.key));
 }

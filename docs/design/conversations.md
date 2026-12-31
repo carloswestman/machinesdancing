@@ -90,3 +90,22 @@ Then [lead-assists.md](lead-assists.md)'s A3 adds Post to the proposed review's 
   `GET /api/rooms` and the metrics use it; the server holds the latest ready-for-review per PR),
   and `standing` / `withRoomWaits` in web/src/rooms.ts, which re-applies the ticket-state part to
   the page's own tickets list. The room's `waiting` carries the proposal's `pull_request`.
+
+## Built (C2)
+
+- Messages' conversation is the view above (`Pane` in web/src/components/Messages.tsx): the thread on the
+  left, the ticket's facts on the right (below the thread under 1280 wide, and at 390 the list and the
+  conversation are still one at a time). A room with no ticket has no facts.
+- The thread (`threadItems` in web/src/thread.ts) is the room's posts, the system's messages to the ticket's
+  agents and the ticket's events in time order. The system's `not-ready` and `conflict` events are left out
+  of it: the message says it. A reason body (`not-ready`) renders as its sentence.
+- One function words an event: `timelineRow` in web/src/model.ts, drawn by `EventRow`
+  (components/EventLine.tsx) in the Timeline and in the thread. The words fixed with it: dotted event names
+  (`agent.blocked` is "agent blocked"), "created as queued" for a first state, durations without a trailing
+  "0s" ("2m").
+- A `propose-review` is its card where it was posted (the ticket page's separate card went; the thread has it).
+  Headers name the sender in words (`whoWord`) and no room address; chips are words (`typeWord`).
+- One box (`boxFor`): the answer box on the oldest open question when the human may answer, else the note
+  box when it may post a note.
+- The list says for what a conversation waits (`waitFor` in web/src/rooms.ts): "question", "review to post"
+  (an agent's wait on a pull request review outside a room: "review").
