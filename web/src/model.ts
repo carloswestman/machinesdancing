@@ -53,6 +53,10 @@ export interface Ticket {
   origin?: string | null;
   /** The ticket that VM was on, when regisseur can find it. */
   origin_ticket?: string | null;
+  /** The lead tickets the human attached to it (at most three), recorded by regisseur. */
+  followers?: string[];
+  /** The tickets it follows: the open ones whose `followers` name it (a lead's own). */
+  follows?: string[];
   /** Why a queued ticket isn't starting: every slot is in use, or its instance runs as many agents as it may. */
   waits?: "slots" | "cap";
   /** Finished tickets only (from the event record): when, and what it cost. */

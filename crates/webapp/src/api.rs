@@ -101,9 +101,12 @@ fn is_instance_route(segments: &[&str]) -> bool {
         | ["note"]
         | ["stop"] => true,
         ["rooms", name, "messages"] => valid_room(name),
-        ["tickets", id] | ["tickets", id, "messages" | "events" | "queue" | "discard"] => {
-            valid_ticket(id)
-        }
+        ["tickets", id]
+        | [
+            "tickets",
+            id,
+            "messages" | "events" | "queue" | "discard" | "follow" | "unfollow",
+        ] => valid_ticket(id),
         _ => false,
     }
 }
@@ -142,6 +145,18 @@ async fn instance_route(
                 })
                 .await
             }
+            ["tickets", id, op @ ("follow" | "unfollow")] if valid_ticket(id) => {
+                let id = id.to_string();
+                let op = if *op == "follow" {
+                    "follow"
+                } else {
+                    "unfollow"
+                };
+                write(app, inst, headers, body, move |inst, b: LeadBody| {
+                    follow(inst, op, id, b)
+                })
+                .await
+            }
             _ => error_response(StatusCode::NOT_FOUND, "no such route"),
         };
     }
@@ -169,7 +184,10 @@ async fn instance_route(
         }
         ["metrics"] => metrics(app, inst, query).await,
         ["history"] => history(app, inst, query).await,
-        ["answer"] | ["note"] | ["stop"] | ["tickets", _, "queue" | "discard"] => {
+        ["answer"]
+        | ["note"]
+        | ["stop"]
+        | ["tickets", _, "queue" | "discard" | "follow" | "unfollow"] => {
             let mut r = error_response(StatusCode::METHOD_NOT_ALLOWED, "this is a POST");
             r.headers_mut()
                 .insert(header::ALLOW, HeaderValue::from_static("POST"));
@@ -811,6 +829,33 @@ async fn write_ticket(inst: &Instance, b: TicketBody) -> Resp {
     match inst.regisseur.call(&req).await {
         Ok(_) => json_response(StatusCode::OK, &json!({"ticket": b.id, "state": b.state})),
         Err(Error::Refused(m)) => refusal(m, StatusCode::UNPROCESSABLE_ENTITY),
+        Err(e) => tool_error(&inst.regisseur, e),
+    }
+}
+
+/// The body of `follow` and `unfollow`: the lead ticket whose running agent follows.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LeadBody {
+    lead: String,
+}
+
+/// `POST /api/tickets/:id/follow` and `/unfollow` `{lead}`: regisseur's own ops
+/// of the same names, which decide whether the lead may follow.
+async fn follow(inst: &Instance, op: &'static str, id: String, b: LeadBody) -> Resp {
+    if !valid_ticket(&b.lead) {
+        return error_response(StatusCode::BAD_REQUEST, "lead isn't a ticket id");
+    }
+    match inst
+        .regisseur
+        .call(&json!({"op": op, "ticket": id, "lead": b.lead}))
+        .await
+    {
+        Ok(_) => json_response(StatusCode::OK, &json!({"ticket": id, "lead": b.lead})),
+        Err(Error::Refused(m)) if m.starts_with("no ticket") => {
+            error_response(StatusCode::NOT_FOUND, &m)
+        }
+        Err(Error::Refused(m)) => refusal(m, StatusCode::CONFLICT),
         Err(e) => tool_error(&inst.regisseur, e),
     }
 }

@@ -487,10 +487,16 @@ impl Instance {
                     "{name} may send propose-ticket, so regisseur needs a mime channel from system to {name} carrying proposed"
                 ));
             }
-            // And those the rules use. notify-proposer writes to proposers only.
+            // A messages role may be a follower, if a template has one: it is told too.
+            let follows = role.delivers == "messages"
+                && mime
+                    .rooms
+                    .iter()
+                    .any(|t| t.members.iter().any(|m| m.who == "follower"));
+            // And those the rules use. notify-proposer writes to proposers and followers only.
             for (_, action, ty) in RULES {
                 if settings.has_rule(action)
-                    && (*action != "notify-proposer" || proposes)
+                    && (*action != "notify-proposer" || proposes || follows)
                     && !(role.delivers == "messages" && PULL_REQUEST_RULES.contains(action))
                     && !mime.channels.iter().any(|c| {
                         c.from == "system" && c.to == *name && c.types.iter().any(|t| t == ty)
@@ -1448,6 +1454,46 @@ members = [{ who = "agent", post = ["question"] }, { who = "human", post = ["ans
     }
 
     #[test]
+    fn follower_is_a_template_word_once_and_with_known_types() {
+        let t = |m: &str| format!("\n[[mime.rooms]]\nfor = [\"worker\"]\nmembers = [{m}]\n");
+        let inst = load(
+            "follower",
+            &t(r#"{ who = "follower", read = true, wake = ["question"] }"#),
+        )
+        .unwrap();
+        assert!(crate::rooms::has_follower(&inst));
+        assert!(!crate::rooms::has_follower(&load("good-nf", GOOD).unwrap()));
+        refused(
+            "follower-twice",
+            &t(r#"{ who = "follower", read = true }, { who = "follower", read = true }"#),
+            "follower is a member twice",
+        );
+        refused(
+            "follower-type",
+            &t(r#"{ who = "follower", post = ["nonesuch"] }"#),
+            "follower's post has nonesuch",
+        );
+    }
+
+    #[test]
+    fn check_warns_of_followers_where_the_template_has_no_follower_member() {
+        let f = vec!["lead-1".to_string()];
+        let none = load("fw-none", GOOD).unwrap();
+        let w = crate::rooms::follower_warning(&none, "worker", "w-1", &f).unwrap();
+        assert!(
+            w.contains("w-1 has followers (lead-1)") && w.contains("no effect"),
+            "{w}"
+        );
+        assert!(crate::rooms::follower_warning(&none, "worker", "w-1", &[]).is_none());
+        let some = load(
+            "fw-some",
+            &GOOD.replace("who = \"lead\"", "who = \"follower\""),
+        )
+        .unwrap();
+        assert!(crate::rooms::follower_warning(&some, "worker", "w-1", &f).is_none());
+    }
+
+    #[test]
     fn an_instance_without_templates_has_none() {
         let inst = load("none", "").unwrap();
         assert!(inst.room_templates().is_empty());
@@ -1476,7 +1522,7 @@ members = [{ who = "agent", post = ["question"] }, { who = "human", post = ["ans
         refused(
             "who",
             &t(r#"{ who = "nobody", read = true }"#),
-            "who = nobody is neither a role nor one of agent, human, proposer",
+            "who = nobody is neither a role nor one of agent, human, proposer, follower",
         );
         refused(
             "system",

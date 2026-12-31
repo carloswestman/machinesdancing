@@ -281,6 +281,7 @@ mod tests {
             repo: None,
             role: None,
             origin: None,
+            followers: vec![],
             state,
             agents: BTreeMap::new(),
             pull_request: None,

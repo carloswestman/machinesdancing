@@ -111,6 +111,8 @@ struct Front {
     role: Option<String>,
     #[serde(default)]
     origin: Option<String>,
+    #[serde(default)]
+    followers: Vec<String>,
     state: State,
     #[serde(default)]
     agents: BTreeMap<String, AgentRef>,
@@ -135,6 +137,8 @@ pub struct Ticket {
     pub role: Option<String>,
     /// Who proposed it, `<role>:<vm>`, if an agent did.
     pub origin: Option<String>,
+    /// The lead tickets that follow it, set on the human's `follow`.
+    pub followers: Vec<String>,
     pub state: State,
     /// The agents on it, by role: their VMs.
     pub agents: BTreeMap<String, String>,
@@ -209,6 +213,7 @@ pub fn parse(id: &str, raw: &str) -> Result<Ticket, String> {
         repo: front.repo,
         role: front.role,
         origin: front.origin,
+        followers: front.followers,
         state: front.state,
         agents: front.agents.into_iter().map(|(r, a)| (r, a.vm)).collect(),
         pull_request: front.pull_request,
@@ -220,6 +225,11 @@ pub fn parse(id: &str, raw: &str) -> Result<Ticket, String> {
 /// A string as YAML: JSON's quoting is YAML's double-quoted style.
 pub fn yaml_str(s: &str) -> String {
     serde_json::to_string(s).unwrap()
+}
+
+/// The followers, as one line of YAML: `["lead-1", "lead-2"]`.
+pub fn yaml_list(items: &[String]) -> String {
+    serde_json::to_string(items).unwrap()
 }
 
 /// The agents, as one line of YAML: `{worker: {vm: "cfb213e9"}}`.
@@ -396,6 +406,37 @@ mod tests {
     }
 
     #[test]
+    fn followers_are_a_short_list_of_lead_ticket_ids() {
+        let t = parse(
+            "t",
+            "---\ntitle: x\nstate: queued\nfollowers: [lead-1, lead-2]\n---\n",
+        )
+        .unwrap();
+        assert_eq!(t.followers, ["lead-1", "lead-2"]);
+        assert!(
+            parse("t", "---\ntitle: x\nstate: queued\n---\n")
+                .unwrap()
+                .followers
+                .is_empty()
+        );
+        let raw = edit(
+            "---\ntitle: x\nstate: queued\n---\nText\n",
+            &[("followers", Some(yaml_list(&["a".into(), "b".into()])))],
+        )
+        .unwrap();
+        assert_eq!(parse("t", &raw).unwrap().followers, ["a", "b"]);
+        for bad in [
+            "followers: [a, b, c, d]",
+            "followers: [a, a]",
+            "followers: [Bad_Id]",
+            "followers: a",
+        ] {
+            let e = parse("t", &format!("---\ntitle: x\nstate: queued\n{bad}\n---\n")).unwrap_err();
+            assert!(e.contains("followers"), "{bad}: {e}");
+        }
+    }
+
+    #[test]
     fn checks_what_an_author_writes() {
         let ok = json!({"id": "a-1", "title": "x", "text": "", "repo": "O/R", "role": "worker"});
         check_authored(&ok).unwrap();
@@ -408,6 +449,7 @@ mod tests {
             ("text", json!(3)),
             ("state", json!("draft")),
             ("origin", json!("planner")),
+            ("followers", json!(["lead-1"])),
         ] {
             let mut v = ok.clone();
             v[field] = value;

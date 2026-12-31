@@ -588,3 +588,55 @@ members = [
   { who = "proposer", read = true, wake = ["question"] },
 ]
 "#;
+
+const ROOMS_FOLLOWER: &str = r#"
+[[mime.rooms]]
+for = ["worker"]
+members = [
+  { who = "agent", post = ["question"] },
+  { who = "follower", read = true, wake = ["question"] },
+]
+"#;
+
+#[test]
+fn a_messages_role_is_told_about_the_rooms_of_the_tickets_it_follows() {
+    let base = without_human_channels();
+    let inst = instance(
+        &dir("rooms-follower"),
+        "",
+        "",
+        &format!("{base}{ROOMS_FOLLOWER}"),
+    )
+    .unwrap();
+    let c = contract(&inst, "lead", &facts("lead", &[]));
+    assert!(
+        c.contains("You read room:ticket:ID of each ticket you follow, while it runs: you can't post there."),
+        "{c}"
+    );
+    // A role that delivers a pull request can't follow.
+    assert!(!contract(&inst, "worker", &facts("worker", &[])).contains("ticket you follow"));
+    // With a post right, it says what it may post, and the type is in room_types.
+    let ch = format!(
+        "{base}{}",
+        ROOMS_FOLLOWER.replace("read = true, wake", "post = [\"reply\"], wake")
+    );
+    let inst = instance(&dir("rooms-follower-post"), "", "", &ch).unwrap();
+    let c = contract(&inst, "lead", &facts("lead", &[]));
+    assert!(
+        c.contains("of each ticket you follow, while it runs: you may post reply there"),
+        "{c}"
+    );
+    assert!(room_types(&inst, "lead").contains("reply"));
+    // And it hears what the ticket's agent posts there.
+    let inst = instance(
+        &dir("rooms-follower-types"),
+        "",
+        "",
+        &format!("{base}{ROOMS_FOLLOWER}"),
+    )
+    .unwrap();
+    assert!(room_types(&inst, "lead").contains("question"));
+    // No follower member: no sentence.
+    let inst = instance(&dir("rooms-nofollower"), "", "", &format!("{base}{ROOMS}")).unwrap();
+    assert!(!contract(&inst, "lead", &facts("lead", &[])).contains("ticket you follow"));
+}

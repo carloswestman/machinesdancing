@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "ticket",
-  "description": "A ticket's front matter (the file tickets/<id>.md, between its two --- lines). $defs/authored is what its author writes: the id is the file's name and the text is the body, so the front matter has the rest. `origin` (`<role>:<vm>`, who proposed it) is regisseur's alone to write, so it is not in `$defs/authored`; workflow, stage, after, parent and priority are kept for later, and refused like any unknown field.",
+  "description": "A ticket's front matter (the file tickets/<id>.md, between its two --- lines). $defs/authored is what its author writes: the id is the file's name and the text is the body, so the front matter has the rest. `origin` (`<role>:<vm>`, who proposed it) and `followers` (lead tickets that follow it) are regisseur's alone to write, so it is not in `$defs/authored`; workflow, stage, after, parent and priority are kept for later, and refused like any unknown field.",
   "type": "object",
   "required": ["title", "state"],
   "additionalProperties": false,
@@ -10,6 +10,13 @@
     "repo": {"$ref": "#/$defs/authored/properties/repo"},
     "role": {"description": "The role that does the ticket.", "$ref": "#/$defs/authored/properties/role"},
     "origin": {"description": "Who proposed the ticket, <role>:<vm>: set by regisseur, never by an author.", "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*:[A-Za-z0-9._-]+$"},
+    "followers": {
+      "description": "Lead tickets whose running agent follows this ticket's room, at most three: set by regisseur on the human's follow, never by an author.",
+      "type": "array",
+      "maxItems": 3,
+      "uniqueItems": true,
+      "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$", "maxLength": 64}
+    },
     "state": {
       "description": "One of regisseur's states (docs/design/regisseur.md#states).",
       "enum": ["draft", "queued", "in-flight", "review", "done", "blocked", "cancelled"]

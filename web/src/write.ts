@@ -85,4 +85,7 @@ export interface TicketBody {
 
 export const writeTicket = (b: TicketBody) => post<{ ticket: string; state: string }>(apiPath("/tickets"), b);
 export const queueTicket = (id: string) => post<{ ticket: string; state: string }>(apiPath(`/tickets/${encodeURIComponent(id)}/queue`), {});
+/** The human attaches a lead ticket's running agent to a ticket's room (`follow`), or detaches it (`unfollow`); regisseur refuses what the design says. */
+export const followTicket = (id: string, lead: string) => post<{ ticket: string; lead: string }>(apiPath(`/tickets/${encodeURIComponent(id)}/follow`), { lead });
+export const unfollowTicket = (id: string, lead: string) => post<{ ticket: string; lead: string }>(apiPath(`/tickets/${encodeURIComponent(id)}/unfollow`), { lead });
 export const discardTicket = (id: string) => post<{ ticket: string; state: string }>(apiPath(`/tickets/${encodeURIComponent(id)}/discard`), {});
