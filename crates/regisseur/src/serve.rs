@@ -836,7 +836,16 @@ impl Regisseur {
                 // The runner's own fields; the rest are regisseur's.
                 a.session = p.session;
                 // `pending` and `seen` are regisseur's own.
+                let took_held = a.pending.iter().any(|m| {
+                    crate::runner::held(m)
+                        && m["id"]
+                            .as_str()
+                            .is_some_and(|i| p.taken.iter().any(|t| t == i))
+                });
                 crate::inbox::taken(a, &p.taken);
+                let ack = took_held
+                    .then(|| crate::inbox::ack_point(a, a.seen.clone()))
+                    .flatten();
                 a.turns = p.turns;
                 a.tokens = p.tokens;
                 a.in_turn = p.in_turn;
@@ -850,7 +859,9 @@ impl Regisseur {
                 a.turn_for = p.turn_for;
                 // A note isn't an answer: a question it was waiting on stays
                 // open through a turn of notes.
-                let answered = started && !a.note_turn;
+                // A turn that an answer didn't start doesn't end a wait on a
+                // room question: only the answer in the room does.
+                let answered = started && !a.note_turn && a.asks.is_empty();
                 if answered {
                     a.asked = None;
                 }
@@ -859,6 +870,13 @@ impl Regisseur {
                 let turn_for = a.turn_for.clone();
                 let after = (a.turns, a.tokens);
                 self.save(&vm);
+                // The held messages it took are now saved as taken: mime may
+                // drop them.
+                if let Some(id) = ack
+                    && let Err(e) = self.home().ack(&vm, &id).await
+                {
+                    eprintln!("regisseur: {vm}: acknowledging {id}: {e}");
+                }
                 if answered {
                     self.wait_end(&vm, "answer", Some("question"));
                 }
@@ -890,6 +908,7 @@ impl Regisseur {
                 vm,
                 outcome,
                 asked,
+                room_asked,
                 ready,
                 seconds,
                 moved,
@@ -904,11 +923,30 @@ impl Regisseur {
                 // A turn of notes that asked nothing leaves its question open.
                 let note_turn = a.note_turn;
                 let was_asked = a.asked.is_some();
-                if asked.is_some() || !note_turn {
+                // Questions it posted to a room are open until an answer in
+                // the room closes them, which may be in `pending` already.
+                let had_asks = !a.asks.is_empty();
+                for q in room_asked.iter() {
+                    if !a.asks.contains(q) {
+                        a.asks.push(q.clone());
+                    }
+                }
+                let pending = a.pending.clone();
+                let closed_now = !crate::inbox::close_asks(a, &pending).is_empty();
+                // What it waits on: its oldest open room question, else a
+                // direct one it asked.
+                let asked = match a.asks.first() {
+                    Some(q) => Some(q.clone()),
+                    None => asked.filter(|q| !room_asked.contains(q)),
+                };
+                let room_end = (had_asks || closed_now) && asked.is_none();
+                if asked.is_some() || !note_turn || room_end {
                     a.asked = asked.clone();
                 }
-                let new_wait = asked.clone();
-                let drop_q = asked.is_none() && !note_turn;
+                let new_wait = asked
+                    .clone()
+                    .filter(|q| a.waiting.as_ref().is_none_or(|w| w.message != *q));
+                let drop_q = asked.is_none() && (!note_turn || room_end);
                 if asked.is_some() || ready.is_some() {
                     a.nudges = 0;
                 }
@@ -1040,7 +1078,16 @@ impl Regisseur {
             Ok(m) => {
                 let last = m.last().and_then(|m| m["id"].as_str()).map(String::from);
                 let added = crate::inbox::merge(a, m);
+                // The human's answer in a room closes its question, whether
+                // or not it wakes the agent.
+                if !crate::inbox::close_asks(a, &added).is_empty() {
+                    self.follow_asks(&vm);
+                }
                 let saved = added.is_empty() || self.try_save(&vm);
+                let last = self
+                    .agents
+                    .get(&vm)
+                    .and_then(|a| crate::inbox::ack_point(a, last));
                 if !added.is_empty() {
                     self.tell(&vm, Control::Messages(added));
                 }
@@ -1058,6 +1105,28 @@ impl Regisseur {
             }
         };
         self.start_inbox(&vm, ack, delay);
+    }
+
+    /// Its room questions changed: it waits on the oldest still open, or the
+    /// wait is over.
+    fn follow_asks(&mut self, vm: &str) {
+        let Some(a) = self.agents.get_mut(vm) else {
+            return;
+        };
+        match a.asks.first().cloned() {
+            Some(q) => {
+                a.asked = Some(q.clone());
+                if a.waiting.as_ref().is_none_or(|w| w.message != q) {
+                    self.wait_start(vm, q, "question");
+                } else {
+                    self.save(vm);
+                }
+            }
+            None => {
+                a.asked = None;
+                self.wait_end(vm, "answer", Some("question"));
+            }
+        }
     }
 
     /// Starts the next wait on `vm`'s inbox, from its place.
@@ -3424,6 +3493,7 @@ impl Regisseur {
             failures: 0,
             nudges: 0,
             asked: None,
+            asks: Vec::new(),
             waiting: None,
             ready: None,
             checked: None,
@@ -3866,6 +3936,7 @@ mod tests {
             failures: 0,
             nudges: 0,
             asked: None,
+            asks: Vec::new(),
             waiting: None,
             ready: None,
             checked: None,
@@ -4038,6 +4109,7 @@ mod tests {
             failures: 0,
             nudges: 0,
             asked: None,
+            asks: Vec::new(),
             waiting: None,
             ready: None,
             checked: None,
@@ -4356,6 +4428,7 @@ mod tests {
             vm: "v".into(),
             outcome: None,
             asked: asked.map(String::from),
+            room_asked: Box::default(),
             ready: None,
             seconds: 1,
             moved: true,

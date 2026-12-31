@@ -22,7 +22,7 @@ members = [
 "#;
 
 /// The templates, with no named role.
-fn plain() -> String {
+pub(super) fn plain() -> String {
     WORKER_ROOM.replace("MORE", "")
 }
 

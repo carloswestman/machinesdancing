@@ -208,8 +208,22 @@ their members reconciled each pass, and the contract's sentences. See
 - A blocked agent leaves its room (it is stopped); a parked one stays.
 - A `who` named twice in one template is refused.
 - A ticket's room is made when its first agent exists, from the role of its agents.
-- Not built: the runner starting a turn only for waking messages, and asks in rooms (part 2);
-  the web app (R3).
+- Not built: the web app (R3).
+
+## Built (R2, part 2)
+
+The runner and the asks, in [regisseur.md](regisseur.md#ticket-rooms):
+
+- A turn starts only for a direct message or a room copy with `wake: true`. A `wake: false` copy
+  stays in `pending` and in mime's inbox (unacknowledged) until a turn takes it, and rides in that
+  turn's prompt in order; a waking message's turn takes everything pending.
+- A room `question` makes the agent wait on the human; `waiting_for_human` points at the oldest
+  open one. The human's `answer` clears it, woken or not (it wakes if the agent's membership says
+  so). With two or more open, an answer must name one with `re`. Chosen: an answer without `re`
+  then closes nothing (regisseur's view of the wait; the agent still receives it), as does one
+  whose `re` is another agent's question. Only the human's `answer` posted to a room closes a
+  room question.
+- A turn started by another waking post doesn't end the wait or count as a missing question.
 
 ## Open questions
 

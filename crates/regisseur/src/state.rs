@@ -95,6 +95,10 @@ pub struct Agent {
     /// Its question waiting for the human, by message id.
     #[serde(default)]
     pub asked: Option<String>,
+    /// Its open questions posted to a room, oldest first, by message id. The
+    /// first is `asked` while there are any; an answer in the room closes one.
+    #[serde(default)]
+    pub asks: Vec<String>,
     /// What it waits on the human for: its question, or its accepted
     /// ready-for-review. Separate from `status`, and from `asked`, which the
     /// runner's nudges read.
