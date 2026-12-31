@@ -86,6 +86,28 @@ const SENTENCES: &[(&str, Dir, &str)] = &[
     ),
 ];
 
+/// The sentences for a conversation type that goes to the ticket's room, not
+/// to a channel to `human`. The same advice, with the room in it.
+const ROOM_SENTENCES: &[(&str, Dir, &str)] = &[
+    (
+        "question",
+        Dir::Send,
+        "If you're blocked on a decision that's the human's, ask with `question` in your room and \
+         end your turn: the answer comes back as your next prompt.",
+    ),
+    (
+        "note",
+        Dir::Receive,
+        "The human may post a note in your room. It isn't a new task: answer it in that same turn \
+         with a `reply` there naming it (`\"note\"` set to its id in the body), and then carry on.",
+    ),
+    (
+        "propose-review",
+        Dir::Send,
+        "Send your review of a pull request to the human as `propose-review` in your room.",
+    ),
+];
+
 /// Which end of a channel a role must be on for a type's sentence: the
 /// sentence is written for the sender or for the receiver.
 #[derive(Clone, Copy, PartialEq)]
@@ -241,6 +263,64 @@ fn egress(inst: &Instance, role: &str, can_ask: bool) -> Vec<String> {
     out
 }
 
+/// What the role's rooms add to the contract: the sentences naming them, the
+/// types it may post in them, and the types it hears there (posted by
+/// another member of its own ticket's room).
+fn rooms(
+    inst: &Instance,
+    role: &str,
+    ticket: &str,
+) -> (Vec<String>, BTreeSet<String>, BTreeSet<String>) {
+    let (mut lines, mut posts, mut hears) = (vec![], BTreeSet::new(), BTreeSet::new());
+    let mine = inst.room_template(role);
+    if let Some(t) = mine {
+        let me = crate::rooms::rights_of(t, &["agent", role]);
+        let room = format!("room:ticket:{ticket}");
+        if !me.post.is_empty() {
+            lines.push(format!(
+                "Your ticket's room is {room}: you may post {} there (`mime send TYPE --to {room}`).",
+                join_types(&me.post)
+            ));
+        } else if me.read {
+            lines.push(format!(
+                "Your ticket's room is {room}: you read it and can't post there."
+            ));
+        }
+        if me.read {
+            for m in t
+                .members
+                .iter()
+                .filter(|m| m.who != "agent" && m.who != role)
+            {
+                hears.extend(m.post.iter().cloned());
+            }
+        }
+        posts.extend(me.post);
+    }
+    for t in inst.room_templates() {
+        if mine == Some(t) || !t.members.iter().any(|m| m.who == role) {
+            continue;
+        }
+        let me = crate::rooms::rights_of(t, &[role]);
+        let of = t.roles.join(", ");
+        lines.push(if me.post.is_empty() {
+            format!(
+                "You read room:ticket:ID, the room of each ticket of {of}: you can't post there."
+            )
+        } else {
+            format!(
+                "You are in room:ticket:ID, the room of each ticket of {of}: you may post {} there (`mime send TYPE --to room:ticket:ID`).",
+                join_types(&me.post)
+            )
+        });
+    }
+    (lines, posts, hears)
+}
+
+fn join_types(s: &BTreeSet<String>) -> String {
+    s.iter().cloned().collect::<Vec<_>>().join(", ")
+}
+
 /// The contract: the lifecycle's sentences, then one for each type the
 /// role has a channel for, then the pointer to the task.
 pub fn contract(inst: &Instance, role: &str, f: &Facts) -> String {
@@ -279,14 +359,29 @@ pub fn contract(inst: &Instance, role: &str, f: &Facts) -> String {
          `mime types` says what you may send)."
             .into(),
     );
-    let sends = types_on(inst, role, |c| c.from == role);
+    let mut sends = types_on(inst, role, |c| c.from == role);
+    let mut receives = types_on(inst, role, |c| c.to == role);
+    // What the channels carry, before the rooms add to it.
+    let by_channel = (sends.clone(), receives.clone());
+    let (room_lines, room_posts, room_hears) = rooms(inst, role, f.ticket);
+    sends.extend(room_posts.iter().map(String::as_str));
+    receives.extend(room_hears.iter().map(String::as_str));
+    lines.extend(room_lines);
     let can_ask = sends.contains("question");
-    let receives = types_on(inst, role, |c| c.to == role);
     for (t, dir, sentence) in SENTENCES {
         let on = if *dir == Dir::Send { &sends } else { &receives };
         if !on.contains(t) {
             continue;
         }
+        let by = if *dir == Dir::Send {
+            &by_channel.0
+        } else {
+            &by_channel.1
+        };
+        let sentence = match ROOM_SENTENCES.iter().find(|(r, d, _)| r == t && d == dir) {
+            Some((_, _, room)) if !by.contains(t) => room,
+            _ => sentence,
+        };
         if *t == "propose-ticket" && !messages {
             lines.push(
                 "If you find work outside your own ticket, propose it with `propose-ticket` \

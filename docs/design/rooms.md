@@ -199,6 +199,18 @@ Rooms in mime's bus: store, control ops and CLI, posting with checks and copies,
 - `re` is carried on direct messages too; mime only checks that it has a message id's shape.
 - Not built: the viewer's `rooms` and room `send`, and asks in rooms (part 2, regisseur).
 
+## Built (R2, part 1)
+
+regisseur makes ticket rooms from the instance's templates: the checks at load, the rooms and
+their members reconciled each pass, and the contract's sentences. See
+[regisseur.md](regisseur.md#ticket-rooms). Different from the design above:
+
+- A blocked agent leaves its room (it is stopped); a parked one stays.
+- A `who` named twice in one template is refused.
+- A ticket's room is made when its first agent exists, from the role of its agents.
+- Not built: the runner starting a turn only for waking messages, and asks in rooms (part 2);
+  the web app (R3).
+
 ## Open questions
 
 1. **Several agents on one ticket.** Today it's one at a time. With more, `re` on answers will

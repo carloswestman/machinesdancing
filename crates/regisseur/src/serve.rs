@@ -1959,6 +1959,115 @@ impl Regisseur {
         }
     }
 
+    /// The ticket rooms match what the templates and the agents say
+    /// (docs/design/rooms.md): `mime room ls` against the rooms there should
+    /// be; create, join, leave and close, each idempotent in mime. A failed
+    /// call is an event and is tried again next pass. An instance with no
+    /// templates makes no call.
+    async fn rooms_pass(&mut self) {
+        let Some(inst) = &self.instance else { return };
+        if inst.room_templates().is_empty() {
+            return;
+        }
+        // What every call is for: (args, why).
+        let mut calls: Vec<Vec<String>> = vec![];
+        let listed = match self.home().room(&["ls"]).await {
+            Ok(t) => crate::rooms::parse_ls(&t),
+            Err(e) => Err(e),
+        };
+        let listed = match listed {
+            Ok(l) => l,
+            Err(e) => {
+                self.event(
+                    json!({"event": "error", "error": format!("listing mime's rooms: {e}")}),
+                );
+                return;
+            }
+        };
+        let inst = self.instance.as_ref().unwrap();
+        let mut ids: BTreeSet<&String> = self.tickets.keys().collect();
+        ids.retain(|id| matches!(self.tickets.get(*id), Some(Ok(_))));
+        for id in ids {
+            let Some(Ok(t)) = self.tickets.get(id) else {
+                continue;
+            };
+            let name = format!("ticket:{id}");
+            let room = listed.get(&name);
+            if room.is_some_and(|r| r.closed) {
+                continue;
+            }
+            if matches!(t.state, State::Done | State::Cancelled) {
+                if room.is_some() {
+                    calls.push(vec!["close".into(), name]);
+                }
+                continue;
+            }
+            // Its agents, whatever their state; the template is its role's.
+            let own: Vec<&Agent> = self.agents.values().filter(|a| a.ticket == *id).collect();
+            let role = own
+                .first()
+                .map(|a| a.role.clone())
+                .or_else(|| t.role.clone().filter(|_| room.is_some()));
+            let Some(tmpl) = role.as_deref().and_then(|r| inst.room_template(r)) else {
+                continue;
+            };
+            let up = |a: &Agent| {
+                a.status == Status::Active && (!self.reachable(&a.vm) || self.vm_alive(&a.vm))
+            };
+            let member = |a: &Agent| format!("{}:{}", a.role, a.vm);
+            let mut facts = crate::rooms::Facts {
+                // A stopped (blocked) agent isn't in the room.
+                agents: own
+                    .iter()
+                    .filter(|a| !matches!(a.status, Status::Blocked { .. }))
+                    .map(|a| member(a))
+                    .collect(),
+                ..Default::default()
+            };
+            facts.proposer = t.origin.as_deref().and_then(|o| {
+                let (role, vm) = o.split_once(':')?;
+                let a = self.agents.get(vm)?;
+                (a.role == role && up(a)).then(|| o.to_string())
+            });
+            for m in &tmpl.members {
+                if !crate::rooms::WORDS.contains(&m.who.as_str()) {
+                    facts.roles.insert(
+                        m.who.clone(),
+                        self.agents
+                            .values()
+                            .filter(|a| a.role == m.who && up(a))
+                            .map(member)
+                            .collect(),
+                    );
+                }
+            }
+            let want = crate::rooms::members(tmpl, &facts);
+            if room.is_none() {
+                calls.push(vec!["create".into(), name.clone()]);
+            }
+            let have = room.map(|r| &r.members);
+            for (m, rights) in &want {
+                if have.and_then(|h| h.get(m)) != Some(rights) {
+                    let mut c = vec!["join".to_string(), name.clone(), m.clone()];
+                    c.extend(rights.join_args());
+                    calls.push(c);
+                }
+            }
+            for m in have.into_iter().flat_map(|h| h.keys()) {
+                if !want.contains_key(m) {
+                    calls.push(vec!["leave".into(), name.clone(), m.clone()]);
+                }
+            }
+        }
+        for c in calls {
+            let argv: Vec<&str> = c.iter().map(String::as_str).collect();
+            if let Err(e) = self.home().room(&argv).await {
+                self.event(json!({"event": "error", "room": c.get(1),
+                    "error": format!("mime room {}: {e}", c.join(" "))}));
+            }
+        }
+    }
+
     // ---- The control socket ----
 
     async fn ask(&mut self, req: &Value) -> Value {
@@ -2520,6 +2629,7 @@ impl Regisseur {
         self.check_human_changes().await;
         self.reconcile_vms().await;
         self.ensure_attached().await;
+        self.rooms_pass().await;
         self.wake_for_messages();
         // Wakes before queued tickets.
         self.wakes().await;

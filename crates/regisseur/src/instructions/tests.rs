@@ -458,3 +458,63 @@ fn a_role_with_an_empty_allow_reaches_nothing_outside() {
     assert!(w.contains("Your VM may reach nothing outside."), "{w}");
     assert!(!w.contains("Your VM may reach:"), "{w}");
 }
+
+/// The channels with those to and from `human` gone: what the rooms replace.
+fn without_human_channels() -> String {
+    CHANNELS
+        .replace("[[mime.channels]]\nfrom = \"worker\"\nto = \"human\"\ntypes = [\"question\", \"reply\"]\n", "")
+        .replace("[[mime.channels]]\nfrom = \"human\"\nto = \"worker\"\ntypes = [\"note\"]\n", "")
+        .replace("[[mime.channels]]\nfrom = \"lead\"\nto = \"human\"\ntypes = [\"question\", \"reply\", \"propose-review\"]\n", "")
+        .replace("[[mime.channels]]\nfrom = \"human\"\nto = \"lead\"\ntypes = [\"note\"]\n", "")
+}
+
+const ROOMS: &str = r#"
+[[mime.rooms]]
+for = ["worker"]
+members = [
+  { who = "agent", post = ["question", "progress", "reply"], wake = ["answer", "note"] },
+  { who = "human", post = ["answer", "note"] },
+  { who = "lead", read = true, wake = ["question"] },
+]
+"#;
+
+#[test]
+fn the_contract_names_the_room_a_member_may_post_in_and_one_it_only_reads() {
+    let d = dir("rooms");
+    let ch = format!("{}{ROOMS}", without_human_channels());
+    let inst = instance(&d, "", "", &ch).unwrap();
+    let w = contract(&inst, "worker", &facts("worker", &[]));
+    assert!(
+        w.contains(
+            "Your ticket's room is room:ticket:t1: you may post progress, question, reply there \
+             (`mime send TYPE --to room:ticket:t1`)."
+        ),
+        "{w}"
+    );
+    // The human's notes come to the room.
+    assert!(w.contains("may post a note in your room"), "{w}");
+    assert!(w.contains("ask with `question` in your room"), "{w}");
+    let l = contract(&inst, "lead", &facts("lead", &[]));
+    assert!(
+        l.contains(
+            "You read room:ticket:ID, the room of each ticket of worker: you can't post there."
+        ),
+        "{l}"
+    );
+    assert!(!l.contains("Your ticket's room"), "{l}");
+}
+
+#[test]
+fn a_read_only_agent_is_told_it_cant_post_in_its_own_room() {
+    let d = dir("rooms-ro");
+    let ch = format!(
+        "{}\n[[mime.rooms]]\nfor = [\"worker\"]\nmembers = [{{ who = \"agent\", read = true }}]\n",
+        without_human_channels()
+    );
+    let inst = instance(&d, "", "", &ch).unwrap();
+    let w = contract(&inst, "worker", &facts("worker", &[]));
+    assert!(
+        w.contains("Your ticket's room is room:ticket:t1: you read it and can't post there."),
+        "{w}"
+    );
+}

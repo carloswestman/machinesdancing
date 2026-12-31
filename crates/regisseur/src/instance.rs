@@ -179,6 +179,9 @@ pub struct Mime {
     pub types: BTreeMap<String, String>,
     #[serde(default)]
     pub channels: Vec<Channel>,
+    /// The room templates (docs/design/rooms.md).
+    #[serde(default)]
+    pub rooms: Vec<crate::rooms::Template>,
 }
 
 #[derive(Clone, Debug, Deserialize, serde::Serialize)]
@@ -430,6 +433,10 @@ impl Instance {
             .mime
             .as_ref()
             .ok_or("no [mime] section: regisseur's agents are on the bus")?;
+        let rooms = crate::rooms::problems(self);
+        if !rooms.is_empty() {
+            return Err(rooms.join("\n"));
+        }
         for (name, role) in &self.roles {
             if !crate::is_name(name) {
                 return Err(format!("bad role name: {name}"));
@@ -727,6 +734,7 @@ impl Instance {
             "rules": rules,
             "roles": roles,
             "channels": channels,
+            "rooms": self.room_templates(),
             "types": types,
             "platform_types": platform,
             "schemas": schemas,
@@ -1310,5 +1318,119 @@ types = ["propose-ticket"]
         );
         assert_eq!(github_repo("https://gitlab.com/o/r"), None);
         assert_eq!(github_repo("https://github.com/o/r/x"), None);
+    }
+}
+
+#[cfg(test)]
+mod room_tests {
+    use super::tests::sample;
+    use super::*;
+
+    const SYSTEM: &str = r#"
+[[mime.channels]]
+from = "system"
+to = "worker"
+types = ["task", "not-ready"]
+
+[[mime.channels]]
+from = "worker"
+to = "system"
+types = ["ready-for-review"]
+
+[roles.lead]
+delivers = "messages"
+github_app = "example-lead"
+allow = ["api.anthropic.com@claude"]
+
+[[mime.channels]]
+from = "system"
+to = "lead"
+types = ["task"]
+"#;
+
+    fn load(name: &str, rooms: &str) -> Result<Instance, String> {
+        let dir =
+            std::env::temp_dir().join(format!("regisseur-rooms-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        sample(&dir, "", &format!("{SYSTEM}{rooms}"))
+    }
+
+    const GOOD: &str = r#"
+[[mime.rooms]]
+for = ["worker"]
+members = [
+  { who = "agent", post = ["question", "progress", "reply"], wake = ["answer", "note"] },
+  { who = "human", post = ["answer", "note", "ask"] },
+  { who = "proposer", read = true, wake = ["question"] },
+  { who = "lead", read = true },
+]
+
+[[mime.rooms]]
+for = ["lead"]
+members = [{ who = "agent", post = ["question"] }, { who = "human", post = ["answer"] }]
+"#;
+
+    #[test]
+    fn good_templates_load_and_are_shown_as_loaded() {
+        let inst = load("good", GOOD).unwrap();
+        assert_eq!(inst.room_templates().len(), 2);
+        assert_eq!(inst.room_template("lead").unwrap().roles, ["lead"]);
+        let v = inst.describe("https://github.com/o/i", None, "now");
+        assert_eq!(v["rooms"][0]["for"], json!(["worker"]));
+        assert_eq!(v["rooms"][0]["members"][2]["who"], "proposer");
+        assert_eq!(v["rooms"][0]["members"][2]["wake"], json!(["question"]));
+    }
+
+    #[test]
+    fn an_instance_without_templates_has_none() {
+        let inst = load("none", "").unwrap();
+        assert!(inst.room_templates().is_empty());
+        let v = inst.describe("https://github.com/o/i", None, "now");
+        assert_eq!(v["rooms"], json!([]));
+    }
+
+    fn refused(name: &str, rooms: &str, why: &str) {
+        let e = load(name, rooms).unwrap_err();
+        assert!(e.contains(why), "{e}");
+    }
+
+    #[test]
+    fn each_bad_template_is_refused_with_its_reason() {
+        let t = |m: &str| format!("\n[[mime.rooms]]\nfor = [\"worker\"]\nmembers = [{m}]\n");
+        refused(
+            "type",
+            &t(r#"{ who = "agent", post = ["nonesuch"] }"#),
+            "agent's post has nonesuch, which is neither a platform type nor defined",
+        );
+        refused(
+            "wake",
+            &t(r#"{ who = "agent", post = ["question"], wake = ["nonesuch"] }"#),
+            "agent's wake has nonesuch",
+        );
+        refused(
+            "who",
+            &t(r#"{ who = "nobody", read = true }"#),
+            "who = nobody is neither a role nor one of agent, human, proposer",
+        );
+        refused(
+            "system",
+            &t(r#"{ who = "system", read = true }"#),
+            "system can't be a member",
+        );
+        refused(
+            "twice",
+            &t(r#"{ who = "human", read = true }, { who = "human", read = true }"#),
+            "human is a member twice",
+        );
+        refused(
+            "role",
+            "\n[[mime.rooms]]\nfor = [\"ghost\"]\nmembers = []\n",
+            "`for` names ghost, which is not a role",
+        );
+        refused(
+            "two",
+            "\n[[mime.rooms]]\nfor = [\"worker\"]\nmembers = []\n[[mime.rooms]]\nfor = [\"worker\", \"lead\"]\nmembers = []\n",
+            "role worker is in the `for` of room templates 1 and 2",
+        );
     }
 }
