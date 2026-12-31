@@ -233,3 +233,10 @@ The runner and the asks, in [regisseur.md](regisseur.md#ticket-rooms):
    long: a cap per turn, or a summary from the system.
 3. **Rooms beyond tickets.** An instance-wide room for announcements, or one per lead and its
    tickets. Not until a need shows; the template's `name` leaves room for it.
+
+## Built (R1, part 2)
+
+The viewer socket has `rooms` (every room, as `room ls`) and `send` to `room:NAME` as `human`,
+recorded `via: "viewer"`, checked as any post: the human's membership decides which types, not
+the viewer's `answer`/`note` list, which still holds for direct sends. `re` passes through on
+viewer sends. See [mime.md](mime.md#the-viewer-socket).

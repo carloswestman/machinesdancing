@@ -362,21 +362,23 @@ impl Bus {
         // The viewer reads, and sends the human's answers and notes; nothing else.
         if let Caller::Viewer = caller {
             match &req {
-                Request::Send { type_, as_, .. } => {
+                Request::Send { type_, as_, to, .. } => {
                     if as_.as_deref().is_some_and(|a| a != HUMAN) {
                         refuse = Some("the viewer socket sends as the human only".into());
-                    } else if !crate::VIEWER_SENDS.contains(&type_.as_str()) {
+                    } else if !to.starts_with("room:")
+                        && !crate::VIEWER_SENDS.contains(&type_.as_str())
+                    {
                         refuse = Some(format!(
                             "the viewer socket sends {} only",
                             crate::VIEWER_SENDS.join(" and ")
                         ));
                     }
                 }
-                Request::Log { .. } | Request::Ls => {}
+                Request::Log { .. } | Request::Ls | Request::Rooms => {}
                 _ => {
                     eprintln!("mime: viewer socket: refused a request it may not make");
                     return proto::error(
-                        "the viewer socket may only read the record, list VMs and send answers and notes",
+                        "the viewer socket may only read the record, list VMs and rooms, and send answers and notes, or posts to rooms",
                     );
                 }
             }
@@ -443,6 +445,10 @@ impl Bus {
                     }
                 }
             }
+            Request::Rooms if matches!(caller, Caller::Viewer) => match self.rooms.list() {
+                Ok(rooms) => proto::ok(json!({ "rooms": rooms })),
+                Err(e) => proto::error(e),
+            },
             Request::Rooms => match self.caller(caller, None) {
                 Ok(me) if me.config.is_some() => proto::ok(json!({ "rooms": self.rights_of(&me) })),
                 Ok(_) => proto::error("rooms lists a VM's own; `room ls` lists them all"),
