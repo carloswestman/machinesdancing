@@ -160,7 +160,7 @@ test("a note is the human's bubble, a reply the agent's, and the reply links to 
     messages: [msg(NOTE, "human", "worker:vmA", "note", { text: "status?" }), msg("R1", "worker:vmA", "human", "reply", { text: "fine", note: NOTE }), msg("R2", "worker:vmA", "human", "reply", { text: "again", note: "01ARZ3NDEKTSV4RRFFQ69G5FAW" })],
   });
   const chips = [...document.querySelectorAll(".chip")].map((c) => c.textContent);
-  assert.deepEqual(chips, ["note", "reply", "reply"]);
+  assert.deepEqual(chips, ["your note", "reply", "reply"]);
   const links = [...document.querySelectorAll("a")].filter((a) => a.textContent === "↩ to your note");
   assert.equal(links.length, 1, "only a reply whose note is in the list links");
   scrolled.length = 0;

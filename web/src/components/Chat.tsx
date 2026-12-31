@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { bodyText, endpointTitle, isRefused, openQuestions, visibleRefs, type Message } from "../model.ts";
 import { Link, Scroll, MEANING, Moment, cn } from "./ui.tsx";
 import { answerKey } from "../drafts.ts";
@@ -6,10 +6,17 @@ import { AnswerBox } from "./Actions.tsx";
 import { read, shortReason, type Read, type Schemas, type Value } from "../fields.ts";
 import { useTypes } from "../hooks.ts";
 import { asReview } from "../review.ts";
-import { VerdictChip } from "./Review.tsx";
+import { ProposedReview } from "./Review.tsx";
+import { EventRow } from "./EventLine.tsx";
+import { Rail } from "./Rail.tsx";
+import { threadItems, type ThreadItem, toWord, typeWord, whoWord } from "../thread.ts";
+import type { TicketEvent } from "../model.ts";
+
+/** When a thread item happened, as the rail wants it, to show a day only when it changes. */
+const atOf = (x?: ThreadItem): string | undefined => (x ? (x.kind === "event" ? x.row.at : x.m.at) : undefined);
 
 function who(from: string): { name: string; side: "left" | "right" } {
-  return { name: from, side: from === "human" ? "right" : "left" };
+  return { name: whoWord(from), side: from === "human" ? "right" : "left" };
 }
 
 /** `answer`, when given, puts a box under each open question; it resolves when the answer is sent. */
@@ -86,6 +93,13 @@ function Fields({ r }: { r: Read }) {
 }
 
 export function Bubble({ m, open, answer, note, ticket, types }: { m: Message; open: boolean; answer?: Answer; note?: string; ticket?: string; types?: Schemas }) {
+  // A proposed review is its card, once, where it was posted.
+  const review = asReview(m);
+  if (review) return (
+    <li data-msg={m.id} className="arrive">
+      <ProposedReview review={review} id={m.id} from={whoWord(m.from)} />
+    </li>
+  );
   const fields = read(m.body, types?.[m.type]);
   const refs = visibleRefs(m).filter((r) => !isOwnTicket(r, ticket));
   const { name, side } = who(m.from);
@@ -98,18 +112,18 @@ export function Bubble({ m, open, answer, note, ticket, types }: { m: Message; o
         style={{ ["--glow" as string]: glow }}
       >
         <header className="flex flex-wrap items-baseline gap-x-2 text-xs text-muted">
-          <span className="font-mono font-semibold text-fg" title={endpointTitle(name)}>
+          <span className="font-semibold text-fg" title={endpointTitle(m.from)}>
             {name}
             {name === "system" && <span className="sr-only"> (regisseur, the control plane)</span>}
           </span>
-          <span aria-hidden>→</span>
-          <span className="sr-only">to</span>
-          <span className="font-mono" title={endpointTitle(m.to)}>
-            {m.to ?? "?"}
-            {m.to === "system" && <span className="sr-only"> (regisseur, the control plane)</span>}
-          </span>
-          <span className="chip !py-0">{m.type}</span>
-          {asReview(m) && <VerdictChip verdict={asReview(m)!.verdict} />}
+          {toWord(m) && (
+            <>
+              <span aria-hidden>→</span>
+              <span className="sr-only">to</span>
+              <span>{toWord(m)}</span>
+            </>
+          )}
+          <span className="chip !py-0">{typeWord(m)}</span>
           {open && (
             <span className={cn("font-semibold", MEANING.question.text)}>
               <span aria-hidden>? </span>waiting for an answer
@@ -156,13 +170,14 @@ export function Bubble({ m, open, answer, note, ticket, types }: { m: Message; o
 }
 
 /** `ticket`: the ticket this is the conversation of; a ref to its own page isn't shown. */
-export function Chat({ messages, answer, className, ticket, types }: { messages: Message[]; answer?: Answer; className?: string; ticket?: string; types?: Schemas }) {
+export function Chat({ messages, events, answer, answerOn, className, ticket, types }: { messages: Message[]; events?: TicketEvent[]; answer?: Answer; /** The one question that gets the answer box; without it, every open question has one. */ answerOn?: string; className?: string; ticket?: string; types?: Schemas }) {
   const fetched = useTypes().data?.types;
   const schemas = types ?? fetched;
   const open = openQuestions(messages);
   const ids = new Set(messages.map((m) => m.id));
   const end = useRef<HTMLLIElement>(null);
-  const n = messages.length;
+  const items = useMemo(() => threadItems(messages, events), [messages, events]);
+  const n = items.length;
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
   }, [n]);
@@ -170,9 +185,17 @@ export function Chat({ messages, answer, className, ticket, types }: { messages:
   return (
     <Scroll className={className ?? "h-[60vh] min-h-72"}>
       <ol className="space-y-3 p-3" aria-label="Conversation">
-        {messages.map((m) => (
-          <Bubble key={m.id} m={m} open={open.has(m.id)} answer={answer} note={noteOf(m, ids)} ticket={ticket} types={schemas} />
-        ))}
+        {items.map((x, i) =>
+          x.kind === "event" ? (
+            <li key={`e-${x.row.key}`} data-event={x.row.key}>
+              <Rail label="Event">
+                <EventRow row={x.row} prevAt={atOf(items[i - 1])} />
+              </Rail>
+            </li>
+          ) : (
+            <Bubble key={x.m.id} m={x.m} open={open.has(x.m.id)} answer={answerOn === undefined || answerOn === x.m.id ? answer : undefined} note={noteOf(x.m, ids)} ticket={ticket} types={schemas} />
+          ),
+        )}
         <li ref={end} aria-hidden />
       </ol>
     </Scroll>

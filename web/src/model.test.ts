@@ -137,7 +137,7 @@ test("a failed check and a conflict are told, an error is a fault, a review link
   assert.equal(timelineRow({ event: "error", error: "502" }).kind, "fault");
   assert.equal(timelineRow({ event: "review", review: "https://github.com/x/y/pull/1", state: "approved" }).url, "https://github.com/x/y/pull/1");
   assert.equal(timelineRow({ event: "review", review: "javascript:alert(1)" }).url, undefined);
-  assert.equal(formatSeconds(59.6), "1m 0s");
+  assert.equal(formatSeconds(59.6), "1m");
   assert.equal(turnTokens({}), undefined);
 });
 

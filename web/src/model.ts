@@ -246,6 +246,8 @@ export function safeUrl(s: unknown): string | undefined {
 export function bodyText(m: Message): string {
   const b = m.body;
   if (b && typeof b === "object" && typeof (b as { text?: unknown }).text === "string") return (b as { text: string }).text;
+  // A system message that says why (`not-ready`, a refusal): the sentence, never the JSON around it.
+  if (b && typeof b === "object" && typeof (b as { reason?: unknown }).reason === "string") return (b as { reason: string }).reason;
   if (b === undefined || b === null) return "";
   return JSON.stringify(b, null, 2);
 }
@@ -499,7 +501,8 @@ const str = (v: unknown): string | undefined => (typeof v === "string" && v ? v 
 /** "2m 5s", "45s": how long a turn took. */
 export function formatSeconds(s: number): string {
   const t = Math.max(0, Math.round(s));
-  return t < 60 ? `${t}s` : `${Math.floor(t / 60)}m ${t % 60}s`;
+  if (t < 60) return `${t}s`;
+  return t % 60 === 0 ? `${t / 60}m` : `${Math.floor(t / 60)}m ${t % 60}s`;
 }
 
 /** "1.2k", "950": a count of tokens. */
@@ -591,7 +594,8 @@ export function timelineRow(e: TicketEvent, index = 0, now: number = Date.now())
       if (!from && to === "draft") return row(kind, "written", stateDetail(e));
       if (from === "draft" && to === "draft") return row(kind, "edited", stateDetail(e));
       if (from === "review" && to === "in-flight" && /reviewed it/i.test(str(e.why) ?? "")) return row(kind, "back to work: a review", stateDetail({ ...e, why: undefined }));
-      return row(kind, `${from ?? "?"} → ${to}`, stateDetail(e));
+      if (!from) return row(kind, `created as ${to}`, stateDetail(e));
+      return row(kind, `${from} → ${to}`, stateDetail(e));
     }
     case "agent.spawned": {
       const b = e.budget && typeof e.budget === "object" ? (e.budget as Record<string, unknown>) : undefined;
@@ -637,8 +641,21 @@ export function timelineRow(e: TicketEvent, index = 0, now: number = Date.now())
       return row("plain", "branch updated from main", str(e.main)?.slice(0, 12));
     case "error":
       return row("fault", "error", str(e.error));
+    case "agent.blocked":
+      return row("blocked", `${str(e.role) ?? "agent"} blocked`, [str(e.reason), vm].filter(Boolean).join(" · "));
+    case "agent.started":
+      return row("plain", `${str(e.role) ?? "agent"} started`, vm);
+    case "agent.remove-waiting":
+      return row("plain", "waiting to remove the agent", vm);
+    case "ticket.discarded":
+      return row("plain", "discarded", str(e.why));
+    case "ticket.invalid":
+      return row("fault", "ticket can't be read", str(e.error));
+    case "ticket.waiting-for-host":
+      return row("plain", "waiting for a slot", str(e.reason));
     default:
-      return row("plain", e.event);
+      // An event this page has no words for: its name, without dots and dashes.
+      return row("plain", e.event.replace(/[._-]+/g, " "));
   }
 }
 

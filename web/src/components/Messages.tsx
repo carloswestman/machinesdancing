@@ -1,14 +1,15 @@
 import { useId, useState } from "react";
-import { type Live, type Loaded } from "../hooks.ts";
+import { useEvents, type Live, type Loaded } from "../hooks.ts";
 import { isFinished, type Ticket, type TicketList } from "../model.ts";
 import { conversations, closedCount, type Conversation, type Room } from "../rooms.ts";
-import { isLeadTicket, leadLine, leadRoles, slotLine } from "../lead.ts";
-import { latestProposedReview } from "../review.ts";
+import { isLeadTicket, leadProposed, leadLine, leadRoles, slotLine } from "../lead.ts";
 import * as write from "../write.ts";
 import { AskUnder } from "./Actions.tsx";
 import { Chat } from "./Chat.tsx";
-import { LeadStart } from "./Lead.tsx";
-import { ProposedReview } from "./Review.tsx";
+import { LeadDrafts, LeadStart } from "./Lead.tsx";
+import { TicketActions, TicketAgents } from "./TicketView.tsx";
+import { Timeline } from "./Timeline.tsx";
+import { boxFor } from "../thread.ts";
 import { Badge, Moment, Notice, cn } from "./ui.tsx";
 import { useConversation } from "./useConversation.ts";
 import { go, pageHref } from "../route.ts";
@@ -49,7 +50,7 @@ function List({ items, selected }: { items: Conversation[]; selected?: string })
               <span className="font-mono">{c.id}</span>
               {c.role && <span className="chip !py-0">{c.role}</span>}
               {c.closed && <span className="chip !py-0">closed</span>}
-              {c.waiting && <Badge kind="question">waiting for you</Badge>}
+              {c.waiting && <Badge kind="question">{c.waitFor ?? "waiting for you"}</Badge>}
             </span>
           </AppLink>
         </li>
@@ -95,12 +96,16 @@ export function NewConversation({ choices, started, cancel, writeTicket = write.
   );
 }
 
-/** The selected conversation: the ticket view's chat, with the box the human's types allow and its proposals inline. */
-function Pane({ conv, ticket, live, choices, slots, queue }: { conv: Conversation; ticket?: Ticket; live: Live; choices: TicketList["choices"]; slots?: TicketList["slots"]; queue?: string[] }) {
+/** The selected conversation: the thread (messages, events and proposals in time order) with the one box the human's types allow, and, for a ticket's, its facts. */
+function Pane({ conv, ticket, live, choices, slots, queue, tickets, hosts }: { conv: Conversation; ticket?: Ticket; live: Live; choices: TicketList["choices"]; slots?: TicketList["slots"]; queue?: string[]; tickets?: Ticket[]; hosts?: number; cap?: number | null }) {
   const { msgs, all, answer, ask, room } = useConversation(conv.id, ticket, live);
-  const review = latestProposedReview(all);
+  const timeline = useEvents(conv.id, live.ticks.regisseur);
+  const events = Array.isArray(timeline.data?.events) ? timeline.data.events : undefined;
   const lead = ticket && isLeadTicket(ticket, choices);
   const slot = lead && !isFinished(ticket) ? slotLine(slots, queue) : undefined;
+  const live_ = !!ticket && !isFinished(ticket);
+  // One box at a time: the answer box while a question is open, the note box otherwise.
+  const box = boxFor(all, { answer: live_ && !!answer, note: !!ask });
   return (
     <section aria-label="Conversation" className="min-w-0 space-y-3">
       <AppLink to="/messages" className="text-sm md:hidden">
@@ -117,7 +122,7 @@ function Pane({ conv, ticket, live, choices, slots, queue }: { conv: Conversatio
           <span className="font-mono">{conv.id}</span>
           {conv.role && <span className="chip">{conv.role}</span>}
           {ticket && <span className="chip">{ticket.state}</span>}
-          {conv.waiting && <Badge kind="question">waiting for you</Badge>}
+          {conv.waiting && <Badge kind="question">{conv.waitFor ?? "waiting for you"}</Badge>}
         </p>
         {lead && ticket && (
           <p className="text-sm text-muted" role="status">
@@ -126,15 +131,47 @@ function Pane({ conv, ticket, live, choices, slots, queue }: { conv: Conversatio
           </p>
         )}
       </header>
-      {msgs.error && (
-        <Notice kind={msgs.error.available ? "refused" : "blocked"} title={`${msgs.error.tool ?? "messages"} is ${msgs.error.available ? "failing" : "down"}`}>
-          {msgs.error.message}. The rest of the page keeps working.
-        </Notice>
-      )}
-      {msgs.loading && !msgs.data && <p className="text-muted">Loading…</p>}
-      {msgs.data && <Chat messages={all} ticket={conv.id} answer={ticket && !isFinished(ticket) ? answer : undefined} className="h-[55vh] min-h-72 md:h-[calc(100vh-24rem)]" />}
-      {review && <ProposedReview review={review} />}
-      {msgs.data && <AskUnder ticket={ticket} ask={ask} room={!!room} />}
+      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+        <div className="min-w-0 space-y-3">
+          {msgs.error && (
+            <Notice kind={msgs.error.available ? "refused" : "blocked"} title={`${msgs.error.tool ?? "messages"} is ${msgs.error.available ? "failing" : "down"}`}>
+              {msgs.error.message}. The rest of the page keeps working.
+            </Notice>
+          )}
+          {msgs.loading && !msgs.data && <p className="text-muted">Loading…</p>}
+          {msgs.data && (
+            <Chat
+              messages={all}
+              events={ticket ? events : undefined}
+              ticket={conv.id}
+              answer={answer}
+              answerOn={box?.box === "answer" ? box.question : ""}
+              className="h-[55vh] min-h-72 xl:h-[calc(100vh-22rem)]"
+            />
+          )}
+          {msgs.data && box?.box === "note" && <AskUnder ticket={ticket} ask={ask} room={!!room} />}
+        </div>
+        {ticket && (
+          <aside aria-label="Facts" className="min-w-0 space-y-4">
+            {ticket.reason && <p className="text-sm text-muted">{ticket.reason}</p>}
+            <section aria-labelledby="timeline-h" className="space-y-2">
+              <h3 id="timeline-h" className="text-lg font-semibold">
+                Timeline
+              </h3>
+              {timeline.error && (
+                <Notice kind={timeline.error.available ? "refused" : "blocked"} title={`${timeline.error.tool ?? "timeline"} is ${timeline.error.available ? "failing" : "down"}`}>
+                  {timeline.error.message}. The rest of the page keeps working.
+                </Notice>
+              )}
+              {timeline.loading && !timeline.data && <p className="text-muted">Loading…</p>}
+              {events && <Timeline events={events} pullRequest={ticket.pull_request} finished={isFinished(ticket)} truncated={timeline.data?.truncated} />}
+            </section>
+            <TicketAgents ticket={ticket} hosts={hosts} />
+            {tickets && lead && <LeadDrafts drafts={leadProposed(tickets, ticket)} messages={all} />}
+            {!isFinished(ticket) && !ticket.error && <TicketActions ticket={ticket} choices={choices} />}
+          </aside>
+        )}
+      </div>
     </section>
   );
 }
@@ -209,7 +246,7 @@ export function MessagesPage({ live, list, rooms, selected }: { live: Live; list
           ) : selected === undefined ? (
             <p className="panel p-4 text-muted">Choose a conversation.</p>
           ) : conv ? (
-            <Pane key={conv.key} conv={conv} ticket={ticket} live={live} choices={choices} slots={list.data?.slots} queue={list.data?.queue} />
+            <Pane key={conv.key} conv={conv} ticket={ticket} live={live} choices={choices} slots={list.data?.slots} queue={list.data?.queue} tickets={tickets} hosts={list.data?.slots?.hosts?.length} />
           ) : (
             <div className="space-y-3">
               <AppLink to="/messages" className="text-sm md:hidden">
