@@ -283,7 +283,7 @@ async fn follow_writes_followers_and_each_refusal_says_why() {
     lab.r.hosts[0].vms.running.insert(lead.clone());
     lab.write("w-2", "worker", "queued").await;
 
-    let a = lab.ask(follow("follow", "w-2", "lead-1")).await;
+    let a = lab.ask(follow("add-follower", "w-2", "lead-1")).await;
     assert_eq!(a["ok"], true, "{a}");
     assert!(
         lab.file("w-2").contains("followers: [\"lead-1\"]\n"),
@@ -309,7 +309,10 @@ async fn follow_writes_followers_and_each_refusal_says_why() {
     );
     // Idempotent: no second commit, no second event.
     let head = lab.file("w-2");
-    assert_eq!(lab.ask(follow("follow", "w-2", "lead-1")).await["ok"], true);
+    assert_eq!(
+        lab.ask(follow("add-follower", "w-2", "lead-1")).await["ok"],
+        true
+    );
     assert_eq!(lab.file("w-2"), head);
     assert_eq!(count(&events(&mut rx), "ticket.followers"), 0);
 
@@ -319,24 +322,24 @@ async fn follow_writes_followers_and_each_refusal_says_why() {
     };
     // Itself; a ticket of a role that doesn't deliver messages; a lead that isn't running.
     refused(
-        &lab.ask(follow("follow", "lead-1", "lead-1")).await,
+        &lab.ask(follow("add-follower", "lead-1", "lead-1")).await,
         "itself",
     );
     refused(
-        &lab.ask(follow("follow", "w-2", "w-1")).await,
+        &lab.ask(follow("add-follower", "w-2", "w-1")).await,
         "delivers messages",
     );
     refused(
-        &lab.ask(follow("follow", "w-2", "nope")).await,
+        &lab.ask(follow("add-follower", "w-2", "nope")).await,
         "no ticket nope",
     );
     refused(
-        &lab.ask(follow("follow", "nope", "lead-1")).await,
+        &lab.ask(follow("add-follower", "nope", "lead-1")).await,
         "no ticket nope",
     );
     lab.write("lead-2", "lead", "queued").await;
     refused(
-        &lab.ask(follow("follow", "w-2", "lead-2")).await,
+        &lab.ask(follow("add-follower", "w-2", "lead-2")).await,
         "isn't running",
     );
     // A ticket done or cancelled.
@@ -345,18 +348,18 @@ async fn follow_writes_followers_and_each_refusal_says_why() {
         .await;
     assert_eq!(c["ok"], true, "{c}");
     refused(
-        &lab.ask(follow("follow", "w-1", "lead-1")).await,
+        &lab.ask(follow("add-follower", "w-1", "lead-1")).await,
         "cancelled already",
     );
     // Only the viewer socket.
     let a = lab
-        .ask(json!({"op": "follow", "ticket": "w-2", "lead": "lead-1"}))
+        .ask(json!({"op": "add-follower", "ticket": "w-2", "lead": "lead-1"}))
         .await;
     refused(&a, "viewer socket only");
 
     // Unfollow removes it, and is idempotent too; the field goes with the last one.
     assert_eq!(
-        lab.ask(follow("unfollow", "w-2", "lead-1")).await["ok"],
+        lab.ask(follow("remove-follower", "w-2", "lead-1")).await["ok"],
         true
     );
     assert!(
@@ -365,7 +368,7 @@ async fn follow_writes_followers_and_each_refusal_says_why() {
         lab.file("w-2")
     );
     assert_eq!(
-        lab.ask(follow("unfollow", "w-2", "lead-1")).await["ok"],
+        lab.ask(follow("remove-follower", "w-2", "lead-1")).await["ok"],
         true
     );
     assert_eq!(count(&events(&mut rx), "ticket.followers"), 1);
@@ -393,15 +396,18 @@ async fn a_ticket_takes_three_followers_and_refuses_a_fourth() {
     }
     let lead = lab.lead("lead-1").await;
     lab.r.hosts[0].vms.running.insert(lead);
-    let a = lab.ask(follow("follow", "w-1", "lead-1")).await;
+    let a = lab.ask(follow("add-follower", "w-1", "lead-1")).await;
     assert_eq!(a["ok"], false, "{a}");
     assert!(
         a["error"].as_str().unwrap().contains("3 followers already"),
         "{a}"
     );
     // Following one already there is no fourth.
-    assert!(lab.ask(follow("unfollow", "w-1", "a-1")).await["ok"] == true);
-    assert_eq!(lab.ask(follow("follow", "w-1", "lead-1")).await["ok"], true);
+    assert!(lab.ask(follow("remove-follower", "w-1", "a-1")).await["ok"] == true);
+    assert_eq!(
+        lab.ask(follow("add-follower", "w-1", "lead-1")).await["ok"],
+        true
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -412,7 +418,10 @@ async fn a_follower_joins_the_room_and_leaves_when_unfollowed_or_when_its_lead_s
     lab.r.hosts[0].vms.running.insert(lead.clone());
     let me = format!("lead:{lead}");
     assert!(!lab.members("ticket:w-1").contains_key(&me));
-    assert_eq!(lab.ask(follow("follow", "w-1", "lead-1")).await["ok"], true);
+    assert_eq!(
+        lab.ask(follow("add-follower", "w-1", "lead-1")).await["ok"],
+        true
+    );
     lab.r.pass().await;
     assert_eq!(
         lab.members("ticket:w-1"),
@@ -424,13 +433,16 @@ async fn a_follower_joins_the_room_and_leaves_when_unfollowed_or_when_its_lead_s
     );
     // Unfollowed: it leaves.
     assert_eq!(
-        lab.ask(follow("unfollow", "w-1", "lead-1")).await["ok"],
+        lab.ask(follow("remove-follower", "w-1", "lead-1")).await["ok"],
         true
     );
     lab.r.pass().await;
     assert!(!lab.members("ticket:w-1").contains_key(&me));
     // Followed again, then its lead ticket's agent stops: it leaves, the entry stays.
-    assert_eq!(lab.ask(follow("follow", "w-1", "lead-1")).await["ok"], true);
+    assert_eq!(
+        lab.ask(follow("add-follower", "w-1", "lead-1")).await["ok"],
+        true
+    );
     lab.r.pass().await;
     assert!(lab.members("ticket:w-1").contains_key(&me));
     lab.r.remove(&lead).await;
@@ -445,7 +457,10 @@ async fn without_a_follower_member_the_op_records_and_the_room_is_unchanged() {
     lab.worker("w-1").await;
     let lead = lab.lead("lead-1").await;
     lab.r.hosts[0].vms.running.insert(lead.clone());
-    assert_eq!(lab.ask(follow("follow", "w-1", "lead-1")).await["ok"], true);
+    assert_eq!(
+        lab.ask(follow("add-follower", "w-1", "lead-1")).await["ok"],
+        true
+    );
     lab.r.pass().await;
     assert!(
         !lab.members("ticket:w-1")
@@ -463,7 +478,10 @@ async fn notify_proposer_tells_a_running_follower_as_it_tells_a_proposer() {
     let lead = lab.lead("lead-1").await;
     lab.r.hosts[0].vms.running.insert(lead.clone());
     lab.write("w-1", "worker", "draft").await;
-    assert_eq!(lab.ask(follow("follow", "w-1", "lead-1")).await["ok"], true);
+    assert_eq!(
+        lab.ask(follow("add-follower", "w-1", "lead-1")).await["ok"],
+        true
+    );
     lab.r.notify().await;
     assert!(lab.sent("progress").is_empty());
     lab.ask(json!({"op": "queue", "via": "viewer", "ticket": "w-1"}))
@@ -505,7 +523,7 @@ async fn a_leads_listing_says_which_tickets_it_follows() {
     lab.worker("w-1").await;
     let lead = lab.lead("lead-1").await;
     lab.r.hosts[0].vms.running.insert(lead);
-    lab.ask(follow("follow", "w-1", "lead-1")).await;
+    lab.ask(follow("add-follower", "w-1", "lead-1")).await;
     let ls = lab.ask(json!({"op": "ls"})).await;
     let row = |id: &str| {
         ls["tickets"]

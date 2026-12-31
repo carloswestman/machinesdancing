@@ -148,9 +148,9 @@ async fn instance_route(
             ["tickets", id, op @ ("follow" | "unfollow")] if valid_ticket(id) => {
                 let id = id.to_string();
                 let op = if *op == "follow" {
-                    "follow"
+                    "add-follower"
                 } else {
-                    "unfollow"
+                    "remove-follower"
                 };
                 write(app, inst, headers, body, move |inst, b: LeadBody| {
                     follow(inst, op, id, b)

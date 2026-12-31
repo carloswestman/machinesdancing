@@ -25,12 +25,28 @@ pub type Ask = (Value, oneshot::Sender<Value>);
 
 /// What the viewer socket may ask.
 pub const VIEWER_OPS: &[&str] = &[
-    "ls", "show", "types", "instance", "follow", "events", "stop", "write", "queue", "discard",
-    "unfollow",
+    "ls",
+    "show",
+    "types",
+    "instance",
+    "follow",
+    "events",
+    "stop",
+    "write",
+    "queue",
+    "discard",
+    "add-follower",
+    "remove-follower",
 ];
 
 /// What only the viewer socket takes: tickets written from the web app.
-pub const VIEWER_ONLY: &[&str] = &["write", "queue", "discard", "unfollow"];
+pub const VIEWER_ONLY: &[&str] = &[
+    "write",
+    "queue",
+    "discard",
+    "add-follower",
+    "remove-follower",
+];
 
 /// Why a request isn't taken, if it isn't: which socket it came on.
 pub fn refusal(viewer: bool, op: &str) -> Option<String> {
@@ -113,10 +129,7 @@ async fn connection(stream: tokio::net::UnixStream, viewer: bool, shared: Shared
     }
     let after = req["after"].as_str().map(String::from);
     match op {
-        // `follow` with a `lead` is the ticket's (the viewer's, in serve); without, the stream.
-        "follow" if req["lead"].is_null() => {
-            stream_events(&mut write, &mut live, &shared.record, after).await
-        }
+        "follow" => stream_events(&mut write, &mut live, &shared.record, after).await,
         "events" => {
             let limit = req["limit"]
                 .as_u64()
@@ -330,7 +343,13 @@ mod tests {
         assert!(r["error"].as_str().unwrap().contains("may only"), "{r}");
         assert_eq!(ask(&control, json!({"op": "pause"})).await["op"], "pause");
         // Writing tickets is the viewer socket's alone; the control socket refuses it.
-        for op in ["write", "queue", "discard", "unfollow"] {
+        for op in [
+            "write",
+            "queue",
+            "discard",
+            "add-follower",
+            "remove-follower",
+        ] {
             let r = ask(&control, json!({"op": op, "ticket": "t"})).await;
             assert_eq!(r["ok"], false, "{r}");
             assert!(
@@ -342,6 +361,13 @@ mod tests {
                 op
             );
         }
+        // `follow` is the stream whatever else it carries: a `lead` makes it no write.
+        let r = connect(
+            &viewer,
+            &json!({"op": "follow", "ticket": "t", "lead": "l", "after": first["id"]}),
+        )
+        .unwrap();
+        assert_eq!(r.lines().next().unwrap().unwrap(), r#"{"ok":true}"#);
         let r = ask(&viewer, json!({"op": "events", "after": first["id"]})).await;
         assert_eq!(r["events"].as_array().unwrap().len(), 1, "{r}");
 

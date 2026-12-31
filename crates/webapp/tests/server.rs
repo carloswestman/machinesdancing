@@ -2182,10 +2182,10 @@ fn authoring(s: &Server) -> Sent {
             "queue" | "discard" if req["ticket"] == "run" => {
                 json!({"ok": false, "error": "run isn't a draft"})
             }
-            "follow" if req["lead"] == "idle" => {
+            "add-follower" if req["lead"] == "idle" => {
                 json!({"ok": false, "error": "idle isn't running: it has no agent to follow with"})
             }
-            "follow" | "unfollow" if req["ticket"] == "nope" => {
+            "add-follower" | "remove-follower" if req["ticket"] == "nope" => {
                 json!({"ok": false, "error": "no ticket nope"})
             }
             "queue" | "discard" if req["ticket"] == "nope" => {
@@ -3050,11 +3050,11 @@ async fn follow_and_unfollow_go_to_regisseur_with_the_lead_and_its_refusals_come
         let sent = sent.lock().unwrap();
         assert_eq!(
             sent[0],
-            json!({"op": "follow", "ticket": "w-1", "lead": "lead-1"})
+            json!({"op": "add-follower", "ticket": "w-1", "lead": "lead-1"})
         );
         assert_eq!(
             sent[1],
-            json!({"op": "unfollow", "ticket": "w-1", "lead": "lead-1"})
+            json!({"op": "remove-follower", "ticket": "w-1", "lead": "lead-1"})
         );
     }
     // Regisseur's reason reaches the page: a refusal is 409, an unknown ticket 404.

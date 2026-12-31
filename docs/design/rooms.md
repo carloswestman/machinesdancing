@@ -267,9 +267,10 @@ regisseur; refused from authors and `propose-ticket`), the viewer's `follow` / `
 news to followers, the contract sentence (and the follower types in the attach config), `check`'s
 warning, and the web app's Follow with. Different from the design above:
 
-- The viewer socket's `follow` already streams events: a request with a `lead` is the ticket's
-  op, one without is the stream. `unfollow` is new and viewer-only.
-- `unfollow` checks only the ticket (not finished); the lead needn't be running, so a stale entry
+- The viewer socket's `follow` already streams events, so the ops are `add-follower` and
+  `remove-follower` (viewer-only); `follow` stays the stream, whatever it carries. The web
+  routes are `/follow` and `/unfollow`.
+- `remove-follower` checks only the ticket (not finished); the lead needn't be running, so a stale entry
   can always be removed. `follow` checks the lead as designed.
 - A human's edit of a draft keeps its `followers`, as it keeps `origin`.
 - `regisseur check --work` prints the warning per ticket that has followers where its template has

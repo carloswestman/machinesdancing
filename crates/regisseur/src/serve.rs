@@ -2304,19 +2304,21 @@ impl Regisseur {
                     Err(e) => json!({"ok": false, "error": e}),
                 }
             }
-            Some(op @ ("follow" | "unfollow")) => self.follow_op(op == "follow", req).await,
+            Some(op @ ("add-follower" | "remove-follower")) => {
+                self.follow_op(op == "add-follower", req).await
+            }
             _ => {
-                json!({"ok": false, "error": "ops: ls, show, stop, write, queue, discard, follow, unfollow"})
+                json!({"ok": false, "error": "ops: ls, show, stop, write, queue, discard, add-follower, remove-follower"})
             }
         }
     }
 
-    /// `follow` / `unfollow` `{ticket, lead}`, from the web app: a lead ticket's
+    /// `add-follower` / `remove-follower` `{ticket, lead}`, from the web app: a lead ticket's
     /// running agent follows the ticket's room, or stops. A lead is refused if it
     /// isn't of a messages role, isn't running, or is the ticket itself.
     async fn follow_op(&mut self, on: bool, req: &Value) -> Value {
         if req["via"].as_str() != Some("viewer") {
-            return json!({"ok": false, "error": "follow is for the viewer socket only"});
+            return json!({"ok": false, "error": "add-follower and remove-follower are for the viewer socket only"});
         }
         let (id, lead) = (
             req["ticket"].as_str().unwrap_or_default().to_string(),
@@ -2649,8 +2651,8 @@ impl Regisseur {
             Event::Ask((req, reply)) => {
                 let read_only = matches!(
                     req["op"].as_str(),
-                    Some("ls" | "types" | "instance" | "show")
-                ) || (req["op"] == "follow" && req["lead"].is_null());
+                    Some("ls" | "types" | "instance" | "show" | "follow")
+                );
                 let answer = self.ask(&req).await;
                 let _ = reply.send(answer);
                 !read_only
