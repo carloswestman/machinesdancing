@@ -338,6 +338,31 @@ types = ["ready-for-review", "progress"]
 
 Questions and answers stay between the agent and the human, as in B1.
 
+## Ticket rooms
+
+With `[[mime.rooms]]` in the instance, regisseur makes a room for each ticket and decides who is
+in it; mime holds it and enforces the rights ([rooms.md](rooms.md), [mime.md](mime.md#rooms)).
+An instance with no template makes no `mime room` call at all.
+
+- **Templates.** `for` (roles) and `members` (`who`: `agent`, `human`, `proposer` or a role's
+  name; `post`, `read`, `wake`). They load with the instance and `instance` shows them as loaded
+  (`rooms`). Loading, and `regisseur check`, refuse: a type that's neither regisseur's nor the
+  instance's, a `who` that is no role and none of the three words, a role in two templates'
+  `for`, a `for` that isn't a role, `system` as a member, a `who` named twice in one template.
+- **Membership.** When a ticket whose role has a template gets its first agent, regisseur creates
+  `ticket:<id>` and joins: the ticket's agents (`role:vm`, while active or parked; a blocked agent
+  is stopped and leaves), `human`, the proposer (the ticket's `origin`, only while that agent is
+  active and its VM alive) and every active agent of a named role. When the ticket is done or
+  cancelled, the room is closed.
+- **Reconciled.** Each pass compares `mime room ls` with what the templates and the agents say,
+  then creates, joins (with the rights, replacing what differs), leaves and closes to match, so a
+  restart of regisseur or mime heals on the next pass. Calls go to the home host's mime. A failed
+  call is an `error` event and is tried again next pass; it never stops the pass. The sudoers file
+  gives regisseur `mime room --instance NAME *`.
+- **The contract** names the agent's room and what it may post there, or that it only reads; the
+  sentences for `question`, `note` and `propose-review` say "in your room" when they go there
+  instead of to a channel to `human`.
+
 ## Watching it
 
 regisseur listens on `/run/regisseur/<instance>/control.sock`, owned by `regisseur`, mode 0600, so only it

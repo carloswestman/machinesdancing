@@ -20,6 +20,7 @@ pub mod instructions;
 pub mod lifecycle;
 pub mod message_types;
 pub mod parking;
+pub mod rooms;
 pub mod runner;
 pub mod serve;
 pub mod skills;
