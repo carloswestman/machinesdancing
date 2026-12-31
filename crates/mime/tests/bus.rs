@@ -766,6 +766,44 @@ async fn a_post_reaches_each_reader_but_the_sender_with_its_wake() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_type_closed_to_a_member_vm_is_refused_in_the_room() {
+    let (bus, _lead) = room_bus("room-closed").await;
+    room_ok(
+        &join(
+            &bus,
+            "ticket:t1",
+            "human",
+            json!({"post": ["answer", "note"]}),
+        )
+        .await,
+    );
+    let post =
+        |t: &str| json!({"op": "send", "type": t, "to": "room:ticket:t1", "body": {"text": "x"}});
+    let mut closed = config();
+    closed
+        .closed
+        .insert("note".into(), "its budget is spent".into());
+    let req = serde_json::to_value(Request::Attach {
+        vm: VM.into(),
+        config: closed,
+    })
+    .unwrap();
+    let listener = UnixListener::bind(bus.dir.join("again.sock_1025")).unwrap();
+    assert_eq!(
+        call_with(&bus.control, &req, Some(listener.as_fd())),
+        json!({"ok": true})
+    );
+    let r = call(&bus.control, post("note")).await;
+    assert_eq!(r["error"], "its budget is spent", "{r}");
+    let refused: Vec<Value> = records(&bus)
+        .into_iter()
+        .filter(|m| m["outcome"] == "refused" && m["to"] == "room:ticket:t1")
+        .collect();
+    assert_eq!(refused[0]["reason"], "its budget is spent");
+    room_ok(&call(&bus.control, post("answer")).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn refused_posts_are_recorded_with_the_reason() {
     let (bus, lead) = room_bus("room-refuse").await;
     let post = |sock: PathBuf, type_: &'static str, to: &'static str, body: Value| async move {
