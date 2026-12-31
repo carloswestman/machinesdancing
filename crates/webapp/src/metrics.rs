@@ -282,6 +282,8 @@ pub struct State {
     questions: BTreeMap<String, Question>,
     /// What each room's posts add up to (`GET /api/rooms`), by room name.
     rooms: BTreeMap<String, RoomLog>,
+    /// The id of the latest accepted ready-for-review, by the pull request it names.
+    ready: BTreeMap<String, String>,
     problems: Vec<Problem>,
     /// VMs with a turn started and not ended.
     open_turns: BTreeSet<String>,
@@ -573,6 +575,11 @@ impl State {
         if let Some(room) = room {
             self.fold_room_post(room, l);
         }
+        if s(l, "type") == Some("ready-for-review")
+            && let Some(pr) = l["body"]["pull_request"].as_str()
+        {
+            self.ready.insert(pr.to_string(), id.to_string());
+        }
         match s(l, "type") {
             Some("question") if to == "human" || room.is_some() => {
                 let vm = from.split_once(':').map_or(from, |(_, vm)| vm);
@@ -627,11 +634,12 @@ impl State {
         r.last = l["at"].as_str().map(str::to_string);
         let ty = s(l, "type").unwrap_or_default();
         let human = l["from"] == "human";
-        if (human && ty == "answer") || (!human && (ty == "question" || ty.starts_with("propose-")))
+        if (human && (ty == "answer" || ty == "note"))
+            || (!human && (ty == "question" || ty.starts_with("propose-")))
         {
             r.asks.push(json!({
                 "id": l["id"], "type": l["type"], "from": l["from"],
-                "refs": l["refs"], "re": l["re"],
+                "refs": l["refs"], "re": l["re"], "pull_request": l["body"]["pull_request"],
             }));
             if human {
                 // Answered asks are no longer needed: keep the open ones.
@@ -645,9 +653,22 @@ impl State {
 
     /// A room's last accepted post (RFC 3339) and what it waits on the human for, from what
     /// has been read of the record.
-    pub fn room_summary(&self, room: &str) -> (Option<String>, Option<Value>) {
+    pub fn room_summary(
+        &self,
+        room: &str,
+        tickets: Option<&[Value]>,
+    ) -> (Option<String>, Option<Value>) {
         match self.rooms.get(room) {
-            Some(r) => (r.last.clone(), crate::api::room_waits(&r.asks)),
+            Some(r) => (
+                r.last.clone(),
+                crate::api::room_waits(&r.asks, |q| {
+                    let ready = q["pull_request"]
+                        .as_str()
+                        .and_then(|pr| self.ready.get(pr))
+                        .map(String::as_str);
+                    crate::api::review_stands(q, tickets, ready)
+                }),
+            ),
             None => (None, None),
         }
     }

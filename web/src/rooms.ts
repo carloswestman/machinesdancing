@@ -17,6 +17,8 @@ export interface RoomWait {
   message: string;
   type: string;
   from?: string;
+  /** For a proposed review: the pull request it reviews. */
+  pull_request?: string;
 }
 
 export interface Room {
@@ -68,6 +70,19 @@ function waiter(t: Ticket, w: RoomWait): Agent | undefined {
 }
 
 /**
+ * A room's wait, unless it is a proposed review that has been acted on: the ticket whose pull request it
+ * reviews is no longer in `review` (done, cancelled, or back in flight), or isn't in the list. The server
+ * has applied the same rule (and the other two: the human posted after it, a newer ready-for-review came)
+ * to the record when it summed the room up; this keeps the page right between its polls. Mirrors
+ * `review_stands` in crates/webapp/src/api.rs.
+ */
+export function standing(w: RoomWait | null | undefined, list: Ticket[]): RoomWait | undefined {
+  if (!w) return undefined;
+  if (w.type !== "propose-review" || !w.pull_request) return w;
+  return list.some((t) => t.pull_request === w.pull_request && t.state === "review") ? w : undefined;
+}
+
+/**
  * The tickets with what their rooms wait for set on the agent, as regisseur's `waiting_for_human`
  * will say it (R2, part 2): so the waiting markers, the counts and "Waiting for you" see a question in a
  * room as they see a direct one. An agent that already waits keeps its own.
@@ -76,7 +91,7 @@ export function withRoomWaits(list: Ticket[], rooms: Room[] | undefined): Ticket
   if (!rooms?.some((r) => r.waiting)) return list;
   let changed = false;
   const out = list.map((t) => {
-    const w = roomOfTicket(rooms, t.ticket)?.waiting;
+    const w = standing(roomOfTicket(rooms, t.ticket)?.waiting, list);
     const a = w && t.agents?.length ? waiter(t, w) : undefined;
     if (!w || !a || waitOf(a)) return t;
     const waiting_for_human = { message: w.message, type: w.type === "propose-review" ? "ready-for-review" : "question" };

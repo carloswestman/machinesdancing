@@ -343,7 +343,7 @@ fn room_questions_count_in_the_cycle_and_answers_close_them_as_the_rooms_list_do
         2400
     );
     // The room's own summary agrees: nothing open.
-    assert!(s.room_summary("ticket:t").1.is_none());
+    assert!(s.room_summary("ticket:t", None).1.is_none());
 }
 
 #[test]

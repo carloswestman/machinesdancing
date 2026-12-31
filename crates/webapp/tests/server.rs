@@ -2816,16 +2816,63 @@ async fn a_room_proposal_waits_until_the_human_answers() {
         v.extend(extra);
         v
     };
-    let w = webapp::api::room_waits;
+    let w = |p: &[Value]| webapp::api::room_waits(p, |_| true);
     assert_eq!(w(&posts(vec![])).unwrap()["message"], "M1");
     let answer = json!({"id": "M2", "from": "human", "to": "room:r", "type": "answer", "body": {}});
     assert!(w(&posts(vec![answer])).is_none());
     let note = json!({"id": "M2", "from": "human", "to": "room:r", "type": "note", "body": {}});
-    assert!(w(&posts(vec![note])).is_some(), "a note isn't an answer");
+    assert!(
+        w(&posts(vec![note])).is_none(),
+        "a note closes a proposed review"
+    );
     let mut refused =
         json!({"id": "M2", "from": "human", "to": "room:r", "type": "answer", "body": {}});
     refused["outcome"] = json!("refused");
     assert!(w(&posts(vec![refused])).is_some());
+}
+
+#[tokio::test]
+async fn a_proposed_review_stops_waiting_once_acted_on_or_overtaken() {
+    use webapp::api::{review_stands, room_waits};
+    let pr = "https://github.com/o/r/pull/7";
+    let review = json!({"id": "M2", "from": "lead:vmA", "to": "room:r", "type": "propose-review",
+                        "pull_request": pr, "body": {}});
+    let question =
+        json!({"id": "M1", "from": "lead:vmA", "to": "room:r", "type": "question", "body": {}});
+    let ls = |state: &str| vec![json!({"ticket": "w", "state": state, "pull_request": pr})];
+    let waits = |posts: &[Value], tickets: &[Value], ready: Option<&str>| {
+        room_waits(posts, |q| review_stands(q, Some(tickets), ready)).is_some()
+    };
+    let posts = std::slice::from_ref(&review);
+    assert!(waits(posts, &ls("review"), None), "it waits");
+    assert!(!waits(posts, &ls("done"), None), "its ticket is done");
+    assert!(
+        !waits(posts, &ls("in-flight"), None),
+        "its ticket is back in flight"
+    );
+    assert!(!waits(posts, &[], None), "its ticket is no longer listed");
+    assert!(
+        !waits(posts, &ls("review"), Some("M3")),
+        "a later ready-for-review"
+    );
+    assert!(
+        waits(posts, &ls("review"), Some("M1")),
+        "an earlier one doesn't count"
+    );
+    let note = json!({"id": "M3", "from": "human", "to": "room:r", "type": "note", "body": {}});
+    assert!(
+        !waits(&[review.clone(), note.clone()], &ls("review"), None),
+        "the human noted"
+    );
+    let before = [note, review.clone()];
+    assert!(
+        waits(&before, &ls("review"), None),
+        "a note before it closes nothing"
+    );
+    // A question waits until answered, whatever the tickets say.
+    assert!(waits(std::slice::from_ref(&question), &[], None));
+    let answer = json!({"id": "M4", "from": "human", "to": "room:r", "type": "answer", "body": {}});
+    assert!(!waits(&[question, answer], &[], None));
 }
 
 #[tokio::test]

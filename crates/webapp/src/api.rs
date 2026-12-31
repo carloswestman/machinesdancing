@@ -442,12 +442,38 @@ async fn record_where(
 
 /// What a room waits on the human for: its oldest ask (a question from a member, or a
 /// proposal such as `propose-review`) that no later post of the human's answers. An answer
-/// closes the asks its `re` or refs name; one that names none, the earlier asks. Posts are
-/// oldest first.
-pub fn room_waits(posts: &[Value]) -> Option<Value> {
-    open_asks(posts)
-        .first()
-        .map(|q| json!({"message": q["id"], "type": q["type"], "from": q["from"]}))
+/// closes the asks its `re` or refs name; one that names none, the earlier asks. A proposed
+/// review also stops waiting when the human posts a note after it, and when `stands` says it
+/// no longer does (see `review_stands`). Posts are oldest first.
+pub fn room_waits(posts: &[Value], stands: impl Fn(&Value) -> bool) -> Option<Value> {
+    open_asks(posts).into_iter().find(|q| stands(q)).map(|q| {
+        let mut w = json!({"message": q["id"], "type": q["type"], "from": q["from"]});
+        if q["type"] == "propose-review" && q["pull_request"].is_string() {
+            w["pull_request"] = q["pull_request"].clone();
+        }
+        w
+    })
+}
+
+/// Whether a proposed review (an ask of a room, its `pull_request` naming the PR) is still
+/// worth the human's answer: the ticket whose pull request that is is still in `review`
+/// (`tickets` is regisseur's list; None when it isn't known, which leaves the ticket's state
+/// out), and no ready-for-review for that PR came after the proposal (`ready` is the id of the
+/// latest one recorded). Other asks always stand.
+pub fn review_stands(ask: &Value, tickets: Option<&[Value]>, ready: Option<&str>) -> bool {
+    if ask["type"] != "propose-review" {
+        return true;
+    }
+    let Some(pr) = ask["pull_request"].as_str() else {
+        return true;
+    };
+    if ready.is_some_and(|r| r > ask["id"].as_str().unwrap_or_default()) {
+        return false;
+    }
+    tickets.is_none_or(|ts| {
+        ts.iter()
+            .any(|t| t["pull_request"] == pr && t["state"] == "review")
+    })
 }
 
 /// The asks of `posts` (oldest first) that no later answer of the human's closes.
@@ -456,6 +482,14 @@ pub fn open_asks(posts: &[Value]) -> Vec<&Value> {
     for m in posts.iter().filter(|m| accepted(m)) {
         let ty = m["type"].as_str().unwrap_or_default();
         if m["from"] == "human" {
+            if ty == "note" {
+                // Anything the human says in the room answers the reviews proposed before it.
+                let id = m["id"].as_str().unwrap_or_default();
+                open.retain(|q| {
+                    q["type"] != "propose-review" || q["id"].as_str().unwrap_or_default() >= id
+                });
+                continue;
+            }
             if ty != "answer" {
                 continue;
             }
@@ -491,6 +525,13 @@ async fn rooms(inst: &Instance) -> Resp {
         Ok(v) => v,
         Err(e) => return tool_error(&inst.mime, e),
     };
+    // The tickets as regisseur lists them, for the reviews that wait on one; unknown if it can't say.
+    let tickets: Option<Vec<Value>> = inst
+        .regisseur
+        .call(&json!({"op": "ls", "finished": FINISHED_MAX}))
+        .await
+        .ok()
+        .and_then(|v| v["tickets"].as_array().cloned());
     let (out, complete) = inst.metrics.with(|st| {
         let out: Vec<Value> = listed["rooms"]
             .as_array()
@@ -498,7 +539,7 @@ async fn rooms(inst: &Instance) -> Resp {
             .flatten()
             .map(|r| {
                 let name = r["name"].as_str().unwrap_or_default();
-                let (last, waits) = st.room_summary(name);
+                let (last, waits) = st.room_summary(name, tickets.as_deref());
                 let closed = r["closed"].as_bool().unwrap_or(false);
                 json!({
                     "name": name,

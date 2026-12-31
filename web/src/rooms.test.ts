@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { attention, openQuestions, waiting, waitingForYou, type Agent, type Message, type Ticket } from "./model.ts";
-import { canPost, closedCount, conversations, humanTypes, roomConversation, roomOfTicket, withRoomWaits, type Room } from "./rooms.ts";
+import { canPost, closedCount, conversations, humanTypes, roomConversation, roomOfTicket, standing, withRoomWaits, type Room } from "./rooms.ts";
 
 const m = (id: string, from: string, to: string, type: string, o: Partial<Message> = {}): Message => ({ id, from, to, type, body: { text: id }, ...o });
 const room = (o: Partial<Room> = {}): Room => ({ name: "ticket:t1", human: { post: ["answer", "note"], read: true }, closed: false, ...o });
@@ -122,4 +122,22 @@ test("without templates each lead ticket is a direct conversation; rooms take ov
   // A lead that waits on the human sorts first.
   const asking = lead({ agents: [{ ...agent, role: "lead", waiting_for_answer: "Q" }] });
   assert.deepEqual(keys(conversations([], [ticket({ ticket: "x" , role: "lead"}), asking], choices)), ["lead-1203-2031", "x"]);
+});
+
+test("a proposed review waits only while the ticket of its pull request is in review", () => {
+  const pr = "https://github.com/o/r/pull/7";
+  const rooms = [room({ waiting: { message: "01J", type: "propose-review", from: "worker:vm1", pull_request: pr } })];
+  const lead = ticket();
+  const reviewed = (state: string): Ticket => ({ ticket: "w", state, pull_request: pr });
+  assert.equal(attention(withRoomWaits([lead, reviewed("review")], rooms)[0]!), "review");
+  for (const state of ["done", "cancelled", "in-flight"]) {
+    const list = [lead, reviewed(state)];
+    assert.equal(withRoomWaits(list, rooms), list, state);
+  }
+  const alone = [lead];
+  assert.equal(withRoomWaits(alone, rooms), alone, "its ticket isn't listed");
+  // A question, or a proposal that names no pull request, is as before.
+  assert.equal(standing({ message: "01Q", type: "question" }, []) !== undefined, true);
+  assert.equal(standing({ message: "01J", type: "propose-review" }, []) !== undefined, true);
+  assert.equal(standing(null, []), undefined);
 });
