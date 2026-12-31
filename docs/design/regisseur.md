@@ -362,6 +362,22 @@ An instance with no template makes no `mime room` call at all.
 - **The contract** names the agent's room and what it may post there, or that it only reads; the
   sentences for `question`, `note` and `propose-review` say "in your room" when they go there
   instead of to a channel to `human`.
+- **Waking.** A room copy carries `wake`. The runner starts a turn only for a message that wakes:
+  a direct message (it has no `wake`) or a room copy with `wake: true`; `proposed` still doesn't.
+  A copy with `wake: false` waits in the agent's `pending`, in order with the rest, and is not
+  acknowledged to mime until a turn takes it (acknowledging is cumulative, so regisseur
+  acknowledges only up to the message before the first one held). A turn started by a waking
+  message takes every pending message.
+- **Asks in rooms.** A `question` (any `wait_after` type) the agent posts to a room is an open
+  question of the agent (`asks` in its state, oldest first) and sets its wait on the human, as
+  one to `human` does; `waiting_for_human` and `waiting_for_answer` in `ls`/`show` point at the
+  oldest open one. The human's `answer` in the room closes the question it names with `re`, or the
+  only open one when it has no `re`, as soon as regisseur reads it, whether or not it wakes the
+  agent. With two or more open and no `re`, it closes none: the agent gets it (if it wakes) and
+  goes on waiting. An answer whose `re` is not one of this agent's open questions (another
+  agent's) closes none. While a room question is open, a turn started by anything else (a waking
+  post) doesn't end the wait, and isn't nudged for asking nothing. An agent with no open room
+  question behaves as before: a started turn that isn't a turn of notes ends its wait.
 
 ## Watching it
 

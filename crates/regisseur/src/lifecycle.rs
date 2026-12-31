@@ -310,6 +310,7 @@ mod tests {
             failures: 0,
             nudges: 0,
             asked: None,
+            asks: Vec::new(),
             waiting: None,
             ready: None,
             checked: None,

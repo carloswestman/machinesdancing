@@ -91,6 +91,8 @@ pub enum Report {
         /// The question it asked this turn, if it did: a type in
         /// `wait_after`, accepted by mime.
         asked: Option<String>,
+        /// Those of them it posted to a room (`to: "room:..."`), in order.
+        room_asked: Box<Vec<String>>,
         /// Its ready-for-review this turn, if it sent one. mime hands
         /// system's copy over once; this one is from the record.
         ready: Option<Value>,
@@ -248,10 +250,23 @@ pub fn render(messages: &[Value]) -> String {
     out
 }
 
-/// Whether there's nothing to start a turn on: no messages, or only
-/// `proposed` (regisseur's answer to a proposed ticket).
+/// Whether `m` starts a turn: not a `proposed` (regisseur's answer to a
+/// proposed ticket), and not a room copy with `wake: false`. A direct message
+/// has no `wake` field and wakes.
+pub fn wakes(m: &Value) -> bool {
+    m["type"] != "proposed" && m["wake"] != false
+}
+
+/// Whether a message waits in the inbox until a turn takes it, unacknowledged:
+/// a room copy with `wake: false`.
+pub fn held(m: &Value) -> bool {
+    m["wake"] == false
+}
+
+/// Whether there's nothing to start a turn on: no messages, or only ones
+/// that don't wake (`wakes`).
 pub fn only_proposed(pending: &[Value]) -> bool {
-    pending.iter().all(|m| m["type"] == "proposed")
+    !pending.iter().any(wakes)
 }
 
 /// As many of `pending`'s messages, from the front, as fit in one prompt:
@@ -428,6 +443,12 @@ impl Runner {
                 .find(|m| self.wait_after.iter().any(|t| m["type"] == t.as_str()))
                 .and_then(|m| m["id"].as_str())
                 .map(String::from);
+            let room_asked: Vec<String> = sent
+                .iter()
+                .filter(|m| self.wait_after.iter().any(|t| m["type"] == t.as_str()))
+                .filter(|m| m["to"].as_str().is_some_and(|t| t.starts_with("room:")))
+                .filter_map(|m| m["id"].as_str().map(String::from))
+                .collect();
             let ready = sent
                 .iter()
                 .rev()
@@ -447,6 +468,7 @@ impl Runner {
                 vm: vm.clone(),
                 outcome,
                 asked,
+                room_asked: Box::new(room_asked),
                 ready,
                 seconds,
                 moved,

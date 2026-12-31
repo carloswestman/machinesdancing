@@ -34,7 +34,7 @@ impl Lab {
 
     /// Hands regisseur what the runners report until one matches `f`; that
     /// one too.
-    async fn until(&mut self, f: impl Fn(&Report) -> bool) {
+    pub(super) async fn until(&mut self, f: impl Fn(&Report) -> bool) {
         loop {
             let rep = self.recv().await;
             let hit = f(&rep);
@@ -45,7 +45,7 @@ impl Lab {
         }
     }
 
-    async fn recv(&mut self) -> Report {
+    pub(super) async fn recv(&mut self) -> Report {
         tokio::time::timeout(Duration::from_secs(10), self.reports.recv())
             .await
             .expect("no report within 10 s")
@@ -53,11 +53,11 @@ impl Lab {
     }
 
     /// A note in the agent's inbox.
-    fn deliver(&self, vm: &str, id: &str) {
+    pub(super) fn deliver(&self, vm: &str, id: &str) {
         self.deliver_as(vm, id, "note");
     }
 
-    fn deliver_as(&self, vm: &str, id: &str, ty: &str) {
+    pub(super) fn deliver_as(&self, vm: &str, id: &str, ty: &str) {
         let dir = self.dir.join("fake/inbox").join(vm);
         std::fs::create_dir_all(&dir).unwrap();
         let m = json!({"id": id, "from": "human", "type": ty, "body": {"text": "hi"}});
@@ -65,7 +65,7 @@ impl Lab {
     }
 
     /// Hands regisseur what its wait on `vm`'s inbox read.
-    async fn read(&mut self, vm: &str) {
+    pub(super) async fn read(&mut self, vm: &str) {
         self.until(|r| matches!(r, Report::Inbox { vm: v, .. } if v == vm))
             .await;
     }

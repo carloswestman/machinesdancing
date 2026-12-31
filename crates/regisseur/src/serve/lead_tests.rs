@@ -37,7 +37,11 @@ case "$cmd" in
   */agent-credentials) echo "$*" >> "$d/creds.log"; exit 0 ;;
   */mime)
     case "$1" in
-      log) exit 0 ;;
+      log)
+        # What a VM sent, from `log-VM`: one JSON record a line.
+        f=""; while [ $# -gt 0 ]; do [ "$1" = --from ] && f="$2"; shift; done
+        [ -n "$f" ] && cat "$d/log-$f" 2>/dev/null
+        exit 0 ;;
       ack) echo "$*" >> "$d/ack.log"; exit 0 ;;
       attach) echo "$*" >> "$d/attach.log"; echo "$4" >> "$d/attached"; cat > "$d/attach/$(next)"; exit 0 ;;
       room)
@@ -812,6 +816,8 @@ mod parking_tests;
 mod pool_tests;
 #[cfg(test)]
 mod room_tests;
+#[cfg(test)]
+mod wake_tests;
 
 fn skill_files(lab: &Lab, vm: &str) -> Vec<String> {
     let root = lab.dir.join("fake/skills").join(vm);
