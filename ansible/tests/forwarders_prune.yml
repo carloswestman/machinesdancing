@@ -61,6 +61,21 @@
           - pool_forwarder_removed is not changed
           - pool_forwarder_stale | length == 0
 
+    - name: Prune with no remote hosts left
+      vars:
+        md_remote_hosts: []
+      ansible.builtin.include_tasks: ../roles/pool/tasks/forwarders_prune.yml
+
+    - name: Look again
+      ansible.builtin.find:
+        paths: "{{ pool_systemd_dir }}"
+      register: last
+
+    - name: Every host's units went, the unrelated files stayed
+      ansible.builtin.assert:
+        that:
+          - (last.files | map(attribute='path') | map('basename') | sort | list) == ['barre-remote.service', 'other.socket']
+
     - name: Remove the scratch directory
       ansible.builtin.file: { path: "{{ pool_systemd_dir }}", state: absent }
       changed_when: false

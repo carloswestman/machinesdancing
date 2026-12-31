@@ -294,6 +294,13 @@
           Defaults:agent-credentials env_keep += "SSH_ORIGINAL_COMMAND"
           agent-credentials ALL=(root) NOPASSWD: /usr/local/bin/barre credential-serve
 
+# Outside the block above, so it runs when the last remote host is taken out
+# of the pool too: units a host left behind are removed (nothing is made, and
+# with none installed nothing is changed).
+- name: Remove the forwarders of hosts no longer listed
+  when: md_is_home
+  ansible.builtin.include_tasks: forwarders_prune.yml
+
 # ---- What the other roles use ----
 # The mime role's variables for the relay (its defaults say what each is):
 # on the home host, each remote host's relay keys; on a remote host, where to
