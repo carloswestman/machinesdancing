@@ -1057,6 +1057,20 @@ impl Bus {
             }
         }
         let vms = self.vms.lock().unwrap();
+        // A type closed to a VM it would wake (a spent budget) isn't posted to
+        // the room, as it isn't sent to the VM directly. A reader it doesn't
+        // wake still gets its copy.
+        for (k, r) in room.members.iter().filter(|(k, _)| **k != from.name) {
+            if let Some(why) = r
+                .wake
+                .contains(&m.type_)
+                .then(|| vms.get(rooms::member_key(k)))
+                .flatten()
+                .and_then(|a| a.config.config.closed.get(&m.type_))
+            {
+                return Err(why.clone());
+            }
+        }
         Ok(room
             .members
             .iter()

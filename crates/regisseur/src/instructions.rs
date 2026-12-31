@@ -208,6 +208,30 @@ fn role_types<'a>(inst: &'a Instance, role: &str) -> BTreeSet<&'a str> {
     types_on(inst, role, |c| c.from == role || c.to == role)
 }
 
+/// The types the role may post, or reads, in any room template it is in: as
+/// its own `agent`, by its name, or as `proposer` when it proposes tickets.
+fn room_types(inst: &Instance, role: &str) -> BTreeSet<String> {
+    let proposes = types_on(inst, role, |c| c.from == role).contains("propose-ticket");
+    let mut out = BTreeSet::new();
+    for t in inst.room_templates() {
+        let mut who = vec![role];
+        if inst.room_template(role) == Some(t) {
+            who.push("agent");
+        }
+        if proposes {
+            who.push("proposer");
+        }
+        let me = crate::rooms::rights_of(t, &who);
+        out.extend(me.post.iter().cloned());
+        if me.read {
+            for m in t.members.iter().filter(|m| !who.contains(&m.who.as_str())) {
+                out.extend(m.post.iter().cloned());
+            }
+        }
+    }
+    out
+}
+
 /// The types on the channels of `role` that `end` picks.
 fn types_on<'a>(
     inst: &'a Instance,
@@ -504,7 +528,11 @@ pub fn check_role(inst: &Instance, role: &str) -> (Vec<String>, Vec<String>) {
                 .join(", ")
         ));
     }
-    let mine = role_types(inst, role);
+    let mut mine: BTreeSet<String> = role_types(inst, role)
+        .into_iter()
+        .map(String::from)
+        .collect();
+    mine.extend(room_types(inst, role));
     let mut known: BTreeSet<&str> = instance::BUILTIN.iter().map(|(n, _)| *n).collect();
     known.extend(
         inst.mime

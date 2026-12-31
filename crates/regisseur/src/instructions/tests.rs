@@ -240,6 +240,24 @@ fn check_warns_on_a_type_the_role_cannot_use() {
     assert!(warnings[0].contains("`propose-review`"), "{warnings:?}");
 }
 
+#[test]
+fn check_counts_the_types_a_role_has_in_a_room() {
+    let d = dir("warn-room");
+    std::fs::write(
+        d.join("roles/lead.md"),
+        "Send `propose-review` and `progress`; `ready-for-review` too.",
+    )
+    .unwrap();
+    // The lead has no channel for propose-review, only a room post.
+    let ch = CHANNELS.replace(", \"propose-review\"", "")
+        + "\n[[mime.rooms]]\nfor = [\"lead\"]\nmembers = [{ who = \"agent\", post = [\"propose-review\"] }]\n";
+    let inst = instance(&d, "", "instructions = \"roles/lead.md\"", &ch).unwrap();
+    let (errors, warnings) = check_role(&inst, "lead");
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("`ready-for-review`"), "{warnings:?}");
+}
+
 // Today's first prompts, as they were written in serve.rs before the
 // instructions came from the instance.
 fn old_worker(a: &Facts) -> String {
