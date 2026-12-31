@@ -123,6 +123,12 @@ Small things that don't block a step, recorded so they're not forgotten.
   starts from nothing and spends turns finding its way around the project.
 - **A stale look can flap a host's reachability**: a look asked before a call found the host down,
   answered before it died, marks it reachable again until the next look fails (two extra events).
+- **Two tests flake about once in twenty runs.** `regisseur`'s `tests/ssh.rs`, against a real sshd:
+  the frozen-link timeout and the credentials-on-stdin tests failed together in one run of twenty
+  (the earlier first-call flake there was fixed). `webapp`'s
+  `a_fresh_stream_starts_barre_from_the_last_hour` takes the first request barre's fake sees as the
+  stream's, but with metrics on, the metrics reader can ask first: the race #222's fix closed for
+  mime's reader, not for barre's. Waiting for the stream's request by its shape would fix it.
 - **Taking a host out of the pool leaves its forwarder**: the web app role installs a
   `barre-remote-<host>.socket` per host but never removes one for a host no longer listed, so it
   stays listening, unused (and is reused if the host comes back). Separately, every forwarded
