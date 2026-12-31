@@ -440,6 +440,13 @@ async fn record_where(
 /// closes the asks its `re` or refs name; one that names none, the earlier asks. Posts are
 /// oldest first.
 pub fn room_waits(posts: &[Value]) -> Option<Value> {
+    open_asks(posts)
+        .first()
+        .map(|q| json!({"message": q["id"], "type": q["type"], "from": q["from"]}))
+}
+
+/// The asks of `posts` (oldest first) that no later answer of the human's closes.
+pub fn open_asks(posts: &[Value]) -> Vec<&Value> {
     let mut open: Vec<&Value> = Vec::new();
     for m in posts.iter().filter(|m| accepted(m)) {
         let ty = m["type"].as_str().unwrap_or_default();
@@ -467,8 +474,7 @@ pub fn room_waits(posts: &[Value]) -> Option<Value> {
             open.push(m);
         }
     }
-    open.first()
-        .map(|q| json!({"message": q["id"], "type": q["type"], "from": q["from"]}))
+    open
 }
 
 /// `GET /api/rooms`: mime's rooms, each with what the page needs of it: the human's rights, when

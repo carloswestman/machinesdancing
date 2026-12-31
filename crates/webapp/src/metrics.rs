@@ -250,6 +250,8 @@ const PROBLEMS_MAX: usize = 5000;
 struct Question {
     vm: String,
     endpoint: String,
+    /// The room it was asked in, if it was: an answer there closes it by `re`, refs, or order.
+    room: Option<String>,
     at: i64,
     answered: Option<i64>,
 }
@@ -567,32 +569,41 @@ impl State {
         let (Some(id), Some(from), Some(to)) = (s(l, "id"), s(l, "from"), s(l, "to")) else {
             return;
         };
-        if let Some(room) = to.strip_prefix("room:") {
+        let room = to.strip_prefix("room:");
+        if let Some(room) = room {
             self.fold_room_post(room, l);
-            return;
         }
         match s(l, "type") {
-            Some("question") if to == "human" => {
+            Some("question") if to == "human" || room.is_some() => {
                 let vm = from.split_once(':').map_or(from, |(_, vm)| vm);
                 self.questions.insert(
                     id.to_string(),
                     Question {
                         vm: vm.to_string(),
                         endpoint: from.to_string(),
+                        room: room.map(str::to_string),
                         at,
                         answered: None,
                     },
                 );
             }
             Some("answer") if from == "human" => {
-                let refs: Vec<&str> = l["refs"]
+                let mut refs: Vec<&str> = l["refs"]
                     .as_array()
                     .map(|r| r.iter().filter_map(Value::as_str).collect())
                     .unwrap_or_default();
+                // In a room, `re` names a question too (as `room_waits` reads it).
+                if room.is_some() {
+                    refs.extend(s(l, "re"));
+                }
                 if refs.is_empty() {
-                    // From a shell, with no refs: the agent's earlier questions.
+                    // From a shell, with no refs: the agent's earlier questions, or the room's.
                     for (qid, q) in self.questions.iter_mut() {
-                        if q.endpoint == to && q.answered.is_none() && qid.as_str() < id {
+                        let same = match room {
+                            Some(r) => q.room.as_deref() == Some(r),
+                            None => q.room.is_none() && q.endpoint == to,
+                        };
+                        if same && q.answered.is_none() && qid.as_str() < id {
                             q.answered = Some(at);
                         }
                     }
@@ -622,6 +633,13 @@ impl State {
                 "id": l["id"], "type": l["type"], "from": l["from"],
                 "refs": l["refs"], "re": l["re"],
             }));
+            if human {
+                // Answered asks are no longer needed: keep the open ones.
+                r.asks = crate::api::open_asks(&r.asks)
+                    .into_iter()
+                    .cloned()
+                    .collect();
+            }
         }
     }
 
