@@ -654,8 +654,6 @@ fn ready_of(m: &Value) -> Option<Ready> {
     })
 }
 
-/// The work repo's URL as the tickets' file URLs (a task's ref, `ls`'s `work`) are built from it:
-/// `https://github.com/OWNER/REPO` with no `.git` or trailing slash.
 /// The largest review the web app may post, in bytes.
 const REVIEW_LIMIT: usize = 64 * 1024;
 
@@ -667,6 +665,8 @@ fn pull_of(url: &str) -> Option<(String, u64)> {
     Some((repo.to_string(), n.parse().ok()?))
 }
 
+/// The work repo's URL as the tickets' file URLs (a task's ref, `ls`'s `work`) are built from it:
+/// `https://github.com/OWNER/REPO` with no `.git` or trailing slash.
 pub(crate) fn normal_work_url(work: &str) -> String {
     match github_repo(work) {
         Some(r) => format!("https://github.com/{r}"),
@@ -2388,6 +2388,11 @@ impl Regisseur {
                 "{id}'s pull request isn't a GitHub one: {pull_request}"
             ));
         };
+        match self.record.posted(&proposal) {
+            Ok(Some(url)) => return Err(format!("already posted: {url}")),
+            Ok(None) => {}
+            Err(e) => return Err(format!("reading regisseur's record: {e}")),
+        }
         let m = match self.home().message(&proposal).await {
             Ok(Some(m)) => m,
             Ok(None) => return Err(format!("no message {proposal} in mime's record")),

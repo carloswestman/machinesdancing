@@ -91,17 +91,57 @@ async fn a_review_is_posted_with_the_apps_token_as_the_human_chose_it() {
     assert_eq!(e["verdict"], "changes");
     assert_eq!(e["edited"], false);
     assert_eq!(e["via"], "viewer");
+}
 
-    // Edited text, and another verdict, are said so; approve and comment map too.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_same_proposal_is_posted_once_and_edits_and_verdicts_map_to_events() {
+    let mut lab = Lab::with("post-twice", 60, false, POLICY, 3).await;
+    lab.proposed(body(json!({}))).await;
+    let mut rx = lab.r.events.subscribe();
     let a = lab.post("approve", "Looks right.").await;
     assert_eq!(a["ok"], true, "{a}");
-    let a = lab.post("comment", "Fix the thing.").await;
+    // A second post of it (a double click, another tab, a retry) is refused, saying where it is.
+    for verdict in ["approve", "changes"] {
+        let a = lab.post(verdict, "Looks right.").await;
+        assert_eq!(a["ok"], false, "{a}");
+        assert!(
+            a["error"]
+                .as_str()
+                .unwrap()
+                .starts_with("already posted: https://github.com/o/r/pull/1#"),
+            "{a}"
+        );
+    }
+    assert_eq!(lab.posted().len(), 1, "one review on GitHub");
+    let e = events(&mut rx);
+    assert_eq!(
+        e.iter().filter(|e| e["event"] == "review.posted").count(),
+        1
+    );
+    assert_eq!(e[0]["edited"], true);
+    // It is the record that says so, which a restart keeps.
+    assert!(lab.r.record.posted(PROPOSAL).unwrap().is_some());
+    assert!(
+        lab.r
+            .record
+            .posted("01P00000000000000000000002")
+            .unwrap()
+            .is_none()
+    );
+    // Another proposal posts: comment maps to COMMENT.
+    let m = json!({"id": "01P00000000000000000000002", "from": "lead:vlead", "to": "room:ticket:lead-1",
+        "type": "propose-review", "outcome": "accepted", "body": body(json!({}))});
+    std::fs::write(lab.dir.join("fake/log-lead"), format!("{m}\n")).unwrap();
+    let a = lab
+        .r
+        .ask(
+            &json!({"op": "post-review", "via": "viewer", "ticket": "w-1",
+            "proposal": "01P00000000000000000000002", "verdict": "comment", "text": "x"}),
+        )
+        .await;
     assert_eq!(a["ok"], true, "{a}");
-    let events = events(&mut rx);
-    let edited: Vec<_> = events.iter().map(|e| e["edited"].clone()).collect();
-    assert_eq!(edited, [json!(true), json!(true)]);
     let kinds: Vec<_> = lab.posted().iter().map(|p| p.1["event"].clone()).collect();
-    assert_eq!(kinds, ["REQUEST_CHANGES", "APPROVE", "COMMENT"]);
+    assert_eq!(kinds, ["APPROVE", "COMMENT"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -207,17 +247,25 @@ async fn it_is_refused_without_a_commit_or_when_the_head_moved() {
         body(json!({"commit": HEAD})),
     );
     assert_eq!(lab.post("changes", "x").await["ok"], true);
-    lab.propose_review(
-        "lead:vlead",
-        "propose-review",
-        "accepted",
-        body(json!({"commit": HEAD[..7].to_uppercase()})),
-    );
-    assert_eq!(lab.post("changes", "x").await["ok"], true);
+    let m = json!({"id": "01P00000000000000000000003", "from": "lead:vlead", "to": "room:ticket:lead-1",
+        "type": "propose-review", "outcome": "accepted", "body": body(json!({"commit": HEAD[..7].to_uppercase()}))});
+    std::fs::write(lab.dir.join("fake/log-lead"), format!("{m}\n")).unwrap();
+    let again = json!({"op": "post-review", "via": "viewer", "ticket": "w-1",
+        "proposal": "01P00000000000000000000003", "verdict": "changes", "text": "x"});
+    assert_eq!(lab.r.ask(&again).await["ok"], true);
     // A closed pull request.
     lab.r.gh.fake.as_mut().unwrap().pulls[0].open = false;
     let n = lab.posted().len();
-    let a = lab.post("changes", "x").await;
+    let m = json!({"id": "01P00000000000000000000004", "from": "lead:vlead", "to": "room:ticket:lead-1",
+        "type": "propose-review", "outcome": "accepted", "body": body(json!({"commit": HEAD}))});
+    std::fs::write(lab.dir.join("fake/log-lead"), format!("{m}\n")).unwrap();
+    let a = lab
+        .r
+        .ask(
+            &json!({"op": "post-review", "via": "viewer", "ticket": "w-1",
+            "proposal": "01P00000000000000000000004", "verdict": "changes", "text": "x"}),
+        )
+        .await;
     assert!(a["error"].as_str().unwrap().contains("closed"), "{a}");
     assert_eq!(lab.posted().len(), n);
 }

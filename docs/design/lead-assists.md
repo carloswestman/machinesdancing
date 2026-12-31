@@ -120,6 +120,7 @@ The web app's copy-and-open button stays for instances that don't turn it on.
 - The review is posted with the pull request's head as `commit_id`, after regisseur asked GitHub for
   it (not from a poll); a proposal's `commit` that is a prefix of it is the head. A closed pull
   request is refused too. GitHub's own words come back for a refusal of its.
+- A proposal is posted once: a second `post-review` for it is refused ("already posted: <review URL>"), read from regisseur's own record, so it holds across a restart. (A post whose answer was lost in a timeout isn't recorded, so it can be tried again.)
 - `review.posted` also carries the review's URL. It is on the ticket's timeline, so the web app
   words it in the timeline and the conversation's event lines alike.
 - The posted review reaches the worker through `send-review` unchanged: that rule skips only the

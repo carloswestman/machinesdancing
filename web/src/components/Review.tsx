@@ -181,9 +181,7 @@ export function ProposedReview({ review, hands = browser, id, from = "lead", pos
         </div>
       )}
       {error && <WriteError error={error} />}
-      <p className="text-xs text-muted">
-        {posted ? "It is posted; the lead's text above is what it proposed." : posting?.can ? "A proposal: nothing is posted until you press Post. It posts as regisseur's App." : "A proposal: nothing was posted on GitHub."}
-      </p>
+      {!posted && !posting?.can && <p className="text-xs text-muted">A proposal: nothing was posted on GitHub.</p>}
     </section>
   );
 }
