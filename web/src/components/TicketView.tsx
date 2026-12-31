@@ -16,6 +16,8 @@ import { Timeline } from "./Timeline.tsx";
 import { prLabel } from "../metrics.ts";
 import { withRoomWaits } from "../rooms.ts";
 import { go, pageHref } from "../route.ts";
+import { isLeadTicket, leadProposed } from "../lead.ts";
+import { LeadDrafts } from "./Lead.tsx";
 
 /** What the header offers: a draft's Queue, Edit and Discard; Stop for any other ticket that isn't finished. */
 export function TicketActions({ ticket, choices }: { ticket: Ticket; choices?: Choices }) {
@@ -63,7 +65,7 @@ export function TicketAgents({ ticket, hosts = 1 }: { ticket?: Ticket; hosts?: n
   );
 }
 
-export function TicketView({ id, live, choices, cap, hosts = 1 }: { id: string; live: Live; choices?: Choices; cap?: number | null; hosts?: number }) {
+export function TicketView({ id, live, choices, cap, hosts = 1, tickets }: { id: string; live: Live; choices?: Choices; cap?: number | null; hosts?: number; tickets?: Ticket[] }) {
   const t = useTicket(id, live.ticks.regisseur);
   const timeline = useEvents(id, live.ticks.regisseur);
   const { msgs, all, answer, ask, room, rooms } = useConversation(id, t.data?.ticket, live);
@@ -144,6 +146,7 @@ export function TicketView({ id, live, choices, cap, hosts = 1 }: { id: string; 
           {timeline.data && <Timeline events={timeline.data.events} pullRequest={ticket?.pull_request} finished={ticket ? isFinished(ticket) : false} truncated={timeline.data.truncated} />}
         </section>
         <TicketAgents ticket={ticket} hosts={hosts} />
+        {ticket && tickets && isLeadTicket(ticket, choices) && <LeadDrafts drafts={leadProposed(tickets, ticket)} messages={all} />}
         </div>
       </div>
     </div>

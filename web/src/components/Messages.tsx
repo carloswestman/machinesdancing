@@ -1,0 +1,227 @@
+import { useId, useState } from "react";
+import { type Live, type Loaded } from "../hooks.ts";
+import { isFinished, type Ticket, type TicketList } from "../model.ts";
+import { conversations, closedCount, type Conversation, type Room } from "../rooms.ts";
+import { isLeadTicket, leadLine, leadRoles, slotLine } from "../lead.ts";
+import { latestProposedReview } from "../review.ts";
+import * as write from "../write.ts";
+import { AskUnder } from "./Actions.tsx";
+import { Chat } from "./Chat.tsx";
+import { LeadStart } from "./Lead.tsx";
+import { ProposedReview } from "./Review.tsx";
+import { Badge, Moment, Notice, cn } from "./ui.tsx";
+import { useConversation } from "./useConversation.ts";
+import { go, pageHref } from "../route.ts";
+
+const open = (key: string) => `/messages/${encodeURIComponent(key)}`;
+
+/** A link that goes within the app, and opens normally with a modifier. */
+function AppLink({ to, children, className, current }: { to: string; children: React.ReactNode; className?: string; current?: boolean }) {
+  return (
+    <a
+      href={pageHref(to)}
+      aria-current={current ? "true" : undefined}
+      className={className}
+      onClick={(e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+        e.preventDefault();
+        go(to);
+      }}
+    >
+      {children}
+    </a>
+  );
+}
+
+/** The list: each conversation's title and id, its role, when it moved, and whether it waits on the human. */
+function List({ items, selected }: { items: Conversation[]; selected?: string }) {
+  if (items.length === 0) return <p className="p-3 text-sm text-muted">No conversations.</p>;
+  return (
+    <ul aria-label="Conversations" className="divide-y divide-line">
+      {items.map((c) => (
+        <li key={c.key}>
+          <AppLink to={open(c.key)} current={c.key === selected} className={cn("block min-w-0 px-3 py-2 no-underline", c.key === selected ? "bg-raised" : "hover:bg-raised")}>
+            <span className="flex items-baseline justify-between gap-2">
+              <span className="min-w-0 truncate font-semibold text-fg">{c.title}</span>
+              {c.last && <Moment at={c.last} className="shrink-0 text-xs text-muted" />}
+            </span>
+            <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+              <span className="font-mono">{c.id}</span>
+              {c.role && <span className="chip !py-0">{c.role}</span>}
+              {c.closed && <span className="chip !py-0">closed</span>}
+              {c.waiting && <Badge kind="question">waiting for you</Badge>}
+            </span>
+          </AppLink>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** New conversation: starts a lead (writes its ticket and queues it), then goes to its conversation. */
+export function NewConversation({ choices, started, cancel, writeTicket = write.writeTicket }: { choices: TicketList["choices"]; started: (id: string) => void; cancel: () => void; writeTicket?: typeof write.writeTicket }) {
+  const roles = leadRoles(choices);
+  const [role, setRole] = useState<string>();
+  const which = role && roles.includes(role) ? role : roles[0];
+  const pick = useId();
+  return (
+    <section aria-label="New conversation" className="space-y-3">
+      <div className="flex items-baseline justify-between gap-2">
+        <h2 className="text-xl font-semibold">New conversation</h2>
+        <button type="button" className="btn" onClick={cancel}>
+          Cancel
+        </button>
+      </div>
+      {roles.length > 1 && (
+        <div className="flex items-center gap-2 text-sm">
+          <label htmlFor={pick}>Role</label>
+          <select id={pick} className="rounded-md border border-line bg-raised p-1" value={which} onChange={(e) => setRole(e.target.value)}>
+            {roles.map((r) => (
+              <option key={r}>{r}</option>
+            ))}
+          </select>
+        </div>
+      )}
+      <LeadStart
+        key={which}
+        choices={choices}
+        role={roles.length > 1 ? which : undefined}
+        start={async (b) => {
+          await writeTicket(b);
+          started(b.id);
+        }}
+      />
+    </section>
+  );
+}
+
+/** The selected conversation: the ticket view's chat, with the box the human's types allow and its proposals inline. */
+function Pane({ conv, ticket, live, choices, slots, queue }: { conv: Conversation; ticket?: Ticket; live: Live; choices: TicketList["choices"]; slots?: TicketList["slots"]; queue?: string[] }) {
+  const { msgs, all, answer, ask, room } = useConversation(conv.id, ticket, live);
+  const review = latestProposedReview(all);
+  const lead = ticket && isLeadTicket(ticket, choices);
+  const slot = lead && !isFinished(ticket) ? slotLine(slots, queue) : undefined;
+  return (
+    <section aria-label="Conversation" className="min-w-0 space-y-3">
+      <AppLink to="/messages" className="text-sm md:hidden">
+        ← Messages
+      </AppLink>
+      <header className="min-w-0 space-y-1">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="min-w-0 text-xl font-semibold [overflow-wrap:anywhere]">{conv.title}</h2>
+          <AppLink to={`/tickets/${encodeURIComponent(conv.id)}`} className="text-sm">
+            ticket page
+          </AppLink>
+        </div>
+        <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted">
+          <span className="font-mono">{conv.id}</span>
+          {conv.role && <span className="chip">{conv.role}</span>}
+          {ticket && <span className="chip">{ticket.state}</span>}
+          {conv.waiting && <Badge kind="question">waiting for you</Badge>}
+        </p>
+        {lead && ticket && (
+          <p className="text-sm text-muted" role="status">
+            {leadLine(ticket)}
+            {slot && ` · ${slot}`}
+          </p>
+        )}
+      </header>
+      {msgs.error && (
+        <Notice kind={msgs.error.available ? "refused" : "blocked"} title={`${msgs.error.tool ?? "messages"} is ${msgs.error.available ? "failing" : "down"}`}>
+          {msgs.error.message}. The rest of the page keeps working.
+        </Notice>
+      )}
+      {msgs.loading && !msgs.data && <p className="text-muted">Loading…</p>}
+      {msgs.data && <Chat messages={all} ticket={conv.id} answer={ticket && !isFinished(ticket) ? answer : undefined} className="h-[55vh] min-h-72 md:h-[calc(100vh-24rem)]" />}
+      {review && <ProposedReview review={review} />}
+      {msgs.data && <AskUnder ticket={ticket} ask={ask} room={!!room} />}
+    </section>
+  );
+}
+
+/** The Messages console: the conversations the human is in, and the one selected. At phone width they are one at a time. */
+export function MessagesPage({ live, list, rooms, selected }: { live: Live; list: Loaded<TicketList>; rooms: Loaded<Room[]>; selected?: string }) {
+  const tickets = list.data?.tickets ?? [];
+  const choices = list.data?.choices;
+  const [showClosed, setShowClosed] = useState(false);
+  const [creating, setCreating] = useState(false);
+  // The lead New conversation just wrote, until the list brings it.
+  const [started, setStarted] = useState<string>();
+  const items = conversations(rooms.data, tickets, choices, showClosed);
+  const closed = closedCount(rooms.data, tickets, choices);
+  const conv = selected === undefined ? undefined : items.find((c) => c.key === selected) ?? conversations(rooms.data, tickets, choices, true).find((c) => c.key === selected);
+  const ticket = tickets.find((t) => t.ticket === selected);
+  const canStart = leadRoles(choices).length > 0;
+  const detail = creating || selected !== undefined;
+  const check = useId();
+  return (
+    <section aria-labelledby="messages-h" className="space-y-4">
+      <h2 id="messages-h" className="sr-only">
+        Messages
+      </h2>
+      {(rooms.error || list.error) && !(rooms.data && list.data) && (
+        <Notice kind="refused" title="Conversations can't be read">
+          {(rooms.error ?? list.error)!.message}. Retrying.
+        </Notice>
+      )}
+      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+        <div className={cn("panel min-w-0", detail && "hidden md:block")}>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line p-3">
+            <h3 className="text-lg font-semibold">Messages</h3>
+            {canStart && (
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setCreating(true);
+                  if (selected !== undefined) go("/messages");
+                }}
+              >
+                New conversation
+              </button>
+            )}
+          </div>
+          {!rooms.data && !list.data && <p className="p-3 text-muted">Loading…</p>}
+          <List items={items} selected={creating ? undefined : selected} />
+          {closed > 0 && (
+            <label htmlFor={check} className="flex items-center gap-2 border-t border-line p-3 text-sm">
+              <input id={check} type="checkbox" checked={showClosed} onChange={(e) => setShowClosed(e.target.checked)} />
+              Show closed ({closed})
+            </label>
+          )}
+        </div>
+        <div className={cn("min-w-0", !detail && "hidden md:block")}>
+          {creating ? (
+            <>
+              <AppLink to="/messages" className="mb-3 block text-sm md:hidden" >
+                ← Messages
+              </AppLink>
+              <NewConversation
+                choices={choices}
+                cancel={() => setCreating(false)}
+                started={(id) => {
+                  setCreating(false);
+                  setStarted(id);
+                  go(open(id));
+                }}
+              />
+            </>
+          ) : selected === undefined ? (
+            <p className="panel p-4 text-muted">Choose a conversation.</p>
+          ) : conv ? (
+            <Pane key={conv.key} conv={conv} ticket={ticket} live={live} choices={choices} slots={list.data?.slots} queue={list.data?.queue} />
+          ) : (
+            <div className="space-y-3">
+              <AppLink to="/messages" className="text-sm md:hidden">
+                ← Messages
+              </AppLink>
+              <p role="status" className="panel p-4 text-muted">
+                {started === selected || (!list.data && !rooms.data) ? "Starting the lead…" : <>No conversation <span className="font-mono">{selected}</span>.</>}
+              </p>
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}

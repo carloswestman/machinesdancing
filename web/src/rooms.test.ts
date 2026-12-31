@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { attention, openQuestions, waiting, waitingForYou, type Agent, type Message, type Ticket } from "./model.ts";
-import { canPost, humanTypes, roomConversation, roomOfTicket, withRoomWaits, type Room } from "./rooms.ts";
+import { canPost, closedCount, conversations, humanTypes, roomConversation, roomOfTicket, withRoomWaits, type Room } from "./rooms.ts";
 
 const m = (id: string, from: string, to: string, type: string, o: Partial<Message> = {}): Message => ({ id, from, to, type, body: { text: id }, ...o });
 const room = (o: Partial<Room> = {}): Room => ({ name: "ticket:t1", human: { post: ["answer", "note"], read: true }, closed: false, ...o });
@@ -73,4 +73,53 @@ test("a question in a room counts as waiting, as a direct one does", () => {
   assert.equal(withRoomWaits(plain, undefined), plain);
   // It isn't changed in place.
   assert.equal(plain[0]!.agents![0]!.waiting_for_human, undefined);
+});
+
+const lead = (o: Partial<Ticket> = {}): Ticket => ({ ticket: "lead-1203-2031", title: "Zoom", role: "lead", state: "in-flight", agents: [{ ...agent, role: "lead" }], ...o });
+const choices = { roles: [{ role: "worker", repos: [], delivers: "pull-request" }, { role: "lead", repos: [], delivers: "messages" }] } as never;
+const keys = (c: ReturnType<typeof conversations>) => c.map((x) => x.key);
+
+test("the list puts what waits on the human first, then the most recent", () => {
+  const rooms = [
+    room({ name: "ticket:a", last: "2026-12-03T10:00:00Z" }),
+    room({ name: "ticket:b", last: "2026-12-01T10:00:00Z", waiting: { message: "M1", type: "question" } }),
+    room({ name: "ticket:c", last: "2026-12-02T10:00:00Z" }),
+    room({ name: "ticket:d", last: "2026-12-04T10:00:00Z", waiting: { message: "M2", type: "propose-review" } }),
+  ];
+  const tickets = ["a", "b", "c", "d"].map((t) => ticket({ ticket: t, title: `T ${t}` }));
+  const list = conversations(rooms, tickets);
+  assert.deepEqual(keys(list), ["d", "b", "a", "c"]);
+  assert.deepEqual(list.map((x) => x.waiting), [true, true, false, false]);
+  assert.equal(list[0]!.title, "T d");
+  assert.equal(list[0]!.role, undefined);
+});
+
+test("closed rooms of finished tickets are left out until asked for", () => {
+  const rooms = [room({ name: "ticket:a" }), room({ name: "ticket:done", closed: true }), room({ name: "ticket:gone", closed: true })];
+  const tickets = [ticket({ ticket: "a" }), ticket({ ticket: "done", state: "done" })];
+  assert.deepEqual(keys(conversations(rooms, tickets)), ["a"]);
+  assert.deepEqual(keys(conversations(rooms, tickets, undefined, true)).sort(), ["a", "done", "gone"]);
+  assert.equal(closedCount(rooms, tickets), 2);
+  assert.equal(conversations(rooms, tickets, undefined, true).find((x) => x.key === "done")!.closed, true);
+});
+
+test("a room the human isn't in is not listed", () => {
+  assert.deepEqual(keys(conversations([room({ human: null })], [ticket()])), []);
+});
+
+test("without templates each lead ticket is a direct conversation; rooms take over its entry", () => {
+  const tickets = [lead(), ticket({ ticket: "w1", role: "worker" }), lead({ ticket: "lead-old", state: "done", finished: "2026-12-01T00:00:00Z" }), lead({ ticket: "lead-draft", state: "draft", agents: [] })];
+  const list = conversations([], tickets, choices);
+  assert.deepEqual(keys(list), ["lead-1203-2031"]);
+  assert.equal(list[0]!.room, undefined);
+  assert.equal(list[0]!.role, "lead");
+  assert.deepEqual(keys(conversations(undefined, tickets, choices, true)), ["lead-old", "lead-1203-2031"]);
+  assert.equal(closedCount(undefined, tickets, choices), 1);
+  // Once it has a room, one entry, from the room.
+  const withRoom = conversations([room({ name: "ticket:lead-1203-2031", last: "2026-12-05T00:00:00Z" })], tickets, choices);
+  assert.equal(withRoom.length, 1);
+  assert.ok(withRoom[0]!.room);
+  // A lead that waits on the human sorts first.
+  const asking = lead({ agents: [{ ...agent, role: "lead", waiting_for_answer: "Q" }] });
+  assert.deepEqual(keys(conversations([], [ticket({ ticket: "x" , role: "lead"}), asking], choices)), ["lead-1203-2031", "x"]);
 });

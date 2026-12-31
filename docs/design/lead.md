@@ -269,6 +269,8 @@ the design left open:
 
 ### Built (L3, part 3: the lead in the web app)
 
+> The Lead tab described here was replaced by the Messages console ([rooms.md](rooms.md#built-r3-part-2)): `/lead` redirects to `/messages`, the Tickets page lists a lead as any ticket, and its proposed tickets are on its ticket page.
+
 The Lead tab, the Tickets line and the Graph, as the design above says. How, and what came out
 differently ([the guide](../guides/web-app.md#the-lead-tab-lead) is for using it):
 
@@ -428,7 +430,7 @@ laptop stay the human's.
 
 ### The web app
 
-- **A Lead tab**, in the nav between Graph and Tickets, laid out as a chat:
+- **A Lead tab**, in the nav between Graph and Tickets, laid out as a chat (now the Messages console, [rooms.md](rooms.md#built-r3-part-2)):
   - With no lead running: one box, "What do you want to work on?". Sending it writes and queues
     a lead ticket (an id like `lead-1203-2031`) with the text as its task.
   - With one running: the conversation fills the page. The human writes at the bottom (each

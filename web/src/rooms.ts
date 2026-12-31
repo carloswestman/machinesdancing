@@ -2,7 +2,8 @@
 // what the human may post in it, and the ticket's conversation made of the room's posts and the
 // system's direct messages. Pure: no DOM.
 
-import { mergeMessages, waitOf, type Agent, type Message, type Ticket } from "./model.ts";
+import { isDraft, isFinished, mergeMessages, waitOf, type Agent, type Message, type Ticket, type TicketList } from "./model.ts";
+import { isLeadTicket } from "./lead.ts";
 
 /** What a member may do in a room, as mime says it. */
 export interface Rights {
@@ -83,4 +84,72 @@ export function withRoomWaits(list: Ticket[], rooms: Room[] | undefined): Ticket
     return { ...t, agents: t.agents!.map((x) => (x === a ? { ...x, waiting_for_human } : x)) };
   });
   return changed ? out : list;
+}
+
+/** One entry of the Messages console's list: a room the human is in, or a lead ticket's direct conversation. */
+export interface Conversation {
+  /** What the address names: the ticket's id. */
+  key: string;
+  title: string;
+  id: string;
+  role?: string;
+  ticket?: Ticket;
+  /** None for a direct conversation (an instance without templates). */
+  room?: Room;
+  /** When it last moved (RFC 3339), if known: a room's last post; for a direct conversation, only when its ticket finished or its agent parked. */
+  last?: string;
+  /** An open question or proposal waits on the human. */
+  waiting: boolean;
+  /** A closed room, or a finished ticket's direct conversation. */
+  closed: boolean;
+}
+
+const TICKET_ROOM = "ticket:";
+
+/** The key of a room's conversation in the address. */
+export const conversationKey = (room: Room): string => room.name.slice(TICKET_ROOM.length);
+
+const moved = (t: Ticket | undefined): string | undefined => t?.finished ?? t?.agents?.find((a) => a.parked_since)?.parked_since ?? undefined;
+
+/**
+ * The console's list: every room the human is in, and, for a lead ticket that has no room, its
+ * direct conversation. Waiting first, then the most recent. Closed rooms of finished tickets (and
+ * finished leads' direct conversations) are left out unless `showClosed`.
+ */
+export function conversations(rooms: Room[] | undefined, tickets: Ticket[], choices?: TicketList["choices"], showClosed = false): Conversation[] {
+  const byId = new Map(tickets.map((t) => [t.ticket, t]));
+  const out: Conversation[] = [];
+  const taken = new Set<string>();
+  for (const room of rooms ?? []) {
+    // Only ticket rooms exist yet (rooms.md, open question 3).
+    if (!room.human || !room.name.startsWith(TICKET_ROOM)) continue;
+    const key = conversationKey(room);
+    const ticket = byId.get(key);
+    taken.add(key);
+    const closed = !!room.closed;
+    if (closed && !showClosed && (!ticket || isFinished(ticket))) continue;
+    out.push({
+      key,
+      id: key,
+      title: ticket?.title || key,
+      role: ticket?.role ?? undefined,
+      ticket,
+      room,
+      last: room.last ?? undefined,
+      waiting: !closed && (!!room.waiting || !!ticket?.agents?.some((a) => waitOf(a))),
+      closed,
+    });
+  }
+  for (const t of tickets) {
+    if (taken.has(t.ticket) || !isLeadTicket(t, choices) || isDraft(t)) continue;
+    const closed = isFinished(t);
+    if (closed && !showClosed) continue;
+    out.push({ key: t.ticket, id: t.ticket, title: t.title || t.ticket, role: t.role ?? undefined, ticket: t, last: moved(t), waiting: !closed && !!t.agents?.some((a) => waitOf(a)), closed });
+  }
+  return out.sort((a, b) => Number(b.waiting) - Number(a.waiting) || (b.last ?? "").localeCompare(a.last ?? "") || b.key.localeCompare(a.key));
+}
+
+/** How many closed conversations `conversations` leaves out, for the control that shows them. */
+export function closedCount(rooms: Room[] | undefined, tickets: Ticket[], choices?: TicketList["choices"]): number {
+  return conversations(rooms, tickets, choices, true).length - conversations(rooms, tickets, choices, false).length;
 }

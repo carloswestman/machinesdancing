@@ -55,7 +55,6 @@ Below it, top to bottom:
 - **Waiting for you**: every question an agent has asked you and you haven't answered, then every
   pull request waiting for your review (linked), with how long each has waited. Open the ticket to
   answer. This is the part to check first.
-- **Lead running · open**: one line, only while a [lead](#the-lead-tab-lead) runs, linking to its tab. The lead isn't among the tickets below.
 - **Tickets**: every ticket that isn't finished, the ones that need you first. Each card shows:
   - its name and title, and its **state** (`queued`, `in-flight`, `review`, `blocked`, …, as in
     [regisseur.md](regisseur.md#a-ticket)) with the reason, if there is one;
@@ -77,6 +76,8 @@ Below it, top to bottom:
 Every time on the page is **UTC**, like the dashboard's days.
 
 ## The Lead tab (`/lead`)
+
+> This tab is now **Messages** (`/messages`), the console for every conversation you are in: [rooms.md](../design/rooms.md#built-r3-part-2). `/lead` redirects to it, **New conversation** starts a lead as the box below did, and the tickets a lead proposed are on its ticket page. The rest of this section describes the lead's conversation, which is unchanged.
 
 A lead is an agent you talk with, which reads the code and the tickets, asks what it needs to, and
 proposes tickets as drafts ([lead.md](../design/lead.md)). It never queues a ticket: you do. Underneath

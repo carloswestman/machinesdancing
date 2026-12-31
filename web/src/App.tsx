@@ -4,12 +4,12 @@ import { GraphPage } from "./components/GraphPage.tsx";
 import { useEffect, useMemo, useState } from "react";
 import { withRoomWaits } from "./rooms.ts";
 import * as api from "./api.ts";
-import { setInstance } from "./instance.ts";
-import { useRoute, go, pageHref, replace, switchPath, withInstance, type Route } from "./route.ts";
+import { pagePath, setInstance } from "./instance.ts";
+import { useRoute, go, pageHref, redirectOf, replace, switchPath, withInstance, type Route } from "./route.ts";
 import { Picker } from "./components/Picker.tsx";
 import { Slots, TicketsPage } from "./components/Tickets.tsx";
 import { TicketView } from "./components/TicketView.tsx";
-import { LeadPage } from "./components/Lead.tsx";
+import { MessagesPage } from "./components/Messages.tsx";
 import { hasLeadTab } from "./lead.ts";
 import { Health, LiveStatus } from "./components/LiveStatus.tsx";
 import { Badge, WatchedNow } from "./components/ui.tsx";
@@ -69,6 +69,11 @@ function InstancePage({ name, names, route }: { name: string; names: string[]; r
   const rooms = useRooms(live.ticks.mime);
   // A question in a ticket's room waits on the human as a direct one does (until regisseur says it).
   const list = useMemo(() => (fetched.data ? { ...fetched, data: { ...fetched.data, tickets: withRoomWaits(fetched.data.tickets, rooms.data) } } : fetched), [fetched, rooms.data]);
+  // The Lead tab's address is the console's.
+  const moved = redirectOf(route);
+  useEffect(() => {
+    if (moved) replace(pagePath(moved, name) + location.search);
+  }, [moved, name]);
   const now = useNow(1000);
   const wall = useNow(30_000);
   // The moment watched: the replay's or the time bar's, else the wall clock; to the half minute, so times redraw calmly.
@@ -112,7 +117,7 @@ function InstancePage({ name, names, route }: { name: string; names: string[]; r
         </p>
       )}
       <nav aria-label="Pages" className="mb-5 flex gap-1 border-b border-line">
-        {([["/", "Graph", route.page === "home"], ["/lead", "Lead", route.page === "lead"], ["/tickets", "Tickets", route.page === "tickets"], ["/dashboard", "Dashboard", route.page === "dashboard"], ["/instance", "Instance", route.page === "instance"]] as const).filter(([href]) => href !== "/lead" || hasLeadTab(list.data?.choices)).map(([href, label, on]) => (
+        {([["/", "Graph", route.page === "home"], ["/messages", "Messages", route.page === "messages" || route.page === "lead"], ["/tickets", "Tickets", route.page === "tickets"], ["/dashboard", "Dashboard", route.page === "dashboard"], ["/instance", "Instance", route.page === "instance"]] as const).filter(([href]) => href !== "/messages" || hasLeadTab(list.data?.choices) || !!rooms.data?.length).map(([href, label, on]) => (
           <a
             key={href}
             href={pageHref(href)}
@@ -130,7 +135,7 @@ function InstancePage({ name, names, route }: { name: string; names: string[]; r
       </nav>
       <main>
         {route.page === "ticket" ? (
-          <TicketView id={route.id} live={live} choices={list.data?.choices} cap={list.data?.slots?.max} hosts={list.data?.slots?.hosts?.length} />
+          <TicketView id={route.id} live={live} choices={list.data?.choices} cap={list.data?.slots?.max} hosts={list.data?.slots?.hosts?.length} tickets={list.data?.tickets} />
         ) : route.page === "dashboard" ? (
           <div className="space-y-6">
             <Now list={list.data} />
@@ -138,8 +143,8 @@ function InstancePage({ name, names, route }: { name: string; names: string[]; r
           </div>
         ) : route.page === "instance" ? (
           <InstanceConfig list={list.data} />
-        ) : route.page === "lead" ? (
-          <LeadPage live={live} list={list} />
+        ) : route.page === "messages" || route.page === "lead" ? (
+          <MessagesPage live={live} list={list} rooms={rooms} selected={route.page === "messages" ? route.conversation : undefined} />
         ) : route.page === "home" ? (
           <GraphPage live={live} list={list} />
         ) : (

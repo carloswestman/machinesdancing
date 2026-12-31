@@ -2709,25 +2709,40 @@ fn roomy(s: &Server, reply: Value) -> Sent {
             };
             let mut a2 = post("M4", "human", "answer", "room:ticket:t1");
             a2["re"] = json!("M3");
-            Reply::Lines(vec![json!({"ok": true, "lines": [
-                post("M1", "worker:vmA", "question", "room:ticket:t1"),
-                post("M2", "system", "task", "worker:vmA"),
-                post("M3", "worker:vmA", "question", "room:ticket:t1"),
-                a2,
-                post("M5", "worker:vmA", "progress", "room:ticket:t2"),
-            ]})])
+            paged(
+                &req,
+                &[
+                    post("M1", "worker:vmA", "question", "room:ticket:t1"),
+                    post("M2", "system", "task", "worker:vmA"),
+                    post("M3", "worker:vmA", "question", "room:ticket:t1"),
+                    a2,
+                    post("M5", "worker:vmA", "progress", "room:ticket:t2"),
+                ],
+                "lines",
+            )
         }
     });
     sent
 }
 
+async fn rooms_when(s: &Server, ready: impl Fn(&Value) -> bool) -> Value {
+    for _ in 0..100 {
+        let r = s.get("/api/rooms", &[]).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let rooms = r.json()["rooms"].clone();
+        if ready(&rooms) {
+            return rooms;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the rooms never had what the test waits for");
+}
+
 #[tokio::test]
 async fn rooms_lists_each_with_the_humans_rights_and_what_waits() {
-    let s = start("rooms", &[]).await;
+    let s = start_with_metrics("rooms").await;
     roomy(&s, json!({"ok": true, "id": "P1"}));
-    let r = s.get("/api/rooms", &[]).await;
-    assert_eq!(r.status, 200, "{}", r.body);
-    let rooms = r.json()["rooms"].clone();
+    let rooms = rooms_when(&s, |r| r[0]["last"] == "2026-12-01T10:04:00Z").await;
     assert_eq!(rooms.as_array().unwrap().len(), 2);
     let t1 = &rooms[0];
     assert_eq!(t1["name"], "ticket:t1");
@@ -2741,6 +2756,55 @@ async fn rooms_lists_each_with_the_humans_rights_and_what_waits() {
     assert_eq!(rooms[1]["closed"], true);
     assert!(rooms[1]["waiting"].is_null());
     assert!(rooms[1]["human"].is_null());
+}
+
+#[tokio::test]
+async fn rooms_answer_from_what_the_app_holds_and_follow_keeps_them_current() {
+    let s = start_with_metrics("rooms-held").await;
+    let rooms_op = json!({"ok": true, "rooms": [
+        {"name": "ticket:t1", "closed": false, "members": {"human": {"post": ["answer"], "read": true}}}]});
+    let post = |id: &str, ty: &str, from: &str, at: &str| json!({"id": id, "at": at, "from": from, "to": "room:ticket:t1", "type": ty, "body": {"text": id}});
+    let first = post(
+        "7000000000000000000000001",
+        "question",
+        "worker:vmA",
+        &webapp::metrics::iso(webapp::metrics::now_ms() - 3_600_000),
+    );
+    let second = post(
+        "7000000000000000000000002",
+        "progress",
+        "worker:vmA",
+        "2099-01-01T00:00:00Z",
+    );
+    let calls = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let seen = calls.clone();
+    fake(&s.sock("mime"), move |req| {
+        seen.lock().unwrap().push(req.clone());
+        if req["op"] == "rooms" {
+            return Reply::Lines(vec![rooms_op.clone()]);
+        }
+        // The first read finds one post; the follow, once it is open, brings another.
+        let lines = if req["op"] == "follow" {
+            vec![first.clone(), second.clone()]
+        } else {
+            vec![first.clone()]
+        };
+        paged(&req, &lines, "lines")
+    });
+    let rooms = rooms_when(&s, |r| r[0]["last"] == "2099-01-01T00:00:00Z").await;
+    assert_eq!(rooms[0]["waiting"]["message"], "7000000000000000000000001");
+    let logs = |c: &Mutex<Vec<Value>>| {
+        c.lock()
+            .unwrap()
+            .iter()
+            .filter(|r| r["op"] == "log")
+            .count()
+    };
+    let before = logs(&calls);
+    for _ in 0..5 {
+        assert_eq!(s.get("/api/rooms", &[]).await.status, 200);
+    }
+    assert_eq!(logs(&calls), before, "a request reads no record");
 }
 
 #[tokio::test]

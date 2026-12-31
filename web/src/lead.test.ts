@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { leadRoles, hasLeadTab, runningLeads, leadProposed, leadId, leadLine, leadRole, leadStatus, isLeadTicket, runningLead, slotLine, startBody, withoutRunningLead } from "./lead.ts";
+import { leadRoles, hasLeadTab, runningLeads, leadProposed, leadId, leadLine, leadRole, leadStatus, isLeadTicket, runningLead, slotLine, startBody } from "./lead.ts";
 import type { Agent, Ticket } from "./model.ts";
 
 const choices = { roles: [{ role: "worker", repos: ["o/r"], delivers: "pull-request" }, { role: "lead", repos: ["o/r"], delivers: "messages" }] };
@@ -31,7 +31,6 @@ test("Start writes a queued ticket for the lead's role: title from the first lin
 test("the running lead is found by role, and left out of the open list", () => {
   const list = [work(), lead(), lead({ ticket: "lead-old", state: "cancelled" }), lead({ ticket: "lead-draft", state: "draft" })];
   assert.equal(runningLead(list, choices)?.ticket, "lead-1203-2031");
-  assert.deepEqual(withoutRunningLead(list, choices).map((t) => t.ticket), ["w1", "lead-old", "lead-draft"]);
   assert.equal(runningLead([lead({ state: "queued", agents: [] })], choices)?.ticket, "lead-1203-2031", "queued is starting");
   assert.equal(runningLead([work()], choices), undefined);
   assert.equal(isLeadTicket(lead({ state: "done" }), choices), true, "a finished lead is still a lead");
@@ -81,7 +80,6 @@ test("every role that delivers messages has its own lead, by what it delivers an
   assert.deepEqual(runningLeads(list, two).map((t) => t.ticket), ["c1", "p1"]);
   assert.equal(runningLead(list, two, "planner")?.ticket, "p1");
   assert.equal(runningLead(list, two, "coordinator")?.ticket, "c1");
-  assert.deepEqual(withoutRunningLead(list, two).map((t) => t.ticket), ["w1", "old"]);
   assert.equal(isLeadTicket(lead({ role: "lead" }), { roles: [...two.roles, { role: "lead", repos: [], delivers: "pull-request" }] }), false, "a role called lead that delivers a pull request");
   // Start is for the role asked.
   assert.equal(startBody("hi", two, new Date(Date.UTC(2026, 11, 3, 20, 31)), "planner")?.role, "planner");

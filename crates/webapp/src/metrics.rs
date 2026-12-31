@@ -264,12 +264,22 @@ pub struct SourceState {
     pub last_id: Option<String>,
 }
 
+/// What the app keeps of one room's posts: when the last was accepted, and the posts that open
+/// or close an ask (a question, a `propose-…`, the human's answers), as `room_waits` reads them.
+#[derive(Default, Debug)]
+struct RoomLog {
+    last: Option<String>,
+    asks: Vec<Value>,
+}
+
 #[derive(Default, Debug)]
 pub struct State {
     tickets: BTreeMap<String, Ticket>,
     agents: BTreeMap<String, Agent>,
     days: BTreeMap<String, Day>,
     questions: BTreeMap<String, Question>,
+    /// What each room's posts add up to (`GET /api/rooms`), by room name.
+    rooms: BTreeMap<String, RoomLog>,
     problems: Vec<Problem>,
     /// VMs with a turn started and not ended.
     open_turns: BTreeSet<String>,
@@ -557,6 +567,10 @@ impl State {
         let (Some(id), Some(from), Some(to)) = (s(l, "id"), s(l, "from"), s(l, "to")) else {
             return;
         };
+        if let Some(room) = to.strip_prefix("room:") {
+            self.fold_room_post(room, l);
+            return;
+        }
         match s(l, "type") {
             Some("question") if to == "human" => {
                 let vm = from.split_once(':').map_or(from, |(_, vm)| vm);
@@ -593,6 +607,30 @@ impl State {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// One accepted post to a room.
+    fn fold_room_post(&mut self, room: &str, l: &Value) {
+        let r = self.rooms.entry(room.to_string()).or_default();
+        r.last = l["at"].as_str().map(str::to_string);
+        let ty = s(l, "type").unwrap_or_default();
+        let human = l["from"] == "human";
+        if (human && ty == "answer") || (!human && (ty == "question" || ty.starts_with("propose-")))
+        {
+            r.asks.push(json!({
+                "id": l["id"], "type": l["type"], "from": l["from"],
+                "refs": l["refs"], "re": l["re"],
+            }));
+        }
+    }
+
+    /// A room's last accepted post (RFC 3339) and what it waits on the human for, from what
+    /// has been read of the record.
+    pub fn room_summary(&self, room: &str) -> (Option<String>, Option<Value>) {
+        match self.rooms.get(room) {
+            Some(r) => (r.last.clone(), crate::api::room_waits(&r.asks)),
+            None => (None, None),
         }
     }
 

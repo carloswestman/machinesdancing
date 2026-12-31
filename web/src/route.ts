@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { getInstance, pagePath } from "./instance.ts";
 
-export type Route = ({ page: "home" } | { page: "tickets" } | { page: "lead" } | { page: "dashboard" } | { page: "instance" } | { page: "ticket"; id: string }) & {
+export type Route = ({ page: "home" } | { page: "tickets" } | { page: "lead" } | { page: "messages"; conversation?: string } | { page: "dashboard" } | { page: "instance" } | { page: "ticket"; id: string }) & {
   /** The instance in the address (`/i/<name>/…`); none in an address from before instances. */
   instance?: string;
 };
@@ -25,6 +25,14 @@ export function parse(path: string): Route {
 function parsePage(path: string): Route {
   if (/^\/tickets\/?$/.test(path)) return { page: "tickets" };
   if (/^\/lead\/?$/.test(path)) return { page: "lead" };
+  const c = /^\/messages(?:\/([^/]+))?\/?$/.exec(path);
+  if (c) {
+    try {
+      return c[1] === undefined ? { page: "messages" } : { page: "messages", conversation: decodeURIComponent(c[1]) };
+    } catch {
+      return { page: "messages" };
+    }
+  }
   if (/^\/dashboard\/?$/.test(path)) return { page: "dashboard" };
   if (/^\/instance\/?$/.test(path)) return { page: "instance" };
   const m = /^\/tickets\/([^/]+)\/?$/.exec(path);
@@ -45,6 +53,9 @@ export function pageOf(r: Route): string {
       return "/";
     case "ticket":
       return `/tickets/${encodeURIComponent(r.id)}`;
+    case "messages":
+      // A conversation is one instance's: switching instance goes to the list.
+      return "/messages";
     default:
       return `/${r.page}`;
   }
@@ -58,6 +69,11 @@ export function pageOf(r: Route): string {
 export function switchPath(from: Route, name: string): string {
   const page = from.page === "ticket" ? "/tickets" : pageOf(from);
   return pagePath(page, name);
+}
+
+/** Where a page that is gone goes: the Lead tab's address is the Messages console's. */
+export function redirectOf(r: Route): string | undefined {
+  return r.page === "lead" ? "/messages" : undefined;
 }
 
 /** The address an old one (from before instances) is replaced by: the same page, under instance `name`. */

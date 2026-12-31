@@ -253,5 +253,26 @@ conversation). See [web-app.md](web-app.md#the-api). Different from the design a
 - Until regisseur's `waiting_for_human` points at a room's question (R2, part 2), the app sets it
   on the ticket's agent from the room's `waiting`.
 - With a room, the ticket's chat shows only the system's direct messages besides the room's posts.
-- Not built: the Messages console that replaces the Lead tab, and New conversation (part 2). The Lead
-  tab still reads direct messages.
+- Not built here: the Messages console that replaces the Lead tab, and New conversation (part 2, below).
+
+## Built (R3, part 2)
+
+The Messages console replaces the Lead tab ([web-app.md](web-app.md#the-views)). Different from the
+design above:
+
+- **The list is answered from what the app holds.** `/api/rooms` asks mime only for `rooms`; each
+  room's last post and open asks are folded from mime's record on start and from `follow`
+  afterwards (the metrics' reader, `State::fold_mime`), and `room_waits` works them out from the
+  asks and the human's answers it keeps. The record read on start is the metrics' 30 days, so an ask
+  older than that is not seen. `/api/rooms/:name/messages` still reads the record.
+- A conversation is addressed by its ticket's id (`/i/<inst>/messages/<id>`); only ticket rooms are
+  listed (no other room exists yet). A lead ticket with no room is listed as its direct conversation,
+  so an instance without templates loses nothing; when its room appears it is the same entry.
+- A direct conversation has no "last moved" in the ticket list, so it sorts after rooms that have one
+  (by its ticket's finish or its agent's parking if it has them).
+- Closed rooms of finished tickets, and finished leads' direct conversations, are hidden until "Show
+  closed".
+- Moved: the Lead tab's "Tickets it proposed" is on the lead's ticket page; its state and slot line are
+  in the conversation's header; its Close is the ticket page's Stop (the Lead tab's Close was the same
+  Stop with its own words); the Tickets page no longer has "Lead running" (a lead is a card like the others).
+- `/lead` redirects to `/messages`.
