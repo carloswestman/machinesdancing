@@ -280,8 +280,9 @@ design above:
 ## Built (rooms-gaps)
 
 - A type closed to a VM (`"closed": {TYPE: REASON}` in its attach, e.g. `note` once an agent's budget
-  is spent) is enforced in rooms too: `check_room` refuses a post of that type when it is closed for any
-  VM member of the room other than the sender, with that VM's reason; the refusal is recorded. Other
+  is spent) is enforced in rooms too: `check_room` refuses a post of that type when it is closed for a VM
+  member of the room, other than the sender, that the type would wake (it has the type in `wake`), with
+  that VM's reason; the refusal is recorded. A reader the type doesn't wake still gets its copy. Other
   types (`answer`) still go.
 - `regisseur check` counts room rights: a type a role may post, or reads (the posts of other members,
   when it can read), in any template it is in (its own `agent`, its role name, `proposer` for a role

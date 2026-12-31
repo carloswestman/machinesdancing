@@ -783,16 +783,35 @@ async fn a_type_closed_to_a_member_vm_is_refused_in_the_room() {
     closed
         .closed
         .insert("note".into(), "its budget is spent".into());
-    let req = serde_json::to_value(Request::Attach {
-        vm: VM.into(),
-        config: closed,
-    })
-    .unwrap();
-    let listener = UnixListener::bind(bus.dir.join("again.sock_1025")).unwrap();
-    assert_eq!(
-        call_with(&bus.control, &req, Some(listener.as_fd())),
-        json!({"ok": true})
+    let attach_closed = |sock: &str, id: &str| {
+        let req = serde_json::to_value(Request::Attach {
+            vm: id.into(),
+            config: closed.clone(),
+        })
+        .unwrap();
+        let listener = UnixListener::bind(bus.dir.join(sock)).unwrap();
+        assert_eq!(
+            call_with(&bus.control, &req, Some(listener.as_fd())),
+            json!({"ok": true})
+        );
+    };
+    // The lead only reads and isn't woken by note: its closed note doesn't
+    // refuse the post, and the worker gets it.
+    attach_closed("lead2.sock_1025", LEAD);
+    room_ok(&call(&bus.control, post("note")).await);
+    let w = call(&bus.vm, json!({"op": "inbox"})).await;
+    assert_eq!(w["messages"][0]["type"], "note", "{w}");
+    // The worker is woken by note: closed for it, the post is refused.
+    room_ok(
+        &join(
+            &bus,
+            "ticket:t1",
+            &format!("worker:{VM}"),
+            json!({"post": ["question", "note"], "wake": ["answer", "note"]}),
+        )
+        .await,
     );
+    attach_closed("again.sock_1025", VM);
     let r = call(&bus.control, post("note")).await;
     assert_eq!(r["error"], "its budget is spent", "{r}");
     let refused: Vec<Value> = records(&bus)
