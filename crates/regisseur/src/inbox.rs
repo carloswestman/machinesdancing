@@ -113,6 +113,44 @@ pub fn taken(a: &mut Agent, ids: &[String]) {
     }
 }
 
+/// Up to where mime may be told the messages are saved: not past the first
+/// room copy held (`wake: false`) that no turn has taken, which stays in
+/// mime's inbox until one does. `last` is where it is without any held.
+pub fn ack_point(a: &Agent, last: Option<String>) -> Option<String> {
+    match a.pending.iter().position(crate::runner::held) {
+        None => last,
+        Some(0) => a.seen.clone(),
+        Some(i) => a.pending[i - 1]["id"].as_str().map(String::from),
+    }
+}
+
+/// The open question `m` answers, if it does: the human's `answer` posted to
+/// a room, naming a question of `asks` with `re`, or with no `re` when there's
+/// only one open. With two or more open and no `re`, it answers none of them
+/// (the agent still gets it); an `re` that isn't in `asks` (another agent's
+/// question) answers none either.
+pub fn answers(asks: &[String], m: &Value) -> Option<String> {
+    if m["type"] != "answer"
+        || m["from"] != "human"
+        || !m["to"].as_str().is_some_and(|t| t.starts_with("room:"))
+    {
+        return None;
+    }
+    match m["re"].as_str() {
+        Some(re) => asks.iter().find(|q| *q == re).cloned(),
+        None if asks.len() == 1 => asks.first().cloned(),
+        None => None,
+    }
+}
+
+/// Closes the questions of `a.asks` that `messages` answer; returns them.
+pub fn close_asks(a: &mut Agent, messages: &[Value]) -> Vec<String> {
+    let open = a.asks.clone();
+    let closed: Vec<String> = messages.iter().filter_map(|m| answers(&open, m)).collect();
+    a.asks.retain(|q| !closed.contains(q));
+    closed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
