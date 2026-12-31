@@ -250,6 +250,8 @@ const PROBLEMS_MAX: usize = 5000;
 struct Question {
     vm: String,
     endpoint: String,
+    /// The room it was asked in, if it was: an answer there closes it by `re`, refs, or order.
+    room: Option<String>,
     at: i64,
     answered: Option<i64>,
 }
@@ -264,12 +266,22 @@ pub struct SourceState {
     pub last_id: Option<String>,
 }
 
+/// What the app keeps of one room's posts: when the last was accepted, and the posts that open
+/// or close an ask (a question, a `propose-…`, the human's answers), as `room_waits` reads them.
+#[derive(Default, Debug)]
+struct RoomLog {
+    last: Option<String>,
+    asks: Vec<Value>,
+}
+
 #[derive(Default, Debug)]
 pub struct State {
     tickets: BTreeMap<String, Ticket>,
     agents: BTreeMap<String, Agent>,
     days: BTreeMap<String, Day>,
     questions: BTreeMap<String, Question>,
+    /// What each room's posts add up to (`GET /api/rooms`), by room name.
+    rooms: BTreeMap<String, RoomLog>,
     problems: Vec<Problem>,
     /// VMs with a turn started and not ended.
     open_turns: BTreeSet<String>,
@@ -557,28 +569,41 @@ impl State {
         let (Some(id), Some(from), Some(to)) = (s(l, "id"), s(l, "from"), s(l, "to")) else {
             return;
         };
+        let room = to.strip_prefix("room:");
+        if let Some(room) = room {
+            self.fold_room_post(room, l);
+        }
         match s(l, "type") {
-            Some("question") if to == "human" => {
+            Some("question") if to == "human" || room.is_some() => {
                 let vm = from.split_once(':').map_or(from, |(_, vm)| vm);
                 self.questions.insert(
                     id.to_string(),
                     Question {
                         vm: vm.to_string(),
                         endpoint: from.to_string(),
+                        room: room.map(str::to_string),
                         at,
                         answered: None,
                     },
                 );
             }
             Some("answer") if from == "human" => {
-                let refs: Vec<&str> = l["refs"]
+                let mut refs: Vec<&str> = l["refs"]
                     .as_array()
                     .map(|r| r.iter().filter_map(Value::as_str).collect())
                     .unwrap_or_default();
+                // In a room, `re` names a question too (as `room_waits` reads it).
+                if room.is_some() {
+                    refs.extend(s(l, "re"));
+                }
                 if refs.is_empty() {
-                    // From a shell, with no refs: the agent's earlier questions.
+                    // From a shell, with no refs: the agent's earlier questions, or the room's.
                     for (qid, q) in self.questions.iter_mut() {
-                        if q.endpoint == to && q.answered.is_none() && qid.as_str() < id {
+                        let same = match room {
+                            Some(r) => q.room.as_deref() == Some(r),
+                            None => q.room.is_none() && q.endpoint == to,
+                        };
+                        if same && q.answered.is_none() && qid.as_str() < id {
                             q.answered = Some(at);
                         }
                     }
@@ -593,6 +618,37 @@ impl State {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// One accepted post to a room.
+    fn fold_room_post(&mut self, room: &str, l: &Value) {
+        let r = self.rooms.entry(room.to_string()).or_default();
+        r.last = l["at"].as_str().map(str::to_string);
+        let ty = s(l, "type").unwrap_or_default();
+        let human = l["from"] == "human";
+        if (human && ty == "answer") || (!human && (ty == "question" || ty.starts_with("propose-")))
+        {
+            r.asks.push(json!({
+                "id": l["id"], "type": l["type"], "from": l["from"],
+                "refs": l["refs"], "re": l["re"],
+            }));
+            if human {
+                // Answered asks are no longer needed: keep the open ones.
+                r.asks = crate::api::open_asks(&r.asks)
+                    .into_iter()
+                    .cloned()
+                    .collect();
+            }
+        }
+    }
+
+    /// A room's last accepted post (RFC 3339) and what it waits on the human for, from what
+    /// has been read of the record.
+    pub fn room_summary(&self, room: &str) -> (Option<String>, Option<Value>) {
+        match self.rooms.get(room) {
+            Some(r) => (r.last.clone(), crate::api::room_waits(&r.asks)),
+            None => (None, None),
         }
     }
 

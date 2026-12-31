@@ -17,7 +17,7 @@ const win = dom.window as unknown as Window & typeof globalThis;
 
 type Mod = {
   act: (f: () => void | Promise<void>) => Promise<void> | void;
-  mount: (which: "ask" | "chat" | "lead" | "form", props: unknown) => () => void;
+  mount: (which: "ask" | "chat" | "form", props: unknown) => () => void;
   keptFields: (ticket?: string) => unknown;
 };
 let m: Mod;
@@ -118,20 +118,6 @@ test("an answer keeps its text per question, and is empty after Send", async () 
   un();
   un = m.mount("chat", props);
   assert.deepEqual(areas().map((a) => a.value), ["", ""]);
-  un();
-});
-
-test("the Lead's message box keeps its text, apart from the ticket page's note box", async () => {
-  const lead = ticket("lead1");
-  const props = { lead, drafts: [], messages: [], ask: async () => {}, stop: async () => {} };
-  let un = m.mount("lead", props);
-  await put(areas()[0], "to the lead");
-  un();
-  un = m.mount("lead", props);
-  assert.equal(areas()[0].value, "to the lead");
-  un();
-  un = m.mount("ask", { ticket: lead, ask: async () => {} });
-  assert.equal(areas()[0].value, "", "the ticket page's box is its own");
   un();
 });
 

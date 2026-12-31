@@ -45,3 +45,13 @@ test("routes and addresses are under the instance shown", () => {
   assert.equal(pagePath("/tickets/t1"), "/i/a%20b/tickets/t1");
   setInstance("");
 });
+
+test("the console's address names a conversation, and the Lead tab's address redirects to it", async () => {
+  const { parse, redirectOf, switchPath } = await import("./route.ts");
+  assert.deepEqual(parse("/i/a/messages"), { page: "messages", instance: "a" });
+  assert.deepEqual(parse("/i/a/messages/lead-1203-2031"), { page: "messages", conversation: "lead-1203-2031", instance: "a" });
+  assert.equal(redirectOf(parse("/i/a/lead")), "/messages");
+  assert.equal(redirectOf(parse("/i/a/messages")), undefined);
+  // A conversation is one instance's: choosing another goes to its list.
+  assert.equal(switchPath(parse("/i/a/messages/lead-1"), "b"), "/i/b/messages");
+});

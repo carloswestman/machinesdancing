@@ -1,5 +1,5 @@
 // An instance whose roles aren't ours, in a browser, with made-up data: `builder` delivers a pull
-// request, `coordinator` and `planner` deliver messages. The Lead tab has a panel for each and starts
+// request, `coordinator` and `planner` deliver messages. New conversation offers each and starts
 // the coordinator, the graph tags it with its own role's name, and New ticket writes for builder.
 // Builds the app into a temporary directory and drives the Chromium in $CHROMIUM through
 // playwright-core; skipped when there is none.
@@ -16,7 +16,7 @@ import { isStream, serveStatic } from "./shoot-routes.ts";
 
 const web = new URL("..", import.meta.url).pathname;
 
-test("roles named builder, coordinator and planner: Lead panels, graph tag, New ticket", { skip: process.env.CHROMIUM ? false : "CHROMIUM is not set", timeout: 240_000 }, async () => {
+test("roles named builder, coordinator and planner: New conversation, graph tag, New ticket", { skip: process.env.CHROMIUM ? false : "CHROMIUM is not set", timeout: 240_000 }, async () => {
   const dist = mkdtempSync(join(tmpdir(), "e2e-roles-"));
   execFileSync(join(web, "node_modules/.bin/vite"), ["build", "--outDir", dist, "--emptyOutDir"], { cwd: web, stdio: "pipe" });
   const choices = {
@@ -57,18 +57,21 @@ test("roles named builder, coordinator and planner: Lead panels, graph tag, New 
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, args: JSON.parse(process.env.CHROMIUM_ARGS ?? "[]"), headless: true });
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    // The Lead tab's address is the console's.
     await page.goto(`${base}/lead`);
-    await page.getByRole("link", { name: "Lead", exact: true }).waitFor();
-    // A panel for each messages role, each with its own Start.
-    await page.getByRole("form", { name: "Start the coordinator" }).waitFor();
+    await page.getByRole("link", { name: "Messages", exact: true }).waitFor();
+    await page.waitForURL(/\/i\/main\/messages$/);
+    // New conversation asks which of the messages roles, and starts the one chosen.
+    await page.getByRole("button", { name: "New conversation" }).first().click();
+    await page.getByLabel("Role").selectOption("planner");
     await page.getByRole("form", { name: "Start the planner" }).waitFor();
+    await page.getByLabel("Role").selectOption("coordinator");
     await page.getByLabel("coordinator: what do you want to work on?").fill("Plan the next release");
     await page.getByRole("form", { name: "Start the coordinator" }).getByRole("button", { name: "Start" }).click();
-    await page.getByText("Write to the coordinator").first().waitFor();
+    await page.getByLabel("Ask or tell the agent").waitFor();
     assert.equal(written[0].role, "coordinator");
     assert.match(written[0].id, /^coordinator-/);
-    // The planner still has its Start.
-    await page.getByRole("form", { name: "Start the planner" }).waitFor();
+    assert.match(page.url(), /\/messages\/coordinator-/);
     // The graph tags the coordinator with its own role's name.
     await page.goto(`${base}/`);
     await page.locator(".chip", { hasText: /^coordinator$/ }).first().waitFor();

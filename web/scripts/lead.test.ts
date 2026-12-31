@@ -1,4 +1,4 @@
-// The Lead tab's parts and the Tickets page's line in a DOM (jsdom).
+// The console's New conversation, the lead's drafts and the Tickets page in a DOM (jsdom).
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
@@ -16,7 +16,7 @@ const win = dom.window as unknown as Window & typeof globalThis;
 
 type Mod = {
   act: (f: () => void | Promise<void>) => Promise<void> | void;
-  mount: (which: "start" | "running" | "tickets" | "chat", props: unknown) => () => void;
+  mount: (which: "start" | "new" | "drafts" | "tickets" | "chat", props: unknown) => () => void;
 };
 let m: Mod;
 
@@ -94,87 +94,60 @@ test("while it starts, the page says so", () => {
   un();
 });
 
-const running = (o: object = {}) => ({ lead: lead(), drafts: [], messages: [], ask: async () => {}, stop: async () => {}, ...o });
-
-test("with a lead: the Conversation, its state line, and the note box that costs a turn", async () => {
-  const un = m.mount("running", running({ messages: [msg("M1", "human", "lead:vmL", "note", { text: "hi" }), msg("M2", "lead:vmL", "human", "reply", { text: "hello" }), msg("M3", "lead:vmL", "human", "question", { text: "which?" })] }));
-  assert.ok(document.querySelector('ol[aria-label="Conversation"]'));
-  assert.match(text(), /hello/);
-  assert.match(text(), /idle: waiting for a note · turns 2 of 60/);
-  assert.match(text(), /A note costs a turn/);
-  un();
-});
-
-test("a parked lead's status line says parked · in-flight", () => {
-  const parked = lead({ agents: [{ role: "lead", vm: "vmL", turns: 2, tokens: 10, in_turn: false, budget: { turns: 60 }, status: "parked", parked_since: "2026-12-17T17:42:00Z", parked_reason: "in-flight" }] });
-  const un = m.mount("running", running({ lead: parked }));
-  assert.match(text(), /parked · in-flight · turns/);
-  un();
-});
-
-test("the Lead tab says the slot it holds, and the hint only when tickets wait", async () => {
-  let un = m.mount("running", running({ slots: { max: 2, used: 1 }, queue: [] }));
-  assert.match(text(), /holds 1 of 2 slots/);
-  assert.doesNotMatch(text(), /queued|Close the lead to free/);
-  un();
-  un = m.mount("running", running({ slots: { max: 2, used: 2 }, queue: ["a"] }));
-  assert.match(text(), /holds 1 of 2 slots · 1 ticket queued · Close the lead to free its slot/);
-  un();
-  un = m.mount("running", running({ slots: { max: 2, used: 2 }, queue: ["a", "b"] }));
-  assert.match(text(), /2 tickets queued/);
-  un();
-});
-
-test("a note goes to the lead's VM, and Ctrl+Enter sends it", async () => {
-  const sent: [string, string | undefined][] = [];
-  const un = m.mount("running", running({ ask: async (t: string, to?: string) => void sent.push([t, to]) }));
-  await type("one thing");
-  await m.act(() => void box().dispatchEvent(new win.KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true })));
-  await flush();
-  assert.deepEqual(sent, [["one thing", undefined]], "one agent: the page's ask names it");
-  un();
-});
-
 test("the tickets it proposed are listed, each linking its reading view; a count when many", () => {
   const d = (n: number) => ({ ticket: `d${n}`, title: `Draft ${n}`, state: "draft", origin: "lead:vmL" });
-  let un = m.mount("running", running({ drafts: [d(1), d(2)] }));
+  let un = m.mount("drafts", { drafts: [d(1), d(2)] });
   const links = [...document.querySelectorAll("a")].map((a) => [a.textContent, a.getAttribute("href")]);
   assert.deepEqual(links, [["Draft 1", "/tickets/d1"], ["Draft 2", "/tickets/d2"]]);
   assert.match(text(), /Tickets it proposed/);
   assert.equal([...document.querySelectorAll(".chip")].filter((c) => c.textContent === "draft").length, 2, "each row has its state");
   assert.ok(!/\(2\)/.test(text()));
   un();
-  un = m.mount("running", running({ drafts: [d(1), d(2), d(3), d(4), d(5)] }));
+  un = m.mount("drafts", { drafts: [d(1), d(2), d(3), d(4), d(5)] });
   assert.match(text(), /\(5\)/);
   un();
 });
 
-test("Close asks first, saying the conversation stays, and only then stops the lead", async () => {
-  const stopped: number[] = [];
-  const un = m.mount("running", running({ stop: async () => void stopped.push(1) }));
-  await m.act(() => void buttons("Close the lead")[0].click());
-  assert.deepEqual(stopped, [], "asking is not stopping");
-  assert.match(text(), /conversation stays in the record/);
-  await m.act(() => void buttons("Keep it open")[0].click());
-  assert.deepEqual(stopped, []);
-  await m.act(() => void buttons("Close the lead")[0].click());
-  await m.act(() => void buttons("Close it")[0].click());
+test("New conversation writes a queued lead ticket and then says which conversation to open", async () => {
+  const written: Record<string, unknown>[] = [];
+  const started: string[] = [];
+  const un = m.mount("new", { choices, started: (id: string) => void started.push(id), cancel: () => {}, writeTicket: async (b: Record<string, unknown>) => void written.push(b) });
+  await type("Plan the zoom work");
+  await m.act(() => void buttons("Start")[0].click());
   await flush();
-  assert.deepEqual(stopped, [1]);
+  assert.equal(written.length, 1);
+  assert.equal(written[0].role, "lead");
+  assert.equal(written[0].state, "queued");
+  assert.equal(written[0].text, "Plan the zoom work");
+  assert.deepEqual(started, [written[0].id]);
   un();
 });
 
-test("the Tickets page leaves the running lead out of the open list and says so in one line", () => {
+test("with two roles that deliver messages, New conversation asks which", async () => {
+  const two = { roles: [...choices.roles, { role: "planner", repos: ["o/r"], delivers: "messages" }] };
+  const written: Record<string, unknown>[] = [];
+  const un = m.mount("new", { choices: two, started: () => {}, cancel: () => {}, writeTicket: async (b: Record<string, unknown>) => void written.push(b) });
+  const pick = document.querySelector("select") as HTMLSelectElement;
+  assert.deepEqual([...pick.options].map((o) => o.value), ["lead", "planner"]);
+  await m.act(() => {
+    pick.value = "planner";
+    pick.dispatchEvent(new win.Event("change", { bubbles: true }));
+  });
+  await type("Plan");
+  await m.act(() => void buttons("Start")[0].click());
+  await flush();
+  assert.equal(written[0].role, "planner");
+  un();
+});
+
+test("the Tickets page lists a running lead like any other ticket", () => {
   const state = { loading: false, data: { tickets: [lead(), { ticket: "w1", title: "Work", state: "in-flight", role: "worker", agents: [] }], choices } } as never;
   const un = m.mount("tickets", { state });
   const links = [...document.querySelectorAll("a")].map((a) => [a.textContent, a.getAttribute("href")]);
-  assert.ok(links.some(([t, h]) => t === "Lead running · open" && h === "/lead"));
   assert.ok(links.some(([t]) => t === "w1"));
-  assert.ok(!links.some(([t]) => t === "lead-1203-2031"), "the lead isn't a card");
+  assert.ok(links.some(([t]) => t === "lead-1203-2031"), "the lead is a card");
+  assert.ok(!links.some(([, h]) => h === "/lead"), "no line for the Lead tab");
   un();
-  const none = m.mount("tickets", { state: { loading: false, data: { tickets: [{ ticket: "w1", state: "in-flight", role: "worker", agents: [] }], choices } } });
-  assert.ok(![...document.querySelectorAll("a")].some((a) => a.textContent === "Lead running · open"));
-  none();
 });
 
 test("in the Conversation, system stays, with a title that says who it is", () => {
@@ -182,13 +155,5 @@ test("in the Conversation, system stays, with a title that says who it is", () =
   const sys = [...document.querySelectorAll("span")].find((s) => s.textContent?.startsWith("system"))!;
   assert.equal(sys.getAttribute("title"), "system: regisseur, the control plane");
   assert.match(sys.textContent ?? "", /^system/);
-  un();
-});
-
-test("the note box stays mounted while the lead has no VM yet, disabled", () => {
-  const un = m.mount("running", running({ lead: lead({ state: "queued", agents: [] }) }));
-  assert.ok(box());
-  assert.equal(box().disabled, true);
-  assert.match(text(), /Write to the lead/);
   un();
 });

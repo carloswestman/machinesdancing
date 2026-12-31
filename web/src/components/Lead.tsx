@@ -1,14 +1,8 @@
 import { useId, useState } from "react";
-import { type Live, type Loaded } from "../hooks.ts";
-import { askable, isFinished, type Message, type Ticket, type TicketList } from "../model.ts";
-import { FEW_DRAFTS, leadProposed, leadLine, leadRoles, leadStatus, runningLead, slotLine, startBody } from "../lead.ts";
-import * as write from "../write.ts";
+import { type Message, type Ticket, type TicketList } from "../model.ts";
+import { FEW_DRAFTS, startBody } from "../lead.ts";
 import { ApiError } from "../model.ts";
-import { AskBox, StopButton, WriteError, useDraft } from "./Actions.tsx";
-import { Chat, type Answer } from "./Chat.tsx";
-import { Notice } from "./ui.tsx";
-import { useConversation } from "./useConversation.ts";
-import { noteKey } from "../drafts.ts";
+import { WriteError, useDraft } from "./Actions.tsx";
 import { go, pageHref } from "../route.ts";
 import { latestReview } from "../review.ts";
 import { VerdictChip } from "./Review.tsx";
@@ -128,105 +122,5 @@ function ReviewLine({ ticket, messages }: { ticket: Ticket; messages: Message[] 
         read it and open the pull request
       </a>
     </p>
-  );
-}
-
-/** A running lead: its state under the title, the Conversation, the note box, the drafts beside it, and Close. */
-export function LeadRunning({ lead, drafts, slots, queue, messages, notice, answer, ask, stop, name = "lead" }: { name?: string; lead: Ticket; drafts: Ticket[]; slots?: TicketList["slots"]; queue?: string[]; messages?: Message[]; notice?: React.ReactNode; answer?: Answer; ask?: (text: string, to?: string) => Promise<void>; stop: () => Promise<void> }) {
-  const status = leadStatus(lead);
-  const agents = askable(lead);
-  const slot = slotLine(slots, queue);
-  const chat = useId();
-  return (
-    <div className="space-y-4">
-      <header className="min-w-0 space-y-1">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="min-w-0 text-xl font-semibold [overflow-wrap:anywhere]">{lead.title || lead.ticket}</h2>
-          <StopButton ticket={lead.ticket} stop={stop} close />
-        </div>
-        <p className="text-sm text-muted" role="status">
-          {leadLine(lead)}
-        </p>
-        {slot && (
-          <p className="min-h-10 text-sm text-muted sm:min-h-5" role="status">
-            {slot}
-          </p>
-        )}
-      </header>
-      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-        <section aria-labelledby={chat} className="min-w-0 space-y-2">
-          <h3 id={chat} className="sr-only">
-            Conversation
-          </h3>
-          {notice}
-          {messages ? <Chat messages={messages} answer={answer} ticket={lead.ticket} className="h-[60vh] min-h-72 md:h-[calc(100vh-22rem)]" /> : !notice && <p className="text-muted">Loading…</p>}
-          <AskBox send={ask ?? (async () => {})} draftKey={noteKey(lead.ticket, "lead")} agents={agents} label={`Write to the ${name}`} disabled={!ask || agents.length === 0 || status === "starting"} />
-          {agents.length === 0 && <p className="text-sm text-muted">The {name} has no VM yet: a note can be sent once it starts.</p>}
-        </section>
-        <LeadDrafts drafts={drafts} messages={messages} />
-      </div>
-    </div>
-  );
-}
-
-/** One messages role's panel: its running conversation, or a Start for it. `named` is set when the instance has several such roles, so each says which it is. */
-function LeadPanel({ role, named, live, list }: { role?: string; named: boolean; live: Live; list: Loaded<TicketList> }) {
-  const tickets = list.data?.tickets ?? [];
-  const lead = runningLead(tickets, list.data?.choices, role);
-  // The ticket that Start just wrote: "Starting the lead…" until the list brings it, and no more once it is finished.
-  const [started, setStarted] = useState<string>();
-  const { msgs, all, answer, ask } = useConversation(lead?.ticket ?? "", lead, live);
-  const start = async (b: NonNullable<ReturnType<typeof startBody>>) => {
-    await write.writeTicket(b);
-    setStarted(b.id);
-  };
-  const name = named ? role : undefined;
-  const body = !lead ? (
-    <LeadStart choices={list.data?.choices} start={start} role={name} starting={started !== undefined && !tickets.some((t) => t.ticket === started && isFinished(t))} />
-  ) : (
-    <LeadRunning
-      name={name}
-      lead={lead}
-      drafts={leadProposed(tickets, lead)}
-      slots={list.data?.slots}
-      queue={list.data?.queue}
-      ask={ask}
-      stop={async () => void (await write.stop(lead.ticket))}
-      messages={msgs.data ? all : undefined}
-      answer={answer}
-      notice={
-        msgs.error && (
-          <Notice kind={msgs.error.available ? "refused" : "blocked"} title={`${msgs.error.tool ?? "messages"} is ${msgs.error.available ? "failing" : "down"}`}>
-            {msgs.error.message}. The rest of the page keeps working.
-          </Notice>
-        )
-      }
-    />
-  );
-  return named ? (
-    <section aria-label={role} className="space-y-3">
-      <h3 className="text-lg font-semibold">{role}</h3>
-      {body}
-    </section>
-  ) : (
-    body
-  );
-}
-
-/** The Lead tab: a panel for each role that delivers messages (with one, as it always was). */
-export function LeadPage({ live, list }: { live: Live; list: Loaded<TicketList> }) {
-  const roles = leadRoles(list.data?.choices);
-  return (
-    <section aria-labelledby="lead-h" className="space-y-4">
-      <h2 id="lead-h" className="sr-only">
-        Lead
-      </h2>
-      {list.error && !list.data && (
-        <Notice kind="refused" title="Tickets can't be read">
-          {list.error.message}. Retrying.
-        </Notice>
-      )}
-      {roles.length > 1 ? roles.map((r) => <LeadPanel key={r} role={r} named live={live} list={list} />) : <LeadPanel role={roles[0]} named={false} live={live} list={list} />}
-    </section>
   );
 }

@@ -6,7 +6,7 @@ import { Badge, Link, MEANING, Moment, Notice, cn } from "./ui.tsx";
 import { inline } from "../markdown.tsx";
 import { go, pageHref } from "../route.ts";
 import { getInstance } from "../instance.ts";
-import { isLeadTicket, runningLeads, withoutRunningLead } from "../lead.ts";
+import { isLeadTicket } from "../lead.ts";
 import { firstLines } from "../text.ts";
 import { roleChoices } from "../ticketForm.ts";
 import * as write from "../write.ts";
@@ -302,8 +302,7 @@ export function Drafts({ drafts }: { drafts: Ticket[] }) {
 export function Tickets({ state }: { state: Loaded<TicketList> }) {
   const { data, error, loading } = state;
   const [creating, setCreating] = useState(() => keptFields() !== undefined);
-  const lead = runningLeads(data?.tickets ?? [], data?.choices).length > 0;
-  const all = splitTickets(withoutRunningLead(data?.tickets ?? [], data?.choices)).open;
+  const all = splitTickets(data?.tickets ?? []).open;
   const drafts = all.filter(isDraft);
   const open = all.filter((t) => !isDraft(t));
   return (
@@ -318,20 +317,6 @@ export function Tickets({ state }: { state: Loaded<TicketList> }) {
           </button>
         )}
       </div>
-      {lead && (
-        <p className="text-sm">
-          <a
-            href={pageHref("/lead")}
-            onClick={(e) => {
-              if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-              e.preventDefault();
-              go("/lead");
-            }}
-          >
-            Lead running · open
-          </a>
-        </p>
-      )}
       {creating && <TicketForm choices={data?.choices} done={() => setCreating(false)} cancel={() => setCreating(false)} />}
       {error && (
         <Notice kind="refused" title={error.tool ? `${error.tool} is down` : "Tickets can't be read"}>

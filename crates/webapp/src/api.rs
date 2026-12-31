@@ -440,6 +440,13 @@ async fn record_where(
 /// closes the asks its `re` or refs name; one that names none, the earlier asks. Posts are
 /// oldest first.
 pub fn room_waits(posts: &[Value]) -> Option<Value> {
+    open_asks(posts)
+        .first()
+        .map(|q| json!({"message": q["id"], "type": q["type"], "from": q["from"]}))
+}
+
+/// The asks of `posts` (oldest first) that no later answer of the human's closes.
+pub fn open_asks(posts: &[Value]) -> Vec<&Value> {
     let mut open: Vec<&Value> = Vec::new();
     for m in posts.iter().filter(|m| accepted(m)) {
         let ty = m["type"].as_str().unwrap_or_default();
@@ -467,50 +474,39 @@ pub fn room_waits(posts: &[Value]) -> Option<Value> {
             open.push(m);
         }
     }
-    open.first()
-        .map(|q| json!({"message": q["id"], "type": q["type"], "from": q["from"]}))
+    open
 }
 
 /// `GET /api/rooms`: mime's rooms, each with what the page needs of it: the human's rights, when
-/// it last moved, and what it waits on the human for.
+/// it last moved, and what it waits on the human for. The last two come from what the app holds
+/// of the record (built on start, kept current from `follow`), so no request pages the record;
+/// `complete` is false until the first read of it has finished.
 async fn rooms(inst: &Instance) -> Resp {
     let listed = match inst.mime.call(&json!({"op": "rooms"})).await {
         Ok(v) => v,
         Err(e) => return tool_error(&inst.mime, e),
     };
-    let (posts, complete) = match record_where(inst, |m| {
-        m["to"].as_str().is_some_and(|t| t.starts_with("room:"))
-    })
-    .await
-    {
-        Ok(p) => p,
-        Err(r) => return *r,
-    };
-    let out: Vec<Value> = listed["rooms"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|r| {
-            let name = r["name"].as_str().unwrap_or_default();
-            let to = format!("room:{name}");
-            let mine: Vec<Value> = posts
-                .iter()
-                .filter(|m| m["to"] == to.as_str())
-                .cloned()
-                .collect();
-            let last = mine.iter().rfind(|m| accepted(m)).map(|m| m["at"].clone());
-            let closed = r["closed"].as_bool().unwrap_or(false);
-            let waits = if closed { None } else { room_waits(&mine) };
-            json!({
-                "name": name,
-                "members": r["members"],
-                "human": r["members"]["human"],
-                "closed": closed,
-                "last": last,
-                "waiting": waits,
+    let (out, complete) = inst.metrics.with(|st| {
+        let out: Vec<Value> = listed["rooms"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|r| {
+                let name = r["name"].as_str().unwrap_or_default();
+                let (last, waits) = st.room_summary(name);
+                let closed = r["closed"].as_bool().unwrap_or(false);
+                json!({
+                    "name": name,
+                    "members": r["members"],
+                    "human": r["members"]["human"],
+                    "closed": closed,
+                    "last": last,
+                    "waiting": if closed { None } else { waits },
+                })
             })
-        })
-        .collect();
+            .collect();
+        (out, st.mime.loaded)
+    });
     json_response(StatusCode::OK, &json!({"rooms": out, "complete": complete}))
 }
 

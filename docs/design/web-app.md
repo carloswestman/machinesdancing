@@ -197,7 +197,7 @@ where it says so.
 | `GET /api/tickets`, `/api/tickets/:id` | regisseur's `ls` and `show`, which also say `work`, the instance's work repo (`https://github.com/OWNER/REPO`): what a ticket's file URL, `<work>/blob/HEAD/tickets/<id>.md`, starts with. `/api/tickets?finished=N` (0 to 200, 20 by default) also lists the N most recently finished tickets, newest first, after the others; the tickets view shows them below, quieter, each opening its ticket view |
 | `GET /api/instance` | regisseur's `instance`: the configuration it runs, read-only, and the commit it loaded ([regisseur.md](regisseur.md#watching-it)). The instance's, as set out in its repo's `instance.toml` and role files: it names credentials and holds none |
 | `GET /api/tickets/:id/messages` | The ticket's conversation: mime's record, for the ticket's agents and `system`/`human` messages with its refs. A `task` or `propose-review` is the ticket's when its refs hold the whole URL of the ticket's file in this instance's work repo, not the ending `/tickets/<id>.md`, which two work repos can share |
-| `GET /api/rooms` | mime's viewer `rooms` ([rooms.md](rooms.md)): `{rooms, complete}`, each `{name, members, human, closed, last, waiting}`: the members with their rights, the human's own rights (`null` if it isn't a member), `closed`, the time of the last accepted post, and what it waits on the human for (`{message, type, from}`, else `null`): its oldest ask, a `question` from a member or a `propose-…` post, that no later accepted `answer` of the human's closes (an answer closes the asks its `re` or refs name, or, naming none, the earlier ones). A closed room waits on nothing. Read from mime's record like a ticket's messages |
+| `GET /api/rooms` | mime's viewer `rooms` ([rooms.md](rooms.md)): `{rooms, complete}`, each `{name, members, human, closed, last, waiting}`: the members with their rights, the human's own rights (`null` if it isn't a member), `closed`, the time of the last accepted post, and what it waits on the human for (`{message, type, from}`, else `null`): its oldest ask, a `question` from a member or a `propose-…` post, that no later accepted `answer` of the human's closes (an answer closes the asks its `re` or refs name, or, naming none, the earlier ones). A closed room waits on nothing. Answered from what the app holds, like `/api/metrics`: the last post and the asks are summaries built on start from mime's record (the metrics' 30 days) and kept current from `follow`, so a request reads no record (only mime's `rooms`); `complete` is `false` until the first read has begun. Only a ticket's rooms are listed in the console |
 | `GET /api/rooms/:name/messages` | The room's posts from the record (`to: "room:NAME"`), oldest first, `{room, messages, complete}`, as `/api/tickets/:id/messages` gives a ticket's. `400` for a name that isn't a room's (lowercase letters, digits and `- : _ .`, at most 64) |
 | `GET /api/tickets/:id/events` | The ticket's timeline: its events from regisseur's record, oldest first, as recorded (`{ticket, events, truncated}`): `ticket.seen`, `ticket.state` (`from`, `to`, `by`, `why`, `kind`, `via`), `agent.spawned` (with its budget) and `agent.removed`, `turn.started`, `turn.ended` (seconds, tokens and their split), `not-ready` (`kind`), `review`, `conflict`, `branch.updated` and `error`. A field an event from before #84 lacks is absent, never made up. `404` for a ticket regisseur doesn't know (it is asked `show`, which reads no record); `503` while the first read of the record isn't done. Answered from the aggregates `/api/metrics` holds: each ticket keeps these events (at most 2000, newest kept, then `truncated` is `true`), added on the first read and by `follow`, dropped with the ticket when it is older than the window; a request reads no record |
 | `GET /api/stream` | SSE: the instance's regisseur's events and mime's records, and barre's lines for its VMs ([below](#barres-lines-and-the-instances-vms)), merged, each with its source and id (the cursor, `r=…;m=…;b=…`, covers all three, and is the instance's: a cursor of one instance means nothing to another). The one stream a tab follows for an instance ([below](#one-stream-per-browser)) |
@@ -316,7 +316,7 @@ the tools' records on start, so a restart of the app loses nothing.
 that lists them, plain text as the other header controls are (no help text, no icon). With one,
 nothing is added, and the page looks as it did. The URL keeps the choice: pages live under
 `/i/<name>/…` (`/i/acme/` is the graph, then `/i/acme/tickets`, `/i/acme/tickets/<id>`,
-`/i/acme/lead` and `/i/acme/dashboard`), and an address from before instances (`/tickets`) is replaced by the same
+`/i/acme/messages` and `/i/acme/dashboard`), and an address from before instances (`/tickets`) is replaced by the same
 page under the first instance, the only one when there is one. Choosing another instance keeps the
 page (tickets stay tickets) and drops what belongs to the one left: a ticket's page becomes the
 other instance's tickets, and the graph's selected agent, the open conversation, the stream and
@@ -324,13 +324,30 @@ the unsent texts (kept per instance) are the instance's own, started afresh. An 
 address is replaced by the first instance's home. Each instance's page is its own tree, keyed by
 its name, so nothing of one is on the screen when the other is.
 
-1. **Dashboard.** Now: agents and slots, the queue, tickets in review, blocked tickets and their
+1. **Messages.** (`/i/<name>/messages`, in the place of the Lead tab; `/lead` redirects to it. The tab is shown when
+   the instance has a role that delivers `messages` or has rooms.) Left, the conversations: every
+   ticket room the human is in and, for a lead ticket with no room (an instance without templates),
+   its direct conversation. Each has the ticket's title and id, its role, when it last moved (a room's
+   last post; a direct conversation has none until its ticket finishes or its agent parks) and
+   "waiting for you" (an open question or proposal). Waiting first, then the most recent. Closed rooms
+   of finished tickets, and finished leads' direct conversations, are left out; "Show closed (N)" shows them.
+   Right, the selected conversation (`/i/<name>/messages/<ticket id>`): the ticket view's `Chat` and
+   `useConversation`, with the box only where the human may post a `note` (and the answer box under a
+   question only where it may post an `answer`), and the latest `propose-review` inline with its
+   **Copy and open the pull request**. For a lead, its state line and the slot it holds. **New
+   conversation** writes and queues a lead ticket (the form the Lead tab's start was) and selects its
+   conversation; with several roles that deliver `messages`, it asks which. Stop stays the ticket
+   page's. At phone width the list and the conversation are one at a time, with "← Messages" back.
+   A lead is an agent like any other: it is in Tickets (no separate line) and the Graph, and its ticket
+   page shows its conversation and, as the Lead tab did, "Tickets it proposed". Choosing another
+   instance goes to its list.
+2. **Dashboard.** Now: agents and slots, the queue, tickets in review, blocked tickets and their
    reasons, questions waiting for the human (the first thing on the page, with how long each has
    waited). Over time: throughput (tickets done per day), cycle time split into *agent time* (the
    turns) and *waiting for the human* (a question's time to its answer, review time), tokens and
    turns per ticket and per day against their budgets, blocked reasons, failed
    `ready-for-review`, and mime's refusals. Charts for the time series.
-2. **Instance.** (A tab after Dashboard, `/i/<name>/instance`.) Read-only: what the instance's regisseur
+3. **Instance.** (A tab after Dashboard, `/i/<name>/instance`.) Read-only: what the instance's regisseur
    runs, as it loaded it, and at which commit. At the top the instance's name, "running" the short
    commit (linked to its tree on GitHub, when the instance repo is a GitHub one), when it loaded, and
    its warnings; a card per role (its App and what it delivers, repos with read or write, the allow

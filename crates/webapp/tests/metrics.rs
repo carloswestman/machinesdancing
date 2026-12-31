@@ -315,6 +315,38 @@ fn an_open_question_counts_to_now_while_the_ticket_goes_on() {
 }
 
 #[test]
+fn room_questions_count_in_the_cycle_and_answers_close_them_as_the_rooms_list_does() {
+    let mut s = State::default();
+    let t = "t";
+    s.fold_regisseur(&ev(
+        1,
+        "2026-11-29T08:00:00Z",
+        json!({"event": "ticket.seen", "ticket": t, "state": "queued"}),
+    ));
+    s.fold_regisseur(&ev(2, "2026-11-29T08:01:00Z", json!({"event": "agent.spawned", "vm": "v", "ticket": t, "role": "worker", "repo": "r", "budget": {"turns": 1, "tokens": 1, "turn_minutes": 1}})));
+    s.fold_regisseur(&ev(3, "2026-11-29T09:00:00Z", json!({"event": "ticket.state", "ticket": t, "from": "in-flight", "to": "done", "why": "x", "by": "regisseur"})));
+    let post = |id: &str, at: &str, from: &str, ty: &str| json!({"id": id, "at": at, "from": from, "to": "room:ticket:t", "type": ty, "outcome": "accepted"});
+    // Two questions, then an answer naming none: it closes both (08:30).
+    s.fold_mime(&post("m1", "2026-11-29T08:10:00Z", "worker:v", "question"));
+    s.fold_mime(&post("m2", "2026-11-29T08:20:00Z", "worker:v", "question"));
+    s.fold_mime(&post("m3", "2026-11-29T08:30:00Z", "human", "answer"));
+    // A third, answered by `re` at 08:50.
+    s.fold_mime(&post("m4", "2026-11-29T08:40:00Z", "worker:v", "question"));
+    let mut a = post("m5", "2026-11-29T08:50:00Z", "human", "answer");
+    a["re"] = json!("m4");
+    s.fold_mime(&a);
+    s.regisseur.loaded = true;
+    s.mime.loaded = true;
+    // 20 + 10 + 10 minutes.
+    assert_eq!(
+        report(&s, Range::Day)["cycle"]["tickets"][0]["human_s"],
+        2400
+    );
+    // The room's own summary agrees: nothing open.
+    assert!(s.room_summary("ticket:t").1.is_none());
+}
+
+#[test]
 fn tokens_and_turns_per_day_and_per_ticket_against_their_budgets() {
     let r = report(&loaded(), Range::Week);
     let u = &r["usage"];

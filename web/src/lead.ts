@@ -18,7 +18,7 @@ export function leadRole(c: Choices): string | undefined {
   return leadRoles(c)[0];
 }
 
-/** Whether the Lead tab is shown: not once the instance's roles are known and none delivers messages. */
+/** Whether the Messages tab is shown for want of rooms: not once the instance's roles are known and none delivers messages. */
 export function hasLeadTab(c: Choices): boolean {
   return c === undefined || leadRoles(c).length > 0;
 }
@@ -36,12 +36,6 @@ export function runningLeads(list: Ticket[], c?: Choices): Ticket[] {
 /** The running lead of one role, if it has one. */
 export function runningLead(list: Ticket[], c?: Choices, role?: string): Ticket | undefined {
   return runningLeads(list, c).find((t) => role === undefined || t.role === role);
-}
-
-/** The list without the running leads (the Tickets page keeps them to their own line). */
-export function withoutRunningLead(list: Ticket[], c?: Choices): Ticket[] {
-  const running = new Set(runningLeads(list, c).map((t) => t.ticket));
-  return running.size ? list.filter((t) => !running.has(t.ticket)) : list;
 }
 
 const two = (n: number) => String(n).padStart(2, "0");

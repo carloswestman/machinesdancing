@@ -49,6 +49,16 @@ export function latestReview(messages: Message[], t: Ticket): Review | undefined
   return found;
 }
 
+/** The latest review proposed in a conversation, whatever ticket it concerns (the console shows it inline). */
+export function latestProposedReview(messages: Message[]): Review | undefined {
+  let found: Review | undefined;
+  for (const m of messages) {
+    const r = asReview(m);
+    if (r && (!found || r.id > found.id)) found = r;
+  }
+  return found;
+}
+
 export interface Hands {
   writeText: (text: string) => Promise<void>;
   open: (url: string) => void;
