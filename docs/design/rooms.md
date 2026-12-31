@@ -9,13 +9,17 @@ with two of them.
 
 This design adds a second way: **rooms**. A room has members, and each member has rights: what it
 may post, whether it reads, and which posts wake it. mime enforces the rights. regisseur decides who
-joins which room, from the instance. Direct messages stay as they are.
+joins which room, from the instance.
+
+**Rooms are for conversation; direct messages are for the control plane.** Every ticket has a
+room, a lead's included, and every conversation the human has with an agent is in one. Direct
+messages stay for what regisseur and an agent say to each other at fixed steps of the lifecycle.
 
 ## The primitives
 
 | | What | Who decides |
 |---|---|---|
-| **Direct message** | One endpoint to another: today's messages, allowed by `[[mime.channels]]`. | The instance's channels, as today. |
+| **Direct message** | One endpoint to another, allowed by `[[mime.channels]]`: the work contract between `system` and an agent. | The instance's channels, as today. |
 | **Room** | A named conversation. A post goes to every member that reads. | mime holds the rooms and checks each post against the sender's rights. |
 | **Membership** | An endpoint in a room, with `post` (the types it may post), `read` (it gets the room's posts) and `wake` (the types that start a turn for it). | regisseur, from the instance's room templates: it creates rooms, and adds and removes members as tickets and agents come and go. |
 
@@ -25,18 +29,27 @@ not because a prompt asks it not to.
 
 ## In the instance
 
-A room template says which room each ticket gets and who is in it:
+A room template says, for the tickets of some roles, who is in each ticket's room. The room is
+`ticket:<id>`:
 
 ```toml
 [[mime.rooms]]
-name = "ticket"                        # one room per ticket: ticket:<id>
+for = ["worker"]                       # tickets of these roles
 members = [
   { who = "agent",    post = ["question", "progress", "reply"], wake = ["answer", "note"] },
   { who = "human",    post = ["answer", "note"] },
   { who = "proposer", read = true, wake = ["question"] },
 ]
+
+[[mime.rooms]]
+for = ["lead"]                         # the lead's conversation with the human
+members = [
+  { who = "agent", post = ["question", "progress", "reply", "propose-review", "propose-answer"], wake = ["answer", "note"] },
+  { who = "human", post = ["answer", "note"] },
+]
 ```
 
+- **`for`**: the roles whose tickets get this template. Each role is in at most one.
 - **`who`**: `agent` (the ticket's own agents), `human`, `proposer` (the running agent that proposed
   the ticket, from its `origin`), or a role's name (every running agent of that role).
 - **`post`**: types the member may post. Posting implies reading.
@@ -44,13 +57,19 @@ members = [
 - **`wake`**: of the types it reads, those that start a turn for it. The rest wait in its inbox and
   are handed over with its next turn. Default: none.
 
-regisseur checks the template at load: every type exists, each `who` is a role or one of the
-three words, and nothing gives `system` a membership (system speaks by direct message).
+regisseur checks the templates at load: every type exists, each `who` is a role or one of the
+three words, no role is in two templates' `for`, and nothing gives `system` a membership (system
+speaks by direct message).
 
-`[[mime.channels]]` stays for direct messages: the work contract (`task`, `ready-for-review`,
-`review`, `conflict`, `not-ready`, `proposed`, `progress` from system), proposals (`propose-ticket`,
-`propose-review`), and a lead's conversation with the human. A ticket's conversation moves from the
-worker's channels with `human` to its room.
+`[[mime.channels]]` stays for the control plane: `task`, `ready-for-review`, `not-ready`,
+`review`, `conflict`, `proposed`, the system's `progress`, and `propose-ticket` to `system`. These
+are closer to calls than to conversation: code sends and reads them at fixed steps, one to one
+between regisseur and a VM. As rooms they would need a room per agent with `system` in it, which is
+bookkeeping for nothing. They show in a ticket's timeline, not as chat.
+
+Everything else is in rooms. Proposals to the human (`propose-review`, `propose-answer`) are posts
+in the proposing agent's own ticket room, with `refs` naming the ticket and pull request they are
+about. The channels between agents and `human` go away for an instance with templates.
 
 ## In mime
 
@@ -109,16 +128,15 @@ address a room. As now, only as `human`, and only the types the human's membersh
 
 **Messages** replaces the Lead tab. It is one console for every conversation the human can see:
 
-- **A list** on the left: ticket rooms and direct conversations (each lead's, and any other agent
-  with a direct channel to the human). Each says when it waits on the human (an open question, a
+- **A list** on the left: the rooms the human is in, leads' and workers' alike. Each says when it waits on the human (an open question, a
   proposal) and when it last moved. Waiting first.
 - **The conversation** on the right, with a box that offers only the types the human may post
   there. Proposals show inline with their buttons ([lead-assists.md](lead-assists.md)).
 - **New conversation** starts a lead: it writes the lead's ticket, as the Lead tab's start does
-  today, and opens its direct conversation.
+  today, and opens its room.
 
 A lead is an agent with a ticket like any other. It's in Tickets and the Graph, and its ticket page
-shows its direct conversation. The ticket view's chat is the ticket's room, beside the system's
+shows its room, as a worker's does. The ticket view's chat is the ticket's room, beside the system's
 messages to its agents in the timeline. The graph's side panel shows the same room.
 
 ## What it replaces
@@ -126,7 +144,7 @@ messages to its agents in the timeline. The graph's side panel shows the same ro
 - **`copy-to-lead`** (A1 as first built, #238) isn't needed. A1 becomes the template's
   `proposer` member: it reads, wakes on `question`, and can't post. It sees posts as they're made,
   not when the worker's turn ends.
-- **The worker's channels with `human`** for conversation become the ticket's room. An instance
+- **Channels between agents and `human`**, the worker's and the lead's, become ticket rooms. An instance
   without a room template keeps working with channels, so instances move over when they choose.
 
 ## What stays true
@@ -162,10 +180,10 @@ needs its own permission, the same test as a message type.
 |---|---|---|
 | R1 | Rooms in mime | Create, join, leave and close on the control socket, each idempotent; posts checked against the sender's rights and the schema; a copy in each reading member's inbox with its `wake`; refused posts recorded; asks set and cleared in a room; rooms and memberships survive a restart and a reboot; `mime rooms` in a VM; the viewer's `rooms` and room `send`. Tests on the real bus. |
 | R2 | Ticket rooms from regisseur | With a template, a ticket's room is made when its first agent starts, with the template's members; agents and the proposer join and leave as they start and stop; memberships are reconciled after a restart; the runner starts a turn only for waking messages; the contract names the agent's rooms. An instance without a template is unchanged. |
-| R3 | Messages in the web app | The Messages console replaces the Lead tab: the list of rooms and direct conversations, waiting first; the conversation with a box limited to the human's types; New conversation starts a lead. The ticket view and the graph's panel read the room. |
+| R3 | Messages in the web app | The Messages console replaces the Lead tab: the list of rooms, waiting first; the conversation with a box limited to the human's types; New conversation starts a lead. The ticket view and the graph's panel read the room. |
 
 Then [lead-assists.md](lead-assists.md)'s A1 is a template change in each instance, and A2's
-`propose-answer` is a direct message from the lead with its buttons in the console.
+`propose-answer` is a post in the lead's room, with its buttons in the console.
 
 ## Open questions
 
