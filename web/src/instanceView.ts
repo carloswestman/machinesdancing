@@ -30,6 +30,8 @@ export interface InstanceInfo {
   loaded_at: string;
   work: string;
   max_agents: number;
+  /** Whether Post on a proposed review posts it, as regisseur's App (`post_reviews`). Absent from an older regisseur. */
+  post_reviews?: boolean;
   rules: { event: string; action: string }[];
   roles: Record<string, RoleInfo>;
   channels: { from: string; to: string; types: string[] }[];

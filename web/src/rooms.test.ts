@@ -140,6 +140,12 @@ test("a proposed review waits only while the ticket of its pull request is in re
   assert.equal(standing({ message: "01Q", type: "question" }, []) !== undefined, true);
   assert.equal(standing({ message: "01J", type: "propose-review" }, []) !== undefined, true);
   assert.equal(standing(null, []), undefined);
+  // A review regisseur posted for the proposal ends the wait, though its ticket is still in review.
+  const wait = { message: "01J", type: "propose-review", pull_request: "https://github.com/o/r/pull/3" };
+  const inReview = [{ ticket: "w", state: "review", pull_request: wait.pull_request }] as never;
+  assert.notEqual(standing(wait, inReview, new Set()), undefined);
+  assert.notEqual(standing(wait, inReview, new Set(["01Z"])), undefined);
+  assert.equal(standing(wait, inReview, new Set(["01J"])), undefined);
 });
 
 test("the members line says each member's role, you for the human, and (reads) for one that can't post", async () => {

@@ -45,6 +45,8 @@ export interface Live {
   ticks: Record<Source, number>;
   /** mime lines as they arrive, for the open conversation. */
   mime: Message[];
+  /** The ids of the proposed reviews regisseur posted (`review.posted`), as they arrive: they no longer wait. */
+  posted: ReadonlySet<string>;
   /** Set when the page is a replay: what it plays, and what to say about it. A live stream isn't opened then. */
   replay?: { config: ReplayConfig; note?: string } | { error: string };
   /** The time bar: where the page is in time. Absent in a replay from the address, which has its own way. */
@@ -69,19 +71,23 @@ export function useLive(): Live {
     tools: { regisseur: { available: true }, mime: { available: true } },
     ticks: { regisseur: 0, mime: 0 },
     mime: [],
+    posted: new Set(),
   });
   useEffect(() => {
     // Lines arrive far faster than a page can show them (a replay at 720×, or a busy hour on
     // reconnecting): the graph takes each at once, and the React state is renewed a few times a second.
-    const pending = { mime: [] as Message[], ticks: { regisseur: 0, mime: 0 } };
+    const pending = { mime: [] as Message[], posted: [] as string[], ticks: { regisseur: 0, mime: 0 } };
     let timer: ReturnType<typeof setTimeout> | undefined;
     const flush = () => {
       timer = undefined;
       const { mime, ticks } = { mime: pending.mime, ticks: { ...pending.ticks } };
+      const posted = pending.posted;
       pending.mime = [];
+      pending.posted = [];
       pending.ticks = { regisseur: 0, mime: 0 };
       setLive((l) => ({
         ...l,
+        posted: posted.length ? new Set([...l.posted, ...posted]) : l.posted,
         ticks: { regisseur: l.ticks.regisseur + ticks.regisseur, mime: l.ticks.mime + ticks.mime },
         mime: mime.length ? [...l.mime, ...mime].slice(-FEED_MAX) : l.mime,
       }));
@@ -96,6 +102,7 @@ export function useLive(): Live {
       if (source !== "barre") {
         if (!past) pending.ticks[source]++;
         if (source === "mime" && feed) pending.mime.push(event as unknown as Message);
+        if (source === "regisseur" && !past && event.event === "review.posted" && typeof event.proposal === "string") pending.posted.push(event.proposal);
       }
       schedule();
     };
@@ -132,6 +139,7 @@ export function useLive(): Live {
         reset: (toPast) => {
           past = toPast;
           pending.mime = [];
+          pending.posted = [];
           pending.ticks = { regisseur: 0, mime: 0 };
           setLive((l) => ({ ...l, mime: [], connected: toPast, why: undefined }));
           graph.reset(toPast);
@@ -300,6 +308,11 @@ export function useTicket(id: string, tick: number): Loaded<{ ticket: Ticket }> 
 /** The ticket's timeline; fetched again as regisseur's events arrive on the stream. */
 export function useEvents(id: string, tick: number): Loaded<{ events: TicketEvent[]; truncated?: boolean }> {
   return useFetched((s) => api.events(id, s), tick, `events-${id}`);
+}
+
+/** The timelines of several tickets as one list (none, for no tickets), fetched again as regisseur's events arrive. */
+export function useEventsOf(ids: string[], tick: number): Loaded<TicketEvent[]> {
+  return useFetched(async (s) => (await Promise.all(ids.map((id) => api.events(id, s)))).flatMap((r) => r.events), tick, `events-of-${ids.join(",")}`);
 }
 
 export function useMessages(id: string, tick: number): Loaded<Message[]> & { complete?: boolean } {

@@ -73,7 +73,7 @@ Read by: the agent (the lead); the web app.
 
 ## propose-review
 
-From the lead, to the human: a review of a pull request, as the human would post it. A proposal: nothing is posted on GitHub. `verdict` is approve, changes or comment. `text` is Markdown, up to 64 KiB: say which commit it reviewed, what you ran and the results, what you saw at each width (for a web change), and what you couldn't check. `refs` name the pull request and the ticket.
+From the lead, to the human: a review of a pull request, as the human would post it. A proposal: nothing is posted on GitHub. `verdict` is approve, changes or comment. `text` is Markdown, up to 64 KiB: say which commit it reviewed, what you ran and the results, what you saw at each width (for a web change), and what you couldn't check. `refs` name the pull request and the ticket. Give `commit`, the head you reviewed: the human's Post button needs it, and regisseur refuses to post if the pull request's head has moved since.
 
 Read by: the web app, which shows the proposed review to the human.
 
@@ -82,6 +82,7 @@ Read by: the web app, which shows the proposed review to the human.
 | `pull_request` | string | yes | The URL of the pull request reviewed. |
 | `text` | string | yes | The review, as Markdown: the commit reviewed, what you ran and its results, what you saw (for a web change), what you couldn't check. |
 | `verdict` | one of approve, changes, comment | yes | approve, changes or comment. |
+| `commit` | string | no | The head of the pull request you reviewed, 7 to 40 hex characters. Without it the review can't be posted through regisseur. |
 
 ## propose-ticket
 

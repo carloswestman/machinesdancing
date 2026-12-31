@@ -72,6 +72,9 @@ export const note = (ticket: string, text: string, to?: string) => post<{ id: st
 /** A post to a room, as the human; mime says which types the human may post there. */
 export const roomPost = (room: string, b: { type: string; text: string; re?: string; refs?: string[] }) =>
   post<{ id: string }>(apiPath(`/rooms/${encodeURIComponent(room)}/messages`), b);
+/** Posts a proposed review of `ticket`'s pull request on GitHub, through regisseur: the text and verdict as the human has them. Rejects with regisseur's reason. */
+export const postReview = (ticket: string, proposal: string, verdict: string, text: string) =>
+  post<{ ticket: string; proposal: string; verdict: string }>(apiPath(`/tickets/${encodeURIComponent(ticket)}/post-review`), { proposal, verdict, text });
 export const stop = (ticket: string) => post<{ ticket: string; state: string }>(apiPath("/stop"), { ticket });
 
 export interface TicketBody {

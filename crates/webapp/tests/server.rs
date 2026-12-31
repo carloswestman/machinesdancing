@@ -2188,6 +2188,10 @@ fn authoring(s: &Server) -> Sent {
             "add-follower" | "remove-follower" if req["ticket"] == "nope" => {
                 json!({"ok": false, "error": "no ticket nope"})
             }
+            "post-review" if req["ticket"] == "off" => json!({"ok": false,
+                "error": "this instance doesn't post reviews: post_reviews isn't on in its [regisseur] section"}),
+            "post-review" if req["ticket"] == "moved" => json!({"ok": false,
+                "error": "the pull request has moved on since the review"}),
             "queue" | "discard" if req["ticket"] == "nope" => {
                 json!({"ok": false, "error": "no ticket nope"})
             }
@@ -2847,7 +2851,7 @@ async fn a_proposed_review_stops_waiting_once_acted_on_or_overtaken() {
         json!({"id": "M1", "from": "lead:vmA", "to": "room:r", "type": "question", "body": {}});
     let ls = |state: &str| vec![json!({"ticket": "w", "state": state, "pull_request": pr})];
     let waits = |posts: &[Value], tickets: &[Value], ready: Option<&str>| {
-        room_waits(posts, |q| review_stands(q, Some(tickets), ready)).is_some()
+        room_waits(posts, |q| review_stands(q, Some(tickets), ready, false)).is_some()
     };
     let posts = std::slice::from_ref(&review);
     assert!(waits(posts, &ls("review"), None), "it waits");
@@ -2875,6 +2879,8 @@ async fn a_proposed_review_stops_waiting_once_acted_on_or_overtaken() {
         waits(&before, &ls("review"), None),
         "a note before it closes nothing"
     );
+    // Posted through regisseur: it no longer waits, though its ticket is still in review.
+    assert!(room_waits(posts, |q| review_stands(q, Some(&ls("review")), None, true)).is_none());
     // A question waits until answered, whatever the tickets say.
     assert!(waits(std::slice::from_ref(&question), &[], None));
     let answer = json!({"id": "M4", "from": "human", "to": "room:r", "type": "answer", "body": {}});
@@ -3114,4 +3120,63 @@ async fn follow_and_unfollow_go_to_regisseur_with_the_lead_and_its_refusals_come
         before,
         "nothing more reached regisseur"
     );
+}
+
+#[tokio::test]
+async fn post_review_goes_to_regisseur_and_its_reasons_come_back_as_422() {
+    let s = start("post-review-route", &[]).await;
+    let sent = authoring(&s);
+    let (t, own) = (s.token().await, s.own());
+    let body = r#"{"proposal":"01P00000000000000000000001","verdict":"changes","text":"Fix it."}"#;
+    let r = s
+        .post("/api/tickets/w-1/post-review", body, Some(&t), Some(&own))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["verdict"], "changes");
+    assert_eq!(
+        sent.lock().unwrap()[0],
+        json!({"op": "post-review", "ticket": "w-1", "proposal": "01P00000000000000000000001",
+            "verdict": "changes", "text": "Fix it."})
+    );
+    // An instance that doesn't turn it on, and a head that moved: regisseur's words.
+    for (id, why) in [("off", "doesn't post reviews"), ("moved", "moved on")] {
+        let r = s
+            .post(
+                &format!("/api/tickets/{id}/post-review"),
+                body,
+                Some(&t),
+                Some(&own),
+            )
+            .await;
+        assert_eq!(r.status, 422, "{}", r.body);
+        assert!(
+            r.json()["error"].as_str().unwrap().contains(why),
+            "{}",
+            r.body
+        );
+        assert_eq!(r.json()["tool"], "regisseur");
+    }
+    // A body that isn't the three fields, or a proposal that isn't an id, never reaches it.
+    let before = sent.lock().unwrap().len();
+    for bad in [
+        "{}",
+        r#"{"proposal":"01P00000000000000000000001","verdict":"changes","text":"x","y":1}"#,
+        r#"{"proposal":"../x","verdict":"changes","text":"x"}"#,
+    ] {
+        let r = s
+            .post("/api/tickets/w-1/post-review", bad, Some(&t), Some(&own))
+            .await;
+        assert_eq!(r.status, 400, "{bad}");
+    }
+    assert_eq!(sent.lock().unwrap().len(), before);
+    // The token and the app's own origin, as for every write.
+    let path = "/api/tickets/w-1/post-review";
+    assert_eq!(s.post(path, body, None, Some(&own)).await.status, 403);
+    assert_eq!(
+        s.post(path, body, Some(&t), Some("http://evil.example"))
+            .await
+            .status,
+        403
+    );
+    assert_eq!(s.get(path, &[]).await.status, 405);
 }

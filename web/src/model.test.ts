@@ -327,3 +327,13 @@ test("in a replay, moments count from the moment watched", async () => {
   // The wall clock is far later, but isn't what counts.
   assert.equal(moment(Date.UTC(2026, 0, 15, 12, 5), Date.UTC(2026, 11, 25)), "Jan 15, 12:05");
 });
+
+test("review.posted is worded the same wherever it is shown", () => {
+  const url = "https://github.com/o/r/pull/3#pullrequestreview-5";
+  const r = timelineRow({ event: "review.posted", ticket: "w", proposal: "01P", verdict: "changes", edited: true, via: "viewer", review: url });
+  assert.equal(r.title, "review posted · changes requested");
+  assert.equal(r.detail, "by you, as regisseur · edited");
+  assert.equal(r.url, url);
+  const plain = timelineRow({ event: "review.posted", verdict: "approve", edited: false, review: "javascript:alert(1)" });
+  assert.deepEqual([plain.title, plain.detail, plain.url], ["review posted · approve", "by you, as regisseur", undefined]);
+});

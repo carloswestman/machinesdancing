@@ -28,7 +28,8 @@ passes `regisseur check` as it is, and a test keeps it so. Then, once:
    ```
 
    Install it on the work repo, the instance repo and the repos the roles work on. Its tokens are
-   narrowed per repo: write on the work repo, read elsewhere.
+   narrowed per repo: write on the work repo, read elsewhere. (To post the lead's reviews from the
+   web app, add *Pull requests: Read and write* to it later: see `post_reviews`, below.)
 4. **The instance.** `scripts/new-instance` made it, with the `[regisseur]` section (the work repo,
    regisseur's App, `max_agents`) and the channels with `system` already in it; the template's
    README says what each file is and what to change first. `task`, `ready-for-review`, `not-ready`,
@@ -296,6 +297,13 @@ tokens = 5_000_000    # input, output and cache writes, as Claude Code reports t
 `max_agents` is how many µVMs regisseur keeps running at once, blocked ones included. Parked ones
 ([below](#parking)) don't count. Queued tickets wait for a slot, oldest first, after any agent
 waiting to be woken.
+
+`post_reviews = true` in `[regisseur]` (default off) turns on **Post** in the web app: the lead's
+proposed review is posted on GitHub as regisseur's App, after your click
+([why](../design/lead-assists.md#3-posting-a-review-through-regisseur)). regisseur's App needs
+**Pull requests: Read and write**, which you add on GitHub (the App's settings, *Permissions*, then
+accept the change on each installation); the `--permissions contents=write,pull_requests=read` above
+is enough only while the setting is off. `regisseur check` says whether it is on.
 
 ## Parking
 

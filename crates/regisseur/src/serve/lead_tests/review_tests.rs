@@ -1,0 +1,303 @@
+//! `post-review`: the lead's proposed review, posted by regisseur's App
+//! when the human says so (docs/design/lead-assists.md#3).
+
+use super::parking_tests::{PR, events};
+use super::*;
+
+const POLICY: &str = "\n[[regisseur.rules]]\non = \"review.submitted\"\ndo = \"send-review\"\n";
+const HEAD: &str = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
+const PROPOSAL: &str = "01P00000000000000000000001";
+
+impl Lab {
+    /// A worker in review, at `HEAD`, and a lead's accepted proposal in mime's record.
+    async fn proposed(&mut self, body: Value) -> String {
+        let vm = self.in_review().await;
+        self.r.gh.fake.as_mut().unwrap().pulls[0].head = HEAD.into();
+        self.r.gh.fake.as_mut().unwrap().reviews.clear();
+        self.propose_review("lead:vlead", "propose-review", "accepted", body);
+        self.r
+            .instance
+            .as_mut()
+            .unwrap()
+            .regisseur
+            .as_mut()
+            .unwrap()
+            .post_reviews = true;
+        vm
+    }
+
+    fn propose_review(&self, from: &str, ty: &str, outcome: &str, body: Value) {
+        let m = json!({"id": PROPOSAL, "from": from, "to": "room:ticket:lead-1", "type": ty,
+            "outcome": outcome, "body": body});
+        std::fs::write(self.dir.join("fake/log-lead"), format!("{m}\n")).unwrap();
+    }
+
+    async fn post(&mut self, verdict: &str, text: &str) -> Value {
+        self.r
+            .ask(
+                &json!({"op": "post-review", "via": "viewer", "ticket": "w-1",
+                "proposal": PROPOSAL, "verdict": verdict, "text": text}),
+            )
+            .await
+    }
+
+    fn posted(&self) -> Vec<(String, Value)> {
+        self.r.gh.fake.as_ref().unwrap().posted.clone()
+    }
+}
+
+fn body(extra: Value) -> Value {
+    let mut b = json!({"pull_request": PR, "commit": &HEAD[..12], "verdict": "changes",
+        "text": "Fix the thing."});
+    for (k, v) in extra.as_object().unwrap() {
+        if v.is_null() {
+            b.as_object_mut().unwrap().remove(k);
+        } else {
+            b[k] = v.clone();
+        }
+    }
+    b
+}
+
+async fn refused(lab: &mut Lab, why: &str) {
+    let a = lab.post("changes", "Fix the thing.").await;
+    assert_eq!(a["ok"], false, "{a}");
+    let e = a["error"].as_str().unwrap();
+    assert!(e.contains(why), "{e:?} should say {why:?}");
+    assert!(lab.posted().is_empty(), "nothing was posted");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_review_is_posted_with_the_apps_token_as_the_human_chose_it() {
+    let mut lab = Lab::with("post-ok", 60, false, POLICY, 3).await;
+    lab.proposed(body(json!({}))).await;
+    let mut rx = lab.r.events.subscribe();
+    let a = lab.post("changes", "Fix the thing.").await;
+    assert_eq!(a["ok"], true, "{a}");
+    let posted = lab.posted();
+    assert_eq!(posted.len(), 1);
+    assert_eq!(posted[0].0, "/repos/o/r/pulls/1/reviews");
+    assert_eq!(
+        posted[0].1,
+        json!({"commit_id": HEAD, "event": "REQUEST_CHANGES", "body": "Fix the thing."})
+    );
+    let e = events(&mut rx);
+    let e = e
+        .iter()
+        .find(|e| e["event"] == "review.posted")
+        .expect("review.posted");
+    assert_eq!(e["ticket"], "w-1");
+    assert_eq!(e["proposal"], PROPOSAL);
+    assert_eq!(e["verdict"], "changes");
+    assert_eq!(e["edited"], false);
+    assert_eq!(e["via"], "viewer");
+
+    // Edited text, and another verdict, are said so; approve and comment map too.
+    let a = lab.post("approve", "Looks right.").await;
+    assert_eq!(a["ok"], true, "{a}");
+    let a = lab.post("comment", "Fix the thing.").await;
+    assert_eq!(a["ok"], true, "{a}");
+    let events = events(&mut rx);
+    let edited: Vec<_> = events.iter().map(|e| e["edited"].clone()).collect();
+    assert_eq!(edited, [json!(true), json!(true)]);
+    let kinds: Vec<_> = lab.posted().iter().map(|p| p.1["event"].clone()).collect();
+    assert_eq!(kinds, ["REQUEST_CHANGES", "APPROVE", "COMMENT"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_posted_review_reaches_the_worker_through_send_review() {
+    let mut lab = Lab::with("post-send", 60, false, POLICY, 3).await;
+    let vm = lab.proposed(body(json!({}))).await;
+    assert_eq!(lab.post("changes", "Fix the thing.").await["ok"], true);
+    // What the next poll reads: the review, by the App's bot, not a person.
+    let reviews = lab.r.gh.reviews("o/r", 1).await.unwrap();
+    assert_eq!(reviews[0].author, "app[bot]");
+    lab.r.reviews.insert("w-1".into(), reviews);
+    lab.r.rules().await;
+    let sent = lab.sent("review");
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].0, vm);
+    assert_eq!(sent[0].2["state"], "changes-requested");
+    assert_eq!(sent[0].2["by"], "app[bot]");
+    assert_eq!(lab.state("w-1"), State::InFlight);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_is_refused_unless_the_instance_turns_it_on() {
+    let mut lab = Lab::with("post-off", 60, false, POLICY, 3).await;
+    lab.proposed(body(json!({}))).await;
+    lab.r
+        .instance
+        .as_mut()
+        .unwrap()
+        .regisseur
+        .as_mut()
+        .unwrap()
+        .post_reviews = false;
+    refused(&mut lab, "post_reviews").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_is_refused_for_a_proposal_that_isnt_an_accepted_one_from_an_agent_here() {
+    let mut lab = Lab::with("post-proposal", 60, false, POLICY, 3).await;
+    lab.proposed(body(json!({}))).await;
+    // Not in the record at all.
+    let a = lab
+        .r
+        .ask(
+            &json!({"op": "post-review", "via": "viewer", "ticket": "w-1",
+            "proposal": "01P00000000000000000000009", "verdict": "changes", "text": "x"}),
+        )
+        .await;
+    assert!(a["error"].as_str().unwrap().contains("no message"), "{a}");
+    for (from, ty, outcome) in [
+        ("lead:vlead", "reply", "accepted"),
+        ("lead:vlead", "propose-review", "refused"),
+        ("human", "propose-review", "accepted"),
+        ("stranger:v9", "propose-review", "accepted"),
+    ] {
+        lab.propose_review(from, ty, outcome, body(json!({})));
+        refused(&mut lab, "isn't an accepted propose-review").await;
+    }
+    // Of another pull request.
+    lab.propose_review(
+        "lead:vlead",
+        "propose-review",
+        "accepted",
+        body(json!({"pull_request": "https://github.com/o/r/pull/2"})),
+    );
+    refused(&mut lab, "another pull request").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_is_refused_when_the_ticket_isnt_in_review() {
+    let mut lab = Lab::with("post-state", 60, false, POLICY, 3).await;
+    lab.proposed(body(json!({}))).await;
+    let a = lab
+        .r
+        .ask(
+            &json!({"op": "post-review", "via": "viewer", "ticket": "nope",
+            "proposal": PROPOSAL, "verdict": "changes", "text": "x"}),
+        )
+        .await;
+    assert!(a["error"].as_str().unwrap().contains("no ticket"), "{a}");
+    let mut t = lab.r.tickets["w-1"].as_ref().unwrap().clone();
+    t.state = State::InFlight;
+    lab.r.tickets.insert("w-1".into(), Ok(t));
+    refused(&mut lab, "not in review").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_is_refused_without_a_commit_or_when_the_head_moved() {
+    let mut lab = Lab::with("post-head", 60, false, POLICY, 3).await;
+    lab.proposed(body(json!({"commit": null}))).await;
+    refused(&mut lab, "names no commit").await;
+    lab.propose_review(
+        "lead:vlead",
+        "propose-review",
+        "accepted",
+        body(json!({"commit": "1234567"})),
+    );
+    refused(&mut lab, "moved on").await;
+    // The full SHA, and a short one in capitals, are the head.
+    lab.propose_review(
+        "lead:vlead",
+        "propose-review",
+        "accepted",
+        body(json!({"commit": HEAD})),
+    );
+    assert_eq!(lab.post("changes", "x").await["ok"], true);
+    lab.propose_review(
+        "lead:vlead",
+        "propose-review",
+        "accepted",
+        body(json!({"commit": HEAD[..7].to_uppercase()})),
+    );
+    assert_eq!(lab.post("changes", "x").await["ok"], true);
+    // A closed pull request.
+    lab.r.gh.fake.as_mut().unwrap().pulls[0].open = false;
+    let n = lab.posted().len();
+    let a = lab.post("changes", "x").await;
+    assert!(a["error"].as_str().unwrap().contains("closed"), "{a}");
+    assert_eq!(lab.posted().len(), n);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_is_refused_for_a_bad_verdict_or_text() {
+    let mut lab = Lab::with("post-text", 60, false, POLICY, 3).await;
+    lab.proposed(body(json!({}))).await;
+    for (verdict, text, why) in [
+        ("merge", "x", "approve, changes or comment"),
+        ("changes", "", "empty"),
+        ("changes", "  \n", "empty"),
+    ] {
+        let a = lab.post(verdict, text).await;
+        assert!(a["error"].as_str().unwrap().contains(why), "{a}");
+    }
+    let big = "x".repeat(64 * 1024 + 1);
+    let a = lab.post("changes", &big).await;
+    assert!(a["error"].as_str().unwrap().contains("64 KiB"), "{a}");
+    // 64 KiB exactly is fine.
+    let ok = "x".repeat(64 * 1024);
+    assert_eq!(lab.post("changes", &ok).await["ok"], true);
+    assert_eq!(lab.posted().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn githubs_refusal_comes_back_in_its_words_and_nothing_is_recorded() {
+    let mut lab = Lab::with("post-gh", 60, false, POLICY, 3).await;
+    lab.proposed(body(json!({}))).await;
+    let mut rx = lab.r.events.subscribe();
+    lab.r.gh.fake.as_mut().unwrap().post_error =
+        Some("GitHub refused the review (422): Unprocessable Entity".into());
+    let a = lab.post("changes", "x").await;
+    assert_eq!(a["ok"], false);
+    assert!(
+        a["error"]
+            .as_str()
+            .unwrap()
+            .contains("Unprocessable Entity"),
+        "{a}"
+    );
+    assert!(
+        events(&mut rx)
+            .iter()
+            .all(|e| e["event"] != "review.posted")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_viewer_socket_posts() {
+    let mut lab = Lab::with("post-via", 60, false, POLICY, 3).await;
+    lab.proposed(body(json!({}))).await;
+    let a = lab
+        .r
+        .ask(
+            &json!({"op": "post-review", "ticket": "w-1", "proposal": PROPOSAL,
+            "verdict": "changes", "text": "x"}),
+        )
+        .await;
+    assert!(
+        a["error"].as_str().unwrap().contains("viewer socket only"),
+        "{a}"
+    );
+    assert!(lab.posted().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn its_token_is_minted_for_the_repo_with_pull_requests_write_only() {
+    let lab = Lab::with("post-token", 60, false, POLICY, 3).await;
+    let t = lab
+        .r
+        .home()
+        .github_review_token("app", "o/r")
+        .await
+        .unwrap();
+    assert_eq!(t, "tok");
+    assert!(
+        lab.fake("token.log").contains("--reviews app o/r"),
+        "{}",
+        lab.fake("token.log")
+    );
+    assert_eq!(lab.r.described.as_ref().unwrap()["post_reviews"], false);
+}

@@ -656,6 +656,17 @@ fn ready_of(m: &Value) -> Option<Ready> {
 
 /// The work repo's URL as the tickets' file URLs (a task's ref, `ls`'s `work`) are built from it:
 /// `https://github.com/OWNER/REPO` with no `.git` or trailing slash.
+/// The largest review the web app may post, in bytes.
+const REVIEW_LIMIT: usize = 64 * 1024;
+
+/// OWNER/REPO and the number of a pull request's URL.
+fn pull_of(url: &str) -> Option<(String, u64)> {
+    let rest = url.strip_prefix("https://github.com/")?;
+    let (repo, n) = rest.split_once("/pull/")?;
+    crate::is_repo(repo).then_some(())?;
+    Some((repo.to_string(), n.parse().ok()?))
+}
+
 pub(crate) fn normal_work_url(work: &str) -> String {
     match github_repo(work) {
         Some(r) => format!("https://github.com/{r}"),
@@ -2307,10 +2318,138 @@ impl Regisseur {
             Some(op @ ("add-follower" | "remove-follower")) => {
                 self.follow_op(op == "add-follower", req).await
             }
+            Some("post-review") => match self.post_review(req).await {
+                Ok(()) => json!({"ok": true}),
+                Err(e) => json!({"ok": false, "error": e}),
+            },
             _ => {
-                json!({"ok": false, "error": "ops: ls, show, stop, write, queue, discard, add-follower, remove-follower"})
+                json!({"ok": false, "error": "ops: ls, show, stop, write, queue, discard, add-follower, remove-follower, post-review"})
             }
         }
+    }
+
+    /// `post-review` `{ticket, proposal, verdict, text}`, from the web app:
+    /// the lead's proposed review, as the human chose it, posted on the
+    /// ticket's pull request as regisseur's App. Refused, with the reason,
+    /// unless every check of docs/design/lead-assists.md#3 passes.
+    async fn post_review(&mut self, req: &Value) -> Result<(), String> {
+        if req["via"].as_str() != Some("viewer") {
+            return Err("post-review is for the viewer socket only".into());
+        }
+        let field = |k: &str| req[k].as_str().unwrap_or_default().to_string();
+        let (id, proposal, verdict, text) = (
+            field("ticket"),
+            field("proposal"),
+            field("verdict"),
+            field("text"),
+        );
+        if !self
+            .instance
+            .as_ref()
+            .is_some_and(|i| i.settings().post_reviews)
+        {
+            return Err(
+                "this instance doesn't post reviews: post_reviews isn't on in its [regisseur] section"
+                    .into(),
+            );
+        }
+        let event = match verdict.as_str() {
+            "approve" => "APPROVE",
+            "changes" => "REQUEST_CHANGES",
+            "comment" => "COMMENT",
+            v => {
+                return Err(format!(
+                    "the verdict is approve, changes or comment, not {v:?}"
+                ));
+            }
+        };
+        if text.trim().is_empty() {
+            return Err("the review's text is empty".into());
+        }
+        if text.len() > REVIEW_LIMIT {
+            return Err(format!(
+                "the review is {} bytes; GitHub's limit here is {} KiB",
+                text.len(),
+                REVIEW_LIMIT / 1024
+            ));
+        }
+        let t = match self.tickets.get(&id) {
+            Some(Ok(t)) => t.clone(),
+            _ => return Err(format!("no ticket {id}")),
+        };
+        if t.state != State::Review {
+            return Err(format!("{id} is {}, not in review", t.state));
+        }
+        let Some(pull_request) = t.pull_request.clone() else {
+            return Err(format!("{id} has no pull request"));
+        };
+        let Some((repo, number)) = pull_of(&pull_request) else {
+            return Err(format!(
+                "{id}'s pull request isn't a GitHub one: {pull_request}"
+            ));
+        };
+        let m = match self.home().message(&proposal).await {
+            Ok(Some(m)) => m,
+            Ok(None) => return Err(format!("no message {proposal} in mime's record")),
+            Err(e) => return Err(format!("reading mime's record: {e}")),
+        };
+        let (role, _) = m["from"]
+            .as_str()
+            .unwrap_or_default()
+            .split_once(':')
+            .unwrap_or_default();
+        if m["type"] != "propose-review"
+            || m["outcome"] != "accepted"
+            || !self
+                .instance
+                .as_ref()
+                .is_some_and(|i| i.roles.contains_key(role))
+        {
+            return Err(format!(
+                "{proposal} isn't an accepted propose-review from an agent of this instance"
+            ));
+        }
+        if m["body"]["pull_request"].as_str() != Some(pull_request.as_str()) {
+            return Err(format!(
+                "{proposal} is a review of another pull request than {id}'s ({pull_request})"
+            ));
+        }
+        let Some(commit) = m["body"]["commit"].as_str() else {
+            return Err("the proposal names no commit, so there is no head to check: post it on GitHub by hand".into());
+        };
+        let commit = commit.to_ascii_lowercase();
+        if !(7..=40).contains(&commit.len()) || !commit.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(format!("the proposal's commit isn't a SHA: {commit}"));
+        }
+        let pulls = self
+            .gh
+            .pulls_from(&repo, &format!("ticket/{id}"), true)
+            .await
+            .map_err(|e| format!("asking GitHub for the pull request's head: {e}"))?;
+        let Some(head) = pulls.iter().find(|p| p.url == pull_request) else {
+            return Err(format!("GitHub has no pull request {pull_request}"));
+        };
+        if !head.open {
+            return Err(format!("{pull_request} is closed"));
+        }
+        let head = head.head.to_ascii_lowercase();
+        if !head.starts_with(&commit) {
+            return Err(format!(
+                "the pull request has moved on since the review: it reviewed {commit}, the head is now {}",
+                &head[..head.len().min(12)]
+            ));
+        }
+        let url = self
+            .gh
+            .post_review(&repo, number, &head, event, &text)
+            .await?;
+        let edited = text != m["body"]["text"].as_str().unwrap_or_default()
+            || verdict != m["body"]["verdict"].as_str().unwrap_or_default();
+        self.event(json!({
+            "event": "review.posted", "ticket": id, "proposal": proposal, "verdict": verdict,
+            "edited": edited, "via": "viewer", "by": "human", "review": url,
+        }));
+        Ok(())
     }
 
     /// `add-follower` / `remove-follower` `{ticket, lead}`, from the web app: a lead ticket's

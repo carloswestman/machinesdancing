@@ -34,7 +34,7 @@ export function WriteError({ error }: { error: ApiError }) {
   );
 }
 
-function toError(e: unknown): ApiError {
+export function toError(e: unknown): ApiError {
   return e instanceof ApiError ? e : new ApiError(e instanceof Error ? e.message : String(e));
 }
 

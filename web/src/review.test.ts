@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { GITHUB_CHOICE, asReview, copyAndOpen, copyText, latestReview, reviewedCommit } from "./review.ts";
+import { GITHUB_CHOICE, asReview, copyAndOpen, copyText, latestReview, postedOf, postingFor, reviewedCommit } from "./review.ts";
 import type { Message, Ticket } from "./model.ts";
 
 const PR = "https://github.com/o/r/pull/3";
@@ -63,4 +63,39 @@ test("nothing to copy with fails, so the button says so", async () => {
 
 test("the message says which review to choose on GitHub", () => {
   assert.deepEqual(GITHUB_CHOICE, { approve: "Approve", changes: "Request changes", comment: "Comment" });
+});
+
+test("the commit is the proposal's, else the one the text names", () => {
+  const withCommit = { ...rev("1", "approve", "Looks fine."), body: { pull_request: PR, verdict: "approve", text: "Looks fine.", commit: "A1B2C3D" } };
+  assert.equal(asReview(withCommit)?.commit, "A1B2C3D");
+  assert.equal(asReview(withCommit)?.commitInProposal, true);
+  const named = asReview(rev("2", "approve", "Reviewed commit abc1234: fine"))!;
+  assert.deepEqual([named.commit, named.commitInProposal], ["abc1234", false]);
+  assert.equal(asReview({ ...withCommit, body: { ...withCommit.body, commit: "not-a-sha" } })?.commitInProposal, false);
+});
+
+test("review.posted events say which proposals were posted, with their verdict", () => {
+  const got = postedOf([
+    { event: "ticket.state" },
+    { event: "review.posted", at: "2026-12-04T11:00:00Z", ticket: "t1", proposal: "01P", verdict: "changes", edited: true, via: "viewer", review: "https://github.com/o/r/pull/3#pullrequestreview-5" },
+    { event: "review.posted", proposal: "01Q", verdict: "merge" },
+  ]);
+  assert.deepEqual(Object.keys(got), ["01P"]);
+  assert.deepEqual(got["01P"], { verdict: "changes", edited: true, at: "2026-12-04T11:00:00Z", url: "https://github.com/o/r/pull/3#pullrequestreview-5" });
+  assert.deepEqual(postedOf(undefined), {});
+});
+
+test("Post is offered on the latest proposal of a ticket in review, when enabled and not yet posted", async () => {
+  const calls: unknown[][] = [];
+  const p = { enabled: true, tickets: [ticket], posted: {}, post: async (...a: unknown[]) => void calls.push(a) } as never as Parameters<typeof postingFor>[2];
+  const first = asReview(rev("01", "changes", "first"))!;
+  const second = asReview(rev("02", "approve", "second"))!;
+  const log = [rev("01", "changes", "first"), rev("02", "approve", "second")];
+  assert.equal(postingFor(second, log, p).can, true);
+  assert.equal(postingFor(first, log, p).can, false, "replaced by a later proposal");
+  assert.equal(postingFor(second, log, { ...p, enabled: false }).can, false);
+  assert.equal(postingFor(second, log, { ...p, tickets: [{ ...ticket, state: "in-flight" }] }).can, false);
+  assert.equal(postingFor(second, log, { ...p, posted: { "02": { verdict: "approve", edited: false } } }).can, false);
+  await postingFor(second, log, p).post("comment", "x");
+  assert.deepEqual(calls, [["t1", "02", "comment", "x"]]);
 });

@@ -105,7 +105,7 @@ fn is_instance_route(segments: &[&str]) -> bool {
         | [
             "tickets",
             id,
-            "messages" | "events" | "queue" | "discard" | "follow" | "unfollow",
+            "messages" | "events" | "queue" | "discard" | "follow" | "unfollow" | "post-review",
         ] => valid_ticket(id),
         _ => false,
     }
@@ -157,6 +157,13 @@ async fn instance_route(
                 })
                 .await
             }
+            ["tickets", id, "post-review"] if valid_ticket(id) => {
+                let id = id.to_string();
+                write(app, inst, headers, body, move |inst, b: PostReviewBody| {
+                    post_review(inst, id, b)
+                })
+                .await
+            }
             _ => error_response(StatusCode::NOT_FOUND, "no such route"),
         };
     }
@@ -187,7 +194,11 @@ async fn instance_route(
         ["answer"]
         | ["note"]
         | ["stop"]
-        | ["tickets", _, "queue" | "discard" | "follow" | "unfollow"] => {
+        | [
+            "tickets",
+            _,
+            "queue" | "discard" | "follow" | "unfollow" | "post-review",
+        ] => {
             let mut r = error_response(StatusCode::METHOD_NOT_ALLOWED, "this is a POST");
             r.headers_mut()
                 .insert(header::ALLOW, HeaderValue::from_static("POST"));
@@ -477,10 +488,19 @@ pub fn room_waits(posts: &[Value], stands: impl Fn(&Value) -> bool) -> Option<Va
 /// worth the human's answer: the ticket whose pull request that is is still in `review`
 /// (`tickets` is regisseur's list; None when it isn't known, which leaves the ticket's state
 /// out), and no ready-for-review for that PR came after the proposal (`ready` is the id of the
-/// latest one recorded). Other asks always stand.
-pub fn review_stands(ask: &Value, tickets: Option<&[Value]>, ready: Option<&str>) -> bool {
+/// latest one recorded), and it hasn't been posted (`posted`: regisseur recorded a `review.posted`
+/// for it). Other asks always stand.
+pub fn review_stands(
+    ask: &Value,
+    tickets: Option<&[Value]>,
+    ready: Option<&str>,
+    posted: bool,
+) -> bool {
     if ask["type"] != "propose-review" {
         return true;
+    }
+    if posted {
+        return false;
     }
     let Some(pr) = ask["pull_request"].as_str() else {
         return true;
@@ -856,6 +876,40 @@ async fn follow(inst: &Instance, op: &'static str, id: String, b: LeadBody) -> R
             error_response(StatusCode::NOT_FOUND, &m)
         }
         Err(Error::Refused(m)) => refusal(m, StatusCode::CONFLICT),
+        Err(e) => tool_error(&inst.regisseur, e),
+    }
+}
+
+/// The body of `post-review`: the lead's proposal, and the review as the human
+/// has it now (the text and verdict may be edited).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PostReviewBody {
+    proposal: String,
+    verdict: String,
+    text: String,
+}
+
+/// `POST /api/tickets/:id/post-review` `{proposal, verdict, text}`: regisseur's
+/// viewer op of the same name, which decides whether the review is posted, as
+/// its App, and says why not if it isn't: that reason is what the page shows.
+async fn post_review(inst: &Instance, id: String, b: PostReviewBody) -> Resp {
+    if !sse::valid_id(&b.proposal) {
+        return error_response(StatusCode::BAD_REQUEST, "proposal isn't a message id");
+    }
+    match inst
+        .regisseur
+        .call(
+            &json!({"op": "post-review", "ticket": id, "proposal": b.proposal,
+            "verdict": b.verdict, "text": b.text}),
+        )
+        .await
+    {
+        Ok(_) => json_response(
+            StatusCode::OK,
+            &json!({"ticket": id, "proposal": b.proposal, "verdict": b.verdict}),
+        ),
+        Err(Error::Refused(m)) => refusal(m, StatusCode::UNPROCESSABLE_ENTITY),
         Err(e) => tool_error(&inst.regisseur, e),
     }
 }
