@@ -50,11 +50,16 @@ pub async fn route(
         return assets::serve(app, path);
     }
     let query = query(uri);
-    let segments: Vec<&str> = path
+    // Each segment percent-decoded: the page encodes what it puts in a path
+    // (a room's name, `ticket:fix-login`, comes as `ticket%3Afix-login`).
+    // Split first, so an encoded `/` stays inside its segment.
+    let decoded: Vec<String> = path
         .strip_prefix("/api/")
         .unwrap_or_default()
         .split('/')
+        .map(percent_decode)
         .collect();
+    let segments: Vec<&str> = decoded.iter().map(String::as_str).collect();
     let mut r = match segments.as_slice() {
         ["session"] if method == Method::GET => session(app),
         ["instances"] if method == Method::GET => json_response(
@@ -1566,4 +1571,37 @@ async fn history(app: &App, inst: &Instance, query: &[(String, String)]) -> Resp
             "truncated": reg_cut || mim_cut, "lines": lines, "barre": barre,
         }),
     )
+}
+
+/// `s` with each `%XX` replaced by its byte, if the result is UTF-8; `s` as
+/// it is otherwise (the route's own checks then refuse it).
+pub fn percent_decode(s: &str) -> String {
+    if !s.contains('%') {
+        return s.to_string();
+    }
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%'
+            && i + 2 < b.len()
+            && let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2]))
+        {
+            out.push(h << 4 | l);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| s.to_string())
+}
+
+fn hex(c: u8) -> Option<u8> {
+    match c {
+        b'0'..=b'9' => Some(c - b'0'),
+        b'a'..=b'f' => Some(c - b'a' + 10),
+        b'A'..=b'F' => Some(c - b'A' + 10),
+        _ => None,
+    }
 }

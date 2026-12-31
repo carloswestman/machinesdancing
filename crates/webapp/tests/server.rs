@@ -2872,6 +2872,34 @@ async fn a_post_to_a_room_goes_through_the_viewer_as_the_human() {
     );
 }
 
+/// The page encodes a room's name in the path (`encodeURIComponent`), so the
+/// `:` comes as `%3A`: both routes take it as the name.
+#[tokio::test]
+async fn a_rooms_name_encoded_as_the_page_sends_it_works() {
+    let s = start("room-encoded", &[]).await;
+    let sent = roomy(&s, json!({"ok": true, "id": "P1"}));
+    let r = s.get("/api/rooms/ticket%3At1/messages", &[]).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["room"], "ticket:t1");
+    let t = s.token().await;
+    let own = s.own();
+    let r = s
+        .post(
+            "/api/rooms/ticket%3At1/messages",
+            r#"{"type":"answer","text":"Yes"}"#,
+            Some(&t),
+            Some(&own),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(sent.lock().unwrap()[0]["to"], "room:ticket:t1");
+    // An encoded slash stays in its segment, and is refused as a name.
+    assert_eq!(
+        s.get("/api/rooms/ticket%2Ft1/messages", &[]).await.status,
+        400
+    );
+}
+
 #[tokio::test]
 async fn a_post_to_a_room_needs_the_token_and_the_apps_origin() {
     let s = start("room-post-guard", &[]).await;
