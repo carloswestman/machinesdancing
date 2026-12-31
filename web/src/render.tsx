@@ -3,7 +3,7 @@ import { WatchedNow } from "./components/ui.tsx";
 import { renderToString } from "react-dom/server";
 import { Charts, Now } from "./components/Dashboard.tsx";
 import type { Metrics } from "./metrics.ts";
-import { TicketActions, TicketAgents } from "./components/TicketView.tsx";
+import { TicketActions, TicketAgents } from "./components/TicketFacts.tsx";
 import { Finished, Slots, Tickets, TicketsPage } from "./components/Tickets.tsx";
 import { AgentRow, type RowData } from "./components/AgentRow.tsx";
 import { Chat } from "./components/Chat.tsx";
@@ -70,7 +70,7 @@ export function render(which: "tickets" | "down" | "chat" | "answerable" | "stop
     case "agents":
       return renderToString(<TicketAgents ticket={data as Ticket} />);
     case "ticketspage":
-      return renderToString(<TicketsPage state={{ data: data as TicketList, loading: false }} now={Date.now()} />);
+      return renderToString(<TicketsPage state={{ data: data as TicketList, loading: false }} />);
     case "slots":
       return renderToString(<Slots list={data as TicketList} />);
     case "picker": {

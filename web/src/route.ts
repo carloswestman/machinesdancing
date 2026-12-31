@@ -71,8 +71,9 @@ export function switchPath(from: Route, name: string): string {
   return pagePath(page, name);
 }
 
-/** Where a page that is gone goes: the Lead tab's address is the Messages console's. */
+/** Where a page that is gone goes: the Lead tab's address is the Messages console's, and a ticket's page is its conversation. */
 export function redirectOf(r: Route): string | undefined {
+  if (r.page === "ticket") return `/messages/${encodeURIComponent(r.id)}`;
   return r.page === "lead" ? "/messages" : undefined;
 }
 

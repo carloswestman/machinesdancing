@@ -245,11 +245,11 @@ export function Waiting({ items }: { items: Waiting[] }) {
             <li key={w.question} className="panel glow flex flex-wrap items-center justify-between gap-2 p-3" style={{ ["--glow" as string]: "var(--c-human)" }}>
               <div className="min-w-0">
                 <a
-                  href={pageHref(`/tickets/${encodeURIComponent(w.ticket)}`)}
+                  href={pageHref(`/messages/${encodeURIComponent(w.ticket)}`)}
                   onClick={(e) => {
                     if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
                     e.preventDefault();
-                    go(`/tickets/${encodeURIComponent(w.ticket)}`);
+                    go(`/messages/${encodeURIComponent(w.ticket)}`);
                   }}
                   className="font-mono text-sm font-semibold"
                 >

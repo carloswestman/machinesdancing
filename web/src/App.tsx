@@ -8,7 +8,6 @@ import { pagePath, setInstance } from "./instance.ts";
 import { useRoute, go, pageHref, redirectOf, replace, switchPath, withInstance, type Route } from "./route.ts";
 import { Picker } from "./components/Picker.tsx";
 import { Slots, TicketsPage } from "./components/Tickets.tsx";
-import { TicketView } from "./components/TicketView.tsx";
 import { MessagesPage } from "./components/Messages.tsx";
 import { hasLeadTab } from "./lead.ts";
 import { Health, LiveStatus } from "./components/LiveStatus.tsx";
@@ -74,7 +73,6 @@ function InstancePage({ name, names, route }: { name: string; names: string[]; r
   useEffect(() => {
     if (moved) replace(pagePath(moved, name) + location.search);
   }, [moved, name]);
-  const now = useNow(1000);
   const wall = useNow(30_000);
   // The moment watched: the replay's or the time bar's, else the wall clock; to the half minute, so times redraw calmly.
   const watched = Math.floor((live.past ? live.time?.state.at ?? live.graph.now() : wall) / 30_000) * 30_000;
@@ -134,9 +132,7 @@ function InstancePage({ name, names, route }: { name: string; names: string[]; r
         ))}
       </nav>
       <main>
-        {route.page === "ticket" ? (
-          <TicketView id={route.id} live={live} choices={list.data?.choices} cap={list.data?.slots?.max} hosts={list.data?.slots?.hosts?.length} tickets={list.data?.tickets} />
-        ) : route.page === "dashboard" ? (
+        {route.page === "ticket" ? null : route.page === "dashboard" ? (
           <div className="space-y-6">
             <Now list={list.data} />
             <OverTime />
@@ -148,7 +144,7 @@ function InstancePage({ name, names, route }: { name: string; names: string[]; r
         ) : route.page === "home" ? (
           <GraphPage live={live} list={list} />
         ) : (
-          <TicketsPage state={list} now={now} />
+          <TicketsPage state={list} />
         )}
       </main>
     </div>

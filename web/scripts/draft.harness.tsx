@@ -1,7 +1,7 @@
 // What scripts/draft.test.ts builds: the draft's reading view, the form and the draft card in a DOM.
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { TicketActions } from "../src/components/TicketView.tsx";
+import { TicketActions } from "../src/components/TicketFacts.tsx";
 import { TicketForm } from "../src/components/NewTicket.tsx";
 import { DraftCard } from "../src/components/Tickets.tsx";
 

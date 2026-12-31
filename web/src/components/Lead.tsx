@@ -82,11 +82,11 @@ export function LeadDrafts({ drafts, messages = [] }: { drafts: Ticket[]; slots?
             <li key={d.ticket} className="panel min-w-0 p-3 text-sm [overflow-wrap:anywhere]">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <a
-                  href={pageHref(`/tickets/${encodeURIComponent(d.ticket)}`)}
+                  href={pageHref(`/messages/${encodeURIComponent(d.ticket)}`)}
                   onClick={(e) => {
                     if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
                     e.preventDefault();
-                    go(`/tickets/${encodeURIComponent(d.ticket)}`);
+                    go(`/messages/${encodeURIComponent(d.ticket)}`);
                   }}
                 >
                   {d.title || d.ticket}
@@ -112,11 +112,11 @@ function ReviewLine({ ticket, messages }: { ticket: Ticket; messages: Message[] 
       <span className="text-muted">review proposed</span>
       <VerdictChip verdict={r.verdict} />
       <a
-        href={pageHref(`/tickets/${encodeURIComponent(ticket.ticket)}`)}
+        href={pageHref(`/messages/${encodeURIComponent(ticket.ticket)}`)}
         onClick={(e) => {
           if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
           e.preventDefault();
-          go(`/tickets/${encodeURIComponent(ticket.ticket)}`);
+          go(`/messages/${encodeURIComponent(ticket.ticket)}`);
         }}
       >
         read it and open the pull request

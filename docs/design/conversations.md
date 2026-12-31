@@ -109,3 +109,21 @@ Then [lead-assists.md](lead-assists.md)'s A3 adds Post to the proposed review's 
   box when it may post a note.
 - The list says for what a conversation waits (`waitFor` in web/src/rooms.ts): "question", "review to post"
   (an agent's wait on a pull request review outside a room: "review").
+
+## Built (C3)
+
+- Tickets is the board (`Tickets` in web/src/components/Tickets.tsx; the grouping is `board` in web/src/board.ts):
+  Drafts (who proposed each; Queue, Edit, Discard), Queued (numbered in the regisseur's queue order, a ticket it
+  doesn't list last; each says why it waits, as "waiting for a slot"), Running and in review (one line: title,
+  state, the agent's state, the pull request; the line opens the conversation), Finished and New ticket as before.
+  Leads aren't lines: "N leads running" links to Messages. "Waiting for you" is gone from the page.
+- `/i/<inst>/tickets/<id>` redirects (`redirectOf` in web/src/route.ts, replacing the address) to
+  `/i/<inst>/messages/<id>`, search kept (`?edit`). Links in the app (the Graph's "Open ticket", the board, a
+  draft's "on <lead>", the Dashboard, Lead drafts) point to the conversation. A ticket with no room that isn't a
+  lead (a draft, a queued ticket) opens as a conversation too (`ticketConversation`); an id nobody has says
+  "No such ticket".
+- The ticket page's component (`TicketView`) is gone; `TicketActions` and `TicketAgents` live in
+  components/TicketFacts.tsx and the conversation shows them. The conversation's header gains the "waiting for a
+  slot" reason the ticket page had.
+- The header's members line (`membersLine` in web/src/rooms.ts): each member of the room from `/api/rooms`
+  by its role, "you" for the human, "(reads)" for one that can't post: "worker · you · lead (reads)". No room, no line.

@@ -141,3 +141,11 @@ test("a proposed review waits only while the ticket of its pull request is in re
   assert.equal(standing({ message: "01J", type: "propose-review" }, []) !== undefined, true);
   assert.equal(standing(null, []), undefined);
 });
+
+test("the members line says each member's role, you for the human, and (reads) for one that can't post", async () => {
+  const { membersLine } = await import("./rooms.ts");
+  const room = { name: "ticket:t1", members: { "worker:ab12": { post: ["question"] }, human: { post: ["answer", "note"] }, "lead:cd34": { read: true, post: [] } } };
+  assert.equal(membersLine(room), "worker · you · lead (reads)");
+  assert.equal(membersLine({ name: "ticket:t2", members: {} }), undefined);
+  assert.equal(membersLine({ name: "ticket:t3" }), undefined);
+});

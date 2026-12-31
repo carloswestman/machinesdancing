@@ -46,7 +46,7 @@ test("tickets show state, agent, turns, tokens and pull request; a question wait
     ],
     slots: { max: 2, used: 1 },
   });
-  assert.ok(html.indexOf("asks") < html.indexOf("quiet"));
+  assert.ok(html.indexOf("quiet") < html.indexOf("asks"), "the queue is above what runs");
   for (const s of ["question waiting", "turns", "1,234", "5,000", 'href="https://github.com/o/r/pull/3"']) assert.ok(html.includes(s), s);
   assert.ok(!html.includes('href="javascript:'));
   assert.ok(!html.includes("<img") && !html.includes("<script"), "agent text is escaped");
@@ -99,7 +99,7 @@ test("a draft's ticket view has Queue, Edit and Discard and no Stop; a queued ti
 test("the questions waiting say how long, and open their ticket", () => {
   const html = render("waiting", [{ ticket: "t1", title: hostile, agent: "worker vm1", question: "Q", kind: "question", waited: 5 * 60_000 }]);
   assert.match(html, /waiting 5m/);
-  assert.ok(html.includes('href="/tickets/t1"'));
+  assert.ok(html.includes('href="/messages/t1"'));
   assert.ok(!html.includes("<img"));
   assert.match(render("waiting", []), /Nothing is waiting for you\./);
 });
@@ -358,7 +358,7 @@ test("a ticket with no agent shows no Agents section, and a ticket page has no E
   assert.match(html, /Agents/);
   assert.doesNotMatch(html, /role="tab"|Events/);
   const { readFile } = await import("node:fs/promises");
-  const src = await readFile(new URL("../src/components/TicketView.tsx", import.meta.url), "utf8");
+  const src = await readFile(new URL("../src/components/TicketFacts.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(src, /Tabs\.|value="events"|\n\s*Events\n|No agent is running for it/);
 });
 

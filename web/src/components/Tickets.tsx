@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { prLabel, plural, utc } from "../metrics.ts";
-import { slotCount, waitReason, agentStatus, parkedOf, wakeFailingOf, attention, isDraft, proposedBy, splitTickets, waiting, ApiError, type Agent, type Ticket, type TicketList } from "../model.ts";
+import { slotCount, waitReason, agentStatus, parkedOf, wakeFailingOf, attention, proposedBy, ApiError, type Agent, type Ticket, type TicketList } from "../model.ts";
 import type { Loaded } from "../hooks.ts";
 import { Badge, Link, MEANING, Moment, Notice, cn } from "./ui.tsx";
 import { inline } from "../markdown.tsx";
@@ -11,7 +11,8 @@ import { firstLines } from "../text.ts";
 import { roleChoices } from "../ticketForm.ts";
 import * as write from "../write.ts";
 import { TicketForm, keptFields } from "./NewTicket.tsx";
-import { Waiting, WriteError } from "./Actions.tsx";
+import { WriteError } from "./Actions.tsx";
+import { board, leadsWord } from "../board.ts";
 
 function Meter({ label, used, max }: { label: string; used: number; max?: number | null }) {
   const over = max ? used / max : 0;
@@ -66,11 +67,11 @@ export function TicketCard({ t, cap }: { t: Ticket; cap?: number | null }) {
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <a
-            href={pageHref(`/tickets/${encodeURIComponent(t.ticket)}`)}
+            href={pageHref(`/messages/${encodeURIComponent(t.ticket)}`)}
             onClick={(e) => {
               if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
               e.preventDefault();
-              go(`/tickets/${encodeURIComponent(t.ticket)}`);
+              go(`/messages/${encodeURIComponent(t.ticket)}`);
             }}
             className="font-mono text-sm font-semibold"
           >
@@ -104,7 +105,7 @@ function go_(id: string) {
   return (e: React.MouseEvent) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
     e.preventDefault();
-    go(`/tickets/${encodeURIComponent(id)}`);
+    go(`/messages/${encodeURIComponent(id)}`);
   };
 }
 
@@ -113,7 +114,7 @@ export function FinishedRow({ t, lead }: { t: Ticket; lead?: boolean }) {
   return (
     <li className="space-y-0.5 border-b border-line px-3 py-2 text-sm text-muted">
       <div className="flex items-baseline justify-between gap-3">
-        <a href={pageHref(`/tickets/${encodeURIComponent(t.ticket)}`)} onClick={go_(t.ticket)} className="min-w-0 break-all font-mono">
+        <a href={pageHref(`/messages/${encodeURIComponent(t.ticket)}`)} onClick={go_(t.ticket)} className="min-w-0 break-all font-mono">
           {t.ticket}
         </a>
         <span className="flex shrink-0 gap-1">
@@ -190,11 +191,11 @@ export function ProposedBy({ t }: { t: Ticket }) {
         <>
           {", on "}
           <a
-            href={pageHref(`/tickets/${encodeURIComponent(p.on)}`)}
+            href={pageHref(`/messages/${encodeURIComponent(p.on)}`)}
             onClick={(e) => {
               if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
               e.preventDefault();
-              go(`/tickets/${encodeURIComponent(p.on!)}`);
+              go(`/messages/${encodeURIComponent(p.on!)}`);
             }}
             className="font-mono"
           >
@@ -267,7 +268,7 @@ export function DraftCard({ t, edit }: { t: Ticket; edit: () => void }) {
     <li className="panel arrive min-w-0 space-y-2 p-3 [overflow-wrap:anywhere]">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
-          <a href={pageHref(`/tickets/${encodeURIComponent(t.ticket)}`)} onClick={go_(t.ticket)} className="font-mono text-sm font-semibold">
+          <a href={pageHref(`/messages/${encodeURIComponent(t.ticket)}`)} onClick={go_(t.ticket)} className="font-mono text-sm font-semibold">
             {t.ticket}
           </a>
           {t.title && <p className="text-sm">{t.title}</p>}
@@ -291,22 +292,74 @@ export function Drafts({ drafts }: { drafts: Ticket[] }) {
       </h3>
       <ul className="space-y-3">
         {drafts.map((t) => (
-          <DraftCard key={t.ticket} t={t} edit={() => go(`/tickets/${encodeURIComponent(t.ticket)}?edit`)} />
+          <DraftCard key={t.ticket} t={t} edit={() => go(`/messages/${encodeURIComponent(t.ticket)}?edit`)} />
         ))}
       </ul>
     </section>
   );
 }
 
-/** The tickets that aren't finished: the drafts first, then the rest. */
+/** A running or in-review ticket, one line: id, title, state, its agent's state, its pull request. The line opens the conversation. */
+export function RunningRow({ t, cap }: { t: Ticket; cap?: number | null }) {
+  const a = (t.agents ?? [])[0];
+  const kind = attention(t);
+  return (
+    <li className="border-b border-line px-3 py-2 text-sm">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <a href={pageHref(`/messages/${encodeURIComponent(t.ticket)}`)} onClick={go_(t.ticket)} className="min-w-0 [overflow-wrap:anywhere]">
+          <span className="font-mono font-semibold">{t.ticket}</span>
+          {t.title && <span className="ml-2">{t.title}</span>}
+        </a>
+        <span className="flex flex-wrap items-center gap-2">
+          {kind === "question" && <Badge kind="question" />}
+          <WaitReason t={t} cap={cap} />
+          <span className="chip">{t.error ? "invalid" : t.state ?? "unknown"}</span>
+        </span>
+      </div>
+      <p className="mt-0.5 flex flex-wrap items-center gap-x-3 text-xs text-muted">
+        {t.error ? <span>{t.error}</span> : a ? <AgentLine a={a} /> : <span>no agent</span>}
+        {t.pull_request && <Link href={t.pull_request}>{prLabel(t.pull_request)}</Link>}
+      </p>
+    </li>
+  );
+}
+
+function Group({ id, title, count, children }: { id: string; title: string; count: number; children: React.ReactNode }) {
+  if (count === 0) return null;
+  return (
+    <section aria-labelledby={id} className="min-w-0 space-y-2">
+      <h3 id={id} className="text-sm font-semibold text-muted">
+        {title} <span className="font-normal">({count})</span>
+      </h3>
+      {children}
+    </section>
+  );
+}
+
+/** The queued tickets, in the order they will start. When every slot is taken, each says it waits for one. */
+function QueuedRow({ t, n, cap }: { t: Ticket; n: number; cap?: number | null }) {
+  return (
+    <li className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-b border-line px-3 py-2 text-sm">
+      <a href={pageHref(`/messages/${encodeURIComponent(t.ticket)}`)} onClick={go_(t.ticket)} className="min-w-0 [overflow-wrap:anywhere]">
+        <span className="text-muted">{n}.</span> <span className="font-mono font-semibold">{t.ticket}</span>
+        {t.title && <span className="ml-2">{t.title}</span>}
+      </a>
+      <span className="flex items-center gap-2">
+        <WaitReason t={t} cap={cap} />
+        <span className="chip">queued</span>
+      </span>
+    </li>
+  );
+}
+
+/** The board: drafts, the queue, what runs, then the new-ticket form. Leads are conversations: a count linking to Messages. */
 export function Tickets({ state }: { state: Loaded<TicketList> }) {
   const { data, error, loading } = state;
   const [creating, setCreating] = useState(() => keptFields() !== undefined);
-  const all = splitTickets(data?.tickets ?? []).open;
-  const drafts = all.filter(isDraft);
-  const open = all.filter((t) => !isDraft(t));
+  const b = board(data?.tickets ?? [], data?.queue, data?.choices);
+  const cap = data?.slots?.max;
   return (
-    <section aria-labelledby="tickets-h" className="min-w-0 space-y-3">
+    <section aria-labelledby="tickets-h" className="min-w-0 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="tickets-h" className="text-lg font-semibold">
           Tickets
@@ -324,22 +377,52 @@ export function Tickets({ state }: { state: Loaded<TicketList> }) {
         </Notice>
       )}
       {loading && !data && <p className="text-muted">Loading…</p>}
-      <Drafts drafts={drafts} />
-      {data && open.length === 0 && drafts.length === 0 && <p className="text-muted">No open tickets.</p>}
-      <ul className="space-y-3">{open.map((t) => <TicketCard key={t.ticket} t={t} cap={data?.slots?.max} />)}</ul>
+      <Group id="drafts-h" title="Drafts" count={b.drafts.length}>
+        <ul className="space-y-3">
+          {b.drafts.map((t) => (
+            <DraftCard key={t.ticket} t={t} edit={() => go(`/messages/${encodeURIComponent(t.ticket)}?edit`)} />
+          ))}
+        </ul>
+      </Group>
+      <Group id="queued-h" title="Queued" count={b.queued.length}>
+        <ul aria-labelledby="queued-h">
+          {b.queued.map((t, i) => (
+            <QueuedRow key={t.ticket} t={t} n={i + 1} cap={cap} />
+          ))}
+        </ul>
+      </Group>
+      <Group id="running-h" title="Running and in review" count={b.running.length}>
+        <ul aria-labelledby="running-h">
+          {b.running.map((t) => (
+            <RunningRow key={t.ticket} t={t} cap={cap} />
+          ))}
+        </ul>
+      </Group>
+      {b.leads > 0 && (
+        <p className="text-sm">
+          <a
+            href={pageHref("/messages")}
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+              e.preventDefault();
+              go("/messages");
+            }}
+          >
+            {leadsWord(b.leads)}
+          </a>
+        </p>
+      )}
+      {data && b.drafts.length + b.queued.length + b.running.length === 0 && b.finished.length === 0 && b.leads === 0 && <p className="text-muted">No tickets.</p>}
     </section>
   );
 }
 
-/** The Tickets page: what waits for you, the open tickets, the finished ones. Not the feed: that is the Graph page's Activity. */
-export function TicketsPage({ state, now }: { state: Loaded<TicketList>; now: number }) {
+/** The Tickets page: the planning board, then the finished tickets. What waits for you is in Messages. */
+export function TicketsPage({ state }: { state: Loaded<TicketList> }) {
   return (
     <div className="space-y-6">
-      <Waiting items={waiting(state.data?.tickets ?? [], now)} />
-      <div className="space-y-6">
-        <Tickets state={state} />
-        <Finished tickets={splitTickets(state.data?.tickets ?? []).finished} choices={state.data?.choices} />
-      </div>
+      <Tickets state={state} />
+      <Finished tickets={board(state.data?.tickets ?? [], state.data?.queue, state.data?.choices).finished} choices={state.data?.choices} />
     </div>
   );
 }
