@@ -314,6 +314,27 @@ fn rooms(
             )
         });
     }
+    // A role that proposes tickets is in the room of each ticket it proposed,
+    // as `proposer`, while it runs.
+    let proposes = types_on(inst, role, |c| c.from == role).contains("propose-ticket");
+    let mut proposer = crate::rooms::Rights::default();
+    let mut any = false;
+    for t in inst.room_templates() {
+        any |= t.members.iter().any(|m| m.who == "proposer");
+        proposer.merge(crate::rooms::rights_of(t, &["proposer"]));
+    }
+    if proposes && any {
+        lines.push(if proposer.post.is_empty() {
+            "You read room:ticket:ID of each ticket you proposed, while it runs: you can't post \
+             there. Tell the human what you suggest."
+                .to_string()
+        } else {
+            format!(
+                "You are in room:ticket:ID of each ticket you proposed, while it runs: you may post {} there (`mime send TYPE --to room:ticket:ID`).",
+                join_types(&proposer.post)
+            )
+        });
+    }
     (lines, posts, hears)
 }
 

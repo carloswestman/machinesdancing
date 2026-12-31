@@ -518,3 +518,55 @@ fn a_read_only_agent_is_told_it_cant_post_in_its_own_room() {
         "{w}"
     );
 }
+
+#[test]
+fn a_proposing_role_is_told_about_the_rooms_of_the_tickets_it_proposed() {
+    let d = dir("rooms-proposer");
+    let base = without_human_channels();
+    // A template with a proposer that only reads: the worker proposes, the lead too.
+    let inst = instance(&d, "", "", &format!("{base}{ROOMS_PROPOSER}")).unwrap();
+    for role in ["worker", "lead"] {
+        let c = contract(&inst, role, &facts(role, &[]));
+        assert!(
+            c.contains("You read room:ticket:ID of each ticket you proposed, while it runs: you can't post there. Tell the human what you suggest."),
+            "{role}: {c}"
+        );
+    }
+    // With a post right, it says what it may post.
+    let ch = format!(
+        "{base}{}",
+        ROOMS_PROPOSER.replace("read = true", "post = [\"reply\"]")
+    );
+    let inst = instance(&dir("rooms-proposer-post"), "", "", &ch).unwrap();
+    let c = contract(&inst, "lead", &facts("lead", &[]));
+    assert!(
+        c.contains("you may post reply there (`mime send TYPE --to room:ticket:ID`)"),
+        "{c}"
+    );
+    // No proposer member, or a role that doesn't propose: no sentence.
+    let inst = instance(&dir("rooms-noproposer"), "", "", &format!("{base}{ROOMS}")).unwrap();
+    assert!(!contract(&inst, "lead", &facts("lead", &[])).contains("of each ticket you proposed"));
+    let ch = base.replace(
+        "types = [\"ready-for-review\", \"propose-ticket\"]",
+        "types = [\"ready-for-review\"]",
+    );
+    let inst = instance(
+        &dir("rooms-nopropose"),
+        "",
+        "",
+        &format!("{ch}{ROOMS_PROPOSER}"),
+    )
+    .unwrap();
+    assert!(
+        !contract(&inst, "worker", &facts("worker", &[])).contains("of each ticket you proposed")
+    );
+}
+
+const ROOMS_PROPOSER: &str = r#"
+[[mime.rooms]]
+for = ["worker"]
+members = [
+  { who = "agent", post = ["question"] },
+  { who = "proposer", read = true, wake = ["question"] },
+]
+"#;

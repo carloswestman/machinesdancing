@@ -61,7 +61,7 @@ impl Rights {
         self.read |= !self.post.is_empty();
     }
 
-    fn merge(&mut self, o: Rights) {
+    pub fn merge(&mut self, o: Rights) {
         self.post.extend(o.post);
         self.read |= o.read;
         self.wake.extend(o.wake);
