@@ -162,11 +162,14 @@ quality data, reports, and proposes a fix ticket when quality drops. That's step
 ## Step 1 in detail: reads and proposals
 
 Agents read production and propose work; nothing writes. Six parts, each a ticket or two, each
-useful alone. The first instance to use it moves an existing practice in (agents in terminal
+useful alone. Parts 1 and 5 are deferred: the first instance started with an empty backlog instead
+of moving its tickets in, so neither has a need yet. Each says what would bring it back. The first instance to use it moves an existing practice in (agents in terminal
 sessions, tickets as files in the code repos, runbooks next to the code) and has a recurring
 check to run.
 
 ### 1. Dependencies and priority on tickets
+
+**Deferred** until a backlog needs ordering that a human can't keep by queueing in order.
 
 Two optional fields in a ticket's front matter, in `types/ticket.json` and in `$defs/authored` (so
 `propose-ticket`, the web app's form and `write` take them):
@@ -255,6 +258,9 @@ allow = ["...", "status.internal.example:443@status-api"]
 
 ### 5. The work repo, readable by every agent
 
+**Deferred** until a worker needs another ticket or an investigation to do its own; until then the
+ticket's text carries what it needs.
+
 Workers get no token for the work repo, and can't: one GitHub token per VM, and a worker's must
 write its code repo. So the host copies it in. Before each turn, regisseur puts the work repo's
 `tickets/` and `investigations/`, at its current commit, into the VM at `~/work/` through
@@ -272,17 +278,16 @@ once](#actions-declared-once)).
 
 In order, each merged and deployed before the next depends on it:
 
-1. `after` and `priority` (regisseur, types, web app).
-2. The work repo copied into every VM.
-3. Static credentials (install script, `agent-credentials`, regisseur's checks, barre's CA).
-4. `delivers = "report"` and `report` (regisseur, types, web app).
-5. Schedules (regisseur, Instance tab).
+1. Static credentials (install script, `agent-credentials`, regisseur's checks, barre's CA).
+2. `delivers = "report"` and `report` (regisseur, types, web app).
+3. Schedules (regisseur, Instance tab).
+
+Parts 1 and 5, when their need shows, are a ticket each, in any order.
 
 **Milestone O1**, on a throwaway instance or a quiet one: a schedule makes a ticket at its time and
 a second pass makes nothing; a report role reads an endpoint through a static credential (its key
 never in the VM, its requests in barre's log), reports, proposes one draft, and ends; a run
-overlapping an open one is skipped; a ticket with `after` waits for its dependency and then
-starts; a missing credential refuses the load or the start with its reason.
+overlapping an open one is skipped; a missing credential refuses the load or the start with its reason.
 
 ## Where machinesdancing sits
 
