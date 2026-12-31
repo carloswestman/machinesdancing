@@ -72,7 +72,6 @@ export function TicketPage({ ticket, list, loading }: { ticket?: Ticket; list?: 
         </p>
         <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted" aria-label="Facts">
           {ticket.repo && <span>repo <span className="font-mono">{ticket.repo}</span></span>}
-          {ticket.role && <span>role {ticket.role}</span>}
           {by && (
             <span>
               proposed by <span className="font-mono">{by.by}</span>
