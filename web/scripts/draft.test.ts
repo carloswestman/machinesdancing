@@ -66,7 +66,7 @@ const type = async (text: string) => {
 };
 
 test("a draft's view shows the rendered text and no textarea until Edit", async () => {
-  const un = m.mount("view", { ticket: draft(), choices: undefined });
+  const un = m.mount("view", { ticket: draft() });
   assert.equal(area(), null);
   assert.ok(!document.body.textContent!.includes("# Plan"), "the heading marker is rendered away");
   assert.match(document.body.textContent!, /Plan/);
@@ -107,14 +107,14 @@ test("Ctrl+Enter and Cmd+Enter save as a draft", async () => {
 test("a draft card shows two lines of text and links to the view", () => {
   const un = m.mount("card", { t: draft({ text: "one\n\ntwo\nthree\nfour" }), edit() {} });
   assert.equal(document.querySelector("p.text-muted.line-clamp-2")?.textContent, "one\ntwo");
-  assert.equal(document.querySelector("a")?.getAttribute("href"), "/messages/d1");
+  assert.equal(document.querySelector("a")?.getAttribute("href"), "/tickets/d1");
   assert.ok(!document.querySelector("textarea"));
   un();
 });
 
 test("a wrapped numbered list is one ol with its numbers; a wrapped paragraph flows; the card shows inline Markdown", () => {
   const text = "Some wrapped\ntext here.\n\n1. first\n   wraps\n   - nested\n2. second\n3. third\n";
-  const un = m.mount("view", { ticket: draft({ text }), choices: undefined });
+  const un = m.mount("view", { ticket: draft({ text }) });
   assert.equal(document.querySelectorAll("ol").length, 1);
   assert.equal(document.querySelectorAll("ol > li").length, 3);
   assert.equal(document.querySelectorAll("ol ul li").length, 1);
@@ -124,4 +124,42 @@ test("a wrapped numbered list is one ol with its numbers; a wrapped paragraph fl
   assert.equal(document.querySelector("p.line-clamp-2 code")?.textContent, "lead");
   assert.equal(document.querySelector("p.line-clamp-2 strong")?.textContent, "now");
   un2();
+});
+
+test("a ticket page is one document: title, facts, actions, text; no timeline, agents or message box", () => {
+  const t = draft({ repo: "o/r", role: "worker", origin: "lead:vmL", origin_ticket: "lead-1" });
+  const un = m.mount("view", { ticket: t });
+  const body = document.body.textContent!;
+  assert.equal(document.querySelector("h2")?.textContent, "A draft");
+  assert.match(body, /← Tickets/);
+  assert.equal([...document.querySelectorAll("a")].find((a) => a.textContent === "← Tickets")?.getAttribute("href"), "/tickets");
+  assert.match(body, /repo o\/r/);
+  assert.match(body, /proposed by lead:vmL, on lead-1/);
+  assert.equal([...document.querySelectorAll("a")].find((a) => a.textContent === "lead-1")?.getAttribute("href"), "/messages/lead-1");
+  for (const w of ["Queue", "Edit", "Discard"]) assert.ok([...document.querySelectorAll("button")].some((b) => b.textContent === w), w);
+  assert.ok(!/Timeline|Agents|No messages/.test(body));
+  assert.ok(!document.querySelector("textarea"));
+  assert.ok(!document.querySelector(".text-muted .prose"), "the text is not muted");
+  un();
+});
+
+test("a queued ticket's page says its place and offers Stop, not Queue, Edit or Discard", () => {
+  const t = { ticket: "q2", title: "Second", state: "queued", role: "worker", text: undefined, work: "https://github.com/o/work" } as never;
+  const un = m.mount("view", { ticket: t, list: { tickets: [t], queue: ["q1", "q2"] } });
+  const body = document.body.textContent!;
+  assert.match(body, /2nd in the queue/);
+  const buttons = [...document.querySelectorAll("button")].map((b) => b.textContent);
+  assert.deepEqual(buttons, ["Stop this ticket"]);
+  assert.equal([...document.querySelectorAll("a")].find((a) => a.textContent === "the ticket's file")?.getAttribute("href"), "https://github.com/o/work/blob/HEAD/tickets/q2.md");
+  un();
+});
+
+test("?edit opens the page editing, in place, with the form's Save and Cancel", async () => {
+  dom.reconfigure({ url: "http://localhost/tickets/d1?edit" });
+  const un = m.mount("view", { ticket: draft() });
+  assert.ok(area(), "the form is open");
+  assert.match(document.body.textContent!, /← Tickets/);
+  assert.ok([...document.querySelectorAll("button")].some((b) => b.textContent === "Save as draft"));
+  un();
+  dom.reconfigure({ url: "http://localhost/tickets/d1" });
 });

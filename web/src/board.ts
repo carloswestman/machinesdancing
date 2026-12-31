@@ -2,6 +2,7 @@
 
 import { isDraft, isFinished, sortTickets, type Ticket, type TicketList } from "./model.ts";
 import { isLeadTicket } from "./lead.ts";
+import { roomOfTicket, type Room } from "./rooms.ts";
 
 export interface Board {
   /** Proposed or written, not yet queued. */
@@ -36,3 +37,39 @@ export function board(tickets: Ticket[], queue: TicketList["queue"], choices?: T
 
 /** "1 lead running", "3 leads running". */
 export const leadsWord = (n: number): string => `${n} lead${n === 1 ? "" : "s"} running`;
+
+/** Whether a ticket ever started: it has an agent, a room, or a record of turns or tokens (an agent worked on it). */
+export function started(t: Ticket, rooms?: Room[]): boolean {
+  return (t.agents?.length ?? 0) > 0 || !!t.turns || !!t.tokens || !!roomOfTicket(rooms, t.ticket);
+}
+
+/**
+ * Which page a ticket has (docs/design/conversations.md): a document in Tickets before it starts (a draft,
+ * a queued ticket, one finished without ever starting), a conversation in Messages from then on.
+ */
+export function pageFor(t: Ticket, rooms?: Room[]): "document" | "conversation" {
+  if (t.error) return "conversation";
+  if (t.state === "draft" || t.state === "queued") return "document";
+  if (isFinished(t)) return started(t, rooms) ? "conversation" : "document";
+  return "conversation";
+}
+
+/** The address of a ticket's page; every link to a ticket goes through it. `edit` opens a document editing. */
+export function ticketPath(t: Ticket | string, rooms?: Room[], opts?: { edit?: boolean }): string {
+  const id = typeof t === "string" ? t : t.ticket;
+  const doc = typeof t === "string" ? false : pageFor(t, rooms) === "document";
+  return `/${doc ? "tickets" : "messages"}/${encodeURIComponent(id)}${doc && opts?.edit ? "?edit" : ""}`;
+}
+
+/** "1st", "2nd", "3rd", "4th", "11th", "22nd". */
+export function ordinal(n: number): string {
+  const r = n % 100;
+  const suffix = r >= 11 && r <= 13 ? "th" : ({ 1: "st", 2: "nd", 3: "rd" } as Record<number, string>)[n % 10] ?? "th";
+  return `${n}${suffix}`;
+}
+
+/** A queued ticket's place in words ("2nd in the queue"), or undefined when `queue` doesn't list it. */
+export function queuePlace(ticket: string, queue?: string[]): string | undefined {
+  const i = (queue ?? []).indexOf(ticket);
+  return i < 0 ? undefined : `${ordinal(i + 1)} in the queue`;
+}

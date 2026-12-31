@@ -56,13 +56,26 @@ test("the console's address names a conversation, and the Lead tab's address red
   assert.equal(switchPath(parse("/i/a/messages/lead-1"), "b"), "/i/b/messages");
 });
 
-test("the old ticket page's address redirects to the conversation, keeping the instance and the id", async () => {
+test("a ticket's address follows its life: a document before it starts, a conversation after", async () => {
   const { parse, redirectOf } = await import("./route.ts");
   const { pagePath } = await import("./instance.ts");
+  const tk = (ticket: string, state: string, more: object = {}) => ({ ticket, state, ...more }) as never;
+  const list = [tk("t 1", "in-flight", { agents: [{ role: "worker", vm: "v" }] }), tk("d1", "draft"), tk("q1", "queued"), tk("old", "done"), tk("ran", "done", { turns: 3 })];
+  // A started ticket's /tickets/<id> goes to its conversation, keeping the instance and the id.
   const r = parse("/i/alpha/tickets/t%201");
-  assert.equal(redirectOf(r), "/messages/t%201");
-  assert.equal(pagePath(redirectOf(r)!, r.instance), "/i/alpha/messages/t%201");
-  // An id nobody has still goes to the conversation, which says there is no such ticket.
-  assert.equal(redirectOf(parse("/i/beta/tickets/nope")), "/messages/nope");
-  assert.equal(redirectOf(parse("/i/alpha/tickets")), undefined);
+  assert.equal(redirectOf(r, list), "/messages/t%201");
+  assert.equal(pagePath(redirectOf(r, list)!, r.instance), "/i/alpha/messages/t%201");
+  assert.equal(redirectOf(parse("/tickets/ran"), list), "/messages/ran");
+  // A document ticket's stays.
+  for (const id of ["d1", "q1", "old"]) assert.equal(redirectOf(parse(`/tickets/${id}`), list), undefined, id);
+  // /messages/<id> of a document goes to /tickets/<id>; a conversation's stays.
+  for (const id of ["d1", "q1", "old"]) assert.equal(redirectOf(parse(`/i/a/messages/${id}`), list), `/tickets/${id}`, id);
+  assert.equal(redirectOf(parse("/messages/t%201"), list), undefined);
+  assert.equal(redirectOf(parse("/messages/ran"), list), undefined);
+  // The list isn't known yet: nothing moves. An id nobody has goes to the conversation, which says there is no such ticket.
+  assert.equal(redirectOf(parse("/tickets/d1")), undefined);
+  assert.equal(redirectOf(parse("/messages/d1")), undefined);
+  assert.equal(redirectOf(parse("/i/beta/tickets/nope"), list), "/messages/nope");
+  assert.equal(redirectOf(parse("/i/alpha/tickets"), list), undefined);
+  assert.equal(redirectOf(parse("/messages"), list), undefined);
 });

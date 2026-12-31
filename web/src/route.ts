@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
 import { getInstance, pagePath } from "./instance.ts";
+import { pageFor } from "./board.ts";
+import type { Ticket } from "./model.ts";
+import type { Room } from "./rooms.ts";
 
 export type Route = ({ page: "home" } | { page: "tickets" } | { page: "lead" } | { page: "messages"; conversation?: string } | { page: "dashboard" } | { page: "instance" } | { page: "ticket"; id: string }) & {
   /** The instance in the address (`/i/<name>/…`); none in an address from before instances. */
@@ -71,10 +74,21 @@ export function switchPath(from: Route, name: string): string {
   return pagePath(page, name);
 }
 
-/** Where a page that is gone goes: the Lead tab's address is the Messages console's, and a ticket's page is its conversation. */
-export function redirectOf(r: Route): string | undefined {
-  if (r.page === "ticket") return `/messages/${encodeURIComponent(r.id)}`;
-  return r.page === "lead" ? "/messages" : undefined;
+/**
+ * Where a page that isn't the one goes. The Lead tab's address is the console's. A ticket's page follows its
+ * life (`pageFor`): `/tickets/<id>` of one that started is its conversation, `/messages/<id>` of one that hasn't
+ * is its document. With the tickets unknown (not yet loaded) a ticket's address stays; one nobody has goes to
+ * the conversation, which says there is no such ticket.
+ */
+export function redirectOf(r: Route, tickets?: Ticket[], rooms?: Room[]): string | undefined {
+  if (r.page === "lead") return "/messages";
+  if (r.page !== "ticket" && !(r.page === "messages" && r.conversation !== undefined)) return undefined;
+  if (!tickets) return undefined;
+  const id = r.page === "ticket" ? r.id : r.conversation!;
+  const t = tickets.find((x) => x.ticket === id);
+  const doc = !!t && pageFor(t, rooms) === "document";
+  if (r.page === "ticket") return doc ? undefined : `/messages/${encodeURIComponent(id)}`;
+  return doc ? `/tickets/${encodeURIComponent(id)}` : undefined;
 }
 
 /** The address an old one (from before instances) is replaced by: the same page, under instance `name`. */

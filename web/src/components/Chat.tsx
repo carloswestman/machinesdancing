@@ -39,10 +39,10 @@ function isOwnTicket(ref: string, ticket?: string): boolean {
   }
 }
 
-function Val({ v }: { v: Value }) {
+function Val({ v, full }: { v: Value; full?: boolean }) {
   if (v.kind === "link") return <Link href={v.href}>{v.text}</Link>;
   if (v.kind === "mono") return <span className="font-mono">{v.text}</span>;
-  if (v.kind === "long") return <Folded text={v.text} />;
+  if (v.kind === "long") return (full ? <>{v.text}</> : <Folded text={v.text} />);
   if (v.kind === "list")
     return (
       <ul>
@@ -68,12 +68,12 @@ function Folded({ text }: { text: string }) {
 }
 
 /** A body read through its type's schema: the headline, then the other fields as label and value. */
-function Fields({ r }: { r: Read }) {
+function Fields({ r, full }: { r: Read; full?: boolean }) {
   return (
     <>
       {r.headline && (
         <div className={cn("mt-1 whitespace-pre-wrap text-sm [overflow-wrap:anywhere]", r.bold && "font-semibold")}>
-          <Val v={r.headline} />
+          <Val v={r.headline} full={full} />
         </div>
       )}
       {r.rows.length > 0 && (
@@ -82,7 +82,7 @@ function Fields({ r }: { r: Read }) {
             <Fragment key={x.label}>
               <dt className="text-muted">{x.label}</dt>
               <dd className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">
-                <Val v={x.value} />
+                <Val v={x.value} full={full} />
               </dd>
             </Fragment>
           ))}
@@ -137,7 +137,7 @@ export function Bubble({ m, open, answer, note, ticket, types }: { m: Message; o
           <Moment at={m.at} className="ml-auto font-mono" />
         </header>
         {/* Agent text, as text: no markup, no style. */}
-        {fields && (fields.headline || fields.rows.length > 0) ? <Fields r={fields} /> : <p className="mt-1 whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{bodyText(m)}</p>}
+        {fields && (fields.headline || fields.rows.length > 0) ? <Fields r={fields} full={m.type === "task"} /> : <p className="mt-1 whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{bodyText(m)}</p>}
         {note && (
           <p className="mt-1 text-xs">
             <a
