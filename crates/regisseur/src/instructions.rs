@@ -210,7 +210,7 @@ fn role_types<'a>(inst: &'a Instance, role: &str) -> BTreeSet<&'a str> {
 
 /// The types the role may post, or reads, in any room template it is in: as
 /// its own `agent`, by its name, or as `proposer` when it proposes tickets.
-fn room_types(inst: &Instance, role: &str) -> BTreeSet<String> {
+pub(crate) fn room_types(inst: &Instance, role: &str) -> BTreeSet<String> {
     let proposes = types_on(inst, role, |c| c.from == role).contains("propose-ticket");
     let mut out = BTreeSet::new();
     for t in inst.room_templates() {
