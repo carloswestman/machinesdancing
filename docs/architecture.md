@@ -7,7 +7,7 @@ pieces fit together to make it hold. Each tool gets its own design doc when we b
 
 All the tools here are built and run together; what is designed but not built yet (the pool of
 hosts, several instances on one platform, more agent programs, local models) is listed in the
-[build order](build-order.md#designed-not-built).
+[build order](build-order.md#whats-next).
 
 ## What we are building
 
@@ -71,7 +71,7 @@ flowchart LR
 ```
 
 Green: built. Of the outside systems, GitHub is connected and Jira isn't yet. What is designed but
-not built is listed in [build-order.md](build-order.md#designed-not-built).
+not built is listed in [build-order.md](build-order.md#whats-next).
 
 Agents never talk to each other or to the outside directly. Each VM has exactly two ways out,
 both on the host: its vsock channel to the bus, and its network link to the gateway. jete's own

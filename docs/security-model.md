@@ -180,7 +180,7 @@ The same split is in [architecture.md](architecture.md#trust).
   owner's instances. Another owner needs a host or pool of its own
   ([instances.md](design/instances.md#two-instances-on-one-host)).
 - **One host, one human.** The design has one `human` endpoint. More hosts and more humans are
-  designed for, not built ([build-order.md](build-order.md#designed-not-built)).
+  designed for, not built ([build-order.md](build-order.md#whats-next)).
 - **Not hardened, not audited.**
 
 ## How the claims were tested
