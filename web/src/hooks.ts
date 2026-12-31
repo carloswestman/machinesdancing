@@ -9,6 +9,7 @@ import { saveSpeed, readSpeed } from "./controls.ts";
 import { Travel, type Mark, type Speed, type TravelState, type View } from "./timebar.ts";
 import type { Presence } from "./trend.ts";
 import type { Counted } from "./endpoints.ts";
+import type { Room } from "./rooms.ts";
 import { GraphStore, type BarreLine } from "./graph.ts";
 import type { Metrics, Range } from "./metrics.ts";
 
@@ -310,6 +311,23 @@ export function useMessages(id: string, tick: number): Loaded<Message[]> & { com
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [r.data]);
   return { data: r.data ? list : seen.id === id && seen.list.length ? seen.list : undefined, error: r.error, loading: r.loading, complete: r.data?.complete };
+}
+
+/** The instance's rooms (none, for an instance without templates). */
+export function useRooms(tick: number): Loaded<Room[]> {
+  return useFetched((s) => api.rooms(s).then((x) => x.rooms), tick, "rooms");
+}
+
+/** One room's posts (none until there is a room: `name` undefined), kept as `useMessages` keeps them. */
+export function useRoomMessages(name: string | undefined, tick: number): Loaded<Message[]> {
+  const [seen, setSeen] = useState<{ name?: string; list: Message[] }>({ list: [] });
+  const r = useFetched((s) => (name ? api.roomMessages(name, s) : Promise.resolve(undefined)), tick, `room-${name ?? ""}`);
+  const list = r.data ? mergeMessages(seen.name === name ? seen.list : [], r.data.messages) : [];
+  useEffect(() => {
+    if (r.data) setSeen({ name, list });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [r.data]);
+  return { data: r.data ? list : seen.name === name && seen.list.length ? seen.list : undefined, error: r.error, loading: r.loading };
 }
 
 /** The time, as milliseconds, renewed every `every` ms: for how long something has waited. */

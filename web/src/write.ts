@@ -69,6 +69,9 @@ const post = writer();
 
 export const answer = (ticket: string, question: string, text: string) => post<{ id: string }>(apiPath("/answer"), { ticket, question, text });
 export const note = (ticket: string, text: string, to?: string) => post<{ id: string }>(apiPath("/note"), to ? { ticket, text, to } : { ticket, text });
+/** A post to a room, as the human; mime says which types the human may post there. */
+export const roomPost = (room: string, b: { type: string; text: string; re?: string; refs?: string[] }) =>
+  post<{ id: string }>(apiPath(`/rooms/${encodeURIComponent(room)}/messages`), b);
 export const stop = (ticket: string) => post<{ ticket: string; state: string }>(apiPath("/stop"), { ticket });
 
 export interface TicketBody {

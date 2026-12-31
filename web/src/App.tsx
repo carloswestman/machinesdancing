@@ -1,7 +1,8 @@
 import { replayBanner } from "./replay.ts";
-import { useLive, usePending, useTickets } from "./hooks.ts";
+import { useLive, usePending, useRooms, useTickets } from "./hooks.ts";
 import { GraphPage } from "./components/GraphPage.tsx";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { withRoomWaits } from "./rooms.ts";
 import * as api from "./api.ts";
 import { setInstance } from "./instance.ts";
 import { useRoute, go, pageHref, replace, switchPath, withInstance, type Route } from "./route.ts";
@@ -64,7 +65,10 @@ function InstancePage({ name, names, route }: { name: string; names: string[]; r
   // Before anything below asks, so its routes are this instance's.
   setInstance(name);
   const live = useLive();
-  const list = useTickets(live.ticks.regisseur);
+  const fetched = useTickets(live.ticks.regisseur);
+  const rooms = useRooms(live.ticks.mime);
+  // A question in a ticket's room waits on the human as a direct one does (until regisseur says it).
+  const list = useMemo(() => (fetched.data ? { ...fetched, data: { ...fetched.data, tickets: withRoomWaits(fetched.data.tickets, rooms.data) } } : fetched), [fetched, rooms.data]);
   const now = useNow(1000);
   const wall = useNow(30_000);
   // The moment watched: the replay's or the time bar's, else the wall clock; to the half minute, so times redraw calmly.

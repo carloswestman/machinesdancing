@@ -90,6 +90,8 @@ export interface Message {
   to?: string;
   type: string;
   refs?: string[];
+  /** The message it answers, as a post to a room names it. */
+  re?: string;
   body?: unknown;
   outcome?: string;
   reason?: string;
@@ -252,16 +254,16 @@ export function isRefused(m: Message): boolean {
   return !!m.outcome && m.outcome !== "accepted";
 }
 
-/** Questions to the human that nothing from the human has answered since. */
+/** Questions to the human, direct or in a room, that nothing from the human has answered since. */
 export function openQuestions(messages: Message[]): Set<string> {
   const open = new Set<string>();
   for (const m of messages) {
     if (isRefused(m)) continue;
-    if (m.type === "question" && m.to === "human") open.add(m.id);
+    if (m.type === "question" && m.from !== "human" && (m.to === "human" || m.to?.startsWith("room:"))) open.add(m.id);
     else if (m.type === "answer" && m.from === "human") {
-      // An answer closes the questions its refs name; one with no refs, the earlier questions of its recipient.
-      const refs = m.refs ?? [];
-      for (const q of messages) if (q.type === "question" && q.from === m.to && (refs.length ? refs.includes(q.id) : q.id < m.id)) open.delete(q.id);
+      // An answer closes the questions its refs or `re` name; one that names none, the earlier questions of its recipient (or room).
+      const named = [...(m.refs ?? []), ...(m.re ? [m.re] : [])];
+      for (const q of messages) if (q.type === "question" && (q.from === m.to || q.to === m.to) && (named.length ? named.includes(q.id) : q.id < m.id)) open.delete(q.id);
     }
   }
   return open;

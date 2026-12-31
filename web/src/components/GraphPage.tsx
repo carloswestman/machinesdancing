@@ -4,15 +4,15 @@
 
 import { Rail, RailRow } from "./Rail.tsx";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useEvents, useGraphVersion, useMessages, useTicket, type Live, type Loaded } from "../hooks.ts";
-import { CANT_WAKE, askable, endpoints, formatWait, isFinished, mergeMessages, openQuestions, related, safeUrl, type Message, type Milestone, type TicketEvent, type TicketList } from "../model.ts";
+import { useEvents, useGraphVersion, useTicket, type Live, type Loaded } from "../hooks.ts";
+import { CANT_WAKE, formatWait, isFinished, openQuestions, safeUrl, type Message, type Milestone, type TicketEvent, type TicketList } from "../model.ts";
 import { STATE_WORD, hubLabel, nodeId, same, type AgentNode, type Attention, type Edge, type GraphStore, type Hub, type Selection } from "../graph.ts";
 import { prLabel } from "../metrics.ts";
-import * as write from "../write.ts";
 import { go, pageHref, pushedSelection, setSearch, useSearch } from "../route.ts";
 import { addedSince, attentionKey, between, doingNow, lastEvents, parseSel, plainState, selParam, withSel } from "../summary.ts";
 import { GraphCanvas } from "./GraphCanvas.tsx";
 import { Chat } from "./Chat.tsx";
+import { useConversation } from "./useConversation.ts";
 import { AskUnder } from "./Actions.tsx";
 import { AgentRow, type RowData } from "./AgentRow.tsx";
 import { EgressTable } from "./EgressTable.tsx";
@@ -226,6 +226,8 @@ interface TicketData {
   errors: string[];
   answer?: (q: Message, text: string) => Promise<void>;
   ask?: (text: string, to?: string) => Promise<void>;
+  /** Whether the ticket has a room: its conversation is the room's. */
+  room?: boolean;
   /** Where the full ticket is; a replay has none (the instance isn't what it plays). */
   openable: boolean;
   complete?: boolean;
@@ -252,32 +254,12 @@ function useReplayTicket(id: string, g: GraphStore): TicketData {
 
 function useLiveTicket(id: string, live: Live): TicketData {
   const t = useTicket(id, live.ticks.regisseur);
-  const msgs = useMessages(id, live.ticks.mime);
   const timeline = useEvents(id, live.ticks.regisseur);
   const ticket = t.data?.ticket;
-  const [sent, setSent] = useState<Message[]>([]);
-  const answer = useCallback(
-    async (q: Message, text: string) => {
-      const r = await write.answer(id, q.id, text);
-      setSent((s) => [...s, { id: r.id, at: new Date().toISOString(), from: "human", to: q.from, type: "answer", refs: [q.id], body: { text } }]);
-    },
-    [id],
-  );
-  const ask = useCallback(
-    async (text: string, to?: string) => {
-      const r = await write.note(id, text, to);
-      const target = to ?? (ticket ? askable(ticket)[0] : undefined);
-      setSent((s) => [...s, { id: r.id, at: new Date().toISOString(), from: "human", to: target, type: "note", body: { text } }]);
-    },
-    [id, ticket],
-  );
-  const all = useMemo<Message[]>(() => {
-    const fetched = mergeMessages(msgs.data ?? [], sent);
-    const ends = ticket ? endpoints(ticket, fetched, live.mime) : new Set<string>();
-    return mergeMessages(fetched, ticket ? live.mime.filter((m) => related(m, ticket, ends)) : []);
-  }, [msgs.data, sent, live.mime, ticket]);
+  // The same conversation as the ticket's page: the room's, once the ticket has one.
+  const { msgs, all, answer, ask, room } = useConversation(id, ticket, live);
   const errors = [t.error && `${t.error.tool ?? "tickets"}: ${t.error.message}`, msgs.error && `messages: ${msgs.error.message}`, timeline.error && `timeline: ${timeline.error.message}`].filter((x): x is string => !!x);
-  return { ticket, messages: msgs.data || sent.length ? all : undefined, events: timeline.data?.events, errors, answer: ticket && !isFinished(ticket) ? answer : undefined, ask, openable: true, complete: msgs.complete };
+  return { ticket, messages: msgs.data || all.length ? all : undefined, events: timeline.data?.events, errors, answer: ticket && !isFinished(ticket) ? answer : undefined, ask, room: !!room, openable: true, complete: msgs.complete };
 }
 
 function Errors({ errors }: { errors: string[] }) {
@@ -315,7 +297,7 @@ function AgentSummary({ id, node, live, now, hosts }: { id: string; node?: Agent
   const events = useMemo(() => lastEvents(d.events ?? []), [d.events]);
   const questions = useMemo(() => {
     const open = openQuestions(d.messages ?? []);
-    return (d.messages ?? []).filter((m) => open.has(m.id) && m.to === "human");
+    return (d.messages ?? []).filter((m) => open.has(m.id));
   }, [d.messages]);
   const pr = safeUrl(node?.review?.pull_request ?? t?.pull_request);
   return (
@@ -365,7 +347,7 @@ function AgentSummary({ id, node, live, now, hosts }: { id: string; node?: Agent
           )}
           {questions.length > 0 && <Chat messages={questions} ticket={id} answer={d.answer} />}
           {questions.length === 0 && !node?.review && <p className="text-sm text-muted">Nothing.</p>}
-          <AskUnder ticket={d.ticket} ask={d.ask} />
+          <AskUnder ticket={d.ticket} ask={d.ask} room={d.room} />
         </section>
       )}
       {d.openable && (

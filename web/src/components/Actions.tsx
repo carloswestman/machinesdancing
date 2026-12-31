@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ApiError, askable, formatWait, safeUrl, type Ask, type Ticket, type Waiting } from "../model.ts";
+import { ApiError, askable, formatWait, isFinished, safeUrl, type Ask, type Ticket, type Waiting } from "../model.ts";
 import { Badge, Notice, cn } from "./ui.tsx";
 import { go, pageHref } from "../route.ts";
 import { clearDraft, getDraft, noteKey, setDraft } from "../drafts.ts";
@@ -171,10 +171,12 @@ export function AskBox({ send, agents = [], review = false, label = "Ask or tell
 }
 
 /** The Ask box for a ticket, when it has an agent and isn't finished. */
-export function AskUnder({ ticket, ask }: { ticket?: Ticket; ask?: Ask }) {
+export function AskUnder({ ticket, ask, room = false }: { ticket?: Ticket; ask?: Ask; room?: boolean }) {
   if (!ticket || !ask) return null;
-  const agents = askable(ticket);
-  if (agents.length === 0) return null;
+  // A note to a room goes to its members, not to one agent: no agent to pick, and none needed.
+  const agents = room ? [] : askable(ticket);
+  if (!room && agents.length === 0) return null;
+  if (room && (isFinished(ticket) || ticket.error)) return null;
   return <AskBox send={ask} draftKey={noteKey(ticket.ticket)} agents={agents} review={ticket.state === "review"} />;
 }
 

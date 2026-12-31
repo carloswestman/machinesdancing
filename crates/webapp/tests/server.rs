@@ -2683,3 +2683,196 @@ async fn barres_lines_of_the_other_instances_vms_never_show() {
         .collect();
     assert_eq!(vms, ["vmA", "vmA"]);
 }
+
+// ---- Rooms ----
+
+/// A fake mime with two rooms, `ticket:t1` (a question open, the human may answer and note) and
+/// `ticket:t2` (closed); a post is kept in the returned list and answered with `reply`.
+fn roomy(s: &Server, reply: Value) -> Sent {
+    let sent: Sent = Arc::default();
+    let seen = sent.clone();
+    fake(&s.sock("mime"), move |req| match req["op"].as_str() {
+        Some("rooms") => Reply::Lines(vec![json!({"ok": true, "rooms": [
+            {"name": "ticket:t1", "created": "2026-12-01T10:00:00Z", "closed": false, "members": {
+                "worker:vmA": {"post": ["question", "progress"], "read": true, "wake": ["answer"]},
+                "human": {"post": ["answer", "note"], "read": true, "wake": []}}},
+            {"name": "ticket:t2", "created": "2026-12-01T10:00:00Z", "closed": true, "members": {}},
+        ]})]),
+        Some("send") => {
+            seen.lock().unwrap().push(req);
+            Reply::Lines(vec![reply.clone()])
+        }
+        _ => {
+            let post = |id: &str, from: &str, ty: &str, to: &str| {
+                json!({"id": id, "at": format!("2026-12-01T10:0{}:00Z", &id[1..]), "from": from,
+                       "to": to, "type": ty, "body": {"text": id}})
+            };
+            let mut a2 = post("M4", "human", "answer", "room:ticket:t1");
+            a2["re"] = json!("M3");
+            Reply::Lines(vec![json!({"ok": true, "lines": [
+                post("M1", "worker:vmA", "question", "room:ticket:t1"),
+                post("M2", "system", "task", "worker:vmA"),
+                post("M3", "worker:vmA", "question", "room:ticket:t1"),
+                a2,
+                post("M5", "worker:vmA", "progress", "room:ticket:t2"),
+            ]})])
+        }
+    });
+    sent
+}
+
+#[tokio::test]
+async fn rooms_lists_each_with_the_humans_rights_and_what_waits() {
+    let s = start("rooms", &[]).await;
+    roomy(&s, json!({"ok": true, "id": "P1"}));
+    let r = s.get("/api/rooms", &[]).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let rooms = r.json()["rooms"].clone();
+    assert_eq!(rooms.as_array().unwrap().len(), 2);
+    let t1 = &rooms[0];
+    assert_eq!(t1["name"], "ticket:t1");
+    assert_eq!(t1["human"]["post"], json!(["answer", "note"]));
+    assert_eq!(t1["members"]["worker:vmA"]["read"], true);
+    assert_eq!(t1["closed"], false);
+    assert_eq!(t1["last"], "2026-12-01T10:04:00Z");
+    // M3 was answered by `re`; M1 was not (an answer that names one leaves the others open).
+    assert_eq!(t1["waiting"]["message"], "M1");
+    assert_eq!(t1["waiting"]["type"], "question");
+    assert_eq!(rooms[1]["closed"], true);
+    assert!(rooms[1]["waiting"].is_null());
+    assert!(rooms[1]["human"].is_null());
+}
+
+#[tokio::test]
+async fn a_room_proposal_waits_until_the_human_answers() {
+    let posts = |extra: Vec<Value>| {
+        let mut v = vec![
+            json!({"id": "M1", "from": "lead:vmA", "to": "room:r", "type": "propose-review", "body": {}}),
+        ];
+        v.extend(extra);
+        v
+    };
+    let w = webapp::api::room_waits;
+    assert_eq!(w(&posts(vec![])).unwrap()["message"], "M1");
+    let answer = json!({"id": "M2", "from": "human", "to": "room:r", "type": "answer", "body": {}});
+    assert!(w(&posts(vec![answer])).is_none());
+    let note = json!({"id": "M2", "from": "human", "to": "room:r", "type": "note", "body": {}});
+    assert!(w(&posts(vec![note])).is_some(), "a note isn't an answer");
+    let mut refused =
+        json!({"id": "M2", "from": "human", "to": "room:r", "type": "answer", "body": {}});
+    refused["outcome"] = json!("refused");
+    assert!(w(&posts(vec![refused])).is_some());
+}
+
+#[tokio::test]
+async fn a_rooms_messages_are_its_posts_oldest_first() {
+    let s = start("room-messages", &[]).await;
+    roomy(&s, json!({"ok": true, "id": "P1"}));
+    let r = s.get("/api/rooms/ticket:t1/messages", &[]).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let body = r.json();
+    let ids: Vec<&str> = body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["M1", "M3", "M4"]);
+    assert_eq!(r.json()["complete"], true);
+    // Not a room's name.
+    for bad in ["Ticket:T1", "..", "a..b", "a%20b", "-x"] {
+        let r = s.get(&format!("/api/rooms/{bad}/messages"), &[]).await;
+        assert!(r.status == 400 || r.status == 404, "{bad}: {}", r.status);
+    }
+    assert_eq!(
+        s.get("/api/rooms/Ticket:T1/messages", &[]).await.status,
+        400
+    );
+}
+
+#[tokio::test]
+async fn a_post_to_a_room_goes_through_the_viewer_as_the_human() {
+    let s = start("room-post", &[]).await;
+    let sent = roomy(&s, json!({"ok": true, "id": "P1"}));
+    let t = s.token().await;
+    let own = s.own();
+    let body = r#"{"type":"answer","text":"Yes","re":"M1","refs":["https://example.com/x"]}"#;
+    let r = s
+        .post("/api/rooms/ticket:t1/messages", body, Some(&t), Some(&own))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["id"], "P1");
+    assert_eq!(
+        sent.lock().unwrap()[0],
+        json!({"op": "send", "type": "answer", "to": "room:ticket:t1", "refs": ["https://example.com/x"], "re": "M1", "body": {"text": "Yes"}})
+    );
+}
+
+#[tokio::test]
+async fn a_post_to_a_room_needs_the_token_and_the_apps_origin() {
+    let s = start("room-post-guard", &[]).await;
+    let sent = roomy(&s, json!({"ok": true, "id": "P1"}));
+    let t = s.token().await;
+    let own = s.own();
+    let body = r#"{"type":"note","text":"hi"}"#;
+    let path = "/api/rooms/ticket:t1/messages";
+    assert_eq!(s.post(path, body, None, Some(&own)).await.status, 403);
+    assert_eq!(
+        s.post(path, body, Some("0123"), Some(&own)).await.status,
+        403
+    );
+    for origin in [None, Some("http://evil.example")] {
+        assert_eq!(s.post(path, body, Some(&t), origin).await.status, 403);
+    }
+    assert!(sent.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_post_to_a_bad_name_or_with_a_bad_body_is_refused() {
+    let s = start("room-post-bad", &[]).await;
+    let sent = roomy(&s, json!({"ok": true, "id": "P1"}));
+    let t = s.token().await;
+    let own = s.own();
+    let ok = r#"{"type":"note","text":"hi"}"#;
+    let r = s
+        .post("/api/rooms/Not_A_Room/messages", ok, Some(&t), Some(&own))
+        .await;
+    assert_eq!(r.status, 400);
+    let r = s
+        .post("/api/rooms/a..b/messages", ok, Some(&t), Some(&own))
+        .await;
+    assert_eq!(r.status, 400);
+    for body in [
+        r#"{"type":"note","text":"  "}"#,
+        r#"{"type":"note"}"#,
+        r#"{"type":"Note","text":"hi"}"#,
+        r#"{"type":"note","text":"hi","re":"x y"}"#,
+        r#"{"type":"note","text":"hi","to":"worker:vmA"}"#,
+        r#"{"type":"note","text":"hi","as":"system"}"#,
+    ] {
+        let r = s
+            .post("/api/rooms/ticket:t1/messages", body, Some(&t), Some(&own))
+            .await;
+        assert_eq!(r.status, 400, "{body}: {}", r.body);
+    }
+    assert!(sent.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn mimes_refusal_of_a_room_post_is_a_422_with_its_reason() {
+    let s = start("room-post-refused", &[]).await;
+    let why = "human may not post progress in ticket:t1";
+    roomy(&s, json!({"ok": false, "error": why}));
+    let t = s.token().await;
+    let r = s
+        .post(
+            "/api/rooms/ticket:t1/messages",
+            r#"{"type":"progress","text":"x"}"#,
+            Some(&t),
+            Some(&s.own()),
+        )
+        .await;
+    assert_eq!(r.status, 422);
+    assert_eq!(r.json()["error"], why);
+    assert_eq!(r.json()["tool"], "mime");
+}

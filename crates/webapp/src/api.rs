@@ -91,9 +91,11 @@ fn is_instance_route(segments: &[&str]) -> bool {
         | ["stream"]
         | ["egress"]
         | ["egress", "stream"]
+        | ["rooms"]
         | ["answer"]
         | ["note"]
         | ["stop"] => true,
+        ["rooms", name, "messages"] => valid_room(name),
         ["tickets", id] | ["tickets", id, "messages" | "events" | "queue" | "discard"] => {
             valid_ticket(id)
         }
@@ -117,6 +119,16 @@ async fn instance_route(
             ["note"] => write(app, inst, headers, body, note).await,
             ["stop"] => write(app, inst, headers, body, stop).await,
             ["tickets"] => write(app, inst, headers, body, write_ticket).await,
+            ["rooms", name, "messages"] => {
+                if !valid_room(name) {
+                    return error_response(StatusCode::BAD_REQUEST, ROOM_NAME);
+                }
+                let name = name.to_string();
+                write(app, inst, headers, body, move |inst, b: RoomPost| {
+                    room_post(inst, name, b)
+                })
+                .await
+            }
             ["tickets", id, op @ ("queue" | "discard")] if valid_ticket(id) => {
                 let id = id.to_string();
                 let op = if *op == "queue" { "queue" } else { "discard" };
@@ -130,6 +142,9 @@ async fn instance_route(
     }
     match segments {
         ["tickets"] => tickets(app, inst, query).await,
+        ["rooms"] => rooms(inst).await,
+        ["rooms", name, "messages"] if valid_room(name) => room_messages(inst, name).await,
+        ["rooms", _, "messages"] => error_response(StatusCode::BAD_REQUEST, ROOM_NAME),
         ["tickets", id] if valid_ticket(id) => ticket(inst, id).await,
         ["tickets", id, "messages"] if valid_ticket(id) => messages(inst, id).await,
         ["tickets", id, "events"] if valid_ticket(id) => events(inst, id).await,
@@ -377,6 +392,200 @@ async fn messages(inst: &Instance, id: &str) -> Resp {
         ),
         Err(r) => *r,
     }
+}
+
+const ROOM_NAME: &str =
+    "that isn't a room's name: lowercase letters, digits and - : _ . (at most 64)";
+
+/// A room's name, as mime accepts one (`ticket:fix-login`).
+fn valid_room(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && name.chars().all(|c| {
+            c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | ':' | '_' | '.')
+        })
+        && !name.contains("..")
+}
+
+/// The record's lines that `keep` picks, oldest first, and whether the whole record was searched.
+async fn record_where(
+    inst: &Instance,
+    keep: impl Fn(&Value) -> bool,
+) -> Result<(Vec<Value>, bool), Box<Resp>> {
+    let mut found = Vec::new();
+    let mut after: Option<String> = None;
+    for _ in 0..PAGES {
+        let mut req = json!({"op": "log", "limit": PAGE});
+        if let Some(a) = &after {
+            req["after"] = json!(a);
+        }
+        let reply = inst
+            .mime
+            .call(&req)
+            .await
+            .map_err(|e| Box::new(tool_error(&inst.mime, e)))?;
+        let lines = reply["lines"].as_array().map_or(&[][..], |l| l.as_slice());
+        found.extend(lines.iter().filter(|m| keep(m)).cloned());
+        match lines.last().and_then(|l| l["id"].as_str()) {
+            Some(last) if lines.len() >= PAGE => after = Some(last.to_string()),
+            _ => return Ok((found, true)),
+        }
+    }
+    Ok((found, false))
+}
+
+/// What a room waits on the human for: its oldest ask (a question from a member, or a
+/// proposal such as `propose-review`) that no later post of the human's answers. An answer
+/// closes the asks its `re` or refs name; one that names none, the earlier asks. Posts are
+/// oldest first.
+pub fn room_waits(posts: &[Value]) -> Option<Value> {
+    let mut open: Vec<&Value> = Vec::new();
+    for m in posts.iter().filter(|m| accepted(m)) {
+        let ty = m["type"].as_str().unwrap_or_default();
+        if m["from"] == "human" {
+            if ty != "answer" {
+                continue;
+            }
+            let mut named: Vec<&str> = m["refs"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            named.extend(m["re"].as_str());
+            let id = m["id"].as_str().unwrap_or_default();
+            open.retain(|q| {
+                let qid = q["id"].as_str().unwrap_or_default();
+                if named.is_empty() {
+                    qid >= id
+                } else {
+                    !named.contains(&qid)
+                }
+            });
+        } else if ty == "question" || ty.starts_with("propose-") {
+            open.push(m);
+        }
+    }
+    open.first()
+        .map(|q| json!({"message": q["id"], "type": q["type"], "from": q["from"]}))
+}
+
+/// `GET /api/rooms`: mime's rooms, each with what the page needs of it: the human's rights, when
+/// it last moved, and what it waits on the human for.
+async fn rooms(inst: &Instance) -> Resp {
+    let listed = match inst.mime.call(&json!({"op": "rooms"})).await {
+        Ok(v) => v,
+        Err(e) => return tool_error(&inst.mime, e),
+    };
+    let (posts, complete) = match record_where(inst, |m| {
+        m["to"].as_str().is_some_and(|t| t.starts_with("room:"))
+    })
+    .await
+    {
+        Ok(p) => p,
+        Err(r) => return *r,
+    };
+    let out: Vec<Value> = listed["rooms"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|r| {
+            let name = r["name"].as_str().unwrap_or_default();
+            let to = format!("room:{name}");
+            let mine: Vec<Value> = posts
+                .iter()
+                .filter(|m| m["to"] == to.as_str())
+                .cloned()
+                .collect();
+            let last = mine.iter().rfind(|m| accepted(m)).map(|m| m["at"].clone());
+            let closed = r["closed"].as_bool().unwrap_or(false);
+            let waits = if closed { None } else { room_waits(&mine) };
+            json!({
+                "name": name,
+                "members": r["members"],
+                "human": r["members"]["human"],
+                "closed": closed,
+                "last": last,
+                "waiting": waits,
+            })
+        })
+        .collect();
+    json_response(StatusCode::OK, &json!({"rooms": out, "complete": complete}))
+}
+
+/// `GET /api/rooms/:name/messages`: the room's posts, oldest first.
+async fn room_messages(inst: &Instance, name: &str) -> Resp {
+    let to = format!("room:{name}");
+    match record_where(inst, |m| m["to"] == to.as_str()).await {
+        Ok((posts, complete)) => json_response(
+            StatusCode::OK,
+            &json!({"room": name, "messages": posts, "complete": complete}),
+        ),
+        Err(r) => *r,
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RoomPost {
+    #[serde(rename = "type")]
+    type_: String,
+    text: String,
+    re: Option<String>,
+    refs: Option<Vec<String>>,
+}
+
+/// `POST /api/rooms/:name/messages`: a post to the room through the viewer socket, always as the
+/// human. mime checks the room, the human's rights and the body; its refusal is the 422.
+async fn room_post(inst: &Instance, name: String, b: RoomPost) -> Resp {
+    if b.text.trim().is_empty() {
+        return error_response(StatusCode::BAD_REQUEST, "the post has no text");
+    }
+    if b.text.chars().count() > NOTE_MAX {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "the post is over 16 KiB (16384 characters)",
+        );
+    }
+    if !valid_type(&b.type_) {
+        return error_response(StatusCode::BAD_REQUEST, "type isn't a message type's name");
+    }
+    if b.re.as_deref().is_some_and(|r| !sse::valid_id(r)) {
+        return error_response(StatusCode::BAD_REQUEST, "re isn't a message id");
+    }
+    let refs = b.refs.unwrap_or_default();
+    if refs.len() > 16 || refs.iter().any(|r| r.is_empty() || r.len() > 2048) {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "refs are at most 16, each a string",
+        );
+    }
+    let mut req = json!({
+        "op": "send", "type": b.type_, "to": format!("room:{name}"),
+        "body": {"text": b.text},
+    });
+    if !refs.is_empty() {
+        req["refs"] = json!(refs);
+    }
+    if let Some(re) = &b.re {
+        req["re"] = json!(re);
+    }
+    match inst.mime.call(&req).await {
+        Ok(v) => json_response(StatusCode::OK, &json!({"id": v["id"]})),
+        Err(Error::Refused(m)) => json_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &json!({"error": m, "tool": "mime", "available": true}),
+        ),
+        Err(e) => tool_error(&inst.mime, e),
+    }
+}
+
+fn valid_type(t: &str) -> bool {
+    !t.is_empty()
+        && t.len() <= 64
+        && t.chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
 /// `GET /api/tickets/:id/events`: the ticket's timeline, from what the app
