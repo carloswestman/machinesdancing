@@ -129,10 +129,3 @@ Small things that don't block a step, recorded so they're not forgotten.
   `a_fresh_stream_starts_barre_from_the_last_hour` takes the first request barre's fake sees as the
   stream's, but with metrics on, the metrics reader can ask first: the race #222's fix closed for
   mime's reader, not for barre's. Waiting for the stream's request by its shape would fix it.
-- **Taking a host out of the pool leaves its forwarder**: the web app role installs a
-  `barre-remote-<host>.socket` per host but never removes one for a host no longer listed, so it
-  stays listening, unused (and is reused if the host comes back). Separately, every forwarded
-  connection that ends in an SSH error (exit 255, as through a cut link) leaves a failed unit
-  instance until `systemctl reset-failed`; after a two-day pool, over a hundred.
-  `CollectMode=inactive-or-failed` on the template, and the role removing unlisted hosts' units,
-  would close both. Matters when a host leaves for good.

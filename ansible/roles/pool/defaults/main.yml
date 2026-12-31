@@ -24,3 +24,8 @@ pool_ssh_dir: /etc/machinesdancing/ssh
 # The group the web app's user on a remote host belongs to: barre's viewers'
 # group (the barre role's barre_viewer_group), which may use its viewer socket.
 pool_viewer_group: webapp
+
+# Where the forwarders' units are installed (home host), and whether removing
+# an unlisted host's units also runs systemctl. Only the tests change these.
+pool_systemd_dir: /etc/systemd/system
+pool_forwarder_systemctl: true

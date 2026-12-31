@@ -64,6 +64,10 @@
           - "'webapp@host-b.example.invalid' in service_b"
           - "'-p 2222 webapp@host-c.example.invalid' in service_c"
           - "'StandardInput=socket' in service_b"
+          # A failed instance is collected, and its error stays in the journal.
+          - "'CollectMode=inactive-or-failed' in service_b"
+          - "'CollectMode=inactive-or-failed' in service_c"
+          - "'StandardError=journal' in service_b"
           - "'User=barre-remote' in service_b"
           - "'-i /etc/machinesdancing/ssh/webapp' in service_b"
           - "'UserKnownHostsFile=/etc/machinesdancing/ssh/known_hosts' in service_b"

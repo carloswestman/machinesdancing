@@ -1,0 +1,81 @@
+# The pool role's removal of unlisted hosts' forwarder units, in a scratch
+# directory with systemctl off: hosts [a, b], then [a], then [a] again. Run
+# by scripts/test-ansible.
+- name: Prune forwarder units of hosts no longer listed
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    pool_forwarder_systemctl: false
+    pool_systemd_dir: /tmp/md-forwarders-prune-test
+    pool_ssh_dir: /etc/machinesdancing/ssh
+    pool_viewer_group: webapp
+    role_path: "{{ playbook_dir }}/../roles/pool"
+    md_ssh_names: { host-a: a.example.invalid, host-b: b.example.invalid, host-ab: ab.example.invalid }
+  tasks:
+    - name: Start from an empty scratch directory
+      ansible.builtin.file: { path: "{{ pool_systemd_dir }}", state: "{{ item }}" }
+      loop: [absent, directory]
+      changed_when: false
+
+    - name: Install units for hosts a, b and ab (and two unrelated units)
+      ansible.builtin.copy:
+        dest: "{{ pool_systemd_dir }}/{{ item }}"
+        content: "{{ item }}\n"
+        mode: "0644"
+      loop:
+        - barre-remote-host-a.socket
+        - barre-remote-host-a@.service
+        - barre-remote-host-b.socket
+        - barre-remote-host-b@.service
+        - barre-remote-host-ab.socket
+        - barre-remote-host-ab@.service
+        - barre-remote.service
+        - other.socket
+      changed_when: false
+
+    - name: Prune with host-a and host-ab listed
+      vars:
+        md_remote_hosts: [host-a, host-ab]
+      ansible.builtin.include_tasks: ../roles/pool/tasks/forwarders_prune.yml
+
+    - name: Look
+      ansible.builtin.find:
+        paths: "{{ pool_systemd_dir }}"
+      register: after
+
+    - name: Only host-b's units went (host-a's, whose name is a prefix of host-ab's, and the rest stay)
+      ansible.builtin.assert:
+        that:
+          - (after.files | map(attribute='path') | map('basename') | sort | list) == ['barre-remote-host-a.socket', 'barre-remote-host-a@.service', 'barre-remote-host-ab.socket', 'barre-remote-host-ab@.service', 'barre-remote.service', 'other.socket']
+          - (pool_forwarder_removed.results | map(attribute='path') | map('basename') | sort | list) == ['barre-remote-host-b.socket', 'barre-remote-host-b@.service']
+
+    - name: Prune again
+      vars:
+        md_remote_hosts: [host-a, host-ab]
+      ansible.builtin.include_tasks: ../roles/pool/tasks/forwarders_prune.yml
+
+    - name: A second run changes nothing
+      ansible.builtin.assert:
+        that:
+          - pool_forwarder_removed is not changed
+          - pool_forwarder_stale | length == 0
+
+    - name: Prune with no remote hosts left
+      vars:
+        md_remote_hosts: []
+      ansible.builtin.include_tasks: ../roles/pool/tasks/forwarders_prune.yml
+
+    - name: Look again
+      ansible.builtin.find:
+        paths: "{{ pool_systemd_dir }}"
+      register: last
+
+    - name: Every host's units went, the unrelated files stayed
+      ansible.builtin.assert:
+        that:
+          - (last.files | map(attribute='path') | map('basename') | sort | list) == ['barre-remote.service', 'other.socket']
+
+    - name: Remove the scratch directory
+      ansible.builtin.file: { path: "{{ pool_systemd_dir }}", state: absent }
+      changed_when: false

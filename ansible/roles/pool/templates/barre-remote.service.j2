@@ -11,6 +11,10 @@ Group={{ pool_viewer_group }}
 StandardInput=socket
 StandardOutput=socket
 StandardError=journal
+# A failed instance (ssh exit 255, as through a cut link) is collected like a
+# finished one, not kept until `systemctl reset-failed`. Its ssh's error is
+# in the journal (StandardError above), which outlives the unit.
+CollectMode=inactive-or-failed
 # By name, resolved when it connects: no address is stored anywhere. Nothing
 # from the user's ssh configuration, and the pinned host keys only (no trust
 # on first use).

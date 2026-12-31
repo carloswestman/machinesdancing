@@ -140,7 +140,9 @@ An agent reaches mime over vsock: its VM's vsock connections arrive on a Unix so
   `barre-remote`, on the home host) runs ssh as user `webapp` there, with a
   forced-command key (`barre viewer-proxy`, read-only, the viewer socket's own operations). It merges
   them into egress, the stream and metrics, each line tagged with its host. The Dashboard's Agents card
-  gains a line per host (used of max, reachable or not).
+  gains a line per host (used of max, reachable or not). A forwarder instance that fails (ssh exit 255, as
+  through a cut link) is collected at once (`CollectMode=inactive-or-failed`; its error stays in the journal),
+  and the role removes the socket and service of a host no longer listed (stopped, disabled, files deleted).
 
 ### What adding a host takes
 
