@@ -144,7 +144,19 @@ async fn run(cli: Cli) -> Result<(), String> {
                 for (id, raw) in c.tickets() {
                     match regisseur::ticket::parse(&id, &raw) {
                         Ok(t) => match inst.assign(t.role.as_deref(), t.repo.as_deref()) {
-                            Ok((role, repo)) => println!("{id}: {}, {role} on {repo}", t.state),
+                            Ok((role, repo)) => {
+                                println!("{id}: {}, {role} on {repo}", t.state);
+                                if !t.state.finished()
+                                    && let Some(w) = regisseur::rooms::follower_warning(
+                                        &inst,
+                                        &role,
+                                        &id,
+                                        &t.followers,
+                                    )
+                                {
+                                    eprintln!("warning: {w}");
+                                }
+                            }
                             Err(e) => {
                                 bad += 1;
                                 println!("{id}: {e}");

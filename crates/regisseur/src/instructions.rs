@@ -221,6 +221,9 @@ pub(crate) fn room_types(inst: &Instance, role: &str) -> BTreeSet<String> {
         if proposes {
             who.push("proposer");
         }
+        if inst.delivers_messages(role) {
+            who.push("follower");
+        }
         let me = crate::rooms::rights_of(t, &who);
         out.extend(me.post.iter().cloned());
         if me.read {
@@ -358,6 +361,28 @@ fn rooms(
                 join_types(&proposer.post)
             )
         });
+    }
+    // A role that delivers messages may be attached to a ticket it didn't
+    // propose, as `follower`, while it runs.
+    if inst.delivers_messages(role) {
+        let mut follower = crate::rooms::Rights::default();
+        let mut any = false;
+        for t in inst.room_templates() {
+            any |= t.members.iter().any(|m| m.who == "follower");
+            follower.merge(crate::rooms::rights_of(t, &["follower"]));
+        }
+        if any {
+            lines.push(if follower.post.is_empty() {
+                "You read room:ticket:ID of each ticket you follow, while it runs: you can't post \
+                 there."
+                    .to_string()
+            } else {
+                format!(
+                    "You are in room:ticket:ID of each ticket you follow, while it runs: you may post {} there (`mime send TYPE --to room:ticket:ID`).",
+                    join_types(&follower.post)
+                )
+            });
+        }
     }
     (lines, posts, hears)
 }

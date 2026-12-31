@@ -10,7 +10,7 @@ use serde_json::Value;
 use crate::instance::{BUILTIN, Instance, RESERVED_ROLES};
 
 /// The `who` words that aren't a role's name.
-pub const WORDS: &[&str] = &["agent", "human", "proposer"];
+pub const WORDS: &[&str] = &["agent", "human", "proposer", "follower"];
 
 /// A room template, `[[mime.rooms]]`: for the tickets of some roles, who is in
 /// each ticket's room.
@@ -168,6 +168,34 @@ pub fn rights_of(t: &Template, who: &[&str]) -> Rights {
     r
 }
 
+/// Whether any template has a `follower` member: whether following has an effect.
+pub fn has_follower(inst: &Instance) -> bool {
+    inst.room_templates()
+        .iter()
+        .any(|t| t.members.iter().any(|m| m.who == "follower"))
+}
+
+/// `regisseur check`'s warning for a ticket of `role` with followers: its
+/// template has no `follower` member, so they have no effect.
+pub fn follower_warning(
+    inst: &Instance,
+    role: &str,
+    ticket: &str,
+    followers: &[String],
+) -> Option<String> {
+    if followers.is_empty()
+        || inst
+            .room_template(role)
+            .is_some_and(|t| t.members.iter().any(|m| m.who == "follower"))
+    {
+        return None;
+    }
+    Some(format!(
+        "{ticket} has followers ({}), but the room template for {role} has no `follower` member: they have no effect there",
+        followers.join(", ")
+    ))
+}
+
 /// The facts of a ticket's room that aren't in the template.
 #[derive(Default)]
 pub struct Facts {
@@ -175,6 +203,8 @@ pub struct Facts {
     pub agents: Vec<String>,
     /// The proposer, if it is an agent that is active and alive.
     pub proposer: Option<String>,
+    /// The followers: the running agents of the ticket's follower lead tickets.
+    pub followers: Vec<String>,
     /// For each role the template names: its active agents.
     pub roles: BTreeMap<String, Vec<String>>,
 }
@@ -187,6 +217,7 @@ pub fn members(t: &Template, f: &Facts) -> BTreeMap<String, Rights> {
             "agent" => f.agents.clone(),
             "human" => vec!["human".into()],
             "proposer" => f.proposer.iter().cloned().collect(),
+            "follower" => f.followers.clone(),
             role => f.roles.get(role).cloned().unwrap_or_default(),
         };
         for w in who {

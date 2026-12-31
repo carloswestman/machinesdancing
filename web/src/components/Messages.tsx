@@ -6,6 +6,7 @@ import { isLeadTicket, leadProposed, leadLine, leadRoles, slotLine } from "../le
 import * as write from "../write.ts";
 import { AskUnder } from "./Actions.tsx";
 import { Chat } from "./Chat.tsx";
+import { Follow, LeadFollows } from "./Follow.tsx";
 import { LeadDrafts, LeadStart } from "./Lead.tsx";
 import { TicketActions, TicketAgents } from "./TicketFacts.tsx";
 import { WaitReason } from "./Tickets.tsx";
@@ -128,6 +129,7 @@ function Pane({ conv, ticket, live, choices, slots, queue, tickets, hosts, cap }
             {membersLine(conv.room)}
           </p>
         )}
+        {ticket && tickets && <Follow ticket={ticket} tickets={tickets} choices={choices} />}
         {lead && ticket && (
           <p className="text-sm text-muted" role="status">
             {leadLine(ticket)}
@@ -172,6 +174,7 @@ function Pane({ conv, ticket, live, choices, slots, queue, tickets, hosts, cap }
             </section>
             <TicketAgents ticket={ticket} hosts={hosts} />
             {tickets && lead && <LeadDrafts drafts={leadProposed(tickets, ticket)} messages={all} />}
+            {tickets && lead && (ticket.follows?.length ?? 0) > 0 && <LeadFollows ticket={ticket} tickets={tickets} />}
             {!isFinished(ticket) && !ticket.error && <TicketActions ticket={ticket} choices={choices} />}
           </aside>
         )}

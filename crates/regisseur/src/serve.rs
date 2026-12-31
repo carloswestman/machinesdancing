@@ -1229,7 +1229,21 @@ impl Regisseur {
             .as_str()
             .map(String::from)
             .or_else(|| self.tickets.get(id)?.as_ref().ok()?.origin.clone());
-        let Some(origin) = origin else { return };
+        let followers: Vec<String> = match e["followers"].as_array() {
+            Some(f) => f
+                .iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect(),
+            None => self
+                .tickets
+                .get(id)
+                .and_then(|t| t.as_ref().ok())
+                .map(|t| t.followers.clone())
+                .unwrap_or_default(),
+        };
+        if origin.is_none() && followers.is_empty() {
+            return;
+        }
         let to = if discarded {
             "discarded"
         } else {
@@ -1249,7 +1263,7 @@ impl Regisseur {
             return;
         }
         self.notices.lock().unwrap().push(json!({
-            "ticket": id, "to": to, "origin": origin, "why": e["why"],
+            "ticket": id, "to": to, "origin": origin, "followers": followers, "why": e["why"],
         }));
     }
 
@@ -1262,16 +1276,31 @@ impl Regisseur {
                 n["ticket"].as_str().unwrap_or_default(),
                 n["to"].as_str().unwrap_or_default(),
             );
-            let Some((role, vm)) = n["origin"].as_str().and_then(|o| o.split_once(':')) else {
-                continue;
-            };
-            // Still running: its VM is there, and it's not blocked or gone.
-            let running = self
-                .agents
-                .get(vm)
-                .is_some_and(|a| a.role == role && a.status == Status::Active)
-                && self.vm_alive(vm);
-            if !running {
+            // The proposer and the followers, those still running: the VM is
+            // there, and it's not blocked or gone.
+            let mut vms: Vec<String> = vec![];
+            if let Some((role, vm)) = n["origin"].as_str().and_then(|o| o.split_once(':'))
+                && self
+                    .agents
+                    .get(vm)
+                    .is_some_and(|a| a.role == role && a.status == Status::Active)
+                && self.vm_alive(vm)
+            {
+                vms.push(vm.to_string());
+            }
+            for lead in n["followers"].as_array().into_iter().flatten() {
+                let lead = lead.as_str().unwrap_or_default();
+                if let Some(a) = self
+                    .agents
+                    .values()
+                    .find(|a| a.ticket == lead && a.status == Status::Active)
+                    && self.vm_alive(&a.vm)
+                    && !vms.contains(&a.vm)
+                {
+                    vms.push(a.vm.clone());
+                }
+            }
+            if vms.is_empty() {
                 continue;
             }
             let t = self.tickets.get(id).and_then(|t| t.as_ref().ok());
@@ -1301,16 +1330,19 @@ impl Regisseur {
                 refs.push(format!("https://github.com/{r}/blob/HEAD/tickets/{id}.md"));
             }
             refs.extend(pr);
-            match self
-                .home()
-                .send("progress", vm, &refs, &json!({"text": text}))
-                .await
-            {
-                Ok(_) => self
-                    .event(json!({"event": "proposer.notified", "ticket": id, "vm": vm, "to": to})),
-                Err(e) => self.event(
-                    json!({"event": "error", "vm": vm, "error": format!("sending progress: {e}")}),
-                ),
+            for vm in &vms {
+                match self
+                    .home()
+                    .send("progress", vm, &refs, &json!({"text": text}))
+                    .await
+                {
+                    Ok(_) => self.event(
+                        json!({"event": "proposer.notified", "ticket": id, "vm": vm, "to": to}),
+                    ),
+                    Err(e) => self.event(
+                        json!({"event": "error", "vm": vm, "error": format!("sending progress: {e}")}),
+                    ),
+                }
             }
         }
     }
@@ -2098,6 +2130,18 @@ impl Regisseur {
                 let a = self.agents.get(vm)?;
                 (a.role == role && up(a)).then(|| o.to_string())
             });
+            // A follower is the running agent of its lead ticket; it follows
+            // nothing once that ticket's agent stops.
+            facts.followers = t
+                .followers
+                .iter()
+                .filter_map(|lead| {
+                    self.agents
+                        .values()
+                        .find(|a| a.ticket == *lead && up(a))
+                        .map(member)
+                })
+                .collect();
             for m in &tmpl.members {
                 if !crate::rooms::WORDS.contains(&m.who.as_str()) {
                     facts.roles.insert(
@@ -2260,9 +2304,81 @@ impl Regisseur {
                     Err(e) => json!({"ok": false, "error": e}),
                 }
             }
-            _ => {
-                json!({"ok": false, "error": "ops: ls, show, stop, write, queue, discard, follow"})
+            Some(op @ ("add-follower" | "remove-follower")) => {
+                self.follow_op(op == "add-follower", req).await
             }
+            _ => {
+                json!({"ok": false, "error": "ops: ls, show, stop, write, queue, discard, add-follower, remove-follower"})
+            }
+        }
+    }
+
+    /// `add-follower` / `remove-follower` `{ticket, lead}`, from the web app: a lead ticket's
+    /// running agent follows the ticket's room, or stops. A lead is refused if it
+    /// isn't of a messages role, isn't running, or is the ticket itself.
+    async fn follow_op(&mut self, on: bool, req: &Value) -> Value {
+        if req["via"].as_str() != Some("viewer") {
+            return json!({"ok": false, "error": "add-follower and remove-follower are for the viewer socket only"});
+        }
+        let (id, lead) = (
+            req["ticket"].as_str().unwrap_or_default().to_string(),
+            req["lead"].as_str().unwrap_or_default().to_string(),
+        );
+        if !matches!(self.tickets.get(&id), Some(Ok(_))) {
+            return json!({"ok": false, "error": format!("no ticket {id}")});
+        }
+        if on {
+            if lead == id {
+                return json!({"ok": false, "error": format!("{id} can't follow itself")});
+            }
+            let Some(Ok(l)) = self.tickets.get(&lead) else {
+                return json!({"ok": false, "error": format!("no ticket {lead}")});
+            };
+            let role = self
+                .agents
+                .values()
+                .find(|a| a.ticket == lead)
+                .map(|a| a.role.clone())
+                .or_else(|| l.role.clone());
+            if !role
+                .as_deref()
+                .zip(self.instance.as_ref())
+                .is_some_and(|(r, i)| i.delivers_messages(r))
+            {
+                return json!({"ok": false, "error": format!(
+                    "{lead} is not a ticket of a role that delivers messages: only a lead follows"
+                )});
+            }
+            let running = self
+                .agents
+                .values()
+                .any(|a| a.ticket == lead && a.status == Status::Active && self.vm_alive(&a.vm));
+            if !running {
+                return json!({"ok": false, "error": format!("{lead} isn't running: it has no agent to follow with")});
+            }
+        }
+        let op = author::Op::Follow {
+            ticket: id.clone(),
+            lead: lead.clone(),
+            on,
+        };
+        match self.author(&op).await {
+            Ok(c) => {
+                if !c.unchanged {
+                    let followers = self
+                        .tickets
+                        .get(&id)
+                        .and_then(|t| t.as_ref().ok())
+                        .map(|t| t.followers.clone())
+                        .unwrap_or_default();
+                    self.event(json!({
+                        "event": "ticket.followers", "ticket": id, "lead": lead,
+                        "followers": followers, "why": c.why, "by": "human", "via": "viewer",
+                    }));
+                }
+                json!({"ok": true})
+            }
+            Err(e) => json!({"ok": false, "error": e}),
         }
     }
 
@@ -2285,11 +2401,9 @@ impl Regisseur {
         let change = author::run(work, &token, (&name, &email), op, inst, &seen).await?;
         let (id, why) = (change.id.clone(), change.why.clone());
         let Some(to) = change.to else {
-            let origin = self
-                .tickets
-                .get(&id)
-                .and_then(|t| t.as_ref().ok())
-                .and_then(|t| t.origin.clone());
+            let gone = self.tickets.get(&id).and_then(|t| t.as_ref().ok());
+            let origin = gone.and_then(|t| t.origin.clone());
+            let followers = gone.map(|t| t.followers.clone()).unwrap_or_default();
             self.tickets.remove(&id);
             self.known.remove(&id);
             let _ = self.store.save_known(&self.known);
@@ -2297,9 +2411,12 @@ impl Regisseur {
                 "event": "ticket.discarded", "ticket": id, "why": why,
                 "by": "human", "via": "viewer",
             });
-            // Who proposed it, for notify-proposer: the file is gone.
+            // Who proposed it, and who follows, for notify-proposer: the file is gone.
             if let Some(o) = origin {
                 e["origin"] = json!(o);
+            }
+            if !followers.is_empty() {
+                e["followers"] = json!(followers);
             }
             self.event(e);
             return Ok(change);
@@ -2310,6 +2427,10 @@ impl Regisseur {
         let content = change.content.clone().unwrap_or_default();
         if let Ok(t) = ticket::parse(&id, &content) {
             self.tickets.insert(id.clone(), Ok(t));
+        }
+        // A state that didn't change: nothing more is known or said.
+        if matches!(op, Op::Follow { .. }) {
+            return Ok(change);
         }
         let first_seen = self
             .known
@@ -2447,6 +2568,20 @@ impl Regisseur {
                     // A draft's text, for the web app's Edit.
                     if t.state == State::Draft {
                         v["text"] = json!(t.text);
+                    }
+                    // The leads that follow it, and the tickets it follows itself.
+                    if !t.followers.is_empty() {
+                        v["followers"] = json!(t.followers);
+                    }
+                    let follows: Vec<&String> = self
+                        .tickets
+                        .iter()
+                        .filter_map(|(k, o)| Some((k, o.as_ref().ok()?)))
+                        .filter(|(_, o)| !o.state.finished() && o.followers.contains(id))
+                        .map(|(k, _)| k)
+                        .collect();
+                    if !follows.is_empty() {
+                        v["follows"] = json!(follows);
                     }
                     // Who proposed it, and the ticket that VM was on, if that can be found.
                     if let Some(o) = &t.origin {

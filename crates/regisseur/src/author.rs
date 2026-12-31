@@ -13,6 +13,9 @@ use crate::instance::{Instance, github_repo};
 use crate::ticket::{self, State};
 use crate::work::{Checkout, Pushed};
 
+/// The most followers a ticket may have.
+pub const MAX_FOLLOWERS: usize = 3;
+
 /// The most a ticket's text may be.
 pub const MAX_TEXT: usize = 64 * 1024;
 
@@ -24,6 +27,12 @@ pub enum Op {
     Write(Value),
     Queue(String),
     Discard(String),
+    /// The human attaches a lead ticket's agent to a ticket (or detaches it).
+    Follow {
+        ticket: String,
+        lead: String,
+        on: bool,
+    },
     /// An agent's proposal: its `propose-ticket` body, as a draft.
     Propose(Proposal),
 }
@@ -123,9 +132,64 @@ pub fn plan(
                 unchanged: false,
             })
         }
+        Op::Follow { ticket, lead, on } => plan_follow(dir, ticket, lead, *on),
         Op::Write(req) => plan_write(req, None, dir, inst, seen),
         Op::Propose(p) => plan_write(&p.body, Some(p), dir, inst, seen),
     }
+}
+
+/// `follow` or `unfollow`: the ticket's `followers`, with `lead` added or
+/// removed. The lead ticket's own checks (a messages role, running) are
+/// regisseur's, from what it knows; these are the ticket's.
+fn plan_follow(dir: &Path, id: &str, lead: &str, on: bool) -> Result<Change, String> {
+    ticket::check_id(id)?;
+    ticket::check_id(lead)?;
+    let raw = std::fs::read_to_string(dir.join("tickets").join(format!("{id}.md")))
+        .map_err(|_| format!("no ticket {id}"))?;
+    let t = ticket::parse(id, &raw).map_err(|e| format!("{id} isn't a valid ticket: {e}"))?;
+    if t.state.finished() {
+        return Err(format!("{id} is {} already: nothing follows it", t.state));
+    }
+    let mut followers = t.followers.clone();
+    if on {
+        if lead == id {
+            return Err(format!("{id} can't follow itself"));
+        }
+        if !followers.iter().any(|f| f == lead) {
+            if followers.len() >= MAX_FOLLOWERS {
+                return Err(format!(
+                    "{id} has {} followers already, the most it may have: unfollow one first",
+                    followers.len()
+                ));
+            }
+            followers.push(lead.to_string());
+        }
+    } else {
+        followers.retain(|f| f != lead);
+    }
+    let content = ticket::edit(
+        &raw,
+        &[(
+            "followers",
+            (!followers.is_empty()).then(|| ticket::yaml_list(&followers)),
+        )],
+    )?;
+    let what = if on {
+        "followed by"
+    } else {
+        "no longer followed by"
+    };
+    Ok(Change {
+        id: id.to_string(),
+        from: Some(t.state),
+        to: Some(t.state),
+        why: format!("{what} {lead}, by the human from the web app"),
+        subject: Some(format!(
+            "{id}: {what} {lead}\n\nby the human, from the web app"
+        )),
+        unchanged: content == raw,
+        content: Some(content),
+    })
 }
 
 /// How many open drafts `origin` has in the clone: `state: draft`, and
@@ -227,6 +291,7 @@ fn plan_write(
     let path = dir.join("tickets").join(format!("{id}.md"));
     let existing = std::fs::read_to_string(&path).ok();
     let mut origin = proposal.map(Proposal::origin);
+    let mut followers: Vec<String> = vec![];
     let in_use = || format!("{id} is in use already: ids aren't used twice");
     // A proposal read twice (regisseur died between handling it and
     // acknowledging it) finds its own draft, word for word: not a clash.
@@ -249,6 +314,7 @@ fn plan_write(
             Ok(t) if t.state == State::Draft => {
                 // The human's edit doesn't remove who proposed it.
                 origin = t.origin;
+                followers = t.followers;
                 (
                     Some(State::Draft),
                     "edited by the human, from the web app".to_string(),
@@ -293,6 +359,9 @@ fn plan_write(
     content.push_str(&format!("state: {state}\n"));
     if let Some(o) = &origin {
         content.push_str(&format!("origin: {}\n", ticket::yaml_str(o)));
+    }
+    if !followers.is_empty() {
+        content.push_str(&format!("followers: {}\n", ticket::yaml_list(&followers)));
     }
     content.push_str("---\n");
     if !text.trim().is_empty() {
@@ -776,6 +845,7 @@ types = ["ready-for-review"]
             ("state", json!("queued")),
             ("state", json!("draft")),
             ("origin", json!("worker:x")),
+            ("followers", json!(["lead-1"])),
             ("after", json!("x")),
             ("agents", json!({})),
         ] {

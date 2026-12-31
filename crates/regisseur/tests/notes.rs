@@ -461,6 +461,7 @@ fn the_schemas_of_a_proposal_and_its_answer() {
     for (k, v) in [
         ("state", json!("queued")),
         ("origin", json!("worker:x")),
+        ("followers", json!(["lead-1"])),
         ("agents", json!({})),
         ("id", json!("Bad_Id")),
         ("title", json!("")),

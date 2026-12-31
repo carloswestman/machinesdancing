@@ -265,3 +265,76 @@ async fn conversations_in_rooms_work_with_regisseurs_own_configs() {
     assert_eq!(pr["ok"], true, "lead's propose-review: {pr}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A lead the human attached to a worker's ticket (`follower`) is a member of
+/// its room with the template's rights: it reads the worker's posts and the
+/// human's, and its own post is refused. Attached with regisseur's own config.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_follower_reads_the_workers_room_and_is_refused_when_it_posts() {
+    let dir = std::env::temp_dir().join(format!("regisseur-rooms-bus-f-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let text = INSTANCE.replace(
+        "  { who = \"proposer\", read = true, wake = [\"question\"] },\n",
+        "  { who = \"follower\", read = true, wake = [\"question\"] },\n",
+    );
+    assert!(text.contains("who = \"follower\""));
+    std::fs::write(dir.join("instance.toml"), text).unwrap();
+    let inst = Instance::load(&dir).unwrap();
+    let bus = bus(&dir.join("bus")).await;
+    let worker = attach(&bus, &inst, WORKER, "worker");
+    let follower = attach(&bus, &inst, LEAD, "lead");
+    let (w, l) = (format!("worker:{WORKER}"), format!("lead:{LEAD}"));
+    room(
+        &bus,
+        &inst,
+        "worker",
+        "ticket:t1",
+        &Facts {
+            agents: vec![w.clone()],
+            followers: vec![l.clone()],
+            ..Default::default()
+        },
+    )
+    .await;
+
+    let q = call(
+        &worker,
+        json!({"op": "send", "type": "question", "to": "room:ticket:t1",
+        "body": {"text": "Which file?"}}),
+    )
+    .await;
+    assert_eq!(q["ok"], true, "worker's question: {q}");
+    let a = call(
+        &bus.control,
+        json!({"op": "send", "type": "answer", "to": "room:ticket:t1",
+        "re": q["id"], "body": {"text": "README.md"}}),
+    )
+    .await;
+    assert_eq!(a["ok"], true, "human's answer: {a}");
+
+    let refused = call(
+        &follower,
+        json!({"op": "send", "type": "progress", "to": "room:ticket:t1",
+        "body": {"text": "I'd answer README.md"}}),
+    )
+    .await;
+    assert!(
+        refused["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("may not post")),
+        "{refused}"
+    );
+    let inbox = call(&bus.control, json!({"op": "inbox", "for": LEAD})).await;
+    let got: Vec<&str> = inbox["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|m| m["type"].as_str())
+        .collect();
+    assert!(
+        got.contains(&"question") && got.contains(&"answer"),
+        "{inbox}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

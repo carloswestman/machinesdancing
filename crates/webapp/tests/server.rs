@@ -2182,6 +2182,12 @@ fn authoring(s: &Server) -> Sent {
             "queue" | "discard" if req["ticket"] == "run" => {
                 json!({"ok": false, "error": "run isn't a draft"})
             }
+            "add-follower" if req["lead"] == "idle" => {
+                json!({"ok": false, "error": "idle isn't running: it has no agent to follow with"})
+            }
+            "add-follower" | "remove-follower" if req["ticket"] == "nope" => {
+                json!({"ok": false, "error": "no ticket nope"})
+            }
             "queue" | "discard" if req["ticket"] == "nope" => {
                 json!({"ok": false, "error": "no ticket nope"})
             }
@@ -3014,4 +3020,98 @@ async fn mimes_refusal_of_a_room_post_is_a_422_with_its_reason() {
     assert_eq!(r.status, 422);
     assert_eq!(r.json()["error"], why);
     assert_eq!(r.json()["tool"], "mime");
+}
+
+#[tokio::test]
+async fn follow_and_unfollow_go_to_regisseur_with_the_lead_and_its_refusals_come_back() {
+    let s = start("follow-routes", &[]).await;
+    let sent = authoring(&s);
+    let (t, own) = (s.token().await, s.own());
+    let r = s
+        .post(
+            "/api/tickets/w-1/follow",
+            r#"{"lead":"lead-1"}"#,
+            Some(&t),
+            Some(&own),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json(), json!({"ticket": "w-1", "lead": "lead-1"}));
+    let r = s
+        .post(
+            "/api/tickets/w-1/unfollow",
+            r#"{"lead":"lead-1"}"#,
+            Some(&t),
+            Some(&own),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    {
+        let sent = sent.lock().unwrap();
+        assert_eq!(
+            sent[0],
+            json!({"op": "add-follower", "ticket": "w-1", "lead": "lead-1"})
+        );
+        assert_eq!(
+            sent[1],
+            json!({"op": "remove-follower", "ticket": "w-1", "lead": "lead-1"})
+        );
+    }
+    // Regisseur's reason reaches the page: a refusal is 409, an unknown ticket 404.
+    let r = s
+        .post(
+            "/api/tickets/w-1/follow",
+            r#"{"lead":"idle"}"#,
+            Some(&t),
+            Some(&own),
+        )
+        .await;
+    assert_eq!(r.status, 409);
+    assert_eq!(
+        r.json()["error"],
+        "idle isn't running: it has no agent to follow with"
+    );
+    let r = s
+        .post(
+            "/api/tickets/nope/follow",
+            r#"{"lead":"lead-1"}"#,
+            Some(&t),
+            Some(&own),
+        )
+        .await;
+    assert_eq!(r.status, 404);
+    // A body that isn't `{lead}`, and a lead that isn't an id, never reach regisseur.
+    let before = sent.lock().unwrap().len();
+    for body in [
+        "{}",
+        r#"{"lead":"lead-1","x":1}"#,
+        r#"{"lead":"../x"}"#,
+        r#"{"lead":""}"#,
+    ] {
+        let r = s
+            .post("/api/tickets/w-1/follow", body, Some(&t), Some(&own))
+            .await;
+        assert_eq!(r.status, 400, "{body}");
+    }
+    // The token and the app's own origin, as for every write.
+    for path in ["/api/tickets/w-1/follow", "/api/tickets/w-1/unfollow"] {
+        let body = r#"{"lead":"lead-1"}"#;
+        assert_eq!(s.post(path, body, None, Some(&own)).await.status, 403);
+        assert_eq!(
+            s.post(path, body, Some("0123"), Some(&own)).await.status,
+            403
+        );
+        for origin in [None, Some("http://evil.example"), Some("null")] {
+            assert_eq!(
+                s.post(path, body, Some(&t), origin).await.status,
+                403,
+                "{path} {origin:?}"
+            );
+        }
+    }
+    assert_eq!(
+        sent.lock().unwrap().len(),
+        before,
+        "nothing more reached regisseur"
+    );
 }

@@ -1,7 +1,7 @@
 //! Ticket rooms (docs/design/rooms.md), through the real `Regisseur` against
 //! the fake host, whose `mime room` keeps rooms in files and logs each call.
 
-use super::parking_tests::events;
+use super::parking_tests::{count, events};
 use super::*;
 
 const WORKER_ROOM: &str = r#"
@@ -260,4 +260,281 @@ async fn an_instance_without_templates_makes_no_room_call() {
     assert!(lab.fake("room.log").is_empty());
     assert!(lab.fake("room-ls.log").is_empty());
     assert!(!lab.dir.join("fake/rooms").exists());
+}
+
+/// The templates, with followers that read and are woken by questions.
+fn with_follower() -> String {
+    WORKER_ROOM.replace(
+        "MORE",
+        "  { who = \"follower\", read = true, wake = [\"question\"] },\n",
+    )
+}
+
+fn follow(op: &str, ticket: &str, lead: &str) -> Value {
+    json!({"op": op, "via": "viewer", "ticket": ticket, "lead": lead})
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn follow_writes_followers_and_each_refusal_says_why() {
+    let mut lab = Lab::with("follow-ops", 60, false, &with_follower(), 3).await;
+    let mut rx = lab.r.events.subscribe();
+    lab.worker("w-1").await;
+    let lead = lab.lead("lead-1").await;
+    lab.r.hosts[0].vms.running.insert(lead.clone());
+    lab.write("w-2", "worker", "queued").await;
+
+    let a = lab.ask(follow("add-follower", "w-2", "lead-1")).await;
+    assert_eq!(a["ok"], true, "{a}");
+    assert!(
+        lab.file("w-2").contains("followers: [\"lead-1\"]\n"),
+        "{}",
+        lab.file("w-2")
+    );
+    assert_eq!(lab.r.tickets["w-2"].as_ref().unwrap().followers, ["lead-1"]);
+    // Committed to the work repo as the human's change, via the viewer.
+    let log = std::process::Command::new("git")
+        .current_dir(lab.dir.join("work"))
+        .args(["log", "-1", "--format=%s"])
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&log.stdout).contains("w-2: followed by lead-1"));
+    let ev: Vec<Value> = events(&mut rx)
+        .into_iter()
+        .filter(|e| e["event"] == "ticket.followers")
+        .collect();
+    assert_eq!(ev.len(), 1);
+    assert_eq!(
+        (ev[0]["via"].as_str(), ev[0]["by"].as_str()),
+        (Some("viewer"), Some("human"))
+    );
+    // Idempotent: no second commit, no second event.
+    let head = lab.file("w-2");
+    assert_eq!(
+        lab.ask(follow("add-follower", "w-2", "lead-1")).await["ok"],
+        true
+    );
+    assert_eq!(lab.file("w-2"), head);
+    assert_eq!(count(&events(&mut rx), "ticket.followers"), 0);
+
+    let refused = |a: &Value, why: &str| {
+        assert_eq!(a["ok"], false, "{a}");
+        assert!(a["error"].as_str().unwrap().contains(why), "{a}");
+    };
+    // Itself; a ticket of a role that doesn't deliver messages; a lead that isn't running.
+    refused(
+        &lab.ask(follow("add-follower", "lead-1", "lead-1")).await,
+        "itself",
+    );
+    refused(
+        &lab.ask(follow("add-follower", "w-2", "w-1")).await,
+        "delivers messages",
+    );
+    refused(
+        &lab.ask(follow("add-follower", "w-2", "nope")).await,
+        "no ticket nope",
+    );
+    refused(
+        &lab.ask(follow("add-follower", "nope", "lead-1")).await,
+        "no ticket nope",
+    );
+    lab.write("lead-2", "lead", "queued").await;
+    refused(
+        &lab.ask(follow("add-follower", "w-2", "lead-2")).await,
+        "isn't running",
+    );
+    // A ticket done or cancelled.
+    let c = lab
+        .ask(json!({"op": "stop", "ticket": "w-1", "via": "viewer"}))
+        .await;
+    assert_eq!(c["ok"], true, "{c}");
+    refused(
+        &lab.ask(follow("add-follower", "w-1", "lead-1")).await,
+        "cancelled already",
+    );
+    // Only the viewer socket.
+    let a = lab
+        .ask(json!({"op": "add-follower", "ticket": "w-2", "lead": "lead-1"}))
+        .await;
+    refused(&a, "viewer socket only");
+
+    // Unfollow removes it, and is idempotent too; the field goes with the last one.
+    assert_eq!(
+        lab.ask(follow("remove-follower", "w-2", "lead-1")).await["ok"],
+        true
+    );
+    assert!(
+        !lab.file("w-2").contains("followers"),
+        "{}",
+        lab.file("w-2")
+    );
+    assert_eq!(
+        lab.ask(follow("remove-follower", "w-2", "lead-1")).await["ok"],
+        true
+    );
+    assert_eq!(count(&events(&mut rx), "ticket.followers"), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_ticket_takes_three_followers_and_refuses_a_fourth() {
+    let mut lab = Lab::with("follow-four", 60, false, &with_follower(), 3).await;
+    lab.write("w-1", "worker", "draft").await;
+    // The limit is the ticket's: three ids on the file, whether or not they run.
+    let raw = lab.file("w-1").replacen(
+        "state: draft\n",
+        "state: draft\nfollowers: [a-1, a-2, a-3]\n",
+        1,
+    );
+    std::fs::write(lab.dir.join("work/tickets/w-1.md"), raw).unwrap();
+    let work = lab.dir.join("work");
+    let remote = lab.dir.join("remote.git").to_string_lossy().into_owned();
+    for args in [
+        &["add", "."][..],
+        &["commit", "-q", "-m", "followers"],
+        &["push", "-q", remote.as_str(), "HEAD:main"],
+    ] {
+        sh(&work, args);
+    }
+    let lead = lab.lead("lead-1").await;
+    lab.r.hosts[0].vms.running.insert(lead);
+    let a = lab.ask(follow("add-follower", "w-1", "lead-1")).await;
+    assert_eq!(a["ok"], false, "{a}");
+    assert!(
+        a["error"].as_str().unwrap().contains("3 followers already"),
+        "{a}"
+    );
+    // Following one already there is no fourth.
+    assert!(lab.ask(follow("remove-follower", "w-1", "a-1")).await["ok"] == true);
+    assert_eq!(
+        lab.ask(follow("add-follower", "w-1", "lead-1")).await["ok"],
+        true
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_follower_joins_the_room_and_leaves_when_unfollowed_or_when_its_lead_stops() {
+    let mut lab = Lab::with("follow-room", 60, false, &with_follower(), 3).await;
+    let w = lab.worker("w-1").await;
+    let lead = lab.lead("lead-1").await;
+    lab.r.hosts[0].vms.running.insert(lead.clone());
+    let me = format!("lead:{lead}");
+    assert!(!lab.members("ticket:w-1").contains_key(&me));
+    assert_eq!(
+        lab.ask(follow("add-follower", "w-1", "lead-1")).await["ok"],
+        true
+    );
+    lab.r.pass().await;
+    assert_eq!(
+        lab.members("ticket:w-1"),
+        Members::from([
+            (format!("worker:{w}"), AGENT.to_string()),
+            ("human".into(), HUMAN.into()),
+            (me.clone(), "|true|question".into()),
+        ])
+    );
+    // Unfollowed: it leaves.
+    assert_eq!(
+        lab.ask(follow("remove-follower", "w-1", "lead-1")).await["ok"],
+        true
+    );
+    lab.r.pass().await;
+    assert!(!lab.members("ticket:w-1").contains_key(&me));
+    // Followed again, then its lead ticket's agent stops: it leaves, the entry stays.
+    assert_eq!(
+        lab.ask(follow("add-follower", "w-1", "lead-1")).await["ok"],
+        true
+    );
+    lab.r.pass().await;
+    assert!(lab.members("ticket:w-1").contains_key(&me));
+    lab.r.remove(&lead).await;
+    lab.r.pass().await;
+    assert!(!lab.members("ticket:w-1").contains_key(&me));
+    assert_eq!(lab.r.tickets["w-1"].as_ref().unwrap().followers, ["lead-1"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_a_follower_member_the_op_records_and_the_room_is_unchanged() {
+    let mut lab = Lab::with("follow-none", 60, false, &plain(), 3).await;
+    lab.worker("w-1").await;
+    let lead = lab.lead("lead-1").await;
+    lab.r.hosts[0].vms.running.insert(lead.clone());
+    assert_eq!(
+        lab.ask(follow("add-follower", "w-1", "lead-1")).await["ok"],
+        true
+    );
+    lab.r.pass().await;
+    assert!(
+        !lab.members("ticket:w-1")
+            .contains_key(&format!("lead:{lead}"))
+    );
+    assert_eq!(lab.r.tickets["w-1"].as_ref().unwrap().followers, ["lead-1"]);
+    assert!(!crate::rooms::has_follower(
+        lab.r.instance.as_ref().unwrap()
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn notify_proposer_tells_a_running_follower_as_it_tells_a_proposer() {
+    let mut lab = Lab::with("follow-notify", 60, true, &with_follower(), 3).await;
+    let lead = lab.lead("lead-1").await;
+    lab.r.hosts[0].vms.running.insert(lead.clone());
+    lab.write("w-1", "worker", "draft").await;
+    assert_eq!(
+        lab.ask(follow("add-follower", "w-1", "lead-1")).await["ok"],
+        true
+    );
+    lab.r.notify().await;
+    assert!(lab.sent("progress").is_empty());
+    lab.ask(json!({"op": "queue", "via": "viewer", "ticket": "w-1"}))
+        .await;
+    lab.r.notify().await;
+    let t = lab.r.tickets["w-1"].as_ref().unwrap().clone();
+    let pr = "https://github.com/o/r/pull/7";
+    lab.r
+        .set(&t, State::Review, Some(pr.into()), None, "ready for review")
+        .await
+        .unwrap();
+    lab.r.notify().await;
+    let url = "https://github.com/o/work/blob/HEAD/tickets/w-1.md";
+    let told = lab.sent("progress");
+    assert_eq!(told.len(), 2, "{}", lab.fake("sent.log"));
+    assert_eq!(told[0].0, lead);
+    assert_eq!(told[0].2["text"], "w-1 is queued");
+    assert_eq!(told[1].2["text"], "w-1 is in review: pull request #7");
+    assert_eq!(told[1].1, vec![url.to_string(), pr.to_string()]);
+    // A follower whose lead has stopped is told nothing.
+    lab.r.remove(&lead).await;
+    lab.r
+        .set(
+            &lab.r.tickets["w-1"].as_ref().unwrap().clone(),
+            State::Done,
+            None,
+            None,
+            "merged",
+        )
+        .await
+        .unwrap();
+    lab.r.notify().await;
+    assert_eq!(lab.sent("progress").len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_leads_listing_says_which_tickets_it_follows() {
+    let mut lab = Lab::with("follow-ls", 60, false, &with_follower(), 3).await;
+    lab.worker("w-1").await;
+    let lead = lab.lead("lead-1").await;
+    lab.r.hosts[0].vms.running.insert(lead);
+    lab.ask(follow("add-follower", "w-1", "lead-1")).await;
+    let ls = lab.ask(json!({"op": "ls"})).await;
+    let row = |id: &str| {
+        ls["tickets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["ticket"] == id)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(row("w-1")["followers"], json!(["lead-1"]));
+    assert_eq!(row("lead-1")["follows"], json!(["w-1"]));
+    assert!(row("lead-1")["followers"].is_null());
 }

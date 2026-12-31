@@ -259,6 +259,27 @@ is a lead the human attaches to such a ticket, after the fact.
 |---|---|---|
 | F1 | Followers | `follow`/`unfollow` write `followers` on the ticket with the checks above; the reconcile joins a running follower with the template's `follower` rights and removes it when unfollowed or when its lead ticket ends; `notify-proposer` tells followers; the contract sentence; `check`'s warning; the web app's Follow with. Tests on the real `Regisseur` with the fake host, and the real-bus test (`tests/rooms_bus.rs`) extended with a follower. |
 
+## Built (F1)
+
+Followers, as designed above: `followers` in `types/ticket.json` (at most three, unique, set only by
+regisseur; refused from authors and `propose-ticket`), the viewer's `follow` / `unfollow`
+`{ticket, lead}`, `who = "follower"` in templates, the reconcile's membership, `notify-proposer`'s
+news to followers, the contract sentence (and the follower types in the attach config), `check`'s
+warning, and the web app's Follow with. Different from the design above:
+
+- The viewer socket's `follow` already streams events, so the ops are `add-follower` and
+  `remove-follower` (viewer-only); `follow` stays the stream, whatever it carries. The web
+  routes are `/follow` and `/unfollow`.
+- `remove-follower` checks only the ticket (not finished); the lead needn't be running, so a stale entry
+  can always be removed. `follow` checks the lead as designed.
+- A human's edit of a draft keeps its `followers`, as it keeps `origin`.
+- `regisseur check --work` prints the warning per ticket that has followers where its template has
+  no `follower` member (check can't know of followers without the work repo).
+- A messages role gets the `notify-proposer` channel check (system to it carrying `progress`) when
+  any template has a `follower` member, as a proposing role does.
+- `ls` gives a ticket its `followers`, and a lead the `follows` list (open tickets that name it).
+- Each change is an event, `ticket.followers`.
+
 ## Open questions
 
 1. **Several agents on one ticket.** Today it's one at a time. With more, `re` on answers will
