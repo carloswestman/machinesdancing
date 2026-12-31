@@ -1,0 +1,92 @@
+# Conversations and the planning board — design
+
+Since rooms ([rooms.md](rooms.md)), every conversation is a ticket's room, a lead's included, and
+the web app shows each one twice: in **Messages**, as a thin chat beside the list, and on the
+**ticket page**, as the same chat with a timeline and the ticket's facts. Messages lacks the
+context; the ticket page duplicates the conversation; and the lead, which is a conversation to the
+human, shows up as a ticket. This design gives each conversation one view, and each tab one job.
+
+## Two tabs, two jobs
+
+| Tab | Its job | What it shows |
+|---|---|---|
+| **Messages** | Follow and talk | Every conversation, the ones waiting on the human first, and the conversation view beside the list. |
+| **Tickets** | Plan the work | Drafts to queue, edit or discard; the queue in order; what's running; what's done; New ticket. No conversation lives here: a ticket opens its conversation in Messages. |
+
+Graph, Dashboard and Instance are unchanged. The Graph's side panel stays compact and links to
+the conversation.
+
+## The conversation view
+
+**The thread**, on the left:
+
+- the room's posts (the agent's, the human's, a proposer's are read-only to it);
+- the system's messages to the ticket's agents (the task, `not-ready`, `review`, `conflict`, the
+  system's `progress`: "in review: pull request #200", "merged"). They're the context, most of all
+  in a lead's conversation, where they say what became of the tickets it proposed;
+- **event lines**: the timeline's events, as one quiet line each, where they happened in the
+  thread (queued, a turn started and how long it took, the pull request opened, a review sent,
+  merged, blocked). **The same wording and look as the timeline**, from the same code, so an event
+  reads once and is recognised in both places;
+- **proposals once**, as a card with what it can do (a proposed review: its verdict, its text
+  rendered, Copy and open, and Post once [lead-assists.md](lead-assists.md)'s A3 is built). The
+  raw duplicate of the proposal's text goes;
+- one box at a time: the answer box while a question is open, the note box otherwise, each
+  offering only the types the human may post there.
+
+**The facts**, on the right, when the conversation is a ticket's: everything the ticket page shows
+today, kept as it is: the timeline (the latest events, the quickest way to see where a ticket
+stands), the agents with their budget, the pull request, Stop. A room that belongs to no ticket
+(none exist yet, [rooms.md](rooms.md#open-questions)) has no facts panel; nothing else changes
+for it.
+
+At 390 wide, the list, then the conversation, one at a time, with the way back; the facts follow
+the thread, as the ticket page's timeline follows its chat today.
+
+## The list
+
+Every conversation the human is in: waiting first, saying for what ("question", "review to
+post"), then the most recent. A lead's conversation is one of them, started with **New
+conversation**. Closed rooms of finished tickets are hidden behind Show closed, as now.
+
+**What waits on the human** is one rule, the same in the list, the Graph and the Dashboard: an
+open question until it's answered; a proposed review until the human acts on it, or its pull
+request is merged or closed, or gets a newer commit than the one reviewed.
+
+## Addresses
+
+`/i/<inst>/messages/<id>` is a conversation. The old ticket page's address,
+`/i/<inst>/tickets/<id>`, redirects to it, so links in pull requests and notes keep working.
+`/i/<inst>/tickets` is the board.
+
+## The board
+
+- **Drafts**, with who proposed them, and Queue, Edit, Discard.
+- **Queued**, in the order they'll start, with "waits for a slot" when slots are full.
+- **Running and in review**, one line each, linking to the conversation; leads aren't listed
+  here (they're conversations), beyond a count linking to Messages.
+- **Finished**, as now.
+- **New ticket**, as now.
+
+The "Waiting for you" section moves out: Messages puts what's waiting first.
+
+## Milestones
+
+| | Goal | Done when |
+|---|---|---|
+| C1 | A proposal stops waiting | The rule above, in the web app's `room_waits` and the page's: a proposed review no longer waits once its ticket's pull request is merged or closed, or has a newer head than the reviewed commit, or the human has posted in the room after it. Tests for each. (Small; queued with this design.) |
+| C2 | One conversation view | Messages' conversation is the view above: the thread with the system's messages, event lines (shared with the timeline) and proposals once; the facts panel with the ticket page's content. Screenshots at 1280 and 390 from made-up data, in the PR. |
+| C3 | The board | Tickets is the board above; the ticket page's address redirects to the conversation; the board's tickets link to it. |
+
+Then [lead-assists.md](lead-assists.md)'s A3 adds Post to the proposed review's card.
+
+## Built (C1)
+
+- A proposed review (`propose-review`, its `pull_request` naming the PR) in a room waits on the
+  human until the first of: the human posts anything in that room after it (answer or note); the
+  ticket whose `pull_request` is that PR is no longer in `review` (or isn't listed); a later
+  ready-for-review naming that PR is recorded. Questions are unchanged: they wait until answered.
+- One place per side: `room_waits` / `review_stands` in crates/webapp/src/api.rs (the summaries of
+  `GET /api/rooms` and the metrics use it; the server holds the latest ready-for-review per PR),
+  and `standing` / `withRoomWaits` in web/src/rooms.ts, which re-applies the ticket-state part to
+  the page's own tickets list. The room's `waiting` carries the proposal's `pull_request`.
