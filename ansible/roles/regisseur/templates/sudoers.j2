@@ -26,6 +26,7 @@ regisseur ALL=(root) NOPASSWD: \
   /usr/local/bin/mime wait --instance {{ i.name }} --for *, \
   /usr/local/bin/mime ack --instance {{ i.name }} --for *, \
   /usr/local/bin/mime ls --instance {{ i.name }}, \
+  /usr/local/bin/mime room --instance {{ i.name }} *, \
   /usr/local/bin/mime log --instance {{ i.name }} *, \
   /usr/local/sbin/github-token --contents {{ i.github_app }} *, \
   /usr/local/sbin/github-token --read {{ i.github_app }} *, \

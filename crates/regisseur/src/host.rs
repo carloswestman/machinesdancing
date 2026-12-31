@@ -520,6 +520,17 @@ impl Host {
         self.run(&argv, Some(&config)).await.map(drop)
     }
 
+    /// A room operation on the instance's mime (`mime room --instance NAME
+    /// ARGS`), always on the home host: `create NAME`, `join NAME MEMBER
+    /// ...`, `leave`, `close`, `ls`. Its standard output.
+    pub async fn room(&self, args: &[&str]) -> Result<String, String> {
+        let home = self.home();
+        let mut argv = home.mime("room");
+        argv.extend(args);
+        let out = home.run(&argv, None).await?;
+        Ok(String::from_utf8_lossy(&out).into_owned())
+    }
+
     /// The VMs attached to this instance's mime.
     pub async fn attached(&self) -> Result<BTreeSet<String>, String> {
         let out = self.run(&self.mime("ls"), None).await?;

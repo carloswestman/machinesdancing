@@ -40,6 +40,48 @@ case "$cmd" in
       log) exit 0 ;;
       ack) echo "$*" >> "$d/ack.log"; exit 0 ;;
       attach) echo "$*" >> "$d/attach.log"; echo "$4" >> "$d/attached"; cat > "$d/attach/$(next)"; exit 0 ;;
+      room)
+        shift 3; sub="$1"; shift
+        if [ "$sub" = ls ]; then
+          [ -e "$d/room-ls-fail" ] && { echo "mime: no control socket" >&2; exit 1; }
+          echo "ls" >> "$d/room-ls.log"
+          out=""
+          for r in "$d"/rooms/*/; do
+            [ -d "$r" ] || continue
+            n=$(basename "$r"); closed=false; [ -e "$r/closed" ] && closed=true
+            ms=""
+            for f in "$r"members/*; do
+              [ -e "$f" ] || continue
+              m=$(basename "$f"); IFS='|' read -r p rd w < "$f"
+              pj=$(echo "$p" | tr ',' '\n' | grep . | sed 's/.*/"&"/' | paste -sd,)
+              wj=$(echo "$w" | tr ',' '\n' | grep . | sed 's/.*/"&"/' | paste -sd,)
+              ms="$ms\"$m\":{\"post\":[$pj],\"read\":$rd,\"wake\":[$wj]},"
+            done
+            out="$out{\"name\":\"$n\",\"closed\":$closed,\"members\":{${ms%,}}},"
+          done
+          echo "{\"rooms\":[${out%,}]}"; exit 0
+        fi
+        echo "$sub $*" >> "$d/room.log"
+        if [ -e "$d/room-fail" ]; then echo "mime: the room call failed" >&2; exit 1; fi
+        name="$1"
+        case "$sub" in
+          create) mkdir -p "$d/rooms/$name/members"; exit 0 ;;
+          join)
+            member="$2"; shift 2; post=""; rd=false; wake=""
+            while [ $# -gt 0 ]; do
+              case "$1" in
+                --post) post="$2"; shift 2 ;;
+                --read) rd=true; shift ;;
+                --wake) wake="$2"; shift 2 ;;
+                *) shift ;;
+              esac
+            done
+            [ -n "$post" ] && rd=true
+            mkdir -p "$d/rooms/$name/members"
+            echo "$post|$rd|$wake" > "$d/rooms/$name/members/$member"; exit 0 ;;
+          leave) rm -f "$d/rooms/$name/members/$2"; exit 0 ;;
+          close) touch "$d/rooms/$name/closed"; exit 0 ;;
+        esac ;;
       ls) echo "VM  ROLE"; sed 's/$/  worker/' "$d/attached" 2>/dev/null; exit 0 ;;
       send)
         shift 5; ty="$1"; shift; to=""; refs=""
@@ -768,6 +810,8 @@ mod host_tests;
 #[cfg(test)]
 mod parking_tests;
 mod pool_tests;
+#[cfg(test)]
+mod room_tests;
 
 fn skill_files(lab: &Lab, vm: &str) -> Vec<String> {
     let root = lab.dir.join("fake/skills").join(vm);
