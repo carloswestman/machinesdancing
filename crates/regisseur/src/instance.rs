@@ -632,7 +632,9 @@ impl Instance {
     }
 
     /// For `mime attach`: the channels to and from `role`, and the schemas
-    /// of the types they carry.
+    /// of the types they carry and of the types it posts or reads in rooms
+    /// (mime checks a room post against the sender's schemas, and the
+    /// human's against the members').
     pub fn mime_config(&self, role: &str) -> Result<Value, String> {
         let mime = self.mime.as_ref().ok_or("no [mime] section")?;
         let channels: Vec<&Channel> = mime
@@ -640,10 +642,15 @@ impl Instance {
             .iter()
             .filter(|c| c.from == role || c.to == role)
             .collect();
-        let names: BTreeSet<&String> = channels.iter().flat_map(|c| &c.types).collect();
+        let mut names: BTreeSet<String> = channels
+            .iter()
+            .flat_map(|c| c.types.iter().cloned())
+            .collect();
+        names.extend(crate::instructions::room_types(self, role));
         let mut types = serde_json::Map::new();
         for t in names {
-            types.insert(t.clone(), self.type_schema(t)?);
+            let schema = self.type_schema(&t)?;
+            types.insert(t, schema);
         }
         Ok(json!({"types": types, "channels": channels}))
     }
@@ -1156,6 +1163,65 @@ types = ["propose-ticket"]
 
     fn to_lead(types: &str) -> String {
         format!("\n[[mime.channels]]\nfrom = \"system\"\nto = \"lead\"\ntypes = [{types}]\n")
+    }
+
+    #[test]
+    fn the_attach_config_has_the_types_of_the_roles_rooms() {
+        let dir = std::env::temp_dir().join(format!("regisseur-room-types-{}", std::process::id()));
+        let rooms = r#"
+[[mime.rooms]]
+for = ["worker"]
+members = [
+  { who = "agent",    post = ["question", "progress"], wake = ["answer", "note"] },
+  { who = "human",    post = ["answer", "note"] },
+  { who = "proposer", read = true, wake = ["question"] },
+]
+
+[[mime.rooms]]
+for = ["lead"]
+members = [
+  { who = "agent", post = ["propose-review"], wake = ["answer"] },
+  { who = "human", post = ["answer"] },
+]
+"#;
+        let inst = sample(
+            &dir,
+            "",
+            &format!(
+                "{SYSTEM}{LEAD}{}{rooms}",
+                to_lead("\"task\", \"proposed\", \"progress\"")
+            ),
+        )
+        .unwrap();
+        // The worker posts question and progress in its room and reads the
+        // human's answer and note there, though no channel carries them.
+        let w = inst.mime_config("worker").unwrap();
+        for t in ["question", "progress", "answer", "note"] {
+            assert!(
+                w["types"].get(t).is_some(),
+                "worker lacks {t}: {}",
+                w["types"]
+            );
+        }
+        // The lead posts propose-review in its own room, and reads its
+        // proposals' rooms as proposer.
+        let l = inst.mime_config("lead").unwrap();
+        for t in ["propose-review", "answer", "question", "progress", "note"] {
+            assert!(
+                l["types"].get(t).is_some(),
+                "lead lacks {t}: {}",
+                l["types"]
+            );
+        }
+        // Channels are as before: rooms add types, not channels.
+        assert!(
+            w["channels"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|c| c["from"] != "human")
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

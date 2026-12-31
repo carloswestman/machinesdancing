@@ -23,3 +23,7 @@ tokio = { workspace = true, features = ["rt-multi-thread", "signal"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
 toml = { version = "1.2.3", default-features = false, features = ["std", "serde", "parse"] }
 webpki-roots = "1.0.12"
+
+[dev-dependencies]
+# A real bus for the tests that attach regisseur's own configs to it.
+mime = { path = "../mime" }
