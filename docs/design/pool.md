@@ -3,7 +3,7 @@
 The **pool** is the machines that run agents, as one capacity. **Instances** run on it. A host is
 capacity; an instance is trust (its repos, roles, credentials and record,
 [instances.md](instances.md)). This is designed, not built: the step after
-[parking](parking.md) in [build-order.md](../build-order.md#designed-not-built). It answers
+[parking](parking.md) in [build-order.md](../build-order.md#whats-next). It answers
 architecture's question 5, one host or many ([architecture.md](../architecture.md#open-questions)),
 and replaces the "two instances on one host" part of instances.md.
 
