@@ -80,3 +80,6 @@
     state: started
     daemon_reload: true
   loop: "{{ md_remote_hosts }}"
+
+- name: Remove the units of hosts no longer listed
+  ansible.builtin.include_tasks: forwarders_prune.yml

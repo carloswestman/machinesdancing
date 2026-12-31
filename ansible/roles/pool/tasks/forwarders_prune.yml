@@ -1,0 +1,37 @@
+# A host taken out of the list leaves its units behind: remove them. Only
+# files named barre-remote-<host>.socket and barre-remote-<host>@.service,
+# for a host not in md_remote_hosts. (pool_systemd_dir is /etc/systemd/system;
+# tests/forwarders_prune.yml points it elsewhere.)
+- name: Find the forwarders' units installed
+  ansible.builtin.find:
+    paths: "{{ pool_systemd_dir }}"
+    patterns: ["barre-remote-*.socket", "barre-remote-*@.service"]
+    use_regex: false
+  register: pool_forwarder_installed
+
+- name: Work out which belong to unlisted hosts
+  ansible.builtin.set_fact:
+    pool_forwarder_stale: >-
+      {{ pool_forwarder_installed.files | map(attribute='path') | map('basename')
+         | reject('regex', '^barre-remote-(' ~ (md_remote_hosts | map('regex_escape') | join('|')) ~ ')(@[.]service|[.]socket)$')
+         | list }}
+
+- name: Stop and disable the sockets of unlisted hosts
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: false
+    state: stopped
+  loop: "{{ pool_forwarder_stale | select('match', '^barre-remote-.+[.]socket$') | list }}"
+  when: not ansible_check_mode and pool_forwarder_systemctl
+
+- name: Delete the units of unlisted hosts
+  ansible.builtin.file:
+    path: "{{ pool_systemd_dir }}/{{ item }}"
+    state: absent
+  loop: "{{ pool_forwarder_stale }}"
+  register: pool_forwarder_removed
+
+- name: Reload systemd after removing units
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: pool_forwarder_removed is changed and not ansible_check_mode and pool_forwarder_systemctl

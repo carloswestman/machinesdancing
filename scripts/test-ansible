@@ -77,6 +77,8 @@ ansible-playbook -i localhost, tests/sudoers.yml
 ansible-playbook -i localhost, tests/webapp_config.yml
 echo "== the pool's forwarders: none with one host, a socket unit per remote host"
 ansible-playbook -i localhost, tests/forwarders.yml
+echo "== the pool's forwarders: units of an unlisted host are removed, once, the listed ones left alone"
+ansible-playbook -i localhost, tests/forwarders_prune.yml
 # With one host (no remote hosts) the role makes no forwarder units and no
 # barre-remote user: its forwarders.yml is included once, inside the block that
 # needs remote hosts, and only on the home host.
