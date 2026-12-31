@@ -313,7 +313,9 @@ speaks the same protocol, and mime decides what it may do:
 | `log` | The record after a message id (`after`), oldest first, at most `limit` lines (1,000 by default, 10,000 at most). |
 | `follow` | The record after `after`, then each line as it's recorded, after `{"ok": true}`, until the client goes. A client that falls behind is caught up from the files, so it misses nothing. |
 | `ls` | The attached VMs. |
-| `send` | Of type `answer` or `note` only, and as `human`, whatever the request says: the sender comes from the socket, as an agent's does (principle 7). The usual checks apply. The record says `"via": "viewer"`. |
+| `rooms` | Every room with its members, their rights and `closed`, as `room ls` gives on the control socket. |
+| `send` to a room | `to: "room:NAME"`, as `human` always, recorded with `"via": "viewer"`. The rule is any post's: the room is open, `human` a member with the type in its `post`, the body matches the schema. The human's membership decides the type, not the list below. `re` passes through, as on direct sends. |
+| `send` | Directly, of type `answer` or `note` only, and as `human`, whatever the request says: the sender comes from the socket, as an agent's does (principle 7). The usual checks apply. The record says `"via": "viewer"`. |
 
 A `note` still needs a channel from `human` to the VM's role, like any message. Attaching a VM may
 also close a type to it, with the reason a send of it is refused (`"closed": {"note": "..."}`
@@ -389,7 +391,7 @@ Direct messages and channels are unchanged.
   `to: "room:NAME"` and the schema.
 - **Storage.** `/var/lib/mime/NAME/rooms/<name>.json`: the room, `closed`, and its members' rights.
   Unlike attachments they survive a reboot.
-- **Not yet**: the viewer socket's `rooms` and room `send` (R1, part 2); asks (regisseur's record).
+- **Not yet**: asks (regisseur's record).
 
 ## Running it
 
