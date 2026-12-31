@@ -185,6 +185,20 @@ needs its own permission, the same test as a message type.
 Then [lead-assists.md](lead-assists.md)'s A1 is a template change in each instance, and A2's
 `propose-answer` is a post in the lead's room, with its buttons in the console.
 
+## Built (R1, part 1)
+
+Rooms in mime's bus: store, control ops and CLI, posting with checks and copies, `mime rooms`,
+`mime types`, `re`. See [mime.md](mime.md#rooms). Different from the design above:
+
+- A detached member gets no copies, as designed (checked per post; a post made while it was
+  detached is not delivered later).
+- `mime types` also lists a VM's room posts in `send` (with `to: "room:NAME"`), so
+  `mime types TYPE` works for them.
+- The human has no schemas of its own: its post is checked against those of the room's member
+  VMs that have the type.
+- `re` is carried on direct messages too; mime only checks that it has a message id's shape.
+- Not built: the viewer's `rooms` and room `send`, and asks in rooms (part 2, regisseur).
+
 ## Open questions
 
 1. **Several agents on one ticket.** Today it's one at a time. With more, `re` on answers will

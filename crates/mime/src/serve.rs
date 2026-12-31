@@ -21,6 +21,7 @@ use tokio::task::AbortHandle;
 use crate::config::{self, Compiled, HUMAN, SYSTEM};
 use crate::fd;
 use crate::proto::{self, Config, Message, Request};
+use crate::rooms::{self, Room, Rooms};
 use crate::store::Store;
 
 /// The most references a message may carry, and the longest one.
@@ -243,6 +244,7 @@ impl Drop for RemoteConn {
 
 pub struct Bus {
     store: Store,
+    rooms: Rooms,
     vms_dir: PathBuf,
     vms: Mutex<HashMap<String, Attached>>,
     /// This host's name.
@@ -265,8 +267,11 @@ impl Bus {
     pub fn with_home(paths: &Paths, home: String) -> io::Result<Arc<Bus>> {
         let vms_dir = paths.run.join("vms");
         fs::create_dir_all(&vms_dir)?;
+        let store = Store::open(&paths.state)?;
+        let rooms = Rooms::open(store.rooms_dir())?;
         Ok(Arc::new(Bus {
-            store: Store::open(&paths.state)?,
+            store,
+            rooms,
             vms_dir,
             vms: Mutex::new(HashMap::new()),
             home,
@@ -344,6 +349,7 @@ impl Bus {
                     false
                 }
                 Request::Types { as_ } => as_.is_some(),
+                Request::Rooms => false,
                 Request::Inbox { for_, .. } | Request::Wait { for_, .. } => for_.is_some(),
                 _ => {
                     return proto::error("only root on the host can do that");
@@ -385,10 +391,11 @@ impl Bus {
                 type_,
                 to,
                 refs,
+                re,
                 body,
                 as_,
             } => match self.caller(caller, as_.as_deref()) {
-                Ok(me) => match self.send(&me, type_, &to, refs, body, How { refuse, via }) {
+                Ok(me) => match self.send(&me, type_, &to, refs, re, body, How { refuse, via }) {
                     Ok(id) => proto::ok(json!({ "id": id })),
                     Err(e) => proto::error(e),
                 },
@@ -436,6 +443,34 @@ impl Bus {
                     }
                 }
             }
+            Request::Rooms => match self.caller(caller, None) {
+                Ok(me) if me.config.is_some() => proto::ok(json!({ "rooms": self.rights_of(&me) })),
+                Ok(_) => proto::error("rooms lists a VM's own; `room ls` lists them all"),
+                Err(e) => proto::error(e),
+            },
+            Request::RoomCreate { name } => {
+                self.room_op(self.rooms.create(&name, &Store::now()), json!({}))
+            }
+            Request::RoomJoin {
+                name,
+                member,
+                post,
+                read,
+                wake,
+            } => {
+                let r = self
+                    .check_member_role(&member)
+                    .and_then(|()| self.rooms.join(&name, &member, &post, read, &wake));
+                self.room_op(r, json!({}))
+            }
+            Request::RoomLeave { name, member } => {
+                self.room_op(self.rooms.leave(&name, &member), json!({}))
+            }
+            Request::RoomClose { name } => self.room_op(self.rooms.close(&name), json!({})),
+            Request::RoomLs => match self.rooms.list() {
+                Ok(rooms) => proto::ok(json!({ "rooms": rooms })),
+                Err(e) => proto::error(e),
+            },
             Request::Open { .. } => proto::error("open is for the relay socket"),
             Request::Detach { vm } => proto::ok(json!({ "attached": self.detach(&vm) })),
             Request::Log { after, limit } => {
@@ -759,9 +794,23 @@ impl Bus {
 
     fn types(&self, me: &Party) -> Value {
         match &me.config {
-            Some(c) => proto::ok(json!({
-                "as": me.name, "send": c.sendable(&me.kind), "receive": c.receivable(&me.kind),
-            })),
+            Some(c) => {
+                let rights = self.rights_of(me);
+                let mut send = c.sendable(&me.kind);
+                for r in rights.iter().filter(|r| r["closed"] == json!(false)) {
+                    for t in r["post"].as_array().into_iter().flatten() {
+                        let schema = t.as_str().and_then(|t| c.config.types.get(t));
+                        send.as_array_mut().unwrap().push(json!({
+                            "type": t, "to": format!("room:{}", r["room"].as_str().unwrap_or("")),
+                            "schema": schema,
+                        }));
+                    }
+                }
+                proto::ok(json!({
+                    "as": me.name, "send": send, "receive": c.receivable(&me.kind),
+                    "rooms": rights,
+                }))
+            }
             None => {
                 let vms = self.vms.lock().unwrap();
                 let mut list: Vec<Value> = vms
@@ -775,22 +824,27 @@ impl Bus {
                     })
                     .collect();
                 list.sort_by(|a, b| a["vm"].as_str().cmp(&b["vm"].as_str()));
-                proto::ok(json!({ "as": me.name, "vms": list }))
+                proto::ok(json!({ "as": me.name, "vms": list, "rooms": self.rights_of(me) }))
             }
         }
     }
 
     /// Checks a message, records it, and delivers it if it passes. Returns
     /// its id, or why it was refused.
+    #[allow(clippy::too_many_arguments)]
     fn send(
         &self,
         from: &Party,
         type_: String,
         to: &str,
         refs: Vec<String>,
+        re: Option<String>,
         body: Value,
         how: How,
     ) -> Result<String, String> {
+        if let Some(room) = to.strip_prefix("room:") {
+            return self.send_room(from, type_, room, refs, re, body, how);
+        }
         let How { refuse, via } = how;
         let recipient = self.resolve(to);
         let m = Message {
@@ -802,6 +856,8 @@ impl Bus {
                 .map_or_else(|_| to.to_string(), |p| p.name.clone()),
             type_,
             refs,
+            re,
+            wake: None,
             body,
         };
         let verdict = match refuse {
@@ -838,10 +894,187 @@ impl Bus {
         Ok(m.id)
     }
 
+    fn room_op(&self, r: Result<(), String>, fields: Value) -> Value {
+        match r {
+            Ok(()) => proto::ok(fields),
+            Err(e) => proto::error(e),
+        }
+    }
+
+    /// A member that's an attached VM must be of the role it's named with.
+    fn check_member_role(&self, member: &str) -> Result<(), String> {
+        rooms::check_member(member)?;
+        if let Some((role, id)) = member.split_once(':')
+            && let Some(p) = self.vm_party(id)
+            && p.kind != role
+        {
+            return Err(format!("{id} is a {}, not a {role}", p.kind));
+        }
+        Ok(())
+    }
+
+    /// The rooms `me` is in, with its rights, as `types` and `rooms` show.
+    fn rights_of(&self, me: &Party) -> Vec<Value> {
+        let rooms = self.rooms.of(&me.name).unwrap_or_default();
+        rooms
+            .into_iter()
+            .map(|r| {
+                let m = &r.members[&me.name];
+                json!({ "room": r.name, "closed": r.closed, "post": m.post, "read": m.read, "wake": m.wake })
+            })
+            .collect()
+    }
+
+    /// A post to room `name`: recorded once; a copy in the inbox of each
+    /// member that reads, but the sender, with its own `wake`. A member that
+    /// is detached gets none: its inbox has no reader, and a VM that comes
+    /// back is a new one, with a new id.
+    #[allow(clippy::too_many_arguments)]
+    fn send_room(
+        &self,
+        from: &Party,
+        type_: String,
+        name: &str,
+        refs: Vec<String>,
+        re: Option<String>,
+        body: Value,
+        how: How,
+    ) -> Result<String, String> {
+        let How { refuse, via } = how;
+        let m = Message {
+            id: self.store.new_id(),
+            at: Store::now(),
+            from: from.name.clone(),
+            to: format!("room:{name}"),
+            type_,
+            refs,
+            re,
+            wake: None,
+            body,
+        };
+        let verdict = match refuse {
+            Some(reason) => Err(reason),
+            None => self.check_room(from, name, &m),
+        };
+        let mut line = serde_json::to_value(&m).unwrap_or_default();
+        match &verdict {
+            Ok(_) => line["outcome"] = json!("accepted"),
+            Err(reason) => {
+                line["outcome"] = json!("refused");
+                line["reason"] = json!(reason);
+            }
+        }
+        if let Some(v) = via {
+            line["via"] = json!(v);
+        }
+        if let Err(e) = self.store.record(&line) {
+            eprintln!("mime: couldn't record {}: {e}", m.id);
+            return Err("the bus couldn't record the message; try again".into());
+        }
+        let _ = self.records.send(line);
+        let recipients = verdict?;
+        let mut failed = None;
+        {
+            let _guard = self.inboxes.lock().unwrap();
+            for (key, wake) in &recipients {
+                let copy = Message {
+                    wake: Some(*wake),
+                    ..m.clone()
+                };
+                if let Err(e) = self.store.deliver(key, &copy) {
+                    eprintln!("mime: couldn't deliver {} to {key}: {e}", m.id);
+                    failed = Some(e);
+                }
+            }
+        }
+        let waiters = self.waiters.lock().unwrap();
+        for (key, _) in &recipients {
+            if let Some(n) = waiters.get(key) {
+                n.notify_waiters();
+            }
+        }
+        match failed {
+            Some(e) => Err(format!("the bus couldn't deliver the message: {e}")),
+            None => Ok(m.id),
+        }
+    }
+
+    /// The rule for a post: the room is open, the sender a member with the
+    /// type in `post`, the body matches the type's schema. Returns who gets
+    /// a copy, as inbox key and whether it wakes.
+    fn check_room(
+        &self,
+        from: &Party,
+        name: &str,
+        m: &Message,
+    ) -> Result<Vec<(String, bool)>, String> {
+        let room: Room = self
+            .rooms
+            .get(name)?
+            .ok_or_else(|| format!("no room {name}"))?;
+        if room.closed {
+            return Err(format!("room {name} is closed"));
+        }
+        self.check_shape(m)?;
+        let mine = room
+            .members
+            .get(&from.name)
+            .ok_or_else(|| format!("{} isn't a member of room {name}", from.name))?;
+        if !mine.post.contains(&m.type_) {
+            let mut reason = format!("{} may not post {} in room {name}", from.name, m.type_);
+            reason += &if mine.post.is_empty() {
+                "; it may post nothing there".to_string()
+            } else {
+                format!("; it may post: {}", mine.post.join(", "))
+            };
+            return Err(reason);
+        }
+        match &from.config {
+            Some(c) => c.check_body(&m.type_, &m.body)?,
+            None => {
+                // The human has no schemas of its own: those of the member
+                // VMs that know the type.
+                let vms = self.vms.lock().unwrap();
+                let known: Vec<&Arc<Compiled>> = room
+                    .members
+                    .keys()
+                    .filter_map(|k| k.split_once(':'))
+                    .filter_map(|(_, id)| vms.get(id).map(|a| &a.config))
+                    .filter(|c| c.config.types.contains_key(&m.type_))
+                    .collect();
+                if known.is_empty() {
+                    return Err(format!("no member of room {name} has a type {}", m.type_));
+                }
+                for c in known {
+                    c.check_body(&m.type_, &m.body)?;
+                }
+            }
+        }
+        let vms = self.vms.lock().unwrap();
+        Ok(room
+            .members
+            .iter()
+            .filter(|(k, r)| r.read && **k != from.name)
+            .filter(|(k, _)| *k == HUMAN || vms.contains_key(rooms::member_key(k)))
+            .map(|(k, r)| (rooms::member_key(k).to_string(), r.wake.contains(&m.type_)))
+            .collect())
+    }
+
     /// The rule: a channel in each VM's configuration involved lets the type
     /// go from the sender's kind to the recipient's, and the body matches its
     /// schema there.
     fn check(&self, from: &Party, to: &Party, m: &Message) -> Result<(), String> {
+        self.check_shape(m)?;
+        let configs: Vec<&Arc<Compiled>> =
+            [&from.config, &to.config].into_iter().flatten().collect();
+        if configs.is_empty() || from.key == to.key {
+            return Err(format!("no channel from {} to {}", from.kind, to.kind));
+        }
+        self.check_channels(from, to, m, configs)
+    }
+
+    /// What every message must be, whatever carries it.
+    fn check_shape(&self, m: &Message) -> Result<(), String> {
         if !config::is_name(&m.type_) {
             return Err(format!("bad type {:?}", m.type_));
         }
@@ -852,16 +1085,24 @@ impl Bus {
                 crate::BODY_LIMIT
             ));
         }
+        if m.re.as_deref().is_some_and(|r| !config::is_message_id(r)) {
+            return Err("re must be a message id".into());
+        }
         if m.refs.len() > REFS_LIMIT || m.refs.iter().any(|r| r.is_empty() || r.len() > REF_LIMIT) {
             return Err(format!(
                 "at most {REFS_LIMIT} refs, each non-empty and at most {REF_LIMIT} bytes"
             ));
         }
-        let configs: Vec<&Arc<Compiled>> =
-            [&from.config, &to.config].into_iter().flatten().collect();
-        if configs.is_empty() || from.key == to.key {
-            return Err(format!("no channel from {} to {}", from.kind, to.kind));
-        }
+        Ok(())
+    }
+
+    fn check_channels(
+        &self,
+        from: &Party,
+        to: &Party,
+        m: &Message,
+        configs: Vec<&Arc<Compiled>>,
+    ) -> Result<(), String> {
         for c in &configs {
             if !c.allows(&from.kind, &to.kind, &m.type_) {
                 let mut reason = format!(

@@ -38,6 +38,13 @@ pub fn is_vm_id(s: &str) -> bool {
             .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
 }
 
+/// A message id's shape: a ULID.
+pub fn is_message_id(s: &str) -> bool {
+    s.len() == 26
+        && s.bytes()
+            .all(|c| b"0123456789ABCDEFGHJKMNPQRSTVWXYZ".contains(&c))
+}
+
 pub struct Compiled {
     pub config: Config,
     validators: BTreeMap<String, Validator>,

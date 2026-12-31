@@ -636,3 +636,30 @@ async fn the_relay_caps_a_vms_connections_itself() {
         true
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_post_to_a_room_from_a_relayed_vm_arrives() {
+    let h = home("room").await;
+    assert_eq!(attach_remote(&h, B_VM, "b")["ok"], true);
+    let r = remote(&h, "b").await;
+    attach_to_relay(&r, B_VM);
+    wait_link(&r, B_VM).await;
+    for req in [
+        json!({"op": "room-create", "name": "ticket:x"}),
+        json!({"op": "room-join", "name": "ticket:x", "member": format!("worker:{B_VM}"), "post": ["question"]}),
+        json!({"op": "room-join", "name": "ticket:x", "member": "human", "read": true, "wake": ["question"]}),
+    ] {
+        assert_eq!(control(&h, req)["ok"], true);
+    }
+    let sent = vm(
+        &r.vm_sock(B_VM),
+        json!({"op": "send", "type": "question", "to": "room:ticket:x", "body": {"text": "Which?"}}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(sent["ok"], true, "{sent}");
+    let inbox = control(&h, json!({"op": "inbox"}));
+    assert_eq!(inbox["messages"][0]["to"], "room:ticket:x", "{inbox}");
+    assert_eq!(inbox["messages"][0]["wake"], true);
+    assert_eq!(inbox["messages"][0]["from"], format!("worker:{B_VM}"));
+}

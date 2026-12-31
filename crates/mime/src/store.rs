@@ -24,7 +24,7 @@ pub struct Store {
 impl Store {
     /// The store in `dir`, which must exist.
     pub fn open(dir: &Path) -> io::Result<Store> {
-        for sub in ["record", "inbox"] {
+        for sub in ["record", "inbox", "rooms"] {
             match fs::create_dir(dir.join(sub)) {
                 Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
                 _ => {}
@@ -34,6 +34,10 @@ impl Store {
             dir: dir.to_path_buf(),
             last_id: Mutex::new((0, 0)),
         })
+    }
+
+    pub fn rooms_dir(&self) -> PathBuf {
+        self.dir.join("rooms")
     }
 
     pub fn record_dir(&self) -> PathBuf {
@@ -241,6 +245,8 @@ mod tests {
             to: "human".into(),
             type_: "question".into(),
             refs: vec![],
+            re: None,
+            wake: None,
             body: json!({ "text": text }),
         }
     }
