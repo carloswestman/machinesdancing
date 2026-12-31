@@ -132,7 +132,7 @@ function ReviewLine({ ticket, messages }: { ticket: Ticket; messages: Message[] 
 }
 
 /** A running lead: its state under the title, the Conversation, the note box, the drafts beside it, and Close. */
-export function LeadRunning({ lead, drafts, slots, queue, messages, notice, answer, ask, stop, name = "lead" }: { name?: string; lead: Ticket; drafts: Ticket[]; slots?: TicketList["slots"]; queue?: string[]; messages?: Message[]; notice?: React.ReactNode; answer?: Answer; ask: (text: string, to?: string) => Promise<void>; stop: () => Promise<void> }) {
+export function LeadRunning({ lead, drafts, slots, queue, messages, notice, answer, ask, stop, name = "lead" }: { name?: string; lead: Ticket; drafts: Ticket[]; slots?: TicketList["slots"]; queue?: string[]; messages?: Message[]; notice?: React.ReactNode; answer?: Answer; ask?: (text: string, to?: string) => Promise<void>; stop: () => Promise<void> }) {
   const status = leadStatus(lead);
   const agents = askable(lead);
   const slot = slotLine(slots, queue);
@@ -160,7 +160,7 @@ export function LeadRunning({ lead, drafts, slots, queue, messages, notice, answ
           </h3>
           {notice}
           {messages ? <Chat messages={messages} answer={answer} ticket={lead.ticket} className="h-[60vh] min-h-72 md:h-[calc(100vh-22rem)]" /> : !notice && <p className="text-muted">Loading…</p>}
-          <AskBox send={ask} draftKey={noteKey(lead.ticket, "lead")} agents={agents} label={`Write to the ${name}`} disabled={agents.length === 0 || status === "starting"} />
+          <AskBox send={ask ?? (async () => {})} draftKey={noteKey(lead.ticket, "lead")} agents={agents} label={`Write to the ${name}`} disabled={!ask || agents.length === 0 || status === "starting"} />
           {agents.length === 0 && <p className="text-sm text-muted">The {name} has no VM yet: a note can be sent once it starts.</p>}
         </section>
         <LeadDrafts drafts={drafts} messages={messages} />

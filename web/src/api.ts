@@ -54,3 +54,9 @@ export const egressCounts = (vm: string | undefined, since: number, until: numbe
 
 /** The configuration the instance's regisseur runs (see instanceView.ts). */
 export const instance = (s?: AbortSignal) => getJson<import("./instanceView.ts").InstanceInfo>(apiPath("/instance"), s);
+
+/** The instance's rooms, each with the human's rights, when it last moved and what it waits on the human for. */
+export const rooms = (s?: AbortSignal) => getJson<{ rooms: import("./rooms.ts").Room[] }>(apiPath("/rooms"), s);
+/** A room's posts, oldest first. */
+export const roomMessages = (name: string, s?: AbortSignal) =>
+  getJson<{ messages: Message[]; complete: boolean }>(apiPath(`/rooms/${encodeURIComponent(name)}/messages`), s);

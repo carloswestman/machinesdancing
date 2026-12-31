@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useEvents, useTicket, type Live } from "../hooks.ts";
 import { isDraft, isFinished, waitOf, type Ticket } from "../model.ts";
 import { useConversation } from "./useConversation.ts";
@@ -14,6 +14,7 @@ import { ProposedReview } from "./Review.tsx";
 import { latestReview } from "../review.ts";
 import { Timeline } from "./Timeline.tsx";
 import { prLabel } from "../metrics.ts";
+import { withRoomWaits } from "../rooms.ts";
 import { go, pageHref } from "../route.ts";
 
 /** What the header offers: a draft's Queue, Edit and Discard; Stop for any other ticket that isn't finished. */
@@ -65,8 +66,9 @@ export function TicketAgents({ ticket, hosts = 1 }: { ticket?: Ticket; hosts?: n
 export function TicketView({ id, live, choices, cap, hosts = 1 }: { id: string; live: Live; choices?: Choices; cap?: number | null; hosts?: number }) {
   const t = useTicket(id, live.ticks.regisseur);
   const timeline = useEvents(id, live.ticks.regisseur);
-  const ticket = t.data?.ticket;
-  const { msgs, all, answer, ask } = useConversation(id, ticket, live);
+  const { msgs, all, answer, ask, room, rooms } = useConversation(id, t.data?.ticket, live);
+  // What its room waits on counts as the agent waiting, as a direct question does.
+  const ticket = useMemo(() => (t.data?.ticket ? withRoomWaits([t.data.ticket], rooms)[0] : undefined), [t.data?.ticket, rooms]);
   const review = ticket ? latestReview(all, ticket) : undefined;
 
   return (
@@ -126,7 +128,7 @@ export function TicketView({ id, live, choices, cap, hosts = 1 }: { id: string; 
             <p className="text-xs text-muted">The record is long: only the oldest part of it was searched.</p>
           )}
           {msgs.data && <Chat messages={all} ticket={id} answer={ticket && !isFinished(ticket) ? answer : undefined} />}
-          {msgs.data && <AskUnder ticket={ticket} ask={ask} />}
+          {msgs.data && <AskUnder ticket={ticket} ask={ask} room={!!room} />}
         </section>
         <div className="min-w-0 space-y-4">
         <section aria-labelledby="timeline-h" className="space-y-2">

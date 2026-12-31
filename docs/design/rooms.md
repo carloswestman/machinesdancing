@@ -240,3 +240,18 @@ The viewer socket has `rooms` (every room, as `room ls`) and `send` to `room:NAM
 recorded `via: "viewer"`, checked as any post: the human's membership decides which types, not
 the viewer's `answer`/`note` list, which still holds for direct sends. `re` passes through on
 viewer sends. See [mime.md](mime.md#the-viewer-socket).
+
+## Built (R3, part 1)
+
+The web app reads and posts in rooms: `GET /api/rooms`, `GET /api/rooms/:name/messages` and
+`POST /api/rooms/:name/messages`, the ticket view's chat and boxes, and the graph panel (the same
+conversation). See [web-app.md](web-app.md#the-api). Different from the design above:
+
+- A room waits on the human for its oldest ask that no later `answer` closes: a `question`, or any
+  `propose-…` post. A proposal has no other sign of being acted on in the record, so an `answer`
+  (by `re`, or the earlier ones if it names none) is what closes it; a `note` doesn't.
+- Until regisseur's `waiting_for_human` points at a room's question (R2, part 2), the app sets it
+  on the ticket's agent from the room's `waiting`.
+- With a room, the ticket's chat shows only the system's direct messages besides the room's posts.
+- Not built: the Messages console that replaces the Lead tab, and New conversation (part 2). The Lead
+  tab still reads direct messages.
