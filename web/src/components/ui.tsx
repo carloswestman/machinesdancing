@@ -1,4 +1,4 @@
-import { createContext, memo, useContext, type ReactNode, type Ref } from "react";
+import { createContext, memo, useContext, forwardRef, useLayoutEffect, useRef, type ReactNode, type Ref } from "react";
 import * as ScrollArea from "@radix-ui/react-scroll-area";
 import { fullTime, momentParts, safeUrl, type Attention } from "../model.ts";
 
@@ -84,3 +84,30 @@ export const Moment = memo(function Moment({ at, now, utc, className }: { at?: s
     </time>
   );
 });
+
+/** A textarea that is as tall as its text, so the page scrolls and the box doesn't. */
+export const GrowingText = forwardRef<HTMLTextAreaElement, React.TextareaHTMLAttributes<HTMLTextAreaElement>>(function GrowingText(props, outer) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const fit = () => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    if (el.scrollHeight) el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`; // the border is outside scrollHeight
+  };
+  useLayoutEffect(() => {
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  });
+  return (
+    <textarea
+      ref={(el) => {
+        ref.current = el;
+        if (typeof outer === "function") outer(el);
+        else if (outer) outer.current = el;
+      }}
+      {...props}
+    />
+  );
+});
+
