@@ -12,7 +12,8 @@ the repos its role works on.
 The App gets what repo-access needs (docs/design/repo-access.md): contents and
 pull requests, read and write, and nothing else; no webhook; installable only
 on the account that owns it. --permissions replaces those two, for an App that
-isn't an agent role's: regisseur's is contents=write,pull_requests=read
+isn't an agent role's: regisseur's is contents=write,pull_requests=write
+(pull requests write only to post a review the human chose; tokens are narrowed per call)
 (docs/design/regisseur.md#its-github-app). Metadata, read, is always given.
 
 Saved, readable only by you, under DIR (default
