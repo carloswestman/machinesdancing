@@ -98,7 +98,7 @@ test("the tickets it proposed are listed, each linking its reading view; a count
   const d = (n: number) => ({ ticket: `d${n}`, title: `Draft ${n}`, state: "draft", origin: "lead:vmL" });
   let un = m.mount("drafts", { drafts: [d(1), d(2)] });
   const links = [...document.querySelectorAll("a")].map((a) => [a.textContent, a.getAttribute("href")]);
-  assert.deepEqual(links, [["Draft 1", "/messages/d1"], ["Draft 2", "/messages/d2"]]);
+  assert.deepEqual(links, [["Draft 1", "/tickets/d1"], ["Draft 2", "/tickets/d2"]]);
   assert.match(text(), /Tickets it proposed/);
   assert.equal([...document.querySelectorAll(".chip")].filter((c) => c.textContent === "draft").length, 2, "each row has its state");
   assert.ok(!/\(2\)/.test(text()));

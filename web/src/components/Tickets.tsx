@@ -12,7 +12,8 @@ import { roleChoices } from "../ticketForm.ts";
 import * as write from "../write.ts";
 import { TicketForm, keptFields } from "./NewTicket.tsx";
 import { WriteError } from "./Actions.tsx";
-import { board, leadsWord } from "../board.ts";
+import { board, leadsWord, ticketPath } from "../board.ts";
+import type { Room } from "../rooms.ts";
 
 function Meter({ label, used, max }: { label: string; used: number; max?: number | null }) {
   const over = max ? used / max : 0;
@@ -48,7 +49,7 @@ export function AgentLine({ a, showHost = false }: { a: Agent; showHost?: boolea
   );
 }
 
-export function TicketCard({ t, cap }: { t: Ticket; cap?: number | null }) {
+export function TicketCard({ t, cap, rooms }: { t: Ticket; cap?: number | null; rooms?: Room[] }) {
   const kind = attention(t);
   const m = MEANING[kind];
   if (t.error) {
@@ -67,12 +68,8 @@ export function TicketCard({ t, cap }: { t: Ticket; cap?: number | null }) {
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <a
-            href={pageHref(`/messages/${encodeURIComponent(t.ticket)}`)}
-            onClick={(e) => {
-              if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-              e.preventDefault();
-              go(`/messages/${encodeURIComponent(t.ticket)}`);
-            }}
+            href={pageHref(ticketPath(t, rooms))}
+            onClick={go_(ticketPath(t, rooms))}
             className="font-mono text-sm font-semibold"
           >
             {t.ticket}
@@ -101,20 +98,20 @@ export function TicketCard({ t, cap }: { t: Ticket; cap?: number | null }) {
   );
 }
 
-function go_(id: string) {
+function go_(to: string) {
   return (e: React.MouseEvent) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
     e.preventDefault();
-    go(`/messages/${encodeURIComponent(id)}`);
+    go(to);
   };
 }
 
 /** A finished ticket: one quiet row, no glow, opening its ticket view. Every row has the same three lines. */
-export function FinishedRow({ t, lead }: { t: Ticket; lead?: boolean }) {
+export function FinishedRow({ t, lead, rooms }: { t: Ticket; lead?: boolean; rooms?: Room[] }) {
   return (
     <li className="space-y-0.5 border-b border-line px-3 py-2 text-sm text-muted">
       <div className="flex items-baseline justify-between gap-3">
-        <a href={pageHref(`/messages/${encodeURIComponent(t.ticket)}`)} onClick={go_(t.ticket)} className="min-w-0 break-all font-mono">
+        <a href={pageHref(ticketPath(t, rooms))} onClick={go_(ticketPath(t, rooms))} className="min-w-0 break-all font-mono">
           {t.ticket}
         </a>
         <span className="flex shrink-0 gap-1">
@@ -155,7 +152,7 @@ export function WaitReason({ t, cap }: { t: Ticket; cap?: number | null }) {
 }
 
 /** The finished tickets, the latest few, with a way to show the rest. */
-export function Finished({ tickets, shown = FINISHED_SHOWN, choices }: { tickets: Ticket[]; shown?: number; choices?: TicketList["choices"] }) {
+export function Finished({ tickets, shown = FINISHED_SHOWN, choices, rooms }: { tickets: Ticket[]; shown?: number; choices?: TicketList["choices"]; rooms?: Room[] }) {
   const [all, setAll] = useState(false);
   if (tickets.length === 0) return null;
   const rows = all ? tickets : tickets.slice(0, shown);
@@ -166,7 +163,7 @@ export function Finished({ tickets, shown = FINISHED_SHOWN, choices }: { tickets
       </h3>
       <ul aria-labelledby="finished-h">
         {rows.map((t) => (
-          <FinishedRow key={t.ticket} t={t} lead={isLeadTicket(t, choices)} />
+          <FinishedRow key={t.ticket} t={t} lead={isLeadTicket(t, choices)} rooms={rooms} />
         ))}
       </ul>
       {tickets.length > shown && (
@@ -262,13 +259,13 @@ export function DraftActions({ ticket, edit, discarded }: { ticket: string; edit
 export { firstLines };
 
 /** A draft, short: who and what, the first two lines of its text, and what can be done with it. */
-export function DraftCard({ t, edit }: { t: Ticket; edit: () => void }) {
+export function DraftCard({ t, edit, rooms }: { t: Ticket; edit: () => void; rooms?: Room[] }) {
   const lines = firstLines(t.text);
   return (
     <li className="panel arrive min-w-0 space-y-2 p-3 [overflow-wrap:anywhere]">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
-          <a href={pageHref(`/messages/${encodeURIComponent(t.ticket)}`)} onClick={go_(t.ticket)} className="font-mono text-sm font-semibold">
+          <a href={pageHref(ticketPath(t, rooms))} onClick={go_(ticketPath(t, rooms))} className="font-mono text-sm font-semibold">
             {t.ticket}
           </a>
           {t.title && <p className="text-sm">{t.title}</p>}
@@ -283,7 +280,7 @@ export function DraftCard({ t, edit }: { t: Ticket; edit: () => void }) {
 }
 
 /** The drafts, above the queue: those written in the app and those written by hand in the work repo. Edit opens the ticket view in edit mode. */
-export function Drafts({ drafts }: { drafts: Ticket[] }) {
+export function Drafts({ drafts, rooms }: { drafts: Ticket[]; rooms?: Room[] }) {
   if (drafts.length === 0) return null;
   return (
     <section aria-labelledby="drafts-h" className="min-w-0 space-y-2">
@@ -292,7 +289,7 @@ export function Drafts({ drafts }: { drafts: Ticket[] }) {
       </h3>
       <ul className="space-y-3">
         {drafts.map((t) => (
-          <DraftCard key={t.ticket} t={t} edit={() => go(`/messages/${encodeURIComponent(t.ticket)}?edit`)} />
+          <DraftCard key={t.ticket} t={t} rooms={rooms} edit={() => go(ticketPath(t, rooms, { edit: true }))} />
         ))}
       </ul>
     </section>
@@ -300,13 +297,13 @@ export function Drafts({ drafts }: { drafts: Ticket[] }) {
 }
 
 /** A running or in-review ticket, one line: id, title, state, its agent's state, its pull request. The line opens the conversation. */
-export function RunningRow({ t, cap }: { t: Ticket; cap?: number | null }) {
+export function RunningRow({ t, cap, rooms }: { t: Ticket; cap?: number | null; rooms?: Room[] }) {
   const a = (t.agents ?? [])[0];
   const kind = attention(t);
   return (
     <li className="border-b border-line px-3 py-2 text-sm">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <a href={pageHref(`/messages/${encodeURIComponent(t.ticket)}`)} onClick={go_(t.ticket)} className="min-w-0 [overflow-wrap:anywhere]">
+        <a href={pageHref(ticketPath(t, rooms))} onClick={go_(ticketPath(t, rooms))} className="min-w-0 [overflow-wrap:anywhere]">
           <span className="font-mono font-semibold">{t.ticket}</span>
           {t.title && <span className="ml-2">{t.title}</span>}
         </a>
@@ -337,10 +334,10 @@ function Group({ id, title, count, children }: { id: string; title: string; coun
 }
 
 /** The queued tickets, in the order they will start. When every slot is taken, each says it waits for one. */
-function QueuedRow({ t, n, cap }: { t: Ticket; n: number; cap?: number | null }) {
+function QueuedRow({ t, n, cap, rooms }: { t: Ticket; n: number; cap?: number | null; rooms?: Room[] }) {
   return (
     <li className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-b border-line px-3 py-2 text-sm">
-      <a href={pageHref(`/messages/${encodeURIComponent(t.ticket)}`)} onClick={go_(t.ticket)} className="min-w-0 [overflow-wrap:anywhere]">
+      <a href={pageHref(ticketPath(t, rooms))} onClick={go_(ticketPath(t, rooms))} className="min-w-0 [overflow-wrap:anywhere]">
         <span className="text-muted">{n}.</span> <span className="font-mono font-semibold">{t.ticket}</span>
         {t.title && <span className="ml-2">{t.title}</span>}
       </a>
@@ -353,7 +350,7 @@ function QueuedRow({ t, n, cap }: { t: Ticket; n: number; cap?: number | null })
 }
 
 /** The board: drafts, the queue, what runs, then the new-ticket form. Leads are conversations: a count linking to Messages. */
-export function Tickets({ state }: { state: Loaded<TicketList> }) {
+export function Tickets({ state, rooms }: { state: Loaded<TicketList>; rooms?: Room[] }) {
   const { data, error, loading } = state;
   const [creating, setCreating] = useState(() => keptFields() !== undefined);
   const b = board(data?.tickets ?? [], data?.queue, data?.choices);
@@ -380,21 +377,21 @@ export function Tickets({ state }: { state: Loaded<TicketList> }) {
       <Group id="drafts-h" title="Drafts" count={b.drafts.length}>
         <ul className="space-y-3">
           {b.drafts.map((t) => (
-            <DraftCard key={t.ticket} t={t} edit={() => go(`/messages/${encodeURIComponent(t.ticket)}?edit`)} />
+            <DraftCard key={t.ticket} t={t} rooms={rooms} edit={() => go(ticketPath(t, rooms, { edit: true }))} />
           ))}
         </ul>
       </Group>
       <Group id="queued-h" title="Queued" count={b.queued.length}>
         <ul aria-labelledby="queued-h">
           {b.queued.map((t, i) => (
-            <QueuedRow key={t.ticket} t={t} n={i + 1} cap={cap} />
+            <QueuedRow key={t.ticket} t={t} n={i + 1} cap={cap} rooms={rooms} />
           ))}
         </ul>
       </Group>
       <Group id="running-h" title="Running and in review" count={b.running.length}>
         <ul aria-labelledby="running-h">
           {b.running.map((t) => (
-            <RunningRow key={t.ticket} t={t} cap={cap} />
+            <RunningRow key={t.ticket} t={t} cap={cap} rooms={rooms} />
           ))}
         </ul>
       </Group>
@@ -418,11 +415,11 @@ export function Tickets({ state }: { state: Loaded<TicketList> }) {
 }
 
 /** The Tickets page: the planning board, then the finished tickets. What waits for you is in Messages. */
-export function TicketsPage({ state }: { state: Loaded<TicketList> }) {
+export function TicketsPage({ state, rooms }: { state: Loaded<TicketList>; rooms?: Room[] }) {
   return (
     <div className="space-y-6">
-      <Tickets state={state} />
-      <Finished tickets={board(state.data?.tickets ?? [], state.data?.queue, state.data?.choices).finished} choices={state.data?.choices} />
+      <Tickets state={state} rooms={rooms} />
+      <Finished tickets={board(state.data?.tickets ?? [], state.data?.queue, state.data?.choices).finished} choices={state.data?.choices} rooms={rooms} />
     </div>
   );
 }

@@ -1,38 +1,15 @@
-import { useState } from "react";
-import { isDraft, waitOf, type Ticket } from "../model.ts";
+import { waitOf, type Ticket } from "../model.ts";
 import * as write from "../write.ts";
 import type { Choices } from "../ticketForm.ts";
 import { StopButton } from "./Actions.tsx";
 import { Badge } from "./ui.tsx";
-import { AgentLine, DraftActions } from "./Tickets.tsx";
-import { TicketForm, keptFields } from "./NewTicket.tsx";
-import { Markdown } from "../markdown.tsx";
-import { go } from "../route.ts";
+import { AgentLine } from "./Tickets.tsx";
 
-/** What the header offers: a draft's Queue, Edit and Discard; Stop for any other ticket that isn't finished. */
-export function TicketActions({ ticket, choices }: { ticket: Ticket; choices?: Choices }) {
-  // The board's Edit opens the conversation with ?edit.
-  const [editing, setEditing] = useState(() => (typeof location !== "undefined" && new URLSearchParams(location.search).has("edit")) || keptFields(ticket.ticket) !== undefined);
-  const stop = () => {
-    setEditing(false);
-    if (location.search) history.replaceState(null, "", location.pathname);
-  };
+/** What the conversation's side pane offers: Stop for a ticket that isn't finished. */
+export function TicketActions({ ticket }: { ticket: Ticket; choices?: Choices }) {
   return (
     <div className="mt-3 space-y-2">
-      {isDraft(ticket) ? (
-        editing ? (
-          <TicketForm choices={choices} draft={ticket} done={stop} cancel={stop} />
-        ) : (
-          <>
-            <div className="max-w-prose" aria-label="The draft's text">
-              <Markdown text={ticket.text ?? ""} />
-            </div>
-            <DraftActions ticket={ticket.ticket} edit={() => setEditing(true)} discarded={() => go("/tickets")} />
-          </>
-        )
-      ) : (
-        <StopButton ticket={ticket.ticket} stop={async () => void (await write.stop(ticket.ticket))} />
-      )}
+      <StopButton ticket={ticket.ticket} stop={async () => void (await write.stop(ticket.ticket))} />
     </div>
   );
 }

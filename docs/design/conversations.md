@@ -55,9 +55,12 @@ request is merged or closed, or gets a newer commit than the one reviewed.
 
 ## Addresses
 
-`/i/<inst>/messages/<id>` is a conversation. The old ticket page's address,
-`/i/<inst>/tickets/<id>`, redirects to it, so links in pull requests and notes keep working.
-`/i/<inst>/tickets` is the board.
+A ticket's page follows its life. Before it starts (a draft, a queued ticket, one finished without ever having
+an agent or a room) it is a document in Tickets, `/i/<inst>/tickets/<id>`: one readable column with its facts,
+actions and text; Edit turns it into the form in place (`?edit`). Once it starts it is a conversation in
+Messages, `/i/<inst>/messages/<id>`. Each address redirects to the other's when the ticket is of that kind, so
+links keep working (`pageFor`, `ticketPath` in web/src/board.ts; `redirectOf` in web/src/route.ts).
+`/i/<inst>/tickets` is the board. A side pane only holds facts about the main thing, never the main thing itself.
 
 ## The board
 
@@ -127,3 +130,9 @@ Then [lead-assists.md](lead-assists.md)'s A3 adds Post to the proposed review's 
   slot" reason the ticket page had.
 - The header's members line (`membersLine` in web/src/rooms.ts): each member of the room from `/api/rooms`
   by its role, "you" for the human, "(reads)" for one that can't post: "worker · you · lead (reads)". No room, no line.
+
+## Built (draft-page)
+
+- `TicketPage` (web/src/components/TicketPage.tsx) is the document. regisseur sends a ticket's text for a
+  draft only, so a queued or finished document links to the ticket's file in the work repo instead.
+- Messages no longer opens a ticket that hasn't started. A task message shows its text in full.

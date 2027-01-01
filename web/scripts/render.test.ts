@@ -87,13 +87,10 @@ test("the stop button's confirmation is built into the page and says what stoppi
   assert.ok(!html.includes("alertdialog"), "asks only after the click");
 });
 
-test("a draft's ticket view has Queue, Edit and Discard and no Stop; a queued ticket's has Stop", () => {
-  const draft = render("actions", { ticket: "d1", state: "draft", agents: [] });
-  for (const w of ["Queue", "Edit", "Discard"]) assert.match(draft, new RegExp(`>${w}<`));
-  assert.ok(!draft.includes("Stop"));
-  const queued = render("actions", { ticket: "q1", state: "queued", agents: [] });
+test("a conversation's side pane has Stop, and none of a draft's actions", () => {
+  const queued = render("actions", { ticket: "q1", state: "in-flight", agents: [] });
   assert.match(queued, /Stop this ticket/);
-  assert.ok(!queued.includes(">Discard<"));
+  for (const w of ["Queue", "Edit", "Discard"]) assert.ok(!queued.includes(`>${w}<`));
 });
 
 test("the questions waiting say how long, and open their ticket", () => {
@@ -315,13 +312,13 @@ test("ready-for-review shows its summary first, then its pull request and commit
   assert.ok(!html.includes("&quot;head&quot;"));
 });
 
-test("a task shows its title as the headline and its text folded, without the ticket and workspace", () => {
+test("a task shows its title as the headline and its text in full, without the ticket and workspace", () => {
   const text = Array.from({ length: 30 }, (_, i) => `ticket line ${i}`).join("\n");
   const body = { ticket: "messages-read", title: "Every message reads well", text, workspace: "/home/agent/w", repo: "o/r", branch: "ticket/x" };
   const html = chat([{ id: "1", from: "system", to: "worker:v", type: "task", body }]);
   assert.ok(html.indexOf("Every message reads well") < html.indexOf("ticket line 0"));
-  assert.match(html, /line-clamp-6/);
-  assert.match(html, /show more/);
+  assert.doesNotMatch(html, /line-clamp-6|show more/);
+  assert.match(html, /ticket line 29/);
   assert.doesNotMatch(html, /\/home\/agent\/w|>workspace<|>ticket</);
   assert.match(html, />branch</);
 });

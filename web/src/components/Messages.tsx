@@ -16,6 +16,7 @@ import { boxFor } from "../thread.ts";
 import { Badge, Moment, Notice, cn } from "./ui.tsx";
 import { useConversation } from "./useConversation.ts";
 import { go, pageHref } from "../route.ts";
+import { pageFor } from "../board.ts";
 
 const open = (key: string) => `/messages/${encodeURIComponent(key)}`;
 
@@ -119,7 +120,7 @@ function useReviewPosting(all: Message[], tickets: Ticket[] | undefined, live: L
 }
 
 /** The selected conversation: the thread (messages, events and proposals in time order) with the one box the human's types allow, and, for a ticket's, its facts. */
-function Pane({ conv, ticket, live, choices, slots, queue, tickets, hosts, cap }: { conv: Conversation; ticket?: Ticket; live: Live; choices: TicketList["choices"]; slots?: TicketList["slots"]; queue?: string[]; tickets?: Ticket[]; hosts?: number; cap?: number | null }) {
+function Pane({ conv, ticket, live, choices, slots, queue, tickets, hosts, cap, rooms }: { rooms?: Room[]; conv: Conversation; ticket?: Ticket; live: Live; choices: TicketList["choices"]; slots?: TicketList["slots"]; queue?: string[]; tickets?: Ticket[]; hosts?: number; cap?: number | null }) {
   const { msgs, all, answer, ask, room } = useConversation(conv.id, ticket, live);
   const timeline = useEvents(conv.id, live.ticks.regisseur);
   const reviews = useReviewPosting(all, tickets, live);
@@ -195,7 +196,7 @@ function Pane({ conv, ticket, live, choices, slots, queue, tickets, hosts, cap }
               {events && <Timeline events={events} pullRequest={ticket.pull_request} finished={isFinished(ticket)} truncated={timeline.data?.truncated} />}
             </section>
             <TicketAgents ticket={ticket} hosts={hosts} />
-            {tickets && lead && <LeadDrafts drafts={leadProposed(tickets, ticket)} messages={all} />}
+            {tickets && lead && <LeadDrafts drafts={leadProposed(tickets, ticket)} messages={all} rooms={rooms} />}
             {tickets && lead && (ticket.follows?.length ?? 0) > 0 && <LeadFollows ticket={ticket} tickets={tickets} />}
             {!isFinished(ticket) && !ticket.error && <TicketActions ticket={ticket} choices={choices} />}
           </aside>
@@ -216,8 +217,8 @@ export function MessagesPage({ live, list, rooms, selected }: { live: Live; list
   const items = conversations(rooms.data, tickets, choices, showClosed);
   const closed = closedCount(rooms.data, tickets, choices);
   const ticket = tickets.find((t) => t.ticket === selected);
-  // A ticket with no room and no lead role (a draft, a queued ticket) is still a conversation: its facts and its thread.
-  const conv = selected === undefined ? undefined : items.find((c) => c.key === selected) ?? conversations(rooms.data, tickets, choices, true).find((c) => c.key === selected) ?? (ticket ? ticketConversation(ticket) : undefined);
+  // A ticket that hasn't started (a draft, a queued ticket) is a document, in Tickets; App redirects there. One that started and has no room is still a conversation.
+  const conv = selected === undefined ? undefined : items.find((c) => c.key === selected) ?? conversations(rooms.data, tickets, choices, true).find((c) => c.key === selected) ?? (ticket && pageFor(ticket, rooms.data) === "conversation" ? ticketConversation(ticket) : undefined);
   const canStart = leadRoles(choices).length > 0;
   const detail = creating || selected !== undefined;
   const check = useId();
@@ -276,7 +277,7 @@ export function MessagesPage({ live, list, rooms, selected }: { live: Live; list
           ) : selected === undefined ? (
             <p className="panel p-4 text-muted">Choose a conversation.</p>
           ) : conv ? (
-            <Pane key={conv.key} conv={conv} ticket={ticket} live={live} choices={choices} slots={list.data?.slots} queue={list.data?.queue} tickets={tickets} hosts={list.data?.slots?.hosts?.length} cap={list.data?.slots?.max} />
+            <Pane key={conv.key} conv={conv} ticket={ticket} live={live} choices={choices} slots={list.data?.slots} queue={list.data?.queue} tickets={tickets} hosts={list.data?.slots?.hosts?.length} cap={list.data?.slots?.max} rooms={rooms.data} />
           ) : (
             <div className="space-y-3">
               <AppLink to="/messages" className="text-sm md:hidden">

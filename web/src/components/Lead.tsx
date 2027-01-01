@@ -6,6 +6,8 @@ import { WriteError, useDraft } from "./Actions.tsx";
 import { go, pageHref } from "../route.ts";
 import { latestReview } from "../review.ts";
 import { VerdictChip } from "./Review.tsx";
+import { ticketPath } from "../board.ts";
+import type { Room } from "../rooms.ts";
 
 type Choices = TicketList["choices"];
 
@@ -67,7 +69,7 @@ export function LeadStart({ choices, start, starting, role }: { choices: Choices
 }
 
 /** The tickets this lead proposed, drafts first: title, state and a link to the ticket's page (a draft's has Queue, Edit and Discard). */
-export function LeadDrafts({ drafts, messages = [] }: { drafts: Ticket[]; slots?: TicketList["slots"]; queue?: string[]; messages?: Message[] }) {
+export function LeadDrafts({ drafts, messages = [], rooms }: { drafts: Ticket[]; slots?: TicketList["slots"]; queue?: string[]; messages?: Message[]; rooms?: Room[] }) {
   const h = useId();
   return (
     <section aria-labelledby={h} className="min-w-0 space-y-2">
@@ -82,11 +84,11 @@ export function LeadDrafts({ drafts, messages = [] }: { drafts: Ticket[]; slots?
             <li key={d.ticket} className="panel min-w-0 p-3 text-sm [overflow-wrap:anywhere]">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <a
-                  href={pageHref(`/messages/${encodeURIComponent(d.ticket)}`)}
+                  href={pageHref(ticketPath(d, rooms))}
                   onClick={(e) => {
                     if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
                     e.preventDefault();
-                    go(`/messages/${encodeURIComponent(d.ticket)}`);
+                    go(ticketPath(d, rooms));
                   }}
                 >
                   {d.title || d.ticket}
@@ -94,7 +96,7 @@ export function LeadDrafts({ drafts, messages = [] }: { drafts: Ticket[]; slots?
                 <span className="chip">{d.state}</span>
               </div>
               <p className="font-mono text-xs text-muted">{d.ticket}</p>
-              <ReviewLine ticket={d} messages={messages} />
+              <ReviewLine ticket={d} messages={messages} rooms={rooms} />
             </li>
           ))}
         </ul>
@@ -104,7 +106,7 @@ export function LeadDrafts({ drafts, messages = [] }: { drafts: Ticket[]; slots?
 }
 
 /** Under a ticket in review, the lead's proposed review: its verdict, and a link to the ticket's page where it is shown in full. */
-function ReviewLine({ ticket, messages }: { ticket: Ticket; messages: Message[] }) {
+function ReviewLine({ ticket, messages, rooms }: { ticket: Ticket; messages: Message[]; rooms?: Room[] }) {
   const r = latestReview(messages, ticket);
   if (!r) return null;
   return (
@@ -112,11 +114,11 @@ function ReviewLine({ ticket, messages }: { ticket: Ticket; messages: Message[] 
       <span className="text-muted">review proposed</span>
       <VerdictChip verdict={r.verdict} />
       <a
-        href={pageHref(`/messages/${encodeURIComponent(ticket.ticket)}`)}
+        href={pageHref(ticketPath(ticket, rooms))}
         onClick={(e) => {
           if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
           e.preventDefault();
-          go(`/messages/${encodeURIComponent(ticket.ticket)}`);
+          go(ticketPath(ticket, rooms));
         }}
       >
         read it and open the pull request

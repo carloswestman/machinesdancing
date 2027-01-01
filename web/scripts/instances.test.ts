@@ -94,11 +94,11 @@ test("two instances: the picker, each one's tickets, and a stream per instance",
     await until("beta's ticket", async () => (await count(a, "beta-1")) > 0);
     assert.equal(await count(a, "alpha-1"), 0, "nothing of alpha under beta");
 
-    // A conversation is one instance's (the old ticket page's address redirects to it): a switch from it goes to the other's Messages, not to a ticket of that name.
+    // A ticket is one instance's (a queued one is a document at /tickets/<id>): a switch from it goes to the other's Tickets, not to a ticket of that name.
     await a.goto(base + "/i/alpha/tickets/alpha-1", { waitUntil: "domcontentloaded" });
-    await until("alpha's conversation", async () => (await count(a, "alpha work")) > 0);
+    await until("alpha's ticket page", async () => (await count(a, "alpha work")) > 0);
     await a.getByRole("combobox", { name: "Instance" }).selectOption("beta");
-    await a.waitForURL(base + "/i/beta/messages");
+    await a.waitForURL(base + "/i/beta/tickets");
     assert.equal(await count(a, "alpha work"), 0);
 
     // Two tabs on two instances: each follows its own stream, and an event of one shows in that tab only.
