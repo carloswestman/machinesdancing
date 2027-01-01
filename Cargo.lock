@@ -167,6 +167,7 @@ dependencies = [
  "time",
  "tokio",
  "tokio-rustls",
+ "toml",
  "webpki-roots",
 ]
 

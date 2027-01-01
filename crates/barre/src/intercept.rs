@@ -2,8 +2,13 @@
 //! terminates the VM's TLS with a certificate from its authority, reads each
 //! HTTP/1.1 request, sets the credential's header, and sends it over its own
 //! TLS connection to the real host. The VM never holds the credential.
+//!
+//! For an endpoint (see `endpoints`) the same, except that each request must
+//! also be on the endpoint's list and within its size, and the upstream is
+//! the endpoint's URL: plain HTTP, or TLS verified against its own CA.
 
 use std::convert::Infallible;
+use std::error::Error;
 use std::io;
 use std::pin::Pin;
 use std::sync::{Arc, LazyLock};
@@ -11,9 +16,9 @@ use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use http_body_util::combinators::BoxBody;
-use http_body_util::{BodyExt, Full};
+use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::body::{Bytes, Incoming};
-use hyper::header::{HOST, HeaderName, HeaderValue};
+use hyper::header::{CONTENT_LENGTH, HOST, HeaderName, HeaderValue};
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use rustls::pki_types::ServerName;
@@ -24,9 +29,16 @@ use tokio::net::TcpStream;
 use tokio::sync::Mutex;
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 
+use crate::endpoints::{Endpoint, Scheme};
 use crate::rules;
 
 type Body = BoxBody<Bytes, hyper::Error>;
+/// A request's body as sent upstream: possibly cut off at a limit.
+type ReqBody = BoxBody<Bytes, Box<dyn Error + Send + Sync>>;
+type Sender = hyper::client::conn::http1::SendRequest<ReqBody>;
+
+trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
 
 /// TLS to real hosts: the public authorities, HTTP/1.1.
 static CLIENT: LazyLock<Arc<ClientConfig>> = LazyLock::new(|| {
@@ -52,11 +64,27 @@ pub struct Carry<'a> {
     pub log: &'a (dyn Fn(Value) + Sync),
     pub handshake: Duration,
     pub idle: Duration,
+    /// Set when `name` is an endpoint.
+    pub endpoint: Option<EndpointCarry<'a>>,
+}
+
+/// An endpoint's side of a carried connection.
+pub struct EndpointCarry<'a> {
+    /// The declaration the upstream connection was made for.
+    pub connected: Arc<Endpoint>,
+    /// The declaration now, looked up for each request, so a changed file
+    /// applies to connections already open.
+    pub current: &'a (dyn Fn() -> Option<Arc<Endpoint>> + Sync),
 }
 
 /// Carries the VM's connection (`client`, with the bytes already read from
 /// it in `head`) to `upstream`, request by request. Returns why it ended.
-pub async fn carry(c: Carry<'_>, client: TcpStream, head: Vec<u8>, upstream: TcpStream) -> String {
+pub async fn carry<C: AsyncRead + AsyncWrite + Unpin + Send>(
+    c: Carry<'_>,
+    client: C,
+    head: Vec<u8>,
+    upstream: TcpStream,
+) -> String {
     let client = Prefixed {
         head,
         pos: 0,
@@ -70,19 +98,33 @@ pub async fn carry(c: Carry<'_>, client: TcpStream, head: Vec<u8>, upstream: Tcp
             Ok(Err(e)) => return format!("VM's TLS handshake: {e}"),
             Err(_) => return "VM's TLS handshake timed out".into(),
         };
-    let server_name = match ServerName::try_from(c.name.to_string()) {
-        Ok(n) => n,
-        Err(e) => return format!("bad name: {e}"),
+    let (tls, server_name) = match &c.endpoint {
+        None => (Some(CLIENT.clone()), c.name.to_string()),
+        Some(e) => (
+            (e.connected.scheme == Scheme::Https)
+                .then(|| e.connected.tls.clone())
+                .flatten(),
+            e.connected.host.clone(),
+        ),
     };
-    let upstream = match tokio::time::timeout(
-        c.handshake,
-        TlsConnector::from(CLIENT.clone()).connect(server_name, upstream),
-    )
-    .await
-    {
-        Ok(Ok(s)) => s,
-        Ok(Err(e)) => return format!("upstream TLS handshake: {e}"),
-        Err(_) => return "upstream TLS handshake timed out".into(),
+    let upstream: Box<dyn Io> = match tls {
+        None => Box::new(upstream),
+        Some(config) => {
+            let server_name = match ServerName::try_from(server_name) {
+                Ok(n) => n,
+                Err(e) => return format!("bad name: {e}"),
+            };
+            match tokio::time::timeout(
+                c.handshake,
+                TlsConnector::from(config).connect(server_name, upstream),
+            )
+            .await
+            {
+                Ok(Ok(s)) => Box::new(s),
+                Ok(Err(e)) => return format!("upstream TLS handshake: {e}"),
+                Err(_) => return "upstream TLS handshake timed out".into(),
+            }
+        }
     };
     let (sender, conn) = match hyper::client::conn::http1::handshake(TokioIo::new(upstream)).await {
         Ok(s) => s,
@@ -113,11 +155,7 @@ pub async fn carry(c: Carry<'_>, client: TcpStream, head: Vec<u8>, upstream: Tcp
 /// One request: checked, given the credential, sent, and its response
 /// streamed back. Logged with its method, path and status, never the
 /// credential.
-async fn forward(
-    c: &Carry<'_>,
-    sender: &Mutex<hyper::client::conn::http1::SendRequest<Incoming>>,
-    mut req: Request<Incoming>,
-) -> Response<Body> {
+async fn forward(c: &Carry<'_>, sender: &Mutex<Sender>, req: Request<Incoming>) -> Response<Body> {
     let started = Instant::now();
     let mut line = json!({
         "event": "request", "name": c.name,
@@ -134,11 +172,56 @@ async fn forward(
     if let Err(reason) = check_host(&req, c.name) {
         return refuse(&mut line, StatusCode::MISDIRECTED_REQUEST, reason);
     }
+    let mut req = req;
+    let mut limit = None;
+    if let Some(e) = &c.endpoint {
+        line["endpoint"] = json!(e.connected.name);
+        let Some(now) = (e.current)() else {
+            return refuse(
+                &mut line,
+                StatusCode::FORBIDDEN,
+                "endpoint no longer declared".into(),
+            );
+        };
+        if !now.same_upstream(&e.connected) {
+            return refuse(
+                &mut line,
+                StatusCode::BAD_GATEWAY,
+                "endpoint changed; connect again".into(),
+            );
+        }
+        if let Err(reason) = now.permits(req.method().as_str(), req.uri().path()) {
+            return refuse(&mut line, StatusCode::FORBIDDEN, reason);
+        }
+        let declared = req
+            .headers()
+            .get(CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<u64>().ok());
+        if declared.is_some_and(|n| n > now.max_request_bytes) {
+            return refuse(
+                &mut line,
+                StatusCode::PAYLOAD_TOO_LARGE,
+                format!("request body over {} bytes", now.max_request_bytes),
+            );
+        }
+        limit = Some(now.max_request_bytes);
+        if let Ok(host) = HeaderValue::from_str(&now.authority()) {
+            req.headers_mut().insert(HOST, host);
+        }
+    }
     let (header, value) = match (c.credential)() {
         Ok(h) => h,
         Err(reason) => return refuse(&mut line, StatusCode::BAD_GATEWAY, reason),
     };
     set_credential(req.headers_mut(), header, value);
+
+    let (parts, body) = req.into_parts();
+    let body: ReqBody = match limit {
+        Some(max) => Limited::new(body, max as usize).boxed(),
+        None => body.map_err(Into::into).boxed(),
+    };
+    let req = Request::from_parts(parts, body);
 
     let mut sender = sender.lock().await;
     if let Err(e) = sender.ready().await {
@@ -156,7 +239,20 @@ async fn forward(
             (c.log)(line);
             resp.map(BodyExt::boxed)
         }
-        Err(e) => refuse(&mut line, StatusCode::BAD_GATEWAY, format!("upstream: {e}")),
+        Err(e) => {
+            let mut source: Option<&dyn Error> = Some(&e);
+            while let Some(s) = source {
+                if s.is::<LengthLimitError>() {
+                    return refuse(
+                        &mut line,
+                        StatusCode::PAYLOAD_TOO_LARGE,
+                        "request body over the limit".into(),
+                    );
+                }
+                source = s.source();
+            }
+            refuse(&mut line, StatusCode::BAD_GATEWAY, format!("upstream: {e}"))
+        }
     }
 }
 
@@ -193,13 +289,13 @@ fn plain(status: StatusCode, reason: &str) -> Response<Body> {
 
 /// The VM's stream, with the bytes barre read before deciding (the TLS
 /// ClientHello) put back in front.
-struct Prefixed {
+struct Prefixed<T> {
     head: Vec<u8>,
     pos: usize,
-    inner: TcpStream,
+    inner: T,
 }
 
-impl AsyncRead for Prefixed {
+impl<T: AsyncRead + Unpin> AsyncRead for Prefixed<T> {
     fn poll_read(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -216,7 +312,7 @@ impl AsyncRead for Prefixed {
     }
 }
 
-impl AsyncWrite for Prefixed {
+impl<T: AsyncWrite + Unpin> AsyncWrite for Prefixed<T> {
     fn poll_write(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,

@@ -15,6 +15,7 @@ pub mod ca;
 pub mod credential_serve;
 pub mod credentials;
 pub mod dns;
+pub mod endpoints;
 pub mod intercept;
 pub mod peek;
 pub mod policy;

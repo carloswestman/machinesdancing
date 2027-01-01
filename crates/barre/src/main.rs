@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use barre::ca::{self, Ca};
 use barre::credentials;
+use barre::endpoints::{self, Endpoints};
 use barre::policy::{self, Policy};
 use barre::record;
 use barre::rules::Rule;
@@ -29,6 +30,9 @@ struct Cli {
     /// Where credentials are kept
     #[arg(long, global = true, default_value = credentials::DIR)]
     credentials: PathBuf,
+    /// The declared endpoints
+    #[arg(long, global = true, default_value = endpoints::FILE)]
+    endpoints: PathBuf,
     /// Where the certificate authority is kept
     #[arg(long, global = true, default_value = ca::DIR)]
     ca: PathBuf,
@@ -119,6 +123,8 @@ enum Command {
     Ca(CaCommand),
     /// List policies
     Ls,
+    /// List the declared endpoints, by name, one a line
+    Endpoints,
 }
 
 #[derive(Subcommand)]
@@ -168,6 +174,7 @@ async fn run(cli: Cli) -> io::Result<()> {
             let mut config = Config {
                 policies: dir,
                 credentials: creds,
+                endpoints: cli.endpoints,
                 ca,
                 ..Config::new(port)
             };
@@ -231,6 +238,9 @@ async fn run(cli: Cli) -> io::Result<()> {
             }
         }
         Command::Allow { address, vm, rules } => {
+            Endpoints::load(&cli.endpoints)
+                .and_then(|e| e.check_rules(&rules))
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
             let policy = Policy::new(address, &vm, rules)?;
             policy::write(&dir, address, &policy)?;
             prune(&dir, &creds)
@@ -269,6 +279,14 @@ async fn run(cli: Cli) -> io::Result<()> {
         Command::Ca(CaCommand::Init) => {
             if ca::init(&cli.ca)? {
                 eprintln!("barre: made {}", cli.ca.join("ca.crt").display());
+            }
+            Ok(())
+        }
+        Command::Endpoints => {
+            let all = Endpoints::load(&cli.endpoints)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+            for name in all.names() {
+                println!("{name}");
             }
             Ok(())
         }

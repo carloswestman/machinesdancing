@@ -17,7 +17,8 @@ use tokio::sync::{Semaphore, watch};
 use crate::ca::Ca;
 use crate::credentials;
 use crate::dns::{self, Answer};
-use crate::intercept::{self, Carry};
+use crate::endpoints::{self, Endpoint, Store};
+use crate::intercept::{self, Carry, EndpointCarry};
 use crate::peek::{self, Peek};
 use crate::policy::{self, Policy};
 use crate::rules::{self, Rules};
@@ -44,6 +45,8 @@ pub struct Config {
     pub policies: PathBuf,
     /// Where credentials are kept (see `credentials`).
     pub credentials: PathBuf,
+    /// The declared endpoints (see `endpoints`).
+    pub endpoints: PathBuf,
     /// Signs certificates for names with credentials. Without it, those
     /// names are refused.
     pub ca: Option<Arc<Ca>>,
@@ -62,6 +65,7 @@ impl Config {
             port,
             policies: PathBuf::from(policy::DIR),
             credentials: PathBuf::from(credentials::DIR),
+            endpoints: PathBuf::from(endpoints::FILE),
             ca: None,
             connections: 256,
             idle: Duration::from_secs(600),
@@ -82,6 +86,7 @@ pub async fn serve(config: Config) -> io::Result<()> {
 
 pub struct Server {
     config: Arc<Config>,
+    endpoints: Arc<Store>,
     vms: HashMap<Ipv4Addr, Running>,
 }
 
@@ -100,6 +105,7 @@ struct Vm {
     rules: RwLock<Rules>,
     names: Mutex<Synthetic>,
     slots: Arc<Semaphore>,
+    endpoints: Arc<Store>,
 }
 
 impl Vm {
@@ -118,6 +124,7 @@ impl Vm {
 impl Server {
     pub fn new(config: Config) -> Server {
         Server {
+            endpoints: Arc::new(Store::new(config.endpoints.clone())),
             config: Arc::new(config),
             vms: HashMap::new(),
         }
@@ -128,6 +135,7 @@ impl Server {
     /// address is gone.
     pub async fn reconcile(&mut self) {
         let config = self.config.clone();
+        self.endpoints.refresh(&*config.log);
         let mut wanted = HashMap::new();
         match policy::read_all(&config.policies) {
             Ok(all) => {
@@ -176,7 +184,7 @@ impl Server {
                 }
                 continue;
             }
-            match start(&config, addr, &policy, rules).await {
+            match start(&config, &self.endpoints, addr, &policy, rules).await {
                 Ok(running) => {
                     running
                         .vm
@@ -194,6 +202,7 @@ impl Server {
 
 async fn start(
     config: &Arc<Config>,
+    endpoints: &Arc<Store>,
     addr: Ipv4Addr,
     policy: &Policy,
     rules: Rules,
@@ -206,6 +215,7 @@ async fn start(
         rules: RwLock::new(rules),
         names: Mutex::new(Synthetic::default()),
         slots: Arc::new(Semaphore::new(config.connections)),
+        endpoints: endpoints.clone(),
     });
     let (stop, stopped) = watch::channel(());
     tokio::spawn(accept(config.clone(), vm.clone(), tcp, stopped.clone()));
@@ -258,7 +268,7 @@ async fn connection(config: &Config, vm: &Vm, mut client: TcpStream, peer: Socke
         return;
     };
     let decision = decide(config, vm, &mut client, peer, &mut line).await;
-    let (upstream, head, credential) = match decision {
+    let (upstream, head, credential, endpoint) = match decision {
         Ok(go) => go,
         Err(reason) => {
             line["decision"] = json!("refuse");
@@ -271,8 +281,11 @@ async fn connection(config: &Config, vm: &Vm, mut client: TcpStream, peer: Socke
     line["decision"] = json!("allow");
     if let Some(credential) = credential {
         line["credential"] = json!(credential);
+        if let Some(e) = &endpoint {
+            line["endpoint"] = json!(e.name);
+        }
         vm.log(config, line.clone());
-        let why = carry(config, vm, client, head, upstream, &line, &credential).await;
+        let why = carry(config, vm, client, head, upstream, &line, endpoint).await;
         line["event"] = json!("close");
         line["ms"] = json!(started.elapsed().as_millis() as u64);
         line["reason"] = json!(why);
@@ -298,9 +311,10 @@ async fn carry(
     head: Vec<u8>,
     upstream: TcpStream,
     line: &Value,
-    credential: &str,
+    endpoint: Option<Arc<Endpoint>>,
 ) -> String {
     let name = line["name"].as_str().unwrap_or_default().to_string();
+    let credential = line["credential"].as_str().unwrap_or_default();
     let Some(ca) = &config.ca else {
         return "no certificate authority: run barre ca init".into();
     };
@@ -310,6 +324,7 @@ async fn carry(
     };
     let read = || credentials::read(&config.credentials, vm.addr, credential);
     let log = |l: Value| vm.log(config, l);
+    let current = || vm.endpoints.by_host(&name);
     intercept::carry(
         Carry {
             name: &name,
@@ -318,6 +333,10 @@ async fn carry(
             log: &log,
             handshake: config.handshake,
             idle: config.idle,
+            endpoint: endpoint.map(|connected| EndpointCarry {
+                connected,
+                current: &current,
+            }),
         },
         client,
         head,
@@ -326,16 +345,20 @@ async fn carry(
     .await
 }
 
+/// What `decide` allows: see there.
+type Decided = (TcpStream, Vec<u8>, Option<String>, Option<Arc<Endpoint>>);
+
 /// Where a connection may go: an open connection there, the bytes already
 /// read from the client, and the credential to set on its requests, if its
-/// rule names one. Err is the reason it may not.
+/// rule names one, and the endpoint it is for, if it is for one. Err is the
+/// reason it may not.
 async fn decide(
     config: &Config,
     vm: &Vm,
     client: &mut TcpStream,
     peer: SocketAddr,
     line: &mut Value,
-) -> Result<(TcpStream, Vec<u8>, Option<String>), String> {
+) -> Result<Decided, String> {
     if peer.ip() != vm.guest() {
         line["peer"] = json!(peer);
         // Say where it was headed, so the refusal can be attributed.
@@ -357,7 +380,7 @@ async fn decide(
             return Err("no rule for this address and port".into());
         }
         let upstream = connect_to(&[dest], config.handshake).await?;
-        return Ok((upstream, Vec::new(), None));
+        return Ok((upstream, Vec::new(), None, None));
     }
 
     let name = vm
@@ -396,6 +419,27 @@ async fn decide(
         _ => Vec::new(),
     };
 
+    // An endpoint is reached through its declaration alone: its name is
+    // never looked up, and the private address it names is allowed.
+    if endpoints::is_reserved(&name) {
+        let Some(credential) = credential else {
+            return Err("an endpoint needs a credential".into());
+        };
+        let endpoint = vm.endpoints.by_host(&name).ok_or("endpoint not declared")?;
+        let found: Vec<SocketAddrV4> =
+            tokio::net::lookup_host((endpoint.host.as_str(), endpoint.port))
+                .await
+                .map_err(|e| format!("endpoint doesn't resolve: {e}"))?
+                .filter_map(|a| match a {
+                    SocketAddr::V4(a) => Some(a),
+                    SocketAddr::V6(_) => None,
+                })
+                .collect();
+        let upstream = connect_to(&found, config.handshake).await?;
+        line["upstream"] = json!(upstream.peer_addr().ok());
+        return Ok((upstream, head, Some(credential), Some(endpoint)));
+    }
+
     let found: Vec<SocketAddrV4> = tokio::net::lookup_host((name.as_str(), port))
         .await
         .map_err(|e| format!("doesn't resolve: {e}"))?
@@ -418,7 +462,7 @@ async fn decide(
     }
     let upstream = connect_to(&public, config.handshake).await?;
     line["upstream"] = json!(upstream.peer_addr().ok());
-    Ok((upstream, head, credential))
+    Ok((upstream, head, credential, None))
 }
 
 async fn connect_to(addrs: &[SocketAddrV4], timeout: Duration) -> Result<TcpStream, String> {
@@ -578,6 +622,9 @@ fn dns_decide(vm: &Vm, query: &dns::Query) -> (Answer, Option<&'static str>) {
     if !vm.rules.read().unwrap().allows_name(&name) {
         return (Answer::NxDomain, Some("name not allowed"));
     }
+    if endpoints::is_reserved(&name) && vm.endpoints.by_host(&name).is_none() {
+        return (Answer::NxDomain, Some("endpoint not declared"));
+    }
     if !query.wants_a() {
         return (Answer::Empty, None);
     }
@@ -666,6 +713,7 @@ mod tests {
             rules: RwLock::new(Rules(rules.iter().map(|r| r.parse().unwrap()).collect())),
             names: Mutex::new(Synthetic::default()),
             slots: Arc::new(Semaphore::new(1)),
+            endpoints: Arc::new(Store::new("/nonexistent".into())),
         }
     }
 
@@ -733,6 +781,35 @@ mod tests {
             (l["decision"].as_str(), l["reason"].as_str()),
             (Some("refuse"), Some("no address left"))
         );
+    }
+
+    #[test]
+    fn an_undeclared_endpoint_doesnt_resolve() {
+        let dir = std::env::temp_dir().join(format!("barre-serve-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("endpoints.toml");
+        std::fs::write(
+            &file,
+            "[endpoints.llm]\nurl = \"http://llm.example:1\"\nallow = [\"GET /a\"]\nmax_request_kib = 1\n",
+        )
+        .unwrap();
+        let mut vm = vm(&["llm.endpoint.internal@k", "other.endpoint.internal@k"]);
+        vm.endpoints = Arc::new(Store::new(file));
+        vm.endpoints.refresh(&|_| {});
+        let ask = |name: &str| {
+            let packet = query(name, 1);
+            dns_decide(&vm, &dns::parse(&packet).unwrap())
+        };
+        assert_eq!(
+            ask("llm.endpoint.internal").0,
+            Answer::A(Ipv4Addr::new(198, 18, 0, 1))
+        );
+        assert_eq!(
+            ask("other.endpoint.internal"),
+            (Answer::NxDomain, Some("endpoint not declared"))
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

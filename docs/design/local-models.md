@@ -105,7 +105,7 @@ kind of role. Those wait for a need.
 A ticket for a role whose `harness` is a second agent program runs end to end on a model served on a
 pool host. Four parts, each a ticket, then the drill.
 
-### 1. The door: an endpoint in barre
+### 1. The door: an endpoint in barre (built)
 
 barre refuses a name that resolves to a private address, and sets a credential only for a public
 name on 443, verified against the public certificate authorities
@@ -130,6 +130,13 @@ max_request_kib = 1024
 - **The key is set by barre**, as for every credential: the VM never holds it.
 - **Upstream** is the endpoint's URL: plain HTTP on the pool's private network is accepted for a
   declared endpoint (it never crosses the internet), or HTTPS with the endpoint's own CA.
+- **What differed when built** (details in [barre.md](barre.md#endpoints)): `barre allow` refuses a
+  rule for an undeclared endpoint, or one without a credential, and a rule can't use a wildcard over
+  `endpoint.internal`. Path prefixes refuse dot segments and encoded dots and slashes. `Host` is
+  rewritten to the url's authority. An oversized body is a 413, not a 403. The file is re-read every
+  half second and applies to open connections; `barre endpoints` lists the names. The Ansible
+  variable is `barre_endpoints`, empty by default. The VM tests (`tests/vm.rs`) don't cover it:
+  the endpoint tests run `intercept::carry` against a fake upstream (`tests/endpoints.rs`).
 - **In the role's rules** the instance names the endpoint like any name:
   `local-llm.endpoint.internal@local-llm`. `regisseur check` refuses an endpoint name the host
   doesn't declare (it learns them from barre).
