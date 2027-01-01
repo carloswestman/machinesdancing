@@ -72,8 +72,9 @@ instructions for scheduled work say when to use it.
 ### Who watches a run
 
 A run is watched the way any ticket is, by a **follower** ([rooms.md](rooms.md#followers)), with no
-new mechanism. With `followed_by = "lead"`, when a run starts regisseur attaches the running agents
-of that role as its followers (up to the usual three), as the human's **Follow with** would. From
+new mechanism. With `followed_by = "lead"`, when a run starts regisseur attaches that role's
+running lead as its follower, as the human's **Follow with** would. An instance runs at most one lead
+per role at a time ([lead.md](lead.md)), so this names one agent, or none. From
 there it's the follower's usual part: it reads the room, wakes on the worker's questions, gets the
 "in review" and "done" notices (`notify-proposer`), and proposes its review in its own room, where
 the human posts or edits it.
