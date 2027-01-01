@@ -17,7 +17,11 @@ import { go, pageHref } from "../route.ts";
 import { ticketPath } from "../board.ts";
 import type { Room } from "../rooms.ts";
 import { Avatar } from "./Avatar.tsx";
+import { avatarOf } from "../avatar.ts";
 import { humanBubble } from "../style/tokens.ts";
+
+/** The thread avatar's size: 20 px on a phone, 26 px from md up (the width the Messages page already switches at). */
+const AVATAR_COL = "h-5 w-5 md:h-[26px] md:w-[26px]";
 
 /** What a `propose-ticket` message needs to show what became of its ticket: the tickets, as the page reads them. */
 export interface Proposals {
@@ -201,7 +205,7 @@ function Fields({ r, full }: { r: Read; full?: boolean }) {
   );
 }
 
-export function Bubble({ m, open, answer, note, ticket, types, reviews, all, proposals, dismissed, proposedReview }: { /** For a ready-for-review: the lead's proposed review of its pull request, whose card is in the pane. */ proposedReview?: Review;  dismissed?: boolean; proposals?: Proposals; m: Message; open: boolean; answer?: Answer; note?: string; ticket?: string; types?: Schemas; reviews?: ReviewPosting; /** The conversation, to know which proposal of a pull request is the latest. */ all?: Message[] }) {
+export function Bubble({ continues, m, open, answer, note, ticket, types, reviews, all, proposals, dismissed, proposedReview }: { /** The same agent posted the message before this one, with nothing between: its avatar is not repeated, and its column stays empty. */ continues?: boolean; /** For a ready-for-review: the lead's proposed review of its pull request, whose card is in the pane. */ proposedReview?: Review;  dismissed?: boolean; proposals?: Proposals; m: Message; open: boolean; answer?: Answer; note?: string; ticket?: string; types?: Schemas; reviews?: ReviewPosting; /** The conversation, to know which proposal of a pull request is the latest. */ all?: Message[] }) {
   // A proposed review is its card, once, where it was posted.
   const review = asReview(m);
   if (review) return (
@@ -215,9 +219,10 @@ export function Bubble({ m, open, answer, note, ticket, types, reviews, all, pro
   const refused = isRefused(m);
   const glow = refused ? MEANING.refused.glow : open ? MEANING.question.glow : "transparent";
   return (
-    <li data-msg={m.id} className={cn("arrive flex items-start gap-2", side === "right" ? "justify-end" : "justify-start")}>
+    <li data-msg={m.id} className={cn("arrive flex items-start gap-1.5 md:gap-2", side === "right" ? "justify-end" : "justify-start")}>
       {/* An agent's avatar is its own column to the left of the bubble, top-aligned with it; the human's bubble has none. */}
-      {side === "left" && <Avatar from={m.from} size={26} fallback={ticket} />}
+      {/* 26 px with an 8 px gap; 20 px with a 6 px gap on a phone (below md). One avatar per run: a message that continues a run keeps the column, empty. */}
+      {side === "left" && (continues ? (avatarOf(m.from) ? <span aria-hidden className={AVATAR_COL} /> : null) : <Avatar from={m.from} size={26} fallback={ticket} className={AVATAR_COL} />)}
       <article
         className={cn("glow min-w-0 max-w-[min(42rem,92%)] rounded-lg border px-3 py-2", side === "right" ? "" : "border-line bg-panel")}
         // Only the human's bubble is tinted (on the right); the agents' are the neutral panel.
@@ -285,6 +290,13 @@ export function Bubble({ m, open, answer, note, ticket, types, reviews, all, pro
   );
 }
 
+/** Whether the item before is a message from the same sender: a run ends at anyone else, or at an event line. */
+export function continues(items: ThreadItem[], i: number): boolean {
+  const p = items[i - 1];
+  const x = items[i];
+  return !!p && p.kind === "message" && x.kind === "message" && p.m.from === x.m.from && !asReview(p.m);
+}
+
 /** How far from the bottom (px) still counts as at the bottom. */
 const STICK_PX = 8;
 
@@ -322,7 +334,7 @@ export function Chat({ messages, events, answer, answerOn, className, ticket, ty
               </Rail>
             </li>
           ) : (
-            <Bubble key={x.m.id} m={x.m} open={open.has(x.m.id)} answer={answerOn === undefined || answerOn === x.m.id ? answer : undefined} note={noteOf(x.m, ids)} ticket={ticket} types={schemas} reviews={reviews} all={messages} proposals={proposals} dismissed={dismissed?.has(x.m.id)} proposedReview={proposedReviews?.get(x.m.id)} />
+            <Bubble key={x.m.id} m={x.m} open={open.has(x.m.id)} answer={answerOn === undefined || answerOn === x.m.id ? answer : undefined} note={noteOf(x.m, ids)} ticket={ticket} types={schemas} reviews={reviews} all={messages} proposals={proposals} dismissed={dismissed?.has(x.m.id)} proposedReview={proposedReviews?.get(x.m.id)} continues={continues(items, i)} />
           ),
         )}
       </ol>

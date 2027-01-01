@@ -1,11 +1,11 @@
 // What scripts/avatars.test.ts builds: the thread, the members line and the Messages list, with avatars.
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { Chat } from "../src/components/Chat.tsx";
+import { Chat, continues } from "../src/components/Chat.tsx";
 import { List, Members } from "../src/components/Messages.tsx";
 import { AvatarWorldProvider } from "../src/components/Avatar.tsx";
 
-export { act };
+export { act, continues };
 type World = { choices?: { roles: { role: string; delivers?: string }[] }; tickets?: { ticket: string; agents?: { vm: string; role: string }[] }[] };
 function into(node: React.ReactNode, w: World): () => void {
   const host = document.createElement("div");

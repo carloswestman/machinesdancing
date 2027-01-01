@@ -609,7 +609,9 @@ normal text colours everywhere. Who wrote what is told by a generated **avatar**
   delivers messages (a lead) has a coloured tile and a light pattern, one of three pairs
   (`leadTiles`), two colours and no frame.
 - **Where:** only in Messages: in its own column to the left of each agent's bubble in the thread
-  (26 px, top-aligned with the bubble), on the conversation list rows (28 px) and in the room's
+  (26 px with an 8 px gap, 20 px and 6 px on a phone; top-aligned with the bubble), one per run of
+  messages from the same agent (the next bubbles keep the column, empty; another sender or an event
+  line ends a run), on the conversation list rows (28 px) and in the room's
   members line (18 px), where the human's circle is too. Not on Graph nodes, the timeline, event
   lines or the human's own bubbles (on the right, which already says "you").
 - **Bubbles:** only the human's bubble is tinted (`humanBubble`, on the right); agents' bubbles are

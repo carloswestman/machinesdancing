@@ -20,6 +20,7 @@ const win = dom.window as unknown as Window & typeof globalThis;
 type W = { choices?: { roles: { role: string; delivers?: string }[] }; tickets?: { ticket: string; agents?: { vm: string; role: string }[] }[] };
 type Mod = {
   mountChat: (m: unknown[], w?: W, t?: string) => () => void;
+  continues: (items: unknown[], i: number) => boolean;
   mountMembers: (r: unknown, w?: W) => () => void;
   mountList: (i: unknown[], w?: W) => () => void;
 };
@@ -150,5 +151,39 @@ test("the Messages list: each row has its agent's avatar (28 px), by what its ro
   assert.deepEqual(a.map((x) => x.getAttribute("width")), ["28", "28"]);
   assert.deepEqual(a.map((x) => x.getAttribute("data-kind")), ["pull-request", "messages"]);
   assert.deepEqual(a.map((x) => x.getAttribute("data-seed")), ["demo", "lead-demo"]);
+  un();
+});
+
+const rows = () => [...document.querySelectorAll<HTMLElement>("li[data-msg]")];
+
+test("one avatar per run: three messages from one worker give one avatar, the others keep the column empty", () => {
+  const un = m.mountChat([msg("1", "worker:a1b2c3d4"), msg("2", "worker:a1b2c3d4"), msg("3", "worker:a1b2c3d4")], world);
+  const r = rows();
+  assert.equal(avatars().length, 1);
+  assert.equal(avatars(r[0]).length, 1);
+  for (const x of r.slice(1)) {
+    const spacer = x.firstElementChild!;
+    assert.equal(spacer.tagName.toLowerCase(), "span");
+    assert.ok(spacer.className.includes("h-5") && spacer.className.includes("md:h-[26px]"), "the same size as the avatar's");
+    assert.equal(spacer.nextElementSibling!.tagName.toLowerCase(), "article");
+  }
+  un();
+});
+
+test("a worker, lead, worker sequence gives three avatars", () => {
+  const un = m.mountChat([msg("1", "worker:a1b2c3d4"), msg("2", "lead:e5f6a7b8"), msg("3", "worker:a1b2c3d4")], world);
+  assert.equal(avatars().length, 3);
+  un();
+});
+
+test("a run ends at an event line, and at the system; the avatar is 20 px on a phone and 26 px from md up", () => {
+  const w = (id: string, k = "message"): unknown => ({ kind: k, time: 0, m: msg(id, "worker:a1b2c3d4") });
+  assert.equal(m.continues([w("1"), w("2")], 1), true);
+  assert.equal(m.continues([w("1"), { kind: "event", row: {}, time: 0 }, w("2")], 2), false);
+  assert.equal(m.continues([w("1")], 0), false);
+  const un = m.mountChat([msg("1", "worker:a1b2c3d4")], world);
+  const cls = avatars()[0].getAttribute("class")!;
+  assert.ok(cls.includes("h-5 w-5") && cls.includes("md:h-[26px] md:w-[26px]"), cls);
+  assert.ok(rows()[0].className.includes("gap-1.5") && rows()[0].className.includes("md:gap-2"));
   un();
 });
