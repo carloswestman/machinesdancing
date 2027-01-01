@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { bodyText, endpointTitle, isRefused, openQuestions, visibleRefs, type Message } from "../model.ts";
 import { Link, Scroll, MEANING, Moment, cn } from "./ui.tsx";
 import { answerKey } from "../drafts.ts";
@@ -54,15 +54,29 @@ function Val({ v, full }: { v: Value; full?: boolean }) {
   return <>{v.text}</>;
 }
 
-/** A long text, folded to a few lines, with "show more" in place. */
+/** A long text, folded to a few lines, with "show more" in place: the control shows only when something is folded away (measured after render and on resize). */
 export function Folded({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
+  const [folds, setFolds] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el || open) return;
+    const measure = () => setFolds(el.scrollHeight > el.clientHeight);
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [open, children]);
   return (
     <>
-      <div className={cn(!open && "line-clamp-6")}>{children}</div>
-      <button type="button" className="mt-0.5 block text-xs text-muted underline" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {open ? "show less" : "show more"}
-      </button>
+      <div ref={box} className={cn(!open && "line-clamp-6")}>
+        {children}
+      </div>
+      {(folds || open) && (
+        <button type="button" className="mt-0.5 block text-xs text-muted underline" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? "show less" : "show more"}
+        </button>
+      )}
     </>
   );
 }

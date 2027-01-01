@@ -38,12 +38,12 @@ export function TicketAgents({ ticket, hosts = 1 }: { ticket?: Ticket; hosts?: n
 export function TicketText({ text }: { text?: string }) {
   if (!text?.trim()) return null;
   return (
-    <section aria-labelledby="ticket-text-h" className="space-y-2">
+    <section aria-labelledby="ticket-text-h" className="panel space-y-2 p-3">
       <h3 id="ticket-text-h" className="text-lg font-semibold">
         Ticket
       </h3>
       <Folded>
-        <Markdown text={text} />
+        <Markdown text={text} className="prose-sm prose-headings:mb-1 prose-headings:mt-2 prose-headings:text-sm prose-headings:font-semibold" />
       </Folded>
     </section>
   );

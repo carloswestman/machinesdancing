@@ -55,9 +55,15 @@ after(() => {
 });
 
 
+// jsdom lays nothing out: say what overflows.
+const fit = (over: boolean) => {
+  Object.defineProperty(win.HTMLElement.prototype, "scrollHeight", { configurable: true, get: () => (over ? 200 : 50) });
+  Object.defineProperty(win.HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 100 });
+};
 const toggle = () => document.querySelector("button[aria-expanded]") as HTMLButtonElement;
 
 test("the section shows the text as Markdown, folded, and unfolds", async () => {
+  fit(true);
   const un = m.mount("Do **this**.\n\n- one\n- two\n");
   assert.equal(document.querySelector("h3")!.textContent, "Ticket");
   assert.equal(document.querySelector("strong")!.textContent, "this");
@@ -67,6 +73,22 @@ test("the section shows the text as Markdown, folded, and unfolds", async () => 
   await m.act(async () => void toggle().click());
   assert.equal(document.querySelector(".line-clamp-6"), null, "unfolded");
   assert.equal(toggle().getAttribute("aria-expanded"), "true");
+  un();
+});
+
+test("a text that fits has no control", () => {
+  fit(false);
+  const un = m.mount("One line.");
+  assert.equal(document.querySelector("h3")!.textContent, "Ticket");
+  assert.equal(document.querySelector("button"), null);
+  un();
+});
+
+test("the section is a panel, its text small", () => {
+  fit(true);
+  const un = m.mount("## Why\n\nBecause.");
+  assert.ok(document.querySelector("section.panel"));
+  assert.ok(document.querySelector(".prose-sm"));
   un();
 });
 
