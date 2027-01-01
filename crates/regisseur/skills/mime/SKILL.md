@@ -84,6 +84,13 @@ If you were waiting on a question, the note isn't its answer: it's still open.
 When the pull request is open and your last commit is pushed, send `ready-for-review` to `system`
 with exactly the fields `mime types ready-for-review` shows.
 
+## Nothing to change on a scheduled ticket
+
+If your ticket was made by a schedule and your check finds nothing to change, send `nothing-to-do`
+to `system` instead of a pull request (`mime types nothing-to-do` shows the fields): say what you
+checked and why nothing needs changing. The ticket is done and your VM is removed. On any other
+ticket it is refused, and you are told why.
+
 ## Proposing a ticket
 
 If you find something outside your own ticket (a bug next door, a missing test), don't fix it in

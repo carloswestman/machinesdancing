@@ -25,7 +25,8 @@ use crate::host::{self, Host, Vms};
 use crate::instance::{Instance, github_repo};
 use crate::lifecycle::{self, Do, Seen, Updated};
 use crate::runner::{Control, Report, Runner};
-use crate::state::{Agent, Known, Ready, Status, Store, Wait};
+use crate::schedule;
+use crate::state::{Agent, Known, Last, Ready, Status, Store, Wait};
 use crate::ticket::{self, State, Ticket};
 use crate::work::{Checkout, Pushed};
 
@@ -317,6 +318,8 @@ struct Regisseur {
     warned: std::collections::BTreeSet<String>,
     tickets: BTreeMap<String, Result<Ticket, String>>,
     known: BTreeMap<String, Known>,
+    /// What each schedule last did, by name (`schedules_pass`).
+    scheduled: BTreeMap<String, Last>,
     agents: BTreeMap<String, Agent>,
     runners: HashMap<String, watch::Sender<bool>>,
     /// Each runner's agent's inbox wait, read by regisseur (`crate::inbox`).
@@ -499,6 +502,7 @@ pub async fn serve(config: Config, paths: Paths) -> Result<(), String> {
     }
 
     let known = store.known();
+    let scheduled = store.schedules();
     let mut r = Regisseur {
         gh: GitHub::new(&config.github_app, host.clone()),
         store,
@@ -509,6 +513,7 @@ pub async fn serve(config: Config, paths: Paths) -> Result<(), String> {
         warned: Default::default(),
         tickets: BTreeMap::new(),
         known,
+        scheduled,
         agents,
         runners: HashMap::new(),
         inboxes: HashMap::new(),
@@ -785,6 +790,10 @@ impl Regisseur {
                 self.propose(&m).await;
                 continue;
             }
+            if ty == "nothing-to-do" {
+                self.nothing_to_do(&m).await;
+                continue;
+            }
             let Some(a) = vm.as_ref().and_then(|v| self.agents.get_mut(v)) else {
                 continue;
             };
@@ -798,6 +807,73 @@ impl Regisseur {
                 let vm = a.vm.clone();
                 self.save(&vm);
             }
+        }
+    }
+
+    /// A `nothing-to-do` from a worker: on a ticket a schedule made, it's
+    /// done, with the worker's text as the reason (the pass removes its VM,
+    /// as on a merge). On any other ticket it's refused, and the worker told.
+    async fn nothing_to_do(&mut self, m: &Value) {
+        let text = m["body"]["text"].as_str().unwrap_or_default().to_string();
+        let agent = agent_ref(m)
+            .and_then(|vm| self.agents.get(&vm))
+            .filter(|a| m["from"].as_str() == Some(&format!("{}:{}", a.role, a.vm)))
+            .map(|a| (a.vm.clone(), a.ticket.clone()));
+        let Some((vm, id)) = agent else {
+            self.event(json!({"event": "nothing-to-do.refused", "from": m["from"],
+                "reason": "it isn't on a ticket regisseur knows"}));
+            return;
+        };
+        let t = self.tickets.get(&id).and_then(|t| t.as_ref().ok()).cloned();
+        let refused = match &t {
+            None => Some(format!("{id} isn't a ticket regisseur can read")),
+            Some(t)
+                if !t
+                    .origin
+                    .as_deref()
+                    .is_some_and(|o| ticket::schedule_of(o).is_some()) =>
+            {
+                Some(format!(
+                    "nothing-to-do is for a ticket a schedule made, and {id} wasn't: do the work and open a pull request, or ask the human"
+                ))
+            }
+            Some(t) if t.state != State::InFlight || t.pull_request.is_some() => Some(format!(
+                "{id} is {}{}: nothing-to-do is for a run still in flight with no pull request",
+                t.state,
+                if t.pull_request.is_some() {
+                    " with a pull request"
+                } else {
+                    ""
+                }
+            )),
+            Some(_) => None,
+        };
+        if let Some(reason) = refused {
+            self.event(
+                json!({"event": "nothing-to-do.refused", "ticket": id, "vm": vm, "reason": reason}),
+            );
+            if let Err(e) = self
+                .home()
+                .send("not-ready", &vm, &[], &json!({"reason": reason}))
+                .await
+            {
+                self.event(
+                    json!({"event": "error", "vm": vm, "error": format!("sending not-ready: {e}")}),
+                );
+            }
+            return;
+        }
+        let t = t.unwrap();
+        let reason = format!("nothing to do: {text}");
+        self.event(
+            json!({"event": "nothing-to-do", "ticket": id, "vm": vm, "text": text,
+            "refs": m["body"]["refs"]}),
+        );
+        if let Err(e) = self
+            .set(&t, State::Done, None, Some(reason.clone()), &reason)
+            .await
+        {
+            self.event(json!({"event": "error", "ticket": id, "error": e}));
         }
     }
 
@@ -1296,7 +1372,7 @@ impl Regisseur {
             // The proposer and the followers, those still running: the VM is
             // there, and it's not blocked or gone.
             let mut vms: Vec<String> = vec![];
-            if let Some((role, vm)) = n["origin"].as_str().and_then(|o| o.split_once(':'))
+            if let Some((role, vm)) = n["origin"].as_str().and_then(ticket::proposer)
                 && self
                     .agents
                     .get(vm)
@@ -1333,6 +1409,12 @@ impl Regisseur {
             match (to, &number) {
                 ("review", Some(n)) => text.push_str(&format!(": pull request {n}")),
                 ("done", Some(n)) => text.push_str(&format!(": pull request {n} was merged")),
+                // Done with no pull request: a run that found nothing to do, and said so.
+                ("done", None) => {
+                    if let Some(why) = n["why"].as_str().filter(|w| !w.is_empty()) {
+                        text.push_str(&format!(": {why}"));
+                    }
+                }
                 ("blocked" | "cancelled", _) => {
                     if let Some(why) = n["why"].as_str().filter(|w| !w.is_empty()) {
                         text.push_str(&format!(": {why}"));
@@ -2143,7 +2225,7 @@ impl Regisseur {
                 ..Default::default()
             };
             facts.proposer = t.origin.as_deref().and_then(|o| {
-                let (role, vm) = o.split_once(':')?;
+                let (role, vm) = ticket::proposer(o)?;
                 let a = self.agents.get(vm)?;
                 (a.role == role && up(a)).then(|| o.to_string())
             });
@@ -2253,9 +2335,19 @@ impl Regisseur {
                 Some(Err(e)) => json!({"ok": false, "error": e}),
                 None => json!({"ok": true, "types": {}}),
             },
-            Some("instance") => match &self.described {
-                Some(v) => v.clone(),
-                None => json!({"ok": false, "error": "the instance isn't loaded yet"}),
+            Some("instance") => match (&self.described, &self.instance) {
+                (Some(v), Some(inst)) => {
+                    let mut v = v.clone();
+                    let mut schedules = inst.describe_schedules(self.clock.epoch() as i64);
+                    for s in &mut schedules {
+                        let last = s["name"].as_str().and_then(|n| self.scheduled.get(n));
+                        s["last"] = json!(last.and_then(|l| l.ran).map(schedule::rfc3339));
+                        s["last_ticket"] = json!(last.and_then(|l| l.ticket.clone()));
+                    }
+                    v["schedules"] = json!(schedules);
+                    v
+                }
+                _ => json!({"ok": false, "error": "the instance isn't loaded yet"}),
             },
             Some("show") => {
                 let id = req["ticket"].as_str().unwrap_or_default();
@@ -2518,6 +2610,7 @@ impl Regisseur {
             ticket: id.clone(),
             lead: lead.clone(),
             on,
+            by: None,
         };
         match self.author(&op).await {
             Ok(c) => {
@@ -2606,6 +2699,7 @@ impl Regisseur {
         }
         let proposer = match op {
             Op::Propose(p) => Some(p.origin()),
+            Op::Run(r) => Some(r.origin()),
             _ => None,
         };
         let origin = Origin {
@@ -2645,7 +2739,7 @@ impl Regisseur {
     /// The ticket the VM of `origin` (`<role>:<vm>`) is on, or was: by the
     /// agents on the tickets, and those running now.
     fn ticket_of(&self, origin: &str) -> Option<String> {
-        let (role, vm) = origin.split_once(':')?;
+        let (role, vm) = ticket::proposer(origin)?;
         self.agents.get(vm).map(|a| a.ticket.clone()).or_else(|| {
             self.tickets.iter().find_map(|(id, t)| {
                 let t = t.as_ref().ok()?;
@@ -2990,6 +3084,7 @@ impl Regisseur {
             return;
         }
         self.check_human_changes().await;
+        self.schedules_pass().await;
         self.reconcile_vms().await;
         self.ensure_attached().await;
         self.rooms_pass().await;
@@ -3037,6 +3132,168 @@ impl Regisseur {
         self.keep_running().await;
         self.parking_pass();
         self.push().await;
+    }
+
+    /// Each schedule's run, if one is due (docs/design/schedules.md): the
+    /// latest scheduled time at or before now that hasn't been dealt with.
+    /// A schedule seen for the first time starts from now: what came before
+    /// isn't run.
+    async fn schedules_pass(&mut self) {
+        let Some(inst) = self.instance.as_ref() else {
+            return;
+        };
+        let schedules = inst.schedules.clone();
+        let now = self.clock.epoch() as i64;
+        for s in schedules {
+            if let Err(e) = self.schedule_pass(&s, now).await {
+                self.event(json!({"event": "error", "schedule": s.name, "error": e}));
+            }
+        }
+    }
+
+    async fn schedule_pass(&mut self, s: &schedule::Schedule, now: i64) -> Result<(), String> {
+        let timing = schedule::Timing::parse(&s.cron, &s.tz)?;
+        let Some(due) = timing.latest(now) else {
+            return Ok(());
+        };
+        let Some(last) = self.scheduled.get(&s.name).cloned() else {
+            self.remember(
+                &s.name,
+                Last {
+                    handled: due,
+                    ran: None,
+                    ticket: None,
+                },
+            );
+            return Ok(());
+        };
+        if due <= last.handled {
+            return Ok(());
+        }
+        let (id, date) = timing.stamp(&s.name, due).ok_or("a time out of range")?;
+        let when = schedule::rfc3339(due);
+        let skip = |r: &Self, time: i64, why: &str, open: Option<&str>| {
+            let mut e = json!({"event": "schedule.skipped", "schedule": s.name,
+                "time": schedule::rfc3339(time), "why": why});
+            if let Some(o) = open {
+                e["ticket"] = json!(o);
+            }
+            r.event(e);
+        };
+        // The older times there were since: dropped, and said so.
+        let (missed, more) = timing.between(last.handled, due);
+        for t in missed.iter().take(20) {
+            skip(self, *t, "missed: a later time is due", None);
+        }
+        if missed.len() > 20 || more {
+            self.event(json!({"event": "schedule.skipped", "schedule": s.name,
+                "why": "missed: a later time is due", "more": missed.len().saturating_sub(20),
+                "at_least": more}));
+        }
+        let mut next = Last {
+            handled: due,
+            ..last
+        };
+        let open = self.tickets.iter().find_map(|(tid, t)| {
+            let t = t.as_ref().ok()?;
+            (tid != &id
+                && t.origin.as_deref().and_then(ticket::schedule_of) == Some(s.name.as_str())
+                && !t.state.finished())
+            .then(|| tid.clone())
+        });
+        let taken = self.tickets.contains_key(&id)
+            || self.known.contains_key(&id)
+            || self.record.mentions(&id).unwrap_or(true);
+        if let Some(o) = open {
+            skip(self, due, &format!("{o} is still open"), Some(&o));
+        } else if taken {
+            skip(self, due, &format!("{id} is taken already"), None);
+        } else {
+            let raw =
+                std::fs::read_to_string(self.instance.as_ref().unwrap().dir.join(&s.template))
+                    .map_err(|e| format!("template {}: {e}", s.template))?;
+            let template = schedule::Template::parse(&raw)?;
+            let (title, text) = template.fill(&date);
+            let run = author::Run {
+                id: id.clone(),
+                schedule: s.name.clone(),
+                title,
+                text,
+                repo: template.repo,
+                role: template.role,
+                state: if s.state == "draft" {
+                    State::Draft
+                } else {
+                    State::Queued
+                },
+                time: when.clone(),
+            };
+            self.author(&Op::Run(run)).await?;
+            self.event(
+                json!({"event": "schedule.ran", "schedule": s.name, "time": when, "ticket": id}),
+            );
+            next.ran = Some(due);
+            next.ticket = Some(id);
+        }
+        self.remember(&s.name, next);
+        Ok(())
+    }
+
+    fn remember(&mut self, name: &str, last: Last) {
+        self.scheduled.insert(name.to_string(), last);
+        if let Err(e) = self.store.save_schedules(&self.scheduled) {
+            eprintln!("regisseur: saving the schedules' state: {e}");
+        }
+    }
+
+    /// A run's agent is up: the running lead of its schedule's `followed_by`
+    /// follows it, as on the human's Follow. No lead running, nothing.
+    async fn follow_run(&mut self, t: &Ticket) {
+        let Some(name) = t.origin.as_deref().and_then(ticket::schedule_of) else {
+            return;
+        };
+        let Some(role) = self
+            .instance
+            .as_ref()
+            .and_then(|i| i.schedules.iter().find(|s| s.name == name))
+            .and_then(|s| s.followed_by.clone())
+        else {
+            return;
+        };
+        let Some(lead) = self
+            .agents
+            .values()
+            .find(|a| {
+                a.role == role
+                    && a.delivers_messages()
+                    && a.status == Status::Active
+                    && self.vm_alive(&a.vm)
+            })
+            .map(|a| a.ticket.clone())
+        else {
+            return;
+        };
+        let op = Op::Follow {
+            ticket: t.id.clone(),
+            lead: lead.clone(),
+            on: true,
+            by: Some(format!("schedule:{name}")),
+        };
+        match self.author(&op).await {
+            Ok(c) if !c.unchanged => {
+                let followers = match self.tickets.get(&t.id) {
+                    Some(Ok(t)) => t.followers.clone(),
+                    _ => vec![],
+                };
+                self.event(json!({
+                    "event": "ticket.followers", "ticket": t.id, "lead": lead,
+                    "followers": followers, "why": c.why, "by": format!("schedule:{name}"),
+                }));
+            }
+            Ok(_) => {}
+            Err(e) => self.event(json!({"event": "error", "ticket": t.id,
+                "error": format!("attaching {lead} as a follower: {e}")})),
+        }
     }
 
     /// Reads the instance, the work repo and GitHub again.
@@ -3876,7 +4133,9 @@ impl Regisseur {
             None,
             &format!("{role} in µVM {vm}"),
         )
-        .await
+        .await?;
+        self.follow_run(t).await;
+        Ok(())
     }
 
     /// Copies the tool skill and the role's into the harness's skills
@@ -4278,6 +4537,7 @@ mod tests {
             warned: Default::default(),
             tickets: BTreeMap::new(),
             known: BTreeMap::new(),
+            scheduled: BTreeMap::new(),
             agents: BTreeMap::new(),
             runners: HashMap::new(),
             inboxes: HashMap::new(),
@@ -4353,6 +4613,7 @@ mod tests {
             warned: Default::default(),
             tickets: BTreeMap::new(),
             known: BTreeMap::new(),
+            scheduled: BTreeMap::new(),
             agents: BTreeMap::new(),
             runners: HashMap::new(),
             inboxes: HashMap::new(),
@@ -4654,6 +4915,7 @@ mod tests {
             warned: Default::default(),
             tickets: BTreeMap::new(),
             known: BTreeMap::new(),
+            scheduled: BTreeMap::new(),
             agents: BTreeMap::new(),
             runners: HashMap::new(),
             inboxes: HashMap::new(),

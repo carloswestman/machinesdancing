@@ -112,9 +112,46 @@ skipped or fails wait for the need too.
 
 | | Goal | Done when |
 |---|---|---|
-| S1 | Schedules in regisseur | `[[schedules]]` loaded and checked; a run followed by the running lead of `followed_by`'s role, and unfollowed when none runs; a run written at its time with its id, `origin` and `state`; a second pass makes nothing; a run skipped while one is open; after downtime only the latest missed run; `schedule.ran` and `schedule.skipped` recorded; `nothing-to-do` ends a scheduled ticket and is refused on another. All driven by the test clock. |
+| S1 | Schedules in regisseur (**built**, see below) | `[[schedules]]` loaded and checked; a run followed by the running lead of `followed_by`'s role, and unfollowed when none runs; a run written at its time with its id, `origin` and `state`; a second pass makes nothing; a run skipped while one is open; after downtime only the latest missed run; `schedule.ran` and `schedule.skipped` recorded; `nothing-to-do` ends a scheduled ticket and is refused on another. All driven by the test clock. |
 | S2 | The web app | The Instance tab lists the schedules with next and last runs; a scheduled ticket says which schedule made it; `nothing-to-do` in the conversation. |
 | S3 | First real schedule | One instance runs a daily schedule for a week: runs made on time, none doubled, one skipped while its pull request was in review, and at least one `nothing-to-do`. |
+
+### What S1 built, and what differed
+
+S1 is in `crates/regisseur` (`schedule.rs`, and `schedules_pass` in `serve.rs`). The design held, with these differences and choices:
+
+- **Libraries.** `croner` parses and walks the cron (its parser is set to five fields, no seconds,
+  year or `@nicknames`), and `chrono-tz` has the zones. Both are small, widely used and maintained;
+  `croner` finds the previous time as well as the next, which "latest due" needs, and handles
+  daylight saving changes; `chrono-tz` ships the IANA database in the binary, so no host `tzdata` is read.
+  Nothing is parsed by hand.
+- **A schedule seen for the first time starts from now.** The design says the latest due time "that
+  hasn't run yet"; with nothing kept, that would run a daily 07:00 schedule added at 15:00
+  at once. regisseur instead keeps the latest time at or before now as dealt with, and the first run
+  is the next scheduled time. If its kept state is lost, it skips to the latest time rather than
+  running it again; the id would be taken if it had run.
+- **What's kept.** `schedules.json` in regisseur's state: per schedule, the latest time dealt with
+  (run or skipped) and the latest that ran, with its ticket. A skipped time is not retried later,
+  so `schedule.skipped` is said once.
+- **Skipped events.** A time skipped for an open ticket, or older missed times, each record
+  `schedule.skipped` with `schedule`, `time` and `why` (and `ticket`, the open one). After a long
+  downtime only the newest 20 missed times are listed one by one, and one more event says how many
+  weren't (at most 1000 are counted). An id that's taken already is skipped too, with that as the reason.
+- **Open** means a ticket with `origin: schedule:<name>` in any state but `done` or `cancelled`, a
+  draft too. A discarded draft's file is gone, so it is not open.
+- **`origin`.** `schedule:<name>` matches the ticket schema's pattern. Everything that reads `origin`
+  as `<role>:<vm>` goes through `ticket::proposer`, which has no one for a schedule: `notify-proposer`
+  tells the followers only, the room has no `proposer` member, the listing has no `origin_ticket`,
+  and drafts are counted per exact origin, so a schedule's drafts count for no agent. A role may not
+  be named `schedule`. The web app shows the origin as written ("proposed by schedule:qc"); its own
+  wording is S2's.
+- **`nothing-to-do`** is refused, with a `not-ready` to the worker saying why (the channel the worker
+  already has), on a ticket no schedule made, and also on one with a pull request or not in flight.
+  The done notice to followers ends with the reason ("nothing to do: ...").
+- **`followed_by`** attaches the lead once the run's agent is in flight, in a commit of its own
+  ("followed by LEAD, by schedule:NAME"). A lead that starts later doesn't follow runs already going.
+- **The `instance` op** answers with `schedules`: each with `next` and, from what's kept, `last`
+  and `last_ticket`. `regisseur check` prints each with its next run.
 
 ## Open questions
 

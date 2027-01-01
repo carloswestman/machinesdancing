@@ -34,6 +34,10 @@ pub const READERS: &[(&str, &str)] = &[
     ("reply", "the web app"),
     ("conflict", "the agent"),
     ("propose-ticket", "regisseur: it writes the draft"),
+    (
+        "nothing-to-do",
+        "regisseur: it marks a scheduled ticket done, with the text as the reason",
+    ),
     ("proposed", "the agent"),
     (
         "propose-review",

@@ -102,3 +102,164 @@ fn a_channel_naming_an_unknown_type_points_to_the_reference() {
     assert!(e.contains("tsak"), "{e}");
     assert!(e.contains("docs/design/message-types.md"), "{e}");
 }
+
+/// An instance with a worker and a lead, a template, and `schedules` (TOML).
+fn with_schedules(name: &str, schedules: &str) -> Result<Instance, String> {
+    let dir = std::env::temp_dir().join(format!("regisseur-sched-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("schedules")).unwrap();
+    std::fs::write(
+        dir.join("schedules/qc.md"),
+        "---\ntitle: \"Check {date}\"\nrole: worker\n---\n\nLook.\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("schedules/bad.md"), "no front matter").unwrap();
+    std::fs::write(
+        dir.join("schedules/unknown-role.md"),
+        "---\ntitle: t\nrole: nobody\n---\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("instance.toml"),
+        format!(
+            r#"
+name = "x"
+[roles.worker]
+github_app = "a"
+allow = [{ALL}]
+[roles.lead]
+github_app = "b"
+delivers = "messages"
+allow = [{ALL}]
+[[repos]]
+url = "https://github.com/o/r"
+roles = ["worker", "lead"]
+[regisseur]
+work = "https://github.com/o/work"
+github_app = "r"
+[mime.types]
+[[mime.channels]]
+from = "system"
+to = "worker"
+types = ["task", "not-ready"]
+[[mime.channels]]
+from = "worker"
+to = "system"
+types = ["ready-for-review", "nothing-to-do"]
+[[mime.channels]]
+from = "system"
+to = "lead"
+types = ["task"]
+{schedules}
+"#
+        ),
+    )
+    .unwrap();
+    let r = Instance::load(&dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    r
+}
+
+const GOOD: &str = r#"
+[[schedules]]
+name = "qc"
+template = "schedules/qc.md"
+cron = "0 7 * * 1-5"
+tz = "Europe/Paris"
+state = "draft"
+followed_by = "lead"
+"#;
+
+#[test]
+fn a_good_schedule_loads_and_says_its_next_run() {
+    let inst = with_schedules("good", GOOD).unwrap();
+    let s = inst.describe_schedules(1_800_000_000);
+    assert_eq!(s[0]["name"], "qc");
+    assert_eq!(s[0]["next"], "2027-01-18T06:00:00Z");
+    // The zone is optional; UTC is the default.
+    let inst = with_schedules(
+        "utc",
+        "[[schedules]]\nname=\"qc\"\ntemplate=\"schedules/qc.md\"\ncron=\"30 6 * * *\"\nstate=\"queued\"\n",
+    )
+    .unwrap();
+    assert_eq!(inst.schedules[0].tz, "UTC");
+}
+
+fn refuses(name: &str, edit: impl Fn(&str) -> String, says: &str) {
+    let e = with_schedules(name, &edit(GOOD)).err().unwrap_or_default();
+    assert!(e.contains(says), "{name}: wanted {says:?} in {e:?}");
+}
+
+#[test]
+fn check_refuses_what_a_schedule_must_not_have() {
+    refuses(
+        "cron",
+        |g| g.replace("0 7 * * 1-5", "0 7 * *"),
+        "five fields",
+    );
+    refuses("cron2", |g| g.replace("0 7 * * 1-5", "99 7 * * *"), "cron");
+    refuses(
+        "tz",
+        |g| g.replace("Europe/Paris", "Mars/Olympus"),
+        "not an IANA time zone",
+    );
+    refuses(
+        "missing",
+        |g| g.replace("qc.md", "nope.md"),
+        "schedules/nope.md",
+    );
+    refuses(
+        "bad-template",
+        |g| g.replace("qc.md", "bad.md"),
+        "front matter",
+    );
+    refuses("role", |g| g.replace("qc.md", "unknown-role.md"), "nobody");
+    refuses(
+        "outside",
+        |g| g.replace("schedules/qc.md", "../qc.md"),
+        "inside the instance repo",
+    );
+    refuses(
+        "state",
+        |g| g.replace("\"draft\"", "\"in-flight\""),
+        "queued or draft",
+    );
+    refuses(
+        "name",
+        |g| g.replace("name = \"qc\"", "name = \"QC_1\""),
+        "schedule name",
+    );
+    refuses(
+        "followed",
+        |g| g.replace("\"lead\"", "\"nobody\""),
+        "not a role of the instance",
+    );
+    refuses(
+        "follower-worker",
+        |g| g.replace("followed_by = \"lead\"", "followed_by = \"worker\""),
+        "delivers messages",
+    );
+    let e = with_schedules("twice", &format!("{GOOD}{GOOD}"))
+        .err()
+        .unwrap();
+    assert!(e.contains("schedule name qc is used twice"), "{e}");
+    // No state is no schedule.
+    let e = with_schedules("nostate", &GOOD.replace("state = \"draft\"\n", ""))
+        .err()
+        .unwrap();
+    assert!(e.contains("state"), "{e}");
+    // All of them at once.
+    let e = with_schedules(
+        "all",
+        &GOOD
+            .replace("Europe/Paris", "x")
+            .replace("qc.md", "nope.md")
+            .replace("\"lead\"", "\"nobody\""),
+    )
+    .err()
+    .unwrap();
+    assert!(
+        e.contains("IANA") && e.contains("nope.md") && e.contains("nobody"),
+        "{e}"
+    );
+}
