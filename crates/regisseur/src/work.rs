@@ -206,8 +206,17 @@ impl Checkout {
 
     /// The tickets: `tickets/<id>.md`, by id, as written.
     pub fn tickets(&self) -> Vec<(String, String)> {
+        self.files("tickets")
+    }
+
+    /// The schedules: `schedules/<name>.md`, by name, as written.
+    pub fn schedules(&self) -> Vec<(String, String)> {
+        self.files("schedules")
+    }
+
+    fn files(&self, sub: &str) -> Vec<(String, String)> {
         let mut out = Vec::new();
-        let Ok(entries) = std::fs::read_dir(self.dir.join("tickets")) else {
+        let Ok(entries) = std::fs::read_dir(self.dir.join(sub)) else {
             return out;
         };
         for e in entries.flatten() {

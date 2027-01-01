@@ -522,17 +522,17 @@ test("a rail row has the meaning's glyph and colour, and only a meaning that isn
 
 const scheduled = { ticket: "quality-check-20261201", title: "Quality check", state: "in-flight", origin: "schedule:quality-check", role: "worker" };
 
-test("a ticket a schedule made says \"made by schedule\", linking to the Instance tab, on the board, the ticket page and the conversation", () => {
+test("a ticket a schedule made says \"made by schedule\", linking to the schedule's page, on the board, the ticket page and the conversation", () => {
   const board = render("tickets", { tickets: [scheduled, { ticket: "d1", state: "draft", origin: "schedule:sweep" }, { ticket: "d2", state: "draft", origin: "worker:ab12cd34" }] });
-  assert.match(board, /made by schedule(?:<!-- -->)?\s*<a[^>]*href="[^"]*\/instance#schedule-quality-check"[^>]*>quality-check<\/a>/);
-  assert.match(board, /made by schedule(?:<!-- -->)?\s*<a[^>]*#schedule-sweep/, "a draft too");
+  assert.match(board, /made by schedule(?:<!-- -->)?\s*<a[^>]*href="[^"]*\/tickets\/schedules\/quality-check"[^>]*>quality-check<\/a>/);
+  assert.match(board, /made by schedule(?:<!-- -->)?\s*<a[^>]*\/tickets\/schedules\/sweep"/, "a draft too");
   assert.ok(!board.includes("proposed by <span class=\"font-mono\">schedule:"), "not the raw origin");
   assert.ok(board.includes("proposed by"), "an agent's proposal still says so");
   const page = render("ticketpage", { ...scheduled, state: "queued", text: "Check." });
-  assert.match(page, /made by schedule(?:<!-- -->)?\s*<a[^>]*#schedule-quality-check/);
+  assert.match(page, /made by schedule(?:<!-- -->)?\s*<a[^>]*\/tickets\/schedules\/quality-check"/);
   assert.ok(!page.includes("proposed by"));
   const conv = render("convfacts", scheduled);
-  assert.match(conv, /made by schedule(?:<!-- -->)?\s*<a[^>]*#schedule-quality-check/);
+  assert.match(conv, /made by schedule(?:<!-- -->)?\s*<a[^>]*\/tickets\/schedules\/quality-check"/);
   assert.ok(!render("convfacts", { ticket: "t", state: "in-flight", origin: "worker:ab" }).includes("made by"));
 });
 
@@ -543,7 +543,7 @@ test("nothing-to-do reads in the conversation with its text, and its reason show
   assert.ok(!html.includes("&quot;text&quot;"));
   const done = render("finished", [{ ticket: "q", state: "done", origin: "schedule:quality-check", finished: "2026-12-01T07:21:00Z", reason: "nothing to do: all 40 samples match" }]);
   assert.ok(done.includes("nothing to do: all 40 samples match"));
-  assert.match(done, /made by schedule(?:<!-- -->)?\s*<a[^>]*#schedule-quality-check/, "and which schedule made it");
+  assert.match(done, /made by schedule(?:<!-- -->)?\s*<a[^>]*\/tickets\/schedules\/quality-check"/, "and which schedule made it");
   const tl = render("timeline", { events: [{ event: "schedule.ran", schedule: "quality-check", time: "2026-12-01T07:00:00Z", ticket: "q", at: "2026-12-01T07:00:01Z" }, { event: "nothing-to-do", ticket: "q", text: "all 40 samples match", at: "2026-12-01T07:20:00Z" }], now: Date.parse("2026-12-01T08:00:00Z") });
   assert.ok(tl.includes("made by schedule quality-check for 2026-12-01 07:00 UTC"), tl);
   assert.ok(tl.includes("nothing to do: all 40 samples match"));

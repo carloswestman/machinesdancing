@@ -1,11 +1,9 @@
-import { useEffect, type ReactNode } from "react";
-import { go, pageHref } from "../route.ts";
+import type { ReactNode } from "react";
 import { useDayOfEgress, useInstance } from "../hooks.ts";
 import type { TicketList } from "../model.ts";
 import { Badge, Moment, Notice } from "./ui.tsx";
 import {
   commitUrl,
-  cronWords,
   fileUrl,
   githubRepo,
   refusalsByRole,
@@ -14,7 +12,6 @@ import {
   vmRoles,
   type InstanceInfo,
   type RoleInfo,
-  type ScheduleInfo,
 } from "../instanceView.ts";
 
 function Ext({ href, children }: { href: string | undefined; children: ReactNode }) {
@@ -143,53 +140,11 @@ export function InstanceConfig({ list }: { list?: TicketList }) {
   return <InstanceView info={info} refusals={refusals} stale={q.error?.message} />;
 }
 
-/** One schedule: when, the state its runs are made in, who follows, the next run, the last and its ticket. */
-function ScheduleCard({ s }: { s: ScheduleInfo }) {
-  return (
-    <section id={`schedule-${s.name}`} aria-label={`Schedule ${s.name}`} className="panel min-w-0 space-y-3 p-3">
-      <h3 className="text-lg font-semibold">{s.name}</h3>
-      <dl className="space-y-1 text-sm">
-        <Row label="When">{cronWords(s.cron, s.tz)}</Row>
-        <Row label="State">{s.state}</Row>
-        <Row label="Followed by">{s.followed_by ?? "no one"}</Row>
-        <Row label="Next run">{s.next ? <Moment at={s.next} utc /> : "none"}</Row>
-        <Row label="Last run">
-          {s.last ? (
-            <>
-              <Moment at={s.last} utc />
-              {s.last_ticket && (
-                <>
-                  {" · "}
-                  <a href={pageHref(`/messages/${encodeURIComponent(s.last_ticket)}`)} onClick={(e) => {
-                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-                    e.preventDefault();
-                    go(`/messages/${encodeURIComponent(s.last_ticket!)}`);
-                  }} className="font-mono">
-                    {s.last_ticket}
-                  </a>
-                </>
-              )}
-            </>
-          ) : (
-            "not yet"
-          )}
-        </Row>
-      </dl>
-    </section>
-  );
-}
-
 /** The page for an answer: what `GET /api/instance` said, and what barre refused by role. */
 export function InstanceView({ info, refusals, stale }: { info: InstanceInfo; refusals: Map<string, Map<string, number>>; stale?: string }) {
   const tree = commitUrl(info.repo, info.commit.full);
   const toml = fileUrl(info.repo, info.commit.full, "instance.toml");
   const work = githubRepo(info.work);
-  const schedules = info.schedules ?? [];
-  // A link from a scheduled ticket lands on its schedule.
-  useEffect(() => {
-    const id = decodeURIComponent(location.hash.slice(1));
-    if (id.startsWith("schedule-")) document.getElementById(id)?.scrollIntoView?.({ block: "start" });
-  }, [schedules.length]);
   return (
     <div className="space-y-6">
       <section aria-labelledby="inst-h" className="space-y-2">
@@ -235,18 +190,6 @@ export function InstanceView({ info, refusals, stale }: { info: InstanceInfo; re
           ))}
         </div>
       </section>
-      {schedules.length > 0 && (
-        <section aria-labelledby="sched-h" className="space-y-3">
-          <h2 id="sched-h" className="text-lg font-semibold">
-            Schedules
-          </h2>
-          <div className="grid gap-3 md:grid-cols-2">
-            {schedules.map((s) => (
-              <ScheduleCard key={s.name} s={s} />
-            ))}
-          </div>
-        </section>
-      )}
       <section aria-labelledby="chan-h" className="space-y-2">
         <h2 id="chan-h" className="text-lg font-semibold">
           Channels

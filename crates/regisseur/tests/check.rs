@@ -3,6 +3,7 @@
 //! as the library does, not through the binary, so it runs through the host runner.
 
 use regisseur::instance::Instance;
+use regisseur::schedule::Schedule;
 use std::path::Path;
 
 fn write(dir: &Path, role: &str, allow: &str, types: &str) {
@@ -163,22 +164,11 @@ fn a_channel_naming_an_unknown_type_points_to_the_reference() {
     assert!(e.contains("docs/design/message-types.md"), "{e}");
 }
 
-/// An instance with a worker and a lead, a template, and `schedules` (TOML).
-fn with_schedules(name: &str, schedules: &str) -> Result<Instance, String> {
+/// An instance with a worker and a lead, and `extra` (TOML) at its end.
+fn with_extra(name: &str, extra: &str) -> Result<Instance, String> {
     let dir = std::env::temp_dir().join(format!("regisseur-sched-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(dir.join("schedules")).unwrap();
-    std::fs::write(
-        dir.join("schedules/qc.md"),
-        "---\ntitle: \"Check {date}\"\nrole: worker\n---\n\nLook.\n",
-    )
-    .unwrap();
-    std::fs::write(dir.join("schedules/bad.md"), "no front matter").unwrap();
-    std::fs::write(
-        dir.join("schedules/unknown-role.md"),
-        "---\ntitle: t\nrole: nobody\n---\n",
-    )
-    .unwrap();
+    std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("instance.toml"),
         format!(
@@ -210,7 +200,7 @@ types = ["ready-for-review", "nothing-to-do"]
 from = "system"
 to = "lead"
 types = ["task"]
-{schedules}
+{extra}
 "#
         ),
     )
@@ -220,106 +210,76 @@ types = ["task"]
     r
 }
 
-const GOOD: &str = r#"
-[[schedules]]
-name = "qc"
-template = "schedules/qc.md"
-cron = "0 7 * * 1-5"
-tz = "Europe/Paris"
-state = "draft"
-followed_by = "lead"
-"#;
+fn file(edit: impl Fn(&str) -> String) -> String {
+    edit(
+        "---\ntitle: \"Check {date}\"\nrole: worker\ncron: \"0 7 * * 1-5\"\ntz: Europe/Paris\nstate: draft\nfollowed_by: lead\n---\n\nLook.\n",
+    )
+}
+
+fn problem(edit: impl Fn(&str) -> String) -> String {
+    let inst = with_extra("p", "").unwrap();
+    Schedule::parse("qc", &file(edit))
+        .and_then(|s| inst.check_schedule(&s))
+        .err()
+        .unwrap_or_default()
+}
 
 #[test]
-fn a_good_schedule_loads_and_says_its_next_run() {
-    let inst = with_schedules("good", GOOD).unwrap();
-    let s = inst.describe_schedules(1_800_000_000);
-    assert_eq!(s[0]["name"], "qc");
-    assert_eq!(s[0]["next"], "2027-01-18T06:00:00Z");
-    // The zone is optional; UTC is the default.
-    let inst = with_schedules(
-        "utc",
+fn a_schedule_in_instance_toml_is_warned_of_and_not_used() {
+    let inst = with_extra(
+        "toml",
         "[[schedules]]\nname=\"qc\"\ntemplate=\"schedules/qc.md\"\ncron=\"30 6 * * *\"\nstate=\"queued\"\n",
     )
     .unwrap();
-    assert_eq!(inst.schedules[0].tz, "UTC");
-}
-
-fn refuses(name: &str, edit: impl Fn(&str) -> String, says: &str) {
-    let e = with_schedules(name, &edit(GOOD)).err().unwrap_or_default();
-    assert!(e.contains(says), "{name}: wanted {says:?} in {e:?}");
+    let w = inst.warnings();
+    assert!(
+        w.iter()
+            .any(|w| w.contains("[[schedules]]") && w.contains("work repo")),
+        "{w:?}"
+    );
+    assert!(
+        with_extra("none", "")
+            .unwrap()
+            .warnings()
+            .iter()
+            .all(|w| !w.contains("[[schedules]]"))
+    );
 }
 
 #[test]
 fn check_refuses_what_a_schedule_must_not_have() {
-    refuses(
-        "cron",
-        |g| g.replace("0 7 * * 1-5", "0 7 * *"),
-        "five fields",
-    );
-    refuses("cron2", |g| g.replace("0 7 * * 1-5", "99 7 * * *"), "cron");
-    refuses(
-        "tz",
-        |g| g.replace("Europe/Paris", "Mars/Olympus"),
+    let inst = with_extra("good", "").unwrap();
+    let s = Schedule::parse("qc", &file(|f| f.to_string())).unwrap();
+    inst.check_schedule(&s).unwrap();
+    let refused = |edit: &dyn Fn(&str) -> String, says: &str| {
+        let e = problem(edit);
+        assert!(e.contains(says), "wanted {says:?} in {e:?}");
+    };
+    refused(&|g| g.replace("0 7 * * 1-5", "0 7 * *"), "five fields");
+    refused(&|g| g.replace("0 7 * * 1-5", "99 7 * * *"), "cron");
+    refused(
+        &|g| g.replace("Europe/Paris", "Mars/Olympus"),
         "not an IANA time zone",
     );
-    refuses(
-        "missing",
-        |g| g.replace("qc.md", "nope.md"),
-        "schedules/nope.md",
-    );
-    refuses(
-        "bad-template",
-        |g| g.replace("qc.md", "bad.md"),
-        "front matter",
-    );
-    refuses("role", |g| g.replace("qc.md", "unknown-role.md"), "nobody");
-    refuses(
-        "outside",
-        |g| g.replace("schedules/qc.md", "../qc.md"),
-        "inside the instance repo",
-    );
-    refuses(
-        "state",
-        |g| g.replace("\"draft\"", "\"in-flight\""),
+    refused(&|g| g.replace("role: worker", "role: nobody"), "nobody");
+    refused(
+        &|g| g.replace("state: draft", "state: in-flight"),
         "queued or draft",
     );
-    refuses(
-        "name",
-        |g| g.replace("name = \"qc\"", "name = \"QC_1\""),
-        "schedule name",
-    );
-    refuses(
-        "followed",
-        |g| g.replace("\"lead\"", "\"nobody\""),
+    refused(&|g| g.replace("state: draft\n", ""), "state");
+    refused(
+        &|g| g.replace("followed_by: lead", "followed_by: nobody"),
         "not a role of the instance",
     );
-    refuses(
-        "follower-worker",
-        |g| g.replace("followed_by = \"lead\"", "followed_by = \"worker\""),
+    refused(
+        &|g| g.replace("followed_by: lead", "followed_by: worker"),
         "delivers messages",
     );
-    let e = with_schedules("twice", &format!("{GOOD}{GOOD}"))
-        .err()
-        .unwrap();
-    assert!(e.contains("schedule name qc is used twice"), "{e}");
-    // No state is no schedule.
-    let e = with_schedules("nostate", &GOOD.replace("state = \"draft\"\n", ""))
-        .err()
-        .unwrap();
-    assert!(e.contains("state"), "{e}");
-    // All of them at once.
-    let e = with_schedules(
-        "all",
-        &GOOD
-            .replace("Europe/Paris", "x")
-            .replace("qc.md", "nope.md")
-            .replace("\"lead\"", "\"nobody\""),
-    )
-    .err()
-    .unwrap();
-    assert!(
-        e.contains("IANA") && e.contains("nope.md") && e.contains("nobody"),
-        "{e}"
+    refused(&|g| g.replace("title:", "name:"), "title");
+    refused(
+        &|g| g.replace("state: draft", "state: draft\nwhat: 1"),
+        "what",
     );
+    // A name that isn't id-safe.
+    assert!(Schedule::parse("QC_1", &file(|f| f.to_string())).is_err());
 }

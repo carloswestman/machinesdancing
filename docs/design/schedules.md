@@ -15,7 +15,7 @@ that instance's template, not here.
 
 ## In the instance
 
-*As built in S1. S3 moves schedules to the work repo, beside the tickets ([below](#schedules-you-read-and-edit-s3)); the fields stay the same.*
+*As built in S1. S3 moved schedules to the work repo, beside the tickets ([below](#schedules-you-read-and-edit-s3)): the fields stayed, and `instance.toml` no longer reads them. This section is how S1 first had them.*
 
 A schedule is configuration, reviewed like the rest of the instance. In `instance.toml`:
 
@@ -179,7 +179,7 @@ one, and every change is a commit in the work repo's history.
 |---|---|---|
 | S1 | Schedules in regisseur (**built**, see below) | `[[schedules]]` loaded and checked; a run followed by the running lead of `followed_by`'s role, and unfollowed when none runs; a run written at its time with its id, `origin` and `state`; a second pass makes nothing; a run skipped while one is open; after downtime only the latest missed run; `schedule.ran` and `schedule.skipped` recorded; `nothing-to-do` ends a scheduled ticket and is refused on another. All driven by the test clock. |
 | S2 | The web app (**built**, see below) | The Instance tab lists the schedules with next and last runs; a scheduled ticket says which schedule made it; `nothing-to-do` in the conversation. |
-| S3 | Schedules you read and edit | Schedules in the work repo, written and checked through the viewer ops; the Recurring section and the schedule's page, with Edit, Pause, Resume, Delete and New schedule; an edit starts from now; `[[schedules]]` in `instance.toml` warned about. |
+| S3 | Schedules you read and edit (**built**, see below) | Schedules in the work repo, written and checked through the viewer ops; the Recurring section and the schedule's page, with Edit, Pause, Resume, Delete and New schedule; an edit starts from now; `[[schedules]]` in `instance.toml` warned about. |
 | S4 | First real schedule | One instance runs a daily schedule for a week: runs made on time, none doubled, one skipped while its pull request was in review, and at least one `nothing-to-do`. |
 
 ### What S1 built, and what differed
@@ -229,10 +229,20 @@ S2 is in `web/` (`InstanceConfig.tsx`, `instanceView.ts`, `Tickets.tsx`, `Ticket
 - **`schedule.ran`** is worded in the ticket's timeline, if its events include it.
 - **`schedule.skipped` is not shown.** The Instance tab doesn't read regisseur's events (only barre's egress counts), so showing skips there would need a new read. Left out; a ticket could add it.
 
+### What S3 built, and what differed
+
+S3 is in `crates/regisseur` (`schedule.rs`, `author.rs`, `schedules_pass` and `schedule_op` in `serve.rs`), `crates/webapp` (`api.rs`) and `web/` (`SchedulePage.tsx`, `Tickets.tsx`'s Recurring section, `TicketForm` with `schedule`). The design held, with these choices:
+
+- **The file.** `schedules/<name>.md`, the front matter as above (`title`, `role`, `repo`, `cron`, `tz`, `state`, `followed_by`, `paused`) and the template as its body. `Schedule::parse` checks the file alone (fields, cron, zone, state, the ticket schema for title, repo, role and text, the name); `Instance::check_schedule` checks what needs the instance (the role and repo, `followed_by` a role that delivers messages). Anything else in the front matter is refused. A file that fails either gets a `schedule.invalid` event (once per error) and makes no runs; the `schedules` op lists it with its `error`, and the Recurring row and the schedule's page show it, with Delete.
+- **Ops.** `write-schedule` (`name`, `title`, `text`, `repo?`, `role?`, `cron`, `tz?`, `state`, `followed_by?`; `paused?` is taken if sent and kept as it was if not, so an edit never un-pauses), `pause-schedule`, `resume-schedule` and `delete-schedule` (`schedule`), viewer-only, and `schedules` to read them: each schedule with its template, `next` (none while paused), `last` and `last_ticket`, and `runs` (the tickets with its `origin`, newest first, at most 50, with `state` and `reason`). Each change is one commit, `schedule <name>: written|edited|paused|resumed|deleted`, by regisseur's App, and a `schedule.changed` event. A write rewrites the file from the fields, so a comment a human put in its front matter is not kept by an edit in the app; pause and resume change only `paused`. No channel or type carries a schedule, so an agent can't write one.
+- **What an edit means, in `schedules.json`.** Each schedule's kept state gains the cron and zone it was worked out under, and whether it was paused. A schedule with nothing kept, one resumed, or one whose cron or zone differs is started from now (its latest time at or before now is taken as dealt with), whoever changed the file: the op does it at once, and the pass does it for an edit made on GitHub. Its last run and ticket are kept. What's kept of a deleted schedule is dropped on the next pass, so one added again under the name starts from now. A paused schedule is looked at for nothing, so it records no skips.
+- **`instance.toml`.** `[[schedules]]` is parsed only to be ignored; `regisseur check` warns, pointing to the work repo. `regisseur check --work DIR` also checks the schedule files and prints each with its next run.
+- **The instance op** no longer says `schedules`; the web app's Instance tab has no Schedules cards. `GET /api/schedules` is the `schedules` op.
+- **The web app.** The board's **Recurring** section (name, title, the cron in words, the next run, a `paused` chip) and **New schedule** beside **New ticket**; `/tickets/schedules/<name>` with Edit, Pause or Resume, Delete, the template rendered and its runs linking to their conversations; `TicketForm` with cron (its words shown as typed), zone, state and followed by added, and no Queue or draft; "made by schedule <name>" links to the page.
+
 ## Open questions
 
-1. **Pausing.** Today a schedule is turned off by removing it from the instance. A pause in the web
-   app waits until a schedule needs turning off faster than a pull request.
+1. **Pausing.** *Built in S3.*
 2. **Noise.** If a daily check opens many small pull requests, a run could instead gather a week's
    findings. Decided by what S4 shows.
 3. **No lead running.** If runs go unwatched because no lead is up, a schedule could start one

@@ -1,6 +1,7 @@
 // Made-up answers of regisseur's `instance` op, for the tests and the screenshots. No real
 // instance, host or credential: the names are invented, and a credential is only a name.
 import type { InstanceInfo } from "../src/instanceView.ts";
+import type { Schedule } from "../src/schedules.ts";
 
 const FULL = "0123456789abcdef0123456789abcdef01234567";
 
@@ -63,8 +64,42 @@ export function made(name: string, full = FULL): InstanceInfo {
   };
 }
 
-/** Two made-up schedules, as regisseur's `instance` op says them. */
-export const SCHEDULES: NonNullable<InstanceInfo["schedules"]> = [
-  { name: "quality-check", cron: "0 7 * * 1-5", tz: "UTC", state: "queued", followed_by: "lead", next: "2026-12-02T07:00:00Z", last: "2026-12-01T07:00:00Z", last_ticket: "quality-check-20261201" },
-  { name: "dependency-sweep", cron: "*/90 3 1,15 * *", tz: "Europe/Berlin", state: "draft", followed_by: null, next: "2026-12-15T02:00:00Z", last: null, last_ticket: null },
+/** Two made-up schedules, as regisseur's `schedules` op says them: one paused, one with runs. */
+export const SCHEDULES: Schedule[] = [
+  {
+    name: "quality-check",
+    title: "Quality check {date}",
+    role: "worker",
+    repo: "example/app",
+    text: "Look at the **lint warnings** in `example/app`.\n\n- Fix the worst one.\n- If there is nothing to fix, say so with `nothing-to-do`.\n",
+    cron: "0 7 * * 1-5",
+    tz: "UTC",
+    state: "queued",
+    followed_by: "lead",
+    paused: false,
+    next: "2026-12-02T07:00:00Z",
+    last: "2026-12-01T07:00:00Z",
+    last_ticket: "quality-check-20261201-0700",
+    runs: [
+      { ticket: "quality-check-20261201-0700", title: "Quality check 2026-12-01", state: "in-flight", reason: null },
+      { ticket: "quality-check-20261130-0700", title: "Quality check 2026-11-30", state: "done", reason: "nothing to do: all 40 samples match" },
+      { ticket: "quality-check-20261127-0700", title: "Quality check 2026-11-27", state: "done", reason: "merged" },
+      { ticket: "quality-check-20261126-0700", title: "Quality check 2026-11-26", state: "cancelled", reason: "stopped by the human" },
+    ],
+  },
+  {
+    name: "dependency-sweep",
+    title: "Dependency sweep {date}",
+    role: "worker",
+    text: "Bump what is safe to bump.\n",
+    cron: "*/90 3 1,15 * *",
+    tz: "Europe/Berlin",
+    state: "draft",
+    followed_by: null,
+    paused: true,
+    next: null,
+    last: null,
+    last_ticket: null,
+    runs: [],
+  },
 ];

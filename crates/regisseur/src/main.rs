@@ -130,23 +130,11 @@ async fn run(cli: Cli) -> Result<(), String> {
                 println!("{}: ok, hosts {hosts:?}", path.display());
             }
             let inst = regisseur::instance::Instance::load(&dir)?;
-            let now = regisseur::clock::Clock::real().epoch() as i64;
             println!(
                 "{}: ok, roles {:?}",
                 dir.display(),
                 inst.roles.keys().collect::<Vec<_>>()
             );
-            for s in inst.describe_schedules(now) {
-                println!(
-                    "schedule {}: {} {} ({}), {}, next run {}",
-                    s["name"].as_str().unwrap_or_default(),
-                    s["cron"].as_str().unwrap_or_default(),
-                    s["tz"].as_str().unwrap_or_default(),
-                    s["template"].as_str().unwrap_or_default(),
-                    s["state"].as_str().unwrap_or_default(),
-                    s["next"].as_str().unwrap_or("never")
-                );
-            }
             for w in inst.warnings() {
                 eprintln!("warning: {w}");
             }
@@ -195,8 +183,37 @@ async fn run(cli: Cli) -> Result<(), String> {
                         }
                     }
                 }
+                let now = regisseur::clock::Clock::real().epoch() as i64;
+                let mut broken = 0;
+                for (name, raw) in c.schedules() {
+                    match regisseur::schedule::Schedule::parse(&name, &raw)
+                        .and_then(|s| inst.check_schedule(&s).map(|_| s))
+                    {
+                        Ok(s) => {
+                            let next = regisseur::schedule::Timing::parse(&s.cron, &s.tz)
+                                .ok()
+                                .and_then(|t| t.after(now))
+                                .map(regisseur::schedule::rfc3339);
+                            println!(
+                                "schedule {name}: {} {}, {}{}, next run {}",
+                                s.cron,
+                                s.tz,
+                                s.state,
+                                if s.paused { ", paused" } else { "" },
+                                next.as_deref().unwrap_or("never")
+                            );
+                        }
+                        Err(e) => {
+                            broken += 1;
+                            println!("schedule {name}: {e}");
+                        }
+                    }
+                }
                 if bad > 0 {
                     return Err(format!("{bad} tickets have problems"));
+                }
+                if broken > 0 {
+                    return Err(format!("{broken} schedules have problems"));
                 }
             }
         }

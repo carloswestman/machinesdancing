@@ -3,19 +3,23 @@ import { useState } from "react";
 import { ApiError, type Ticket } from "../model.ts";
 import { Markdown } from "../markdown.tsx";
 import { asksWhere, body, isClean, problems, render, reposFor, roleChoices, suggestId, type Choices, type Fields } from "../ticketForm.ts";
+import { EMPTY_SCHEDULE, leadRoles, scheduleBody, scheduleFields, scheduleProblems, when, type Schedule, type ScheduleFields } from "../schedules.ts";
 import * as write from "../write.ts";
 import { WriteError } from "./Actions.tsx";
 import { GrowingText, cn } from "./ui.tsx";
-import { clearDraft, formKey, getDraft, setDraft } from "../drafts.ts";
+import { clearDraft, formKey, getDraft, scheduleKey, setDraft } from "../drafts.ts";
 
-const EMPTY: Fields = { id: "", title: "", text: "", repo: "", role: "" };
+/** A ticket's fields, and a schedule's timing with them: a ticket form ignores those. */
+type All = Fields & ScheduleFields;
 
-/** The fields typed and not yet sent for this form (the new ticket, or this draft being edited), if any. */
-export function keptFields(ticket?: string): Fields | undefined {
-  const raw = getDraft(formKey(ticket));
+const EMPTY: All = { id: "", title: "", text: "", repo: "", role: "", ...EMPTY_SCHEDULE };
+
+/** The fields typed and not yet sent for this form (the new ticket, or this draft being edited; with `schedule`, the new schedule or this one), if any. */
+export function keptFields(ticket?: string, schedule = false): All | undefined {
+  const raw = getDraft(schedule ? scheduleKey(ticket) : formKey(ticket));
   if (!raw) return undefined;
   try {
-    return { ...EMPTY, ...(JSON.parse(raw) as Partial<Fields>) };
+    return { ...EMPTY, ...(JSON.parse(raw) as Partial<All>) };
   } catch {
     return undefined;
   }
@@ -41,34 +45,40 @@ const TAB = cn("border-b-2 border-transparent px-3 py-1.5 text-sm text-muted", "
 
 const INPUT = "w-full rounded-md border border-line bg-raised p-2 text-sm text-fg";
 
-/** The form for a new ticket, or, with `draft`, for editing one (its id fixed). `done` is called after a write. */
-export function TicketForm({ choices, draft, done, cancel, send = write.writeTicket }: { choices?: Choices; draft?: Ticket; done: () => void; cancel: () => void; send?: typeof write.writeTicket }) {
-  const key = formKey(draft?.ticket);
-  const [kept] = useState(() => keptFields(draft?.ticket));
-  const start: Fields = { id: draft?.ticket ?? "", title: draft?.title ?? "", text: draft?.text ?? "", repo: draft?.repo ?? "", role: draft?.role ?? "" };
-  const [f, setFields] = useState<Fields>(() => kept ?? start);
-  const setF = (up: (o: Fields) => Fields) =>
+/** The form for a new ticket, or, with `draft`, for editing one (its id fixed). `done` is called after a write. With `schedule` it is a schedule's: a new one, or `schedule.existing` edited (its name fixed), with its timing added. */
+export function TicketForm({ choices, draft, schedule, done, cancel, send = write.writeTicket, sendSchedule = write.writeSchedule }: { choices?: Choices; draft?: Ticket; schedule?: { existing?: Schedule }; done: () => void; cancel: () => void; send?: typeof write.writeTicket; sendSchedule?: typeof write.writeSchedule }) {
+  const sched = !!schedule;
+  const existing = schedule?.existing;
+  const key = sched ? scheduleKey(existing?.name) : formKey(draft?.ticket);
+  const [kept] = useState(() => keptFields(existing?.name ?? draft?.ticket, sched));
+  const start: All = sched
+    ? { id: existing?.name ?? "", title: existing?.title ?? "", text: existing?.text ?? "", repo: existing?.repo ?? "", role: existing?.role ?? "", ...scheduleFields(existing) }
+    : { id: draft?.ticket ?? "", title: draft?.title ?? "", text: draft?.text ?? "", repo: draft?.repo ?? "", role: draft?.role ?? "", ...EMPTY_SCHEDULE };
+  const fixed = !!draft || !!existing;
+  const [f, setFields] = useState<All>(() => kept ?? start);
+  const setF = (up: (o: All) => All) =>
     setFields((o) => {
       const n = up(o);
       // Kept only while it differs from where the form started.
-      if ((Object.keys(start) as (keyof Fields)[]).every((k) => n[k] === start[k])) clearDraft(key);
+      if ((Object.keys(start) as (keyof All)[]).every((k) => n[k] === start[k])) clearDraft(key);
       else setDraft(key, JSON.stringify(n));
       return n;
     });
   // Until the id is typed by hand, it follows the title.
-  const [idTouched, setIdTouched] = useState(() => !!draft || (!!kept && kept.id !== suggestId(kept.title)));
+  const [idTouched, setIdTouched] = useState(() => fixed || (!!kept && kept.id !== suggestId(kept.title)));
   const [shown, setShown] = useState(false); // problems are shown after a first try
   const [tab, setTab] = useState("write");
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError>();
   const where = asksWhere(choices);
-  const set = (k: keyof Fields, v: string) => {
+  const set = (k: keyof All, v: string) => {
     setConfirming(false);
     setF((o) => ({ ...o, [k]: v, ...(k === "title" && !idTouched ? { id: suggestId(v) } : {}) }));
   };
-  const bad = problems(f, choices);
-  const err = (k: keyof Fields) => (shown ? bad[k] : undefined);
+  const bad: Partial<Record<keyof All, string>> = { ...problems(f, choices), ...(sched ? scheduleProblems(f) : {}) };
+  const err = (k: keyof All) => (shown ? bad[k] : undefined);
+  const leads = leadRoles(choices);
   const offer = roleChoices(choices);
   // The roles to pick from; a draft's own role stays shown even if a ticket can no longer go to it.
   const roles = offer.roles.includes(f.role) || !f.role ? offer.roles : [...offer.roles, f.role];
@@ -78,7 +88,8 @@ export function TicketForm({ choices, draft, done, cancel, send = write.writeTic
     setBusy(true);
     setError(undefined);
     try {
-      await send(body(f, state));
+      if (sched) await sendSchedule(scheduleBody(f));
+      else await send(body(f, state));
       clearDraft(key);
       done();
     } catch (e) {
@@ -91,12 +102,12 @@ export function TicketForm({ choices, draft, done, cancel, send = write.writeTic
   const attempt = (state: "draft" | "queued") => {
     setShown(true);
     if (!isClean(bad)) return;
-    if (state === "queued") setConfirming(true);
+    if (state === "queued" && !sched) setConfirming(true);
     else void submit("draft");
   };
 
   // Every role delivers messages: its tickets come from the Lead tab.
-  if (!offer.form && !draft) {
+  if (!offer.form && !draft && !sched) {
     return (
       <div className="panel min-w-0 space-y-2 p-3" role="status">
         <p className="text-sm text-muted">No role of this instance takes a ticket that delivers a pull request. Tickets for its roles that deliver messages are started from the Lead tab.</p>
@@ -109,7 +120,8 @@ export function TicketForm({ choices, draft, done, cancel, send = write.writeTic
 
   return (
     <form
-      aria-labelledby="new-ticket-h"
+      aria-label={sched ? "Schedule" : undefined}
+      aria-labelledby={sched ? undefined : "new-ticket-h"}
       className="panel min-w-0 space-y-3 p-3"
       noValidate
       onKeyDown={(e) => {
@@ -124,7 +136,15 @@ export function TicketForm({ choices, draft, done, cancel, send = write.writeTic
       }}
     >
       <h3 id="new-ticket-h" className="font-semibold">
-        {draft ? (
+        {sched ? (
+          existing ? (
+            <>
+              Edit <span className="font-mono">{existing.name}</span>
+            </>
+          ) : (
+            "New schedule"
+          )
+        ) : draft ? (
           <>
             Edit <span className="font-mono">{draft.ticket}</span>
           </>
@@ -136,12 +156,12 @@ export function TicketForm({ choices, draft, done, cancel, send = write.writeTic
         <Field id="nt-title" label="Title" error={err("title")}>
           <input id="nt-title" className={INPUT} value={f.title} aria-invalid={!!err("title")} aria-describedby={err("title") ? "nt-title-err" : undefined} onChange={(e) => set("title", e.target.value)} />
         </Field>
-        <Field id="nt-id" label={draft ? "Id (fixed)" : "Id, from the title; change it if you like"} error={err("id")}>
+        <Field id="nt-id" label={sched ? (existing ? "Name (fixed)" : "Name, from the title; change it if you like") : draft ? "Id (fixed)" : "Id, from the title; change it if you like"} error={err("id")}>
           <input
             id="nt-id"
             className={cn(INPUT, "font-mono")}
             value={f.id}
-            readOnly={!!draft}
+            readOnly={fixed}
             aria-invalid={!!err("id")}
             aria-describedby={err("id") ? "nt-id-err" : undefined}
             onChange={(e) => {
@@ -150,6 +170,35 @@ export function TicketForm({ choices, draft, done, cancel, send = write.writeTic
             }}
           />
         </Field>
+        {sched && (
+          <>
+            <Field id="nt-cron" label="Cron: minute hour day month weekday" error={err("cron")}>
+              <input id="nt-cron" className={cn(INPUT, "font-mono")} value={f.cron} aria-invalid={!!err("cron")} aria-describedby="nt-when" onChange={(e) => set("cron", e.target.value)} />
+              <p id="nt-when" className="text-xs text-muted" aria-live="polite">
+                {f.cron.trim() ? when({ name: f.id, cron: f.cron, tz: f.tz.trim() || "UTC" }) : "\u00a0"}
+              </p>
+            </Field>
+            <Field id="nt-tz" label="Zone" error={err("tz")}>
+              <input id="nt-tz" className={INPUT} value={f.tz} aria-invalid={!!err("tz")} onChange={(e) => set("tz", e.target.value)} />
+            </Field>
+            <Field id="nt-state" label="State the runs are made in">
+              <select id="nt-state" className={INPUT} value={f.state} onChange={(e) => set("state", e.target.value)}>
+                <option value="queued">queued</option>
+                <option value="draft">draft</option>
+              </select>
+            </Field>
+            <Field id="nt-followed" label="Followed by">
+              <select id="nt-followed" className={INPUT} value={f.followed_by} onChange={(e) => set("followed_by", e.target.value)}>
+                <option value="">no one</option>
+                {(leads.includes(f.followed_by) || !f.followed_by ? leads : [...leads, f.followed_by]).map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </>
+        )}
         {where.role && (
           <Field id="nt-role" label="Role" error={err("role")}>
             <select id="nt-role" className={INPUT} value={f.role} onChange={(e) => set("role", e.target.value)}>
@@ -185,7 +234,7 @@ export function TicketForm({ choices, draft, done, cancel, send = write.writeTic
           </Tabs.Trigger>
         </Tabs.List>
         <Tabs.Content value="write">
-          <Field id="nt-text" label="Text, in Markdown. Ctrl or ⌘ + Enter saves it as a draft." error={err("text")}>
+          <Field id="nt-text" label={sched ? "Text, in Markdown. Ctrl or ⌘ + Enter saves it." : "Text, in Markdown. Ctrl or ⌘ + Enter saves it as a draft."} error={err("text")}>
             <GrowingText id="nt-text" className={cn(INPUT, "block min-h-[12rem] resize-none overflow-hidden font-mono")} value={f.text} aria-invalid={!!err("text")} onChange={(e) => set("text", e.target.value)} />
           </Field>
         </Tabs.Content>
@@ -215,12 +264,20 @@ export function TicketForm({ choices, draft, done, cancel, send = write.writeTic
       )}
       {!confirming && (
         <div className="flex flex-wrap gap-2">
-          <button type="button" className="btn" disabled={busy} onClick={() => attempt("draft")}>
-            {busy ? "Saving…" : "Save as draft"}
-          </button>
-          <button type="submit" className="btn" disabled={busy}>
-            Queue
-          </button>
+          {sched ? (
+            <button type="submit" className="btn" disabled={busy}>
+              {busy ? "Saving…" : "Save"}
+            </button>
+          ) : (
+            <>
+              <button type="button" className="btn" disabled={busy} onClick={() => attempt("draft")}>
+                {busy ? "Saving…" : "Save as draft"}
+              </button>
+              <button type="submit" className="btn" disabled={busy}>
+                Queue
+              </button>
+            </>
+          )}
           <button type="button" className="btn" disabled={busy} onClick={() => {
               clearDraft(key);
               cancel();

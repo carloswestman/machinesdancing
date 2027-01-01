@@ -22,19 +22,6 @@ export interface RoleInfo {
   /** The role's file in the instance repo; none for the lifecycle's default. */
   instructions_file: string | null;
 }
-/** A schedule as regisseur's `instance` op says it (docs/design/schedules.md). */
-export interface ScheduleInfo {
-  name: string;
-  cron: string;
-  tz: string;
-  /** The state the runs are made in. */
-  state: string;
-  followed_by: string | null;
-  /** The next run, RFC 3339; none when the cron has none. */
-  next: string | null;
-  last?: string | null;
-  last_ticket?: string | null;
-}
 export interface InstanceInfo {
   name: string;
   /** The instance repo's URL. */
@@ -55,8 +42,6 @@ export interface InstanceInfo {
   /** The schema of each type a channel carries, as the text of its file. */
   schemas: Record<string, string>;
   warnings: string[];
-  /** Absent from an older regisseur, and when the instance has none. */
-  schedules?: ScheduleInfo[];
 }
 
 const GITHUB = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?\/?$/;

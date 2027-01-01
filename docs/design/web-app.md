@@ -195,6 +195,7 @@ where it says so.
 | Route | Gives |
 |---|---|
 | `GET /api/tickets`, `/api/tickets/:id` | regisseur's `ls` and `show`, which also say `work`, the instance's work repo (`https://github.com/OWNER/REPO`): what a ticket's file URL, `<work>/blob/HEAD/tickets/<id>.md`, starts with. `/api/tickets/:id` has the ticket's `text` whatever its state (the Messages facts pane's Ticket section); the list has it only for a ticket that hasn't started, as it is polled often and texts can be 64 KiB. `/api/tickets?finished=N` (0 to 200, 20 by default) also lists the N most recently finished tickets, newest first, after the others; the board shows them below, quieter, each opening its conversation |
+| `GET /api/schedules` | regisseur's `schedules`: each schedule in the work repo, `{schedules: [...]}`: its fields (`name`, `title`, `role`, `repo`, `cron`, `tz`, `state`, `followed_by`, `paused`), its template `text`, `next` (none while paused), `last` and `last_ticket`, and `runs` (its tickets, newest first: `ticket`, `title`, `state`, `reason`). A file that doesn't parse has only `name` and `error` |
 | `GET /api/instance` | regisseur's `instance`: the configuration it runs, read-only, and the commit it loaded ([regisseur.md](regisseur.md#watching-it)). The instance's, as set out in its repo's `instance.toml` and role files: it names credentials and holds none |
 | `GET /api/tickets/:id/messages` | The ticket's conversation: mime's record, for the ticket's agents and `system`/`human` messages with its refs. A `task` or `propose-review` is the ticket's when its refs hold the whole URL of the ticket's file in this instance's work repo, not the ending `/tickets/<id>.md`, which two work repos can share |
 | `GET /api/rooms` | mime's viewer `rooms` ([rooms.md](rooms.md)): `{rooms, complete}`, each `{name, members, human, closed, last, waiting}`: the members with their rights, the human's own rights (`null` if it isn't a member), `closed`, the time of the last accepted post, and what it waits on the human for (`{message, type, from}`, else `null`): its oldest ask, a `question` from a member or a `propose-…` post, that no later accepted `answer` of the human's closes (an answer closes the asks its `re` or refs name, or, naming none, the earlier ones). A closed room waits on nothing. Answered from what the app holds, like `/api/metrics`: the last post and the asks are summaries built on start from mime's record (the metrics' 30 days) and kept current from `follow`, so a request reads no record (only mime's `rooms`); `complete` is `false` until the first read has begun. Only a ticket's rooms are listed in the console |
@@ -213,6 +214,8 @@ where it says so.
 | `POST /api/tickets/:id/dismiss` | `{message}`: regisseur's viewer op `dismiss`, which sets aside a proposal of ticket `:id`: an accepted `propose-review` in its room or a `propose-ticket` from its record. It records `ask.dismissed` (ticket, message, `via: "viewer"`, `by: "human"`), which is on the ticket's timeline, and ends the proposal's wait: the room summary drops it as it does a posted review. Answers `{ticket, message}`. `400` for a body of other fields or a message that isn't an id; `403` as `answer`; `422 {error, tool: "regisseur"}` with regisseur's reason when it refuses (a question is answered, not dismissed; not an open proposal of this ticket's; dismissed already) |
 | `POST /api/stop` | `{ticket}`: regisseur's `stop`. Answers `{ticket, state: "cancelled"}`; `404` for a ticket regisseur doesn't know, `409` with regisseur's words if it refuses |
 | `POST /api/tickets` | `{id, title, text, repo?, role?, state}`: regisseur's `write`, a new ticket as a `draft` or `queued`, or the edit of an existing draft. regisseur checks it against `ticket.json` and the instance; its reason for a refusal (a used id, an unknown role, a state that isn't `draft` or `queued`) comes back as `422 {error, tool: "regisseur"}`. Answers `{ticket, state}` |
+| `POST /api/schedules` | `{name, title, text, repo?, role?, cron, tz?, state, followed_by?}`: regisseur's viewer op `write-schedule`, a new schedule or all of an old one (its pause stays as it was; `paused` isn't taken here). regisseur checks it as `regisseur check` does; its reason for a refusal comes back as `422 {error, tool: "regisseur"}`. Answers `{schedule}` |
+| `POST /api/schedules/:name/pause`, `/resume`, `/delete` | Body `{}`. regisseur's `pause-schedule`, `resume-schedule` and `delete-schedule`. `404` for a schedule it doesn't know; `409` with its words otherwise. All three, and `POST /api/schedules`, need the session token and the app's own origin, as every write |
 | `POST /api/tickets/:id/queue`, `/discard` | Body `{}`. regisseur's `queue` (a draft becomes `queued`) and `discard` (a draft is deleted). `404` for a ticket it doesn't know; `409` with its words if the ticket isn't a draft |
 
 ### Every host's barre
@@ -354,9 +357,7 @@ its name, so nothing of one is on the screen when the other is.
    commit (linked to its tree on GitHub, when the instance repo is a GitHub one), when it loaded, and
    its warnings; a card per role (its App and what it delivers, repos with read or write, the allow
    list with each rule's credential by name, budget, parking, drafts, skills, and the instructions,
-   closed, as text); a **Schedules** section when the instance has any (a card per schedule: its time,
-   in words where the cron is simple and else as written with the zone, the state its runs are made
-   in, who follows, the next run, and the last run with a link to its ticket); channels (from, to, types); and the instance-wide `max_agents`, work repo and
+   closed, as text); channels (from, to, types); and the instance-wide `max_agents`, work repo and
    rules. A "view on GitHub" link for `instance.toml` and each role's file at the running commit.
    Beside an allowed name, what barre refused the role's VMs in the last 24 hours ("refused 12 in
    24h"), and "also refused" for names not on the list: from the egress counts, one request. A count
@@ -1071,7 +1072,21 @@ view, the graph, Motion and Recharts.
 10. **Visual assets.** Which fonts and textures, and that each is open-licensed and embeddable;
     checked with the libraries at W1.
 
-## Schedules in the app (S2)
+## Schedules in the app (S2, S3)
+
+S3 moved schedules to the work repo and out of the Instance tab (which has no Schedules cards now).
+The **Recurring** section of the Tickets board has a row per schedule: its name and title, when in
+words (`cronWords`), the next run and a `paused` chip; **New schedule** sits beside **New ticket**.
+A schedule's page, `/i/<name>/tickets/schedules/<schedule>`, is a document like a draft's: title,
+a line of facts (when, zone, state the runs are made in, followed by, next run or paused), **Edit**,
+**Pause** or **Resume** and **Delete** (after the usual in-page confirmation), the template as
+Markdown, and **its runs**, newest first, each with its state and, once finished, its reason,
+linking to its conversation. **Edit** and **New schedule** use the ticket form with cron (and its
+words, as typed), zone, state and followed-by added, and Save in place of Queue. "made by schedule
+<name>" links to the schedule's page. The API is above (`/api/schedules`); see
+`docs/design/schedules.md`.
+
+### Made by, and nothing to do (S2)
 
 A ticket a schedule made (`origin: schedule:<name>`) says "made by schedule <name>" where a proposed
 ticket says "proposed by": on the board (drafts and running rows), on the ticket page, and under the

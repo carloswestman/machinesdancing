@@ -94,3 +94,29 @@ export const queueTicket = (id: string) => post<{ ticket: string; state: string 
 export const followTicket = (id: string, lead: string) => post<{ ticket: string; lead: string }>(apiPath(`/tickets/${encodeURIComponent(id)}/follow`), { lead });
 export const unfollowTicket = (id: string, lead: string) => post<{ ticket: string; lead: string }>(apiPath(`/tickets/${encodeURIComponent(id)}/unfollow`), { lead });
 export const discardTicket = (id: string) => post<{ ticket: string; state: string }>(apiPath(`/tickets/${encodeURIComponent(id)}/discard`), {});
+
+export interface ScheduleWrite {
+  name: string;
+  title: string;
+  text: string;
+  repo?: string;
+  role?: string;
+  cron: string;
+  tz: string;
+  state: string;
+  followed_by?: string;
+}
+
+/** Said after a schedule is written, so the views of schedules read again without waiting for the stream. */
+export const SCHEDULES_CHANGED = "schedules-changed";
+const changed = <T,>(r: T): T => {
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(SCHEDULES_CHANGED));
+  return r;
+};
+
+/** A new schedule, or all of an old one (a pause stays as it was). regisseur checks it and says why it refuses. */
+export const writeSchedule = (b: ScheduleWrite) => post<{ schedule: string }>(apiPath("/schedules"), b).then(changed);
+const change = (name: string, op: "pause" | "resume" | "delete") => post<{ schedule: string }>(apiPath(`/schedules/${encodeURIComponent(name)}/${op}`), {}).then(changed);
+export const pauseSchedule = (name: string) => change(name, "pause");
+export const resumeSchedule = (name: string) => change(name, "resume");
+export const deleteSchedule = (name: string) => change(name, "delete");

@@ -9,6 +9,7 @@ import { getInstance } from "../instance.ts";
 import { isLeadTicket } from "../lead.ts";
 import { firstLines } from "../text.ts";
 import { roleChoices } from "../ticketForm.ts";
+import { when, type Schedule } from "../schedules.ts";
 import * as write from "../write.ts";
 import { TicketForm, keptFields } from "./NewTicket.tsx";
 import { WriteError } from "./Actions.tsx";
@@ -179,23 +180,13 @@ export function Finished({ tickets, shown = FINISHED_SHOWN, choices, rooms }: { 
 
 const FINISHED_SHOWN = 5;
 
-/** "made by schedule <name>", linking to the schedule on the Instance tab. */
+/** "made by schedule <name>", linking to the schedule's page. */
 export function MadeBy({ name }: { name: string }) {
-  const to = `/instance#schedule-${encodeURIComponent(name)}`;
+  const to = `/tickets/schedules/${encodeURIComponent(name)}`;
   return (
     <>
       made by schedule{" "}
-      <a
-        href={pageHref(to)}
-        onClick={(e) => {
-          if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-          e.preventDefault();
-          go("/instance");
-          history.replaceState(null, "", `${location.pathname}#schedule-${encodeURIComponent(name)}`);
-          document.getElementById(`schedule-${name}`)?.scrollIntoView?.({ block: "start" });
-        }}
-        className="font-mono"
-      >
+      <a href={pageHref(to)} onClick={go_(to)} className="font-mono">
         {name}
       </a>
     </>
@@ -377,10 +368,44 @@ function QueuedRow({ t, n, cap, rooms }: { t: Ticket; n: number; cap?: number | 
   );
 }
 
+/** The schedules, one row each: its name, when in words, the next run, and a chip for a paused one. The row opens the schedule's page. */
+export function Recurring({ schedules }: { schedules: Schedule[] }) {
+  if (schedules.length === 0) return null;
+  return (
+    <Group id="recurring-h" title="Recurring" count={schedules.length}>
+      <ul aria-labelledby="recurring-h">
+        {[...schedules].sort((a, b) => a.name.localeCompare(b.name)).map((s) => (
+          <li key={s.name} className="border-b border-line px-3 py-2 text-sm">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+              <a href={pageHref(`/tickets/schedules/${encodeURIComponent(s.name)}`)} onClick={go_(`/tickets/schedules/${encodeURIComponent(s.name)}`)} className="min-w-0 [overflow-wrap:anywhere]">
+                <span className="font-mono font-semibold">{s.name}</span>
+                {s.title && <span className="ml-2">{s.title}</span>}
+              </a>
+              {s.paused && <span className="chip">paused</span>}
+              {s.error && <span className="chip">invalid</span>}
+            </div>
+            <p className="mt-0.5 flex flex-wrap items-center gap-x-3 text-xs text-muted">
+              {s.error ? (
+                <span className="[overflow-wrap:anywhere]">{s.error}</span>
+              ) : (
+                <>
+                  <span>{when(s)}</span>
+                  {!s.paused && <span>{s.next ? <>next run <Moment at={s.next} utc /></> : "no next run"}</span>}
+                </>
+              )}
+            </p>
+          </li>
+        ))}
+      </ul>
+    </Group>
+  );
+}
+
 /** The board: drafts, the queue, what runs, then the new-ticket form. Leads are conversations: a count linking to Messages. */
-export function Tickets({ state, rooms }: { state: Loaded<TicketList>; rooms?: Room[] }) {
+export function Tickets({ state, rooms, schedules }: { state: Loaded<TicketList>; rooms?: Room[]; schedules?: Loaded<Schedule[]> }) {
   const { data, error, loading } = state;
   const [creating, setCreating] = useState(() => keptFields() !== undefined);
+  const [creatingSchedule, setCreatingSchedule] = useState(() => keptFields(undefined, true) !== undefined);
   const b = board(data?.tickets ?? [], data?.queue, data?.choices);
   const cap = data?.slots?.max;
   return (
@@ -389,13 +414,19 @@ export function Tickets({ state, rooms }: { state: Loaded<TicketList>; rooms?: R
         <h2 id="tickets-h" className="text-lg font-semibold">
           Tickets
         </h2>
-        {!creating && roleChoices(data?.choices).form && (
-          <button type="button" className="btn" onClick={() => setCreating(true)}>
-            New ticket
-          </button>
+        {!creating && !creatingSchedule && roleChoices(data?.choices).form && (
+          <span className="flex flex-wrap gap-2">
+            <button type="button" className="btn" onClick={() => setCreating(true)}>
+              New ticket
+            </button>
+            <button type="button" className="btn" onClick={() => setCreatingSchedule(true)}>
+              New schedule
+            </button>
+          </span>
         )}
       </div>
       {creating && <TicketForm choices={data?.choices} done={() => setCreating(false)} cancel={() => setCreating(false)} />}
+      {creatingSchedule && <TicketForm choices={data?.choices} schedule={{}} done={() => setCreatingSchedule(false)} cancel={() => setCreatingSchedule(false)} />}
       {error && (
         <Notice kind="refused" title={error.tool ? `${error.tool} is down` : "Tickets can't be read"}>
           {error.message}. {data ? "Showing what was last seen." : "Retrying."}
@@ -423,6 +454,7 @@ export function Tickets({ state, rooms }: { state: Loaded<TicketList>; rooms?: R
           ))}
         </ul>
       </Group>
+      <Recurring schedules={schedules?.data ?? []} />
       {b.leads > 0 && (
         <p className="text-sm">
           <a
@@ -437,16 +469,16 @@ export function Tickets({ state, rooms }: { state: Loaded<TicketList>; rooms?: R
           </a>
         </p>
       )}
-      {data && b.drafts.length + b.queued.length + b.running.length === 0 && b.finished.length === 0 && b.leads === 0 && <p className="text-muted">No tickets.</p>}
+      {data && b.drafts.length + b.queued.length + b.running.length === 0 && b.finished.length === 0 && b.leads === 0 && !(schedules?.data?.length) && <p className="text-muted">No tickets.</p>}
     </section>
   );
 }
 
 /** The Tickets page: the planning board, then the finished tickets. What waits for you is in Messages. */
-export function TicketsPage({ state, rooms }: { state: Loaded<TicketList>; rooms?: Room[] }) {
+export function TicketsPage({ state, rooms, schedules }: { state: Loaded<TicketList>; rooms?: Room[]; schedules?: Loaded<Schedule[]> }) {
   return (
     <div className="space-y-6">
-      <Tickets state={state} rooms={rooms} />
+      <Tickets state={state} rooms={rooms} schedules={schedules} />
       <Finished tickets={board(state.data?.tickets ?? [], state.data?.queue, state.data?.choices).finished} choices={state.data?.choices} rooms={rooms} />
     </div>
   );
