@@ -1,7 +1,8 @@
 # Local models — notes
 
 **Status: notes, not a design yet.** What we've worked out so far, kept so the design starts from it.
-The spike is done (below); the design comes next.
+The spike is done (below), and so is the first question after it, [what a local model is for
+today](#what-a-local-model-is-for-today); the design of that first use comes next.
 
 ## Why
 
@@ -55,6 +56,46 @@ diagnosis from logs, and three small coding tasks through an agent harness in a 
 What this changes: local models are worth designing for researcher and operator roles first, with
 coding next once larger tasks are measured. The design starts from the door to the model, the
 gateway's limits, and a harness with tool budgets.
+
+## What a local model is for today
+
+Not tokens: the hosted model isn't running out, and it is still the stronger one for coding, reviews
+and judgment. So a local model earns its place where a hosted agent in a turn is the wrong tool, not
+where it's merely the expensive one. Two places, from the spike's numbers:
+
+- **Many small judgments, in bulk.** Grading a pipeline's output, labelling records, extracting
+  fields from pages: thousands of short, similar calls. An agent doing that in its turns is slow and
+  awkward (one call at a time, its context filling with items). The recommended general model serves
+  four requests at once at about 30 tokens a second each and answers briefly; at a few hundred tokens
+  per judgment that is roughly a judgment every two or three seconds, some tens of thousands a day, on
+  a GPU that is otherwise idle. The faster model doubles that where the judgment is simple.
+- **Data that shouldn't leave the owner's machines.** Records a client or a person owns, which the
+  owner doesn't want sent to any hosted model. A local model reads them on the host.
+
+**What it isn't for yet:** replacing the hosted model as a worker's or lead's harness. The spike's
+coding tasks were small, and a second harness, its adapter and images per role are a lot to build for
+an unmeasured gain. That waits for a need the hosted model can't meet.
+
+### The first use: a tool, not a role
+
+The smallest useful step is a local model **as a tool an agent calls**, not as an agent. A worker
+(hosted model, as today) writes or runs a script that sends its many small judgments to the local
+model and reads the answers, then does the part that needs judgment itself: which failures matter,
+what to fix, the pull request. It fits [scheduled tickets](schedules.md): a daily quality check whose
+worker has the local model grade a day's output, then fixes the worst case.
+
+What that needs, and nothing more:
+
+1. **The narrow door** ([below](#the-door-to-the-model)): a gateway that allows only chat completions
+   to the chosen models, adds the server's key, caps request size and rate, and records token use by
+   VM and role. A role that may use it has the gateway in its `allow`; others can't reach it.
+2. **One role allowed through it**, on one instance, for the first scheduled check.
+3. **A measure of trust:** on a sample of items, the local model's judgments compared with the hosted
+   model's, the agreement reported in the ticket. A judgment the local model gets wrong too often is
+   kept with the hosted model.
+
+No second harness, no images per role, no router changes. Those stay in the notes below until a role
+needs a local model as its own harness.
 
 ## Tools live in the harness, not on the model server
 
@@ -114,4 +155,7 @@ Designed after the spike, which says which of those roles a local model can hold
 2. The gateway: through barre or over vsock; its limits; how token use is recorded and shown.
 3. Capacity: concurrency on one GPU, and turns when the model is busy or unavailable.
 4. Other harnesses besides OpenCode, and other models as they appear.
-5. The owner's instance for non-coding agents, and the scheduler's shape.
+5. The owner's instance for non-coding agents. (The scheduler's shape is designed:
+   [schedules.md](schedules.md).)
+6. The first use's numbers: judgments per hour through the gateway with agents and the owner sharing
+   the GPU, and the agreement with the hosted model that makes a kind of judgment safe to hand over.
