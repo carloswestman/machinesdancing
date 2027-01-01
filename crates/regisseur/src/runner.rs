@@ -187,6 +187,8 @@ pub struct Runner {
     pub vm_host: Host,
     pub agent: Agent,
     pub harness: Harness,
+    /// The role's model, for a harness that takes one.
+    pub model: Option<String>,
     pub budget: Budget,
     /// The commit author: the role's App bot, naming the role and the VM.
     pub author: (String, String),
@@ -801,7 +803,7 @@ impl Runner {
         for k in ["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"] {
             argv.push(format!("{k}={email}"));
         }
-        argv.extend(h.argv(prompt, self.agent.session.as_deref()));
+        argv.extend(h.argv(prompt, self.agent.session.as_deref(), self.model.as_deref()));
 
         let mut child = match self.vm_host.spawn_exec(&self.agent.vm, &argv) {
             Ok(c) => c,

@@ -7,7 +7,7 @@
 # Looks up Claude Code's stable release, the GitHub CLI's latest, Node's
 # newest LTS and the current UTC time as the Ubuntu snapshot, and checks that
 # each exists (the snapshot's InRelease is fetched). Zig and chrome-headless-
-# shell are not moved: Zig follows the version the Mac uses, and Chromium's
+# shell and OpenCode are not moved: Zig follows the version the Mac uses, and Chromium's
 # is playwright-core's and needs a sha256 checked by hand (see versions); bump
 # only checks that the pinned ones still exist. Moving pins is a commit like
 # any other change to the image: run it, review the diff, build, smoke-test.
@@ -78,7 +78,9 @@ for pin in CLAUDE_CODE_VERSION:$claude GH_VERSION:$gh NODE_VERSION:$node UBUNTU_
     sed -i.bak "s/^$name=.*/$name=$new/" "$versions" && rm "$versions.bak"
   fi
 done
-printf '%-20s %s (not moved)\n' ZIG_VERSION "$zig" CHROMIUM_VERSION "$chromium"
+opencode=$(current OPENCODE_VERSION)
+exists "https://registry.npmjs.org/opencode-linux-x64/-/opencode-linux-x64-$opencode.tgz" "opencode $opencode"
+printf '%-20s %s (not moved)\n' ZIG_VERSION "$zig" CHROMIUM_VERSION "$chromium" OPENCODE_VERSION "$opencode"
 if $write; then
   echo "bump: wrote $versions; review it, build, run the smoke test, commit" >&2
 elif $changed; then

@@ -12,6 +12,14 @@
 # release manifest's checksum.
 CLAUDE_CODE_VERSION=2.1.352
 
+# OpenCode (opencode.ai), the second agent program (harnesses/opencode.toml):
+# the npm package opencode-linux-x64's tarball, which holds the native binary.
+# The sha256 is of that tarball, taken on 2027-01-01 from registry.npmjs.org; the
+# build also checks it against the registry's own sha512 for the version. It is
+# not moved by bump: another version needs OPENCODE_SHA256 too.
+OPENCODE_VERSION=1.19.6
+OPENCODE_SHA256=378f7ba827c63e61390e35b9b26336c56b202bfe71a531cd10b488da771321ff
+
 # GitHub CLI, checked against the release's checksums.
 GH_VERSION=2.108.0
 

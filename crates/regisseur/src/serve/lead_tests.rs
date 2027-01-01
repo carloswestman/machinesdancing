@@ -142,6 +142,8 @@ case "$cmd" in
       *" journalctl "*) cat "$d/kernel.log" 2>/dev/null; exit 0 ;;
       *"kill -TERM"*) echo "$2" >> "$d/end-turn.log"; if [ -e "$d/end-fails" ]; then echo "turn is still there" >&2; exit 1; fi; exit 0 ;;
       *" skills "*) echo "$*" >> "$d/skills.log"; mkdir -p "$d/skills/$2"; tar -x -C "$d/skills/$2"; exit $? ;;
+      # A configuration file of the harness: its path and mode, and its content.
+      *" write "*) echo "$*" >> "$d/files.log"; cat > "$d/files.last"; exit 0 ;;
       *" prepare "*) echo "$*" >> "$d/prepare.log"; exit 0 ;;
       # Bringing a branch up to main (lifecycle::UPDATE); its script says rev-parse too.
       *" update "*)
@@ -277,7 +279,17 @@ fn instance(
         "---\ntitle: \"Check {date}\"\nrole: worker\n---\n\nLook at {date}, and fix the worst.\n",
     )
     .unwrap();
+    // A role on OpenCode, in the repo the worker is in, if `extra` defines it.
+    let local = extra.contains("[roles.worker-local]");
     let text = INSTANCE
+        .replace(
+            r#"roles = ["worker", "lead"]"#,
+            if local {
+                r#"roles = ["worker", "lead", "worker-local"]"#
+            } else {
+                r#"roles = ["worker", "lead"]"#
+            },
+        )
         .replace("TURNS", &turns.to_string())
         .replace("MAX", &max.to_string())
         .replace("RULE", if rule { RULE } else { "" })
@@ -918,6 +930,78 @@ async fn a_missing_skill_blocks_the_spawn_before_a_vm_starts() {
     lab.r.pass().await;
     assert!(lab.r.agents.is_empty());
     assert!(lab.fake("vms").trim().is_empty());
+}
+
+const LOCAL: &str = r#"
+[roles.worker-local]
+harness = "opencode"
+model = "qwen4-35b-a3b"
+github_app = "example-worker"
+allow = ["x.endpoint.internal@llm-key", "github.com@github-git", "api.github.com@github-api"]
+
+[[mime.channels]]
+from = "worker-local"
+to = "human"
+types = ["question"]
+
+[[mime.channels]]
+from = "system"
+to = "worker-local"
+types = ["task", "not-ready", "review"]
+
+[[mime.channels]]
+from = "worker-local"
+to = "system"
+types = ["ready-for-review"]
+"#;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_opencode_role_gets_its_config_written_at_spawn_and_a_claude_role_none() {
+    let mut lab = Lab::with("opencode-spawn", 5, false, LOCAL, 3).await;
+    lab.write("t1", "worker-local", "queued").await;
+    lab.r.pass().await;
+    lab.r.pass().await;
+    let log = lab.fake("files.log");
+    assert!(
+        log.contains("runuser -u agent")
+            && log.contains("write /home/agent/.config/opencode/opencode.json 600"),
+        "{log}"
+    );
+    let config: Value = serde_json::from_str(&lab.fake("files.last")).unwrap();
+    assert_eq!(
+        config["provider"]["local"]["options"]["baseURL"],
+        "https://x.endpoint.internal/v1"
+    );
+    assert_eq!(config["model"], "local/qwen4-35b-a3b");
+    assert!(config["provider"]["local"]["models"]["qwen4-35b-a3b"].is_object());
+    // The role's rules name a held credential, as for any endpoint.
+    assert!(lab.fake("creds.log").contains("--static llm-key"));
+    // Its skills go where OpenCode reads them too.
+    assert!(
+        lab.fake("skills.log")
+            .contains("skills /home/agent/.claude/skills mime")
+    );
+
+    // A Claude Code role in the same instance gets no file.
+    let mut lab = Lab::with("opencode-none", 5, false, LOCAL, 3).await;
+    lab.write("t1", "worker", "queued").await;
+    lab.r.pass().await;
+    lab.r.pass().await;
+    assert_eq!(lab.fake("files.log"), "");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_opencode_turn_is_started_with_the_roles_model() {
+    let mut lab = Lab::with("opencode-turn", 5, false, LOCAL, 3).await;
+    lab.write("t1", "worker-local", "queued").await;
+    lab.r.pass().await;
+    lab.r.pass().await;
+    lab.until_turn().await;
+    let argv = lab.fake("argv-1");
+    assert!(
+        argv.contains("opencode run --format json -m local/qwen4-35b-a3b"),
+        "{argv}"
+    );
 }
 
 fn load_with(name: &str, edit: impl Fn(&Path)) -> Result<Instance, String> {

@@ -1,0 +1,83 @@
+# The harness adapter for OpenCode (opencode.ai), on a model served behind a
+# barre endpoint (docs/design/local-models.md). What it does was recorded by
+# running `opencode run` against a stub OpenAI-compatible server; the
+# findings are in the pull request that added this file.
+# {prompt}, {session} and {model} are replaced; each prompt and session is one
+# argument, never a shell word.
+
+user = "agent"
+# `-m PROVIDER/MODEL`: the provider in the config below is called "local".
+start = ["opencode", "run", "--format", "json", "-m", "local/{model}", "{prompt}"]
+continue = ["opencode", "run", "--format", "json", "-m", "local/{model}", "-s", "{session}", "{prompt}"]
+
+# It prints JSON lines, one event each: step_start, text, tool_use,
+# step_finish (one per model call) and, if the turn failed, error. Its
+# sessions are in ~/.local/share/opencode/opencode.db, on the VM's disk.
+output = "lines"
+# Every line has the session id; the first is taken.
+session = "/sessionID"
+# The answer is the last text event's text.
+result_on = ["/type", "text"]
+result = "/part/text"
+# An error event (the turn also exits 1): its message is the result.
+error_on = ["/type", "error"]
+error_message = "/error/data/message"
+# Each step_finish has its own step's tokens; they're summed over the turn.
+# Cache reads are left out, as for Claude Code.
+tokens_on = ["/type", "step_finish"]
+tokens = ["/part/tokens/input", "/part/tokens/output", "/part/tokens/cache/write"]
+tokens_in = "/part/tokens/input"
+tokens_out = "/part/tokens/output"
+tokens_cache_write = "/part/tokens/cache/write"
+tokens_cache_read = "/part/tokens/cache/read"
+
+# It reads Claude-style skills from here too; regisseur copies the role's
+# skills here at spawn.
+skills = "/home/agent/.claude/skills"
+
+# No credential of its own: the role's rules name the endpoint and its
+# held credential (x.endpoint.internal@cred), and barre sets the key.
+credentials = []
+
+[env]
+# OpenCode is a single Bun binary; this is how it trusts barre's CA.
+NODE_EXTRA_CA_CERTS = "/usr/local/share/ca-certificates/barre.crt"
+# Nothing else may be reached: no model list from the internet, no update check.
+OPENCODE_DISABLE_MODELS_FETCH = "1"
+OPENCODE_DISABLE_AUTOUPDATE = "1"
+CHROMIUM = "/opt/chromium/chrome-headless-shell"
+
+# Its configuration, written at spawn. {endpoint} is the role's endpoint name
+# (x.endpoint.internal) and {model} the role's model. The key is a placeholder:
+# barre replaces the Authorization header. The provider package is bundled in
+# the binary, so nothing is installed at run time. `steps` is the limit on
+# model calls in one turn (after it the program is told to answer in text).
+# Every tool is allowed: the VM is the sandbox, as for Claude Code.
+[[files]]
+path = "/home/agent/.config/opencode/opencode.json"
+mode = "0600"
+content = """
+{
+  "$schema": "https://opencode.ai/config.json",
+  "autoupdate": false,
+  "share": "disabled",
+  "permission": "allow",
+  "provider": {
+    "local": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "local",
+      "options": {
+        "baseURL": "https://{endpoint}/v1",
+        "apiKey": "placeholder-barre-sets-the-real-one"
+      },
+      "models": {
+        "{model}": { "name": "{model}" }
+      }
+    }
+  },
+  "model": "local/{model}",
+  "agent": {
+    "build": { "steps": 60 }
+  }
+}
+"""

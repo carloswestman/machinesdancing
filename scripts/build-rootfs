@@ -3,7 +3,7 @@
 #
 # Builds jete-agent and mime (release), copies them and images/rootfs to the
 # host, and runs the build script there under sudo. Prints the path of the new image on the host. See images/rootfs/build
-# for what it produces and its settings (ROOTFS_*, UBUNTU_SNAPSHOT, CLAUDE_CODE_VERSION, GH_VERSION, NODE_VERSION, CHROMIUM_VERSION, CHROMIUM_SHA256,
+# for what it produces and its settings (ROOTFS_*, UBUNTU_SNAPSHOT, CLAUDE_CODE_VERSION, OPENCODE_VERSION, OPENCODE_SHA256, GH_VERSION, NODE_VERSION, CHROMIUM_VERSION, CHROMIUM_SHA256,
 # ZIG_VERSION, BARRE_CA), which are forwarded. RUST_VERSION is rust-toolchain.toml's channel, so agents build
 # with the toolchain the repo pins.
 #
@@ -41,7 +41,7 @@ else:
 ') || { echo "build-rootfs: cannot read guest_image_packages from the inventory" >&2; exit 1; }
 fi
 RUST_VERSION=$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$repo/rust-toolchain.toml")
-for var in ROOTFS_OUT ROOTFS_SIZE ROOTFS_PACKAGES ROOTFS_MIRROR UBUNTU_SNAPSHOT CLAUDE_CODE_VERSION GH_VERSION NODE_VERSION CHROMIUM_VERSION CHROMIUM_SHA256 ZIG_VERSION RUST_VERSION BARRE_CA; do
+for var in ROOTFS_OUT ROOTFS_SIZE ROOTFS_PACKAGES ROOTFS_MIRROR UBUNTU_SNAPSHOT CLAUDE_CODE_VERSION OPENCODE_VERSION OPENCODE_SHA256 GH_VERSION NODE_VERSION CHROMIUM_VERSION CHROMIUM_SHA256 ZIG_VERSION RUST_VERSION BARRE_CA; do
   if [[ -n ${!var:-} ]]; then
     env_prefix+="$var=$(printf '%q' "${!var}") "
   fi

@@ -271,6 +271,15 @@ file in this repo, `harnesses/<name>.toml`, with the facts about that program:
 | Credentials | which names barre sets which credential on (`api.anthropic.com@claude`) |
 | Skills | where the program reads them (`~/.claude/skills`) |
 | Image | that the guest image has the program (`scripts/build-rootfs` adds it) |
+| Output | one JSON object (`output = "json"`, the default) or JSON lines (`output = "lines"`), and where the session, result, failure and tokens are in it |
+| Model (optional) | `{model}` in the start and continue commands, from the role's `model` |
+| Files (optional) | configuration the program reads, written in the VM at spawn, with `{model}` and `{endpoint}` in it |
+
+Two adapters exist: `harnesses/claude-code.toml` and `harnesses/opencode.toml`. OpenCode runs on a
+model a pool host serves, behind a barre endpoint ([local-models.md](design/local-models.md)): its
+adapter uses the three optional rows (JSON lines, `{model}`, a config file written at spawn), which
+Claude Code's leaves out, and the role says `model = "..."`
+([guide](guides/regisseur.md#a-role-on-a-local-model)).
 
 A role names its harness in the instance (`harness = "opencode"`); the rest is the same. Adding a
 program means an adapter file and the program in the image, no change to the runner, regisseur or

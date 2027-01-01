@@ -54,8 +54,12 @@ case "$cmd" in
     esac
     n=$(ls "$d/prompts" | wc -l)
     printf '%s' "${@: -1}" > "$d/prompts/$((n + 1))"
+    # The whole command line of the turn, one word a line.
+    printf '%s\n' "$@" > "$d/argv/$((n + 1))"
     while [ -e "$d/hold" ]; do sleep 0.05; done
     if [ -e "$d/push" ]; then echo pushed > "$d/head"; fi
+    # What OpenCode prints, recorded from the real one (1.19.6): JSON lines.
+    if [ -e "$d/opencode" ]; then cat "$d/opencode"; exit "$(cat "$d/opencode-exit" 2>/dev/null || echo 0)"; fi
     echo '{"type":"result","is_error":false,"result":"ok","session_id":"s-1","usage":{"input_tokens":1,"output_tokens":1}}'
     exit 0 ;;
 esac
@@ -74,6 +78,7 @@ impl Fake {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("inbox")).unwrap();
         std::fs::create_dir_all(dir.join("prompts")).unwrap();
+        std::fs::create_dir_all(dir.join("argv")).unwrap();
         std::fs::write(dir.join("head"), "start\n").unwrap();
         let script = dir.join("sudo");
         let aside = dir.join("sudo.new");
@@ -97,6 +102,15 @@ impl Fake {
     fn deliver(&self, id: &str, from: &str, ty: &str, body: Value) {
         let m = json!({"id": id, "from": from, "type": ty, "body": body});
         std::fs::write(self.dir.join("inbox").join(id), format!("{m}")).unwrap();
+    }
+
+    /// The words of turn `n`'s command, after the runner's own prefix.
+    fn argv(&self, n: usize) -> Vec<String> {
+        std::fs::read_to_string(self.dir.join("argv").join(n.to_string()))
+            .unwrap_or_default()
+            .lines()
+            .map(String::from)
+            .collect()
     }
 
     fn prompt(&self, n: usize) -> Option<String> {
@@ -176,6 +190,24 @@ fn run(fake: &Fake, agent: Agent) -> Running {
 /// Starts a runner; `save` is whether regisseur, here, saves what the runner
 /// reports (if not, it never answers that it has).
 fn run_with(fake: &Fake, agent: Agent, parked: bool, save: bool) -> Running {
+    run_as(
+        fake,
+        agent,
+        parked,
+        save,
+        Harness::get("claude-code").unwrap(),
+        None,
+    )
+}
+
+fn run_as(
+    fake: &Fake,
+    agent: Agent,
+    parked: bool,
+    save: bool,
+    harness: Harness,
+    model: Option<String>,
+) -> Running {
     let (tx, mut raw) = mpsc::unbounded_channel();
     let (fwd, reports) = mpsc::unbounded_channel();
     let (ctl, ctl_rx) = mpsc::unbounded_channel();
@@ -254,7 +286,8 @@ fn run_with(fake: &Fake, agent: Agent, parked: bool, save: bool) -> Running {
         host: fake.host(),
         vm_host: fake.host(),
         agent,
-        harness: Harness::get("claude-code").unwrap(),
+        harness,
+        model,
         budget: Budget::default(),
         author: ("worker".into(), "w@example.com".into()),
         preamble: "You're an agent.".into(),
@@ -617,5 +650,104 @@ async fn a_wait_dropped_at_go_then_a_message_reaches_the_next_turn() {
     fake.deliver("01N2", "human", "note", json!({"text": "Second"}));
     let p = fake.prompt_after_wait(2).await;
     assert!(p.contains("note 01N2") && !p.contains("01N1"), "{p}");
+    run.stop.send(true).unwrap();
+}
+
+/// What `opencode run --format json` printed for a turn with a tool call (two
+/// model calls, so two step_finish events), as recorded, trimmed.
+const OPENCODE_TURN: &str = r#"{"type":"step_start","timestamp":1,"sessionID":"ses_abc","part":{"type":"step-start"}}
+{"type":"tool_use","timestamp":2,"sessionID":"ses_abc","part":{"type":"tool","tool":"bash","state":{"status":"completed","output":"hi\n"}}}
+{"type":"step_finish","timestamp":3,"sessionID":"ses_abc","part":{"reason":"tool-calls","type":"step-finish","tokens":{"total":120,"input":100,"output":20,"reasoning":0,"cache":{"write":0,"read":0}},"cost":0}}
+{"type":"step_start","timestamp":4,"sessionID":"ses_abc","part":{"type":"step-start"}}
+{"type":"text","timestamp":5,"sessionID":"ses_abc","part":{"type":"text","text":"All done."}}
+{"type":"step_finish","timestamp":6,"sessionID":"ses_abc","part":{"reason":"stop","type":"step-finish","tokens":{"total":150,"input":130,"output":20,"reasoning":0,"cache":{"write":3,"read":50}},"cost":0}}
+"#;
+
+fn opencode_agent() -> Agent {
+    Agent {
+        harness: "opencode".into(),
+        ..agent()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_opencode_turn_starts_with_the_model_and_its_session_is_read_and_resumed() {
+    let fake = Fake::new("opencode");
+    std::fs::write(fake.dir.join("opencode"), OPENCODE_TURN).unwrap();
+    fake.deliver("01A", "system", "task", json!({"ticket": "t"}));
+    let mut run = run_as(
+        &fake,
+        opencode_agent(),
+        false,
+        true,
+        Harness::get("opencode").unwrap(),
+        Some("qwen4-35b-a3b".into()),
+    );
+
+    // The first turn: a new session, on the role's model.
+    fake.prompt_after_wait(1).await;
+    assert_eq!(run.turn().await.1, Some(false));
+    let words = fake.argv(1);
+    let i = words.iter().position(|w| w == "opencode").unwrap();
+    assert_eq!(
+        &words[i..i + 6],
+        [
+            "opencode",
+            "run",
+            "--format",
+            "json",
+            "-m",
+            "local/qwen4-35b-a3b"
+        ]
+    );
+    assert!(!words.contains(&"-s".to_string()), "{words:?}");
+
+    // Its session and tokens (input, output and cache writes of both steps;
+    // cache reads aren't counted) are in the agent as saved.
+    let mut saved = None;
+    for _ in 0..100 {
+        let a = run.saved.lock().unwrap().clone();
+        if a.session.is_some() && a.tokens > 0 {
+            saved = Some(a);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let saved = saved.expect("the session and tokens were never saved");
+    assert_eq!(saved.session.as_deref(), Some("ses_abc"));
+    assert_eq!(saved.tokens, 100 + 20 + 130 + 20 + 3);
+
+    // The next turn resumes it.
+    fake.deliver("01N1", "human", "note", json!({"text": "More."}));
+    fake.prompt_after_wait(2).await;
+    run.turn().await;
+    let words = fake.argv(2);
+    let s = words.iter().position(|w| w == "-s").unwrap();
+    assert_eq!(words[s + 1], "ses_abc");
+    assert!(words.contains(&"local/qwen4-35b-a3b".to_string()));
+    run.stop.send(true).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_opencode_error_event_fails_the_turn() {
+    let fake = Fake::new("opencode-error");
+    std::fs::write(
+        fake.dir.join("opencode"),
+        r#"{"type":"error","timestamp":1,"sessionID":"ses_abc","error":{"name":"APIError","data":{"message":"Cannot connect to API","isRetryable":true}}}
+"#,
+    )
+    .unwrap();
+    std::fs::write(fake.dir.join("opencode-exit"), "1").unwrap();
+    fake.deliver("01A", "system", "task", json!({"ticket": "t"}));
+    let mut run = run_as(
+        &fake,
+        opencode_agent(),
+        false,
+        true,
+        Harness::get("opencode").unwrap(),
+        Some("m".into()),
+    );
+    fake.prompt_after_wait(1).await;
+    assert_eq!(run.turn().await.1, Some(true));
     run.stop.send(true).unwrap();
 }
