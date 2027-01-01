@@ -1,0 +1,12 @@
+# {{ ansible_managed }}
+# The private services a VM may reach through barre (barre_endpoints).
+{% for e in barre_endpoints %}
+
+[endpoints.{{ e.name }}]
+url = {{ e.url | to_json }}
+allow = {{ e.allow | to_json }}
+max_request_kib = {{ e.max_request_kib | int }}
+{% if e.ca | default('') %}
+ca = {{ e.ca | to_json }}
+{% endif %}
+{% endfor %}

@@ -45,6 +45,14 @@ impl Rule {
         self.credential.as_deref()
     }
 
+    /// The name, if the rule is for one exact name.
+    pub fn exact_name(&self) -> Option<&str> {
+        match &self.target {
+            Target::Name(n) => Some(n),
+            _ => None,
+        }
+    }
+
     fn matches_name(&self, name: &str) -> bool {
         match &self.target {
             Target::Name(n) => n == name,
@@ -103,6 +111,24 @@ impl FromStr for Rule {
         } else {
             Target::Name(normalize(target).ok_or_else(|| err("not a DNS name or address"))?)
         };
+        // The reserved endpoint names (see `endpoints`) are reached one by one,
+        // each with a credential.
+        match &target {
+            Target::Name(n) if crate::endpoints::is_reserved(n) => {
+                if credential.is_none() {
+                    return Err(err("an endpoint name needs a credential: NAME@CREDENTIAL"));
+                }
+                if n.len() <= crate::endpoints::SUFFIX.len() {
+                    return Err(err("not an endpoint name"));
+                }
+            }
+            Target::Subdomains(suffix)
+                if suffix == "internal" || crate::endpoints::is_reserved(suffix) =>
+            {
+                return Err(err("endpoint names are named one by one"));
+            }
+            _ => {}
+        }
         if credential.is_some() {
             if !matches!(target, Target::Name(_)) {
                 return Err(err("only an exact name can have a credential"));
@@ -266,6 +292,22 @@ mod tests {
 
     fn rules(list: &[&str]) -> Rules {
         Rules(list.iter().map(|s| s.parse().unwrap()).collect())
+    }
+
+    #[test]
+    fn endpoint_names_need_a_credential_and_are_named_one_by_one() {
+        assert!("llm.endpoint.internal@llm".parse::<Rule>().is_ok());
+        for bad in [
+            "llm.endpoint.internal",
+            "llm.endpoint.internal:8080",
+            "a.b.endpoint.internal",
+            "endpoint.internal@k",
+            "*.endpoint.internal",
+            "*.internal",
+            "*.b.endpoint.internal",
+        ] {
+            assert!(bad.parse::<Rule>().is_err(), "{bad}");
+        }
     }
 
     #[test]

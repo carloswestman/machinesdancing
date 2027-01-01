@@ -75,6 +75,9 @@ echo "== ansible_managed only in templates"
 echo "== the sudoers template"
 ansible-playbook -i localhost, tests/sudoers.yml
 ansible-playbook -i localhost, tests/webapp_config.yml
+echo "== barre's endpoints.toml: empty by default, and with endpoints"
+ansible-playbook -i localhost, tests/barre_endpoints.yml
+grep -q 'src: endpoints.toml.j2' roles/barre/tasks/main.yml
 echo "== the pool's forwarders: none with one host, a socket unit per remote host"
 ansible-playbook -i localhost, tests/forwarders.yml
 echo "== the pool's forwarders: units of an unlisted host are removed, once, the listed ones left alone"
