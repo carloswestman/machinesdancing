@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# test-ruby-release: checks images/rootfs/ruby-release against the format of
+# ruby-lang's index.txt (three rows per release, one per archive format, the
+# name without extension), without the network.
+
+set -euo pipefail
+
+repo=$(cd "$(dirname "$0")/.." && pwd)
+tab=$'\t'
+index="name${tab}url${tab}sha1${tab}sha256${tab}sha512
+ruby-3.2.2${tab}https://cache.ruby-lang.org/pub/ruby/3.2/ruby-3.2.2.tar.gz${tab}1111${tab}aaaa${tab}x
+ruby-3.2.2${tab}https://cache.ruby-lang.org/pub/ruby/3.2/ruby-3.2.2.tar.xz${tab}087af2${tab}4b352d0f7ec384e332e3e44cdbfdcd5ff2d594af3c8296b5636c710975149e23${tab}y
+ruby-3.2.2${tab}https://cache.ruby-lang.org/pub/ruby/3.2/ruby-3.2.2.zip${tab}2222${tab}bbbb${tab}z
+ruby-3.2.20${tab}https://cache.ruby-lang.org/pub/ruby/3.2/ruby-3.2.20.tar.xz${tab}3333${tab}cccc${tab}w"
+
+got=$("$repo/images/rootfs/ruby-release" 3.2.2 <<<"$index")
+want="https://cache.ruby-lang.org/pub/ruby/3.2/ruby-3.2.2.tar.xz 4b352d0f7ec384e332e3e44cdbfdcd5ff2d594af3c8296b5636c710975149e23"
+[[ $got == "$want" ]] || { echo "test-ruby-release: got '$got', want '$want'" >&2; exit 1; }
+[[ -z $("$repo/images/rootfs/ruby-release" 3.2.3 <<<"$index") ]] ||
+  { echo "test-ruby-release: a version not in the index was found" >&2; exit 1; }
+echo "test-ruby-release: ok"

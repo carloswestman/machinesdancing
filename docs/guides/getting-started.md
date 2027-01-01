@@ -190,6 +190,23 @@ by every instance on the host. Two more things: a large toolchain may need more 
 and each instance's `allow` must also list the package registry its builds use (`rubygems.org`,
 `pypi.org`, …), since the VMs reach the network only through the allow list.
 
+**A pinned Ruby.** Ubuntu's `ruby` is one version (and has no `bundle`), so a repo that pins Ruby
+exactly (`.ruby-version`, CI on the same version) can't run on it. Set the version in the host's vars:
+
+```yaml
+guest_image_ruby: "3.2.2"    # empty (the default): the image is as before
+```
+
+The build (`ROOTFS_RUBY`; `scripts/build-rootfs` reads `guest_image_ruby` from the inventory, as it
+does the packages) downloads that release's tarball from `cache.ruby-lang.org`, checks it against the
+sha256 in ruby-lang's published index, compiles it in the image into `/opt/ruby/<version>`, and
+links `ruby`, `gem`, `bundle`, `rake` … in `/usr/local/bin`, which comes before `/usr/bin` in the
+agents' `PATH`. Bundler is the one that Ruby ships, so `bundle install` and `bundle exec` work; the
+agent user owns `/opt/ruby/<version>`, so gems install without root. The build adds `make` and the
+`-dev` packages for OpenSSL, YAML, zlib and libffi, which native gems need too. The manifest lists
+`ruby <version> sha256:…`. Rebuild the image after changing it, as for the packages; the build host
+needs to reach `cache.ruby-lang.org`.
+
 ## Smoke test
 
 A check that the host works, before any GitHub or Claude is involved. From the machinesdancing
