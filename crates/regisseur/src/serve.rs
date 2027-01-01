@@ -4240,14 +4240,8 @@ impl Regisseur {
         }
         self.refreshed.insert(vm.clone(), self.clock.instant());
         self.start_runner(&vm).await?;
-        self.set(
-            t,
-            State::InFlight,
-            None,
-            None,
-            &format!("{role} in µVM {vm}"),
-        )
-        .await?;
+        self.set(t, State::InFlight, None, None, &format!("{role} started"))
+            .await?;
         self.follow_run(t).await;
         Ok(())
     }
