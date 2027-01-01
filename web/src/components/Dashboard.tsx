@@ -228,7 +228,7 @@ function Problems({ m }: { m: Metrics }) {
   const table = {
     head: ["problem", "reason", "ticket", "count", "day"],
     rows: [
-      ...(m.problems.list ?? []).map((p): Cell[] => [PROBLEM_LABEL[p.kind] ?? p.kind, { text: oneLine(p.reason), title: p.reason }, p.ticket ?? "not recorded", 1, p.day]),
+      ...[...(m.problems.list ?? [])].sort((a, b) => String(b.day).localeCompare(String(a.day))).map((p): Cell[] => [PROBLEM_LABEL[p.kind] ?? p.kind, { text: oneLine(p.reason), title: p.reason }, p.ticket ?? "not recorded", 1, p.day]),
     ],
   };
   return (

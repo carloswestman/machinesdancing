@@ -186,18 +186,13 @@ function Pane({ conv, ticket, live, choices, slots, queue, tickets, hosts, cap, 
           <aside aria-label="Facts" className="min-w-0 space-y-4">
             {ticket.reason && <p className="text-sm text-muted">{ticket.reason}</p>}
             <TicketText text={one.data?.ticket.text} />
-            <section aria-labelledby="timeline-h" className="space-y-2">
-              <h3 id="timeline-h" className="text-lg font-semibold">
-                Timeline
-              </h3>
-              {timeline.error && (
-                <Notice kind={timeline.error.available ? "refused" : "blocked"} title={`${timeline.error.tool ?? "timeline"} is ${timeline.error.available ? "failing" : "down"}`}>
-                  {timeline.error.message}. The rest of the page keeps working.
-                </Notice>
-              )}
-              {timeline.loading && !timeline.data && <p className="text-muted">Loading…</p>}
-              {events && <Timeline events={events} pullRequest={ticket.pull_request} finished={isFinished(ticket)} truncated={timeline.data?.truncated} />}
-            </section>
+            {timeline.error && (
+              <Notice kind={timeline.error.available ? "refused" : "blocked"} title={`${timeline.error.tool ?? "timeline"} is ${timeline.error.available ? "failing" : "down"}`}>
+                {timeline.error.message}. The rest of the page keeps working.
+              </Notice>
+            )}
+            {timeline.loading && !timeline.data && <p className="text-muted">Loading…</p>}
+            {events && <Timeline events={events} pullRequest={ticket.pull_request} finished={isFinished(ticket)} truncated={timeline.data?.truncated} />}
             <TicketAgents ticket={ticket} hosts={hosts} />
             {tickets && lead && <LeadDrafts drafts={leadProposed(tickets, ticket)} messages={all} rooms={rooms} />}
             {tickets && lead && (ticket.follows?.length ?? 0) > 0 && <LeadFollows ticket={ticket} tickets={tickets} />}
