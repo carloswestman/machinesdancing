@@ -30,15 +30,15 @@ export function NeedsYou({ needs, jump = jumpTo, dismiss }: { needs: Need[]; jum
   const [error, setError] = useState<ApiError>();
   if (needs.length === 0) return null;
   return (
-    <section aria-labelledby="conv-needs-h" className="space-y-1.5">
+    <section aria-labelledby="conv-needs-h" className="panel glow space-y-2 p-3" style={{ ["--glow" as string]: MEANING.question.glow }}>
       <h3 id="conv-needs-h" className="text-lg font-semibold">
         Needs you
       </h3>
-      <ul className="space-y-1">
+      <ul className="divide-y divide-line">
         {needs.map((n) => {
           const m = n.kind === "review" ? MEANING.review : MEANING.question;
           return (
-            <li key={n.id} data-kind={n.kind} className="panel glow flex w-full min-w-0 items-baseline gap-2 px-3 py-2 text-sm" style={{ ["--glow" as string]: m.glow }}>
+            <li key={n.id} data-kind={n.kind} className="flex w-full min-w-0 items-baseline gap-2 py-2 text-sm first:pt-0 last:pb-0">
               <button type="button" onClick={() => jump(n)} className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 text-left">
                 <span className={cn("shrink-0 font-semibold", m.text)}>
                   <span aria-hidden>{m.glyph} </span>

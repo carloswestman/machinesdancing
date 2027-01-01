@@ -153,7 +153,7 @@ export function Facts({ ticket, conv, needs, dismiss, timeline, hosts, lead, tic
       <TicketAgents ticket={ticket} hosts={hosts} />
       {ticket.reason && <p className="text-sm text-muted">{ticket.reason}</p>}
       <NeedsYou needs={needs} dismiss={dismiss} jump={jump} />
-      <p className="text-sm">
+      <p className="panel p-3 text-sm">
         <AppLink to={`/tickets/${encodeURIComponent(conv.id)}?read`}>Read the ticket</AppLink>
       </p>
       {timeline.error && (
