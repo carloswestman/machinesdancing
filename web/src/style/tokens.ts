@@ -39,6 +39,8 @@ export const leadTiles = [
 ] as const;
 /** The human's avatar: a circle with a person glyph. */
 export const humanAvatar = { glyph: "#9aa9bd", tile: "#25364d" } as const;
+/** The regisseur's mark: a muted chessboard, always the same. The tile's own fill is the dark square. */
+export const regisseurMark = { light: "#465163", dark: "#2c3443" } as const;
 /** The human's bubble, on the right: the only tinted bubble. */
 export const humanBubble = { fill: "#1e2f44", border: "#2f4868" } as const;
 

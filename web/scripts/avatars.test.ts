@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { build } from "vite";
 import { JSDOM } from "jsdom";
 import { avatarSpec } from "../src/avatar.ts";
-import { humanBubble, workerTile, leadTiles } from "../src/style/tokens.ts";
+import { regisseurMark, humanBubble, workerTile, leadTiles } from "../src/style/tokens.ts";
 
 const dom = new JSDOM("<!doctype html><body><div id=root></div></body>", { pretendToBeVisual: true });
 for (const k of ["window", "document", "navigator", "HTMLElement", "HTMLTextAreaElement", "HTMLInputElement", "KeyboardEvent", "MouseEvent", "location", "history", "Node", "MutationObserver", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame"]) {
@@ -72,7 +72,7 @@ const rgb = (hex: string) => {
 };
 const avatars = (root: ParentNode = document) => [...root.querySelectorAll<SVGElement>("svg[data-avatar]")];
 
-test("the thread: an avatar in its own column left of each agent bubble (26 px); none for the human's bubble or the system", () => {
+test("the thread: an avatar in its own column left of each agent bubble (26 px); none for the human's bubble; the system has the chessboard", () => {
   const un = m.mountChat([msg("1", "worker:a1b2c3d4"), msg("2", "lead:e5f6a7b8"), msg("3", "human", { to: "worker:a1b2c3d4", type: "note" }), msg("4", "system", { to: "human" })], world);
   const arts = [...document.querySelectorAll("article")];
   assert.equal(arts.length, 4);
@@ -90,7 +90,15 @@ test("the thread: an avatar in its own column left of each agent bubble (26 px);
   assert.equal(l[0].getAttribute("data-kind"), "messages");
   assert.ok(leadTiles.some((t) => t.tile === l[0].querySelector("rect")!.getAttribute("fill")), "a two-colour tile");
   assert.equal(h.length, 0, "the human's own bubble has none");
-  assert.equal(s.length, 0, "the system has none");
+  assert.equal(s.length, 1, "the system has the chessboard");
+  assert.equal(arts[3].previousElementSibling, s[0]);
+  assert.equal(s[0].getAttribute("data-avatar"), "system");
+  assert.equal(s[0].getAttribute("aria-label"), "system");
+  assert.equal(s[0].getAttribute("role"), "img");
+  assert.equal(s[0].getAttribute("viewBox"), "0 0 12 12");
+  assert.equal(s[0].getAttribute("width"), "26");
+  assert.equal(s[0].getAttribute("shape-rendering"), "crispEdges");
+  assert.ok(s[0].getAttribute("class")!.includes("h-5 w-5"));
   // An accessible name, and no legend or help text anywhere.
   assert.equal(w[0].getAttribute("aria-label"), "worker demo");
   assert.equal(l[0].getAttribute("aria-label"), "lead lead-demo");
@@ -185,5 +193,29 @@ test("a run ends at an event line, and at the system; the avatar is 20 px on a p
   const cls = avatars()[0].getAttribute("class")!;
   assert.ok(cls.includes("h-5 w-5") && cls.includes("md:h-[26px] md:w-[26px]"), cls);
   assert.ok(rows()[0].className.includes("gap-1.5") && rows()[0].className.includes("md:gap-2"));
+  un();
+});
+
+test("the system's chessboard: dark tile, eight light squares from the tokens, top-left light; once per run", () => {
+  const un = m.mountChat([msg("1", "system", { to: "human" }), msg("2", "system", { to: "human" }), msg("3", "worker:a1b2c3d4")], world);
+  const r = rows();
+  assert.equal(avatars().filter((a) => a.getAttribute("data-avatar") === "system").length, 1);
+  const svg = avatars(r[0])[0];
+  assert.equal(avatars(r[1]).length, 0);
+  assert.equal(r[1].firstElementChild!.tagName.toLowerCase(), "span", "the column stays empty");
+  const [tile, ...sq] = [...svg.querySelectorAll("rect")].filter((x) => !x.closest("clipPath"));
+  assert.equal(tile.getAttribute("fill"), regisseurMark.dark);
+  assert.equal(tile.getAttribute("rx"), String(12 * 0.22));
+  assert.equal(sq.length, 8);
+  assert.ok(sq.some((x) => x.getAttribute("x") === "0" && x.getAttribute("y") === "0"), "top-left is light");
+  assert.ok(sq.every((x) => x.parentElement!.getAttribute("fill") === regisseurMark.light && (+x.getAttribute("x")! / 3 + +x.getAttribute("y")! / 3) % 2 === 0));
+  assert.equal(svg.querySelectorAll("title, desc").length, 0);
+  un();
+});
+
+test("the members line never shows the chessboard", () => {
+  const room = { name: "ticket:demo", members: { system: { post: ["progress"] }, "worker:a1b2c3d4": {} } };
+  const un = m.mountMembers(room, world);
+  assert.equal(document.querySelectorAll("[data-avatar=system]").length, 0);
   un();
 });
