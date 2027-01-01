@@ -541,8 +541,9 @@ test("nothing-to-do reads in the conversation with its text, and its reason show
   const html = render("chat", { messages, ticket: "t1", types: { "nothing-to-do": { "x-headline": "text", properties: {} } } });
   assert.ok(html.includes("nothing to do") && html.includes("all 40 samples match"), html);
   assert.ok(!html.includes("&quot;text&quot;"));
-  const done = render("finished", [{ ticket: "q", state: "done", finished: "2026-12-01T07:21:00Z", reason: "nothing to do: all 40 samples match" }]);
+  const done = render("finished", [{ ticket: "q", state: "done", origin: "schedule:quality-check", finished: "2026-12-01T07:21:00Z", reason: "nothing to do: all 40 samples match" }]);
   assert.ok(done.includes("nothing to do: all 40 samples match"));
+  assert.match(done, /made by schedule(?:<!-- -->)?\s*<a[^>]*#schedule-quality-check/, "and which schedule made it");
   const tl = render("timeline", { events: [{ event: "schedule.ran", schedule: "quality-check", time: "2026-12-01T07:00:00Z", ticket: "q", at: "2026-12-01T07:00:01Z" }, { event: "nothing-to-do", ticket: "q", text: "all 40 samples match", at: "2026-12-01T07:20:00Z" }], now: Date.parse("2026-12-01T08:00:00Z") });
   assert.ok(tl.includes("made by schedule quality-check for 2026-12-01 07:00 UTC"), tl);
   assert.ok(tl.includes("nothing to do: all 40 samples match"));

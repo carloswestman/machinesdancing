@@ -122,12 +122,13 @@ export function FinishedRow({ t, lead, rooms }: { t: Ticket; lead?: boolean; roo
       <p className="truncate" title={t.title ?? undefined}>
         {t.title || "\u00a0"}
       </p>
-      {t.reason && t.reason.startsWith("nothing to do") && <p className="text-xs [overflow-wrap:anywhere]">{t.reason}</p>}
+      {scheduleOf(t) && t.reason && <p className="text-xs [overflow-wrap:anywhere]">{t.reason}</p>}
       <p className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs">
         <span className="font-mono">{t.pull_request ? <Link href={t.pull_request}>{prLabel(t.pull_request)}</Link> : "no pull request"}</span>
         <time dateTime={t.finished ?? undefined}>{utc(t.finished) || "finish time unknown"}</time>
         <span className="font-mono">{t.turns ? plural(t.turns, "turn") : "no turns"}</span>
         <span className="font-mono">{t.tokens ? plural(t.tokens, "token") : "no tokens"}</span>
+        {scheduleOf(t) && <span><MadeBy name={scheduleOf(t)!} /></span>}
       </p>
     </li>
   );
