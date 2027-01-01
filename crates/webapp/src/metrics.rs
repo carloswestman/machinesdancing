@@ -200,6 +200,7 @@ const TIMELINE: &[&str] = &[
     "not-ready",
     "review",
     "review.posted",
+    "ask.dismissed",
     "conflict",
     "branch.updated",
     "error",
@@ -285,7 +286,8 @@ pub struct State {
     rooms: BTreeMap<String, RoomLog>,
     /// The id of the latest accepted ready-for-review, by the pull request it names.
     ready: BTreeMap<String, String>,
-    /// The proposed reviews regisseur posted (`review.posted`), by the proposal's id.
+    /// The proposals no longer waiting, by id: the reviews regisseur posted (`review.posted`) and
+    /// what the human dismissed (`ask.dismissed`).
     posted: BTreeSet<String>,
     problems: Vec<Problem>,
     /// VMs with a turn started and not ended.
@@ -371,6 +373,11 @@ impl State {
         match s(e, "event") {
             Some("review.posted") => {
                 if let Some(p) = s(e, "proposal") {
+                    self.posted.insert(p.to_string());
+                }
+            }
+            Some("ask.dismissed") => {
+                if let Some(p) = s(e, "message") {
                     self.posted.insert(p.to_string());
                 }
             }

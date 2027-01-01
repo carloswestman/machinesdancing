@@ -41,7 +41,7 @@ const VERDICTS: Verdict[] = ["approve", "changes", "comment"];
  * The lead's proposed review: verdict, text, when and for which commit. With `posting.can`, **Post** (and **Edit**, then Post)
  * posts it on GitHub through regisseur; without it, the button that copies it and opens the pull request. Once posted, it says so.
  */
-export function ProposedReview({ review, hands = browser, id, from = "lead", posting }: { review: Review; hands?: Hands; id?: string; from?: string; posting?: Posting }) {
+export function ProposedReview({ review, hands = browser, id, from = "lead", posting, dismissed }: { review: Review; hands?: Hands; id?: string; from?: string; posting?: Posting; /** The human set it aside: it reads so in place of its buttons. */ dismissed?: boolean }) {
   const [said, setSaid] = useState<string>();
   const [editing, setEditing] = useState(false);
   const [verdict, setVerdict] = useState<Verdict>(review.verdict);
@@ -128,6 +128,10 @@ export function ProposedReview({ review, hands = browser, id, from = "lead", pos
             </>
           )}
         </p>
+      ) : dismissed ? (
+        <p role="status" className="text-sm text-muted">
+          dismissed
+        </p>
       ) : (
         <div className="flex flex-wrap items-center gap-3">
           {posting?.can ? (
@@ -181,7 +185,7 @@ export function ProposedReview({ review, hands = browser, id, from = "lead", pos
         </div>
       )}
       {error && <WriteError error={error} />}
-      {!posted && !posting?.can && <p className="text-xs text-muted">A proposal: nothing was posted on GitHub.</p>}
+      {!posted && !dismissed && !posting?.can && <p className="text-xs text-muted">A proposal: nothing was posted on GitHub.</p>}
     </section>
   );
 }

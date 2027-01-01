@@ -2456,8 +2456,12 @@ impl Regisseur {
                 Ok(()) => json!({"ok": true}),
                 Err(e) => json!({"ok": false, "error": e}),
             },
+            Some("dismiss") => match self.dismiss(req).await {
+                Ok(()) => json!({"ok": true}),
+                Err(e) => json!({"ok": false, "error": e}),
+            },
             _ => {
-                json!({"ok": false, "error": "ops: ls, show, stop, write, queue, discard, add-follower, remove-follower, post-review"})
+                json!({"ok": false, "error": "ops: ls, show, stop, write, queue, discard, add-follower, remove-follower, post-review, dismiss"})
             }
         }
     }
@@ -2587,6 +2591,63 @@ impl Regisseur {
         self.event(json!({
             "event": "review.posted", "ticket": id, "proposal": proposal, "verdict": verdict,
             "edited": edited, "via": "viewer", "by": "human", "review": url,
+        }));
+        Ok(())
+    }
+
+    /// `dismiss` `{ticket, message}`, from the web app: the human sets aside a proposal (a
+    /// `propose-review` in the ticket's room, or a `propose-ticket` its agent sent) without acting
+    /// on it. Recorded as `ask.dismissed`, so the proposal stops waiting. A question isn't
+    /// dismissed, it is answered; and no other message is an open proposal.
+    async fn dismiss(&mut self, req: &Value) -> Result<(), String> {
+        if req["via"].as_str() != Some("viewer") {
+            return Err("dismiss is for the viewer socket only".into());
+        }
+        let field = |k: &str| req[k].as_str().unwrap_or_default().to_string();
+        let (id, message) = (field("ticket"), field("message"));
+        if !matches!(self.tickets.get(&id), Some(Ok(_))) {
+            return Err(format!("no ticket {id}"));
+        }
+        let m = match self.home().message(&message).await {
+            Ok(Some(m)) => m,
+            Ok(None) => return Err(format!("no message {message} in mime's record")),
+            Err(e) => return Err(format!("reading mime's record: {e}")),
+        };
+        let ty = m["type"].as_str().unwrap_or_default();
+        if ty == "question" {
+            return Err(format!(
+                "{message} is a question: it is answered, not dismissed"
+            ));
+        }
+        if !matches!(ty, "propose-review" | "propose-ticket") || m["outcome"] != "accepted" {
+            return Err(format!("{message} isn't an open proposal"));
+        }
+        let of_ticket = if ty == "propose-review" {
+            m["to"].as_str() == Some(&format!("room:ticket:{id}"))
+        } else {
+            match self.record.ticket_of_message(&message) {
+                Ok(t) => t.as_deref() == Some(id.as_str()),
+                Err(e) => return Err(format!("reading regisseur's record: {e}")),
+            }
+        };
+        if !of_ticket {
+            return Err(format!("{message} isn't a proposal of {id}'s"));
+        }
+        match self.record.dismissed(&message) {
+            Ok(false) => {}
+            Ok(true) => return Err(format!("{message} is dismissed already")),
+            Err(e) => return Err(format!("reading regisseur's record: {e}")),
+        }
+        if ty == "propose-review" {
+            match self.record.posted(&message) {
+                Ok(None) => {}
+                Ok(Some(url)) => return Err(format!("already posted: {url}")),
+                Err(e) => return Err(format!("reading regisseur's record: {e}")),
+            }
+        }
+        self.event(json!({
+            "event": "ask.dismissed", "ticket": id, "message": message,
+            "via": "viewer", "by": "human",
         }));
         Ok(())
     }

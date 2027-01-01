@@ -127,7 +127,9 @@ The web app's copy-and-open button stays for instances that don't turn it on.
   worker role's own App, never regisseur's. "changes" and "comment" are sent; an approval, as any,
   is not.
 - The web app learns a proposal was posted from `review.posted`: the room's waiting ends
-  (`review_stands`), and the page shows "posted" with the verdict. Post is offered only on the
+  (`review_stands`), and the page shows "posted" with the verdict. A proposal the human
+  sets aside with Dismiss (regisseur's `dismiss`, recorded as `ask.dismissed`) stops waiting the
+  same way, and reads "dismissed" in place of its buttons. Post is offered only on the
   latest proposal for a pull request whose ticket is in `review`.
 - The instance's own review skill is not changed by this: it should say to give `commit` in
   `propose-review`; without it Post is refused with that reason and the copy button is the way.

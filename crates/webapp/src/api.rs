@@ -105,7 +105,8 @@ fn is_instance_route(segments: &[&str]) -> bool {
         | [
             "tickets",
             id,
-            "messages" | "events" | "queue" | "discard" | "follow" | "unfollow" | "post-review",
+            "messages" | "events" | "queue" | "discard" | "follow" | "unfollow" | "post-review"
+            | "dismiss",
         ] => valid_ticket(id),
         _ => false,
     }
@@ -164,6 +165,13 @@ async fn instance_route(
                 })
                 .await
             }
+            ["tickets", id, "dismiss"] if valid_ticket(id) => {
+                let id = id.to_string();
+                write(app, inst, headers, body, move |inst, b: DismissBody| {
+                    dismiss(inst, id, b)
+                })
+                .await
+            }
             _ => error_response(StatusCode::NOT_FOUND, "no such route"),
         };
     }
@@ -197,7 +205,7 @@ async fn instance_route(
         | [
             "tickets",
             _,
-            "queue" | "discard" | "follow" | "unfollow" | "post-review",
+            "queue" | "discard" | "follow" | "unfollow" | "post-review" | "dismiss",
         ] => {
             let mut r = error_response(StatusCode::METHOD_NOT_ALLOWED, "this is a POST");
             r.headers_mut()
@@ -489,18 +497,20 @@ pub fn room_waits(posts: &[Value], stands: impl Fn(&Value) -> bool) -> Option<Va
 /// (`tickets` is regisseur's list; None when it isn't known, which leaves the ticket's state
 /// out), and no ready-for-review for that PR came after the proposal (`ready` is the id of the
 /// latest one recorded), and it hasn't been posted (`posted`: regisseur recorded a `review.posted`
-/// for it). Other asks always stand.
+/// for it). `posted` also says a proposal of any kind was dismissed (`ask.dismissed`): it stops
+/// waiting. Other asks stand.
 pub fn review_stands(
     ask: &Value,
     tickets: Option<&[Value]>,
     ready: Option<&str>,
     posted: bool,
 ) -> bool {
-    if ask["type"] != "propose-review" {
-        return true;
-    }
+    // Posted (a review) or dismissed (any proposal): the human has acted on it.
     if posted {
         return false;
+    }
+    if ask["type"] != "propose-review" {
+        return true;
     }
     let Some(pr) = ask["pull_request"].as_str() else {
         return true;
@@ -909,6 +919,31 @@ async fn post_review(inst: &Instance, id: String, b: PostReviewBody) -> Resp {
             StatusCode::OK,
             &json!({"ticket": id, "proposal": b.proposal, "verdict": b.verdict}),
         ),
+        Err(Error::Refused(m)) => refusal(m, StatusCode::UNPROCESSABLE_ENTITY),
+        Err(e) => tool_error(&inst.regisseur, e),
+    }
+}
+
+/// The body of `dismiss`: the proposal to set aside.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DismissBody {
+    message: String,
+}
+
+/// `POST /api/tickets/:id/dismiss` `{message}`: regisseur's viewer op of the same name, which
+/// records `ask.dismissed` for a proposed review or ticket of this ticket's, and says why not
+/// for anything else (a question is answered, not dismissed).
+async fn dismiss(inst: &Instance, id: String, b: DismissBody) -> Resp {
+    if !sse::valid_id(&b.message) {
+        return error_response(StatusCode::BAD_REQUEST, "message isn't a message id");
+    }
+    match inst
+        .regisseur
+        .call(&json!({"op": "dismiss", "ticket": id, "message": b.message}))
+        .await
+    {
+        Ok(_) => json_response(StatusCode::OK, &json!({"ticket": id, "message": b.message})),
         Err(Error::Refused(m)) => refusal(m, StatusCode::UNPROCESSABLE_ENTITY),
         Err(e) => tool_error(&inst.regisseur, e),
     }

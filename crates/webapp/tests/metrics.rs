@@ -543,3 +543,38 @@ fn a_proposed_review_regisseur_posted_stops_waiting_in_the_rooms_summary() {
     ));
     assert!(waits(&s).is_none(), "posted: it no longer waits");
 }
+
+#[test]
+fn a_dismissed_proposal_stops_waiting_in_the_rooms_summary() {
+    let mut s = State::default();
+    let pr = "https://github.com/o/r/pull/7";
+    s.fold_mime(&json!({"id": "P1", "at": "2026-11-29T08:10:00Z", "from": "lead:v", "to": "room:ticket:lead",
+        "type": "propose-review", "outcome": "accepted", "body": {"pull_request": pr}}));
+    s.fold_mime(&json!({"id": "P2", "at": "2026-11-29T08:11:00Z", "from": "lead:v", "to": "room:ticket:lead",
+        "type": "propose-ticket", "outcome": "accepted", "body": {"id": "x"}}));
+    s.fold_mime(&json!({"id": "Q1", "at": "2026-11-29T08:12:00Z", "from": "lead:v", "to": "room:ticket:lead",
+        "type": "question", "outcome": "accepted", "body": {"text": "?"}}));
+    let tickets = [json!({"ticket": "w", "state": "review", "pull_request": pr})];
+    let waits = |s: &State| s.room_summary("ticket:lead", Some(&tickets)).1;
+    assert_eq!(waits(&s).unwrap()["message"], "P1");
+    s.fold_regisseur(&ev(
+        1,
+        "2026-11-29T08:20:00Z",
+        json!({"event": "ask.dismissed", "ticket": "lead", "message": "P1", "via": "viewer", "by": "human"}),
+    ));
+    assert_eq!(
+        waits(&s).unwrap()["message"],
+        "P2",
+        "the review no longer waits"
+    );
+    s.fold_regisseur(&ev(
+        2,
+        "2026-11-29T08:21:00Z",
+        json!({"event": "ask.dismissed", "ticket": "lead", "message": "P2", "via": "viewer", "by": "human"}),
+    ));
+    assert_eq!(
+        waits(&s).unwrap()["message"],
+        "Q1",
+        "nor the proposed ticket; the question stays"
+    );
+}

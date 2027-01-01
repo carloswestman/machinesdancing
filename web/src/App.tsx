@@ -5,10 +5,10 @@ import { useEffect, useMemo, useState } from "react";
 import { withRoomWaits } from "./rooms.ts";
 import * as api from "./api.ts";
 import { pagePath, setInstance } from "./instance.ts";
-import { useRoute, go, pageHref, redirectOf, replace, switchPath, withInstance, type Route } from "./route.ts";
+import { useRoute, useSearch, go, pageHref, redirectOf, replace, switchPath, withInstance, type Route } from "./route.ts";
 import { Picker } from "./components/Picker.tsx";
 import { Slots, TicketsPage } from "./components/Tickets.tsx";
-import { TicketPage } from "./components/TicketPage.tsx";
+import { ReadTicket, TicketPage } from "./components/TicketPage.tsx";
 import { MessagesPage } from "./components/Messages.tsx";
 import { hasLeadTab } from "./lead.ts";
 import { Health, LiveStatus } from "./components/LiveStatus.tsx";
@@ -70,7 +70,9 @@ function InstancePage({ name, names, route }: { name: string; names: string[]; r
   // A question in a ticket's room waits on the human as a direct one does (until regisseur says it).
   const list = useMemo(() => (fetched.data ? { ...fetched, data: { ...fetched.data, tickets: withRoomWaits(fetched.data.tickets, rooms.data, live.posted) } } : fetched), [fetched, rooms.data, live.posted]);
   // The Lead tab's address is the console's.
-  const moved = redirectOf(route, list.data?.tickets, rooms.data);
+  const search = useSearch();
+  const read = route.page === "ticket" && new URLSearchParams(search).has("read");
+  const moved = redirectOf(route, list.data?.tickets, rooms.data, read);
   useEffect(() => {
     if (moved) replace(pagePath(moved, name) + location.search);
   }, [moved, name]);
@@ -116,7 +118,7 @@ function InstancePage({ name, names, route }: { name: string; names: string[]; r
         </p>
       )}
       <nav aria-label="Pages" className="mb-5 flex gap-1 border-b border-line">
-        {([["/", "Graph", route.page === "home"], ["/messages", "Messages", route.page === "messages" || route.page === "lead"], ["/tickets", "Tickets", route.page === "tickets" || route.page === "ticket"], ["/dashboard", "Dashboard", route.page === "dashboard"], ["/instance", "Instance", route.page === "instance"]] as const).filter(([href]) => href !== "/messages" || hasLeadTab(list.data?.choices) || !!rooms.data?.length).map(([href, label, on]) => (
+        {([["/", "Graph", route.page === "home"], ["/messages", "Messages", route.page === "messages" || route.page === "lead" || read], ["/tickets", "Tickets", route.page === "tickets" || (route.page === "ticket" && !read)], ["/dashboard", "Dashboard", route.page === "dashboard"], ["/instance", "Instance", route.page === "instance"]] as const).filter(([href]) => href !== "/messages" || hasLeadTab(list.data?.choices) || !!rooms.data?.length).map(([href, label, on]) => (
           <a
             key={href}
             href={pageHref(href)}
@@ -133,7 +135,7 @@ function InstancePage({ name, names, route }: { name: string; names: string[]; r
         ))}
       </nav>
       <main>
-        {route.page === "ticket" ? (moved ? null : <TicketPage ticket={list.data?.tickets.find((t) => t.ticket === route.id)} list={list.data} loading={!list.data} />) : route.page === "dashboard" ? (
+        {route.page === "ticket" ? (moved ? null : read ? <ReadTicket ticket={list.data?.tickets.find((t) => t.ticket === route.id)} list={list.data} loading={!list.data} tick={live.ticks.regisseur} /> : <TicketPage ticket={list.data?.tickets.find((t) => t.ticket === route.id)} list={list.data} loading={!list.data} />) : route.page === "dashboard" ? (
           <div className="space-y-6">
             <Now list={list.data} />
             <OverTime />
