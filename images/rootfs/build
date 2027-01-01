@@ -45,6 +45,9 @@
 # manifest records what was installed. To move the pins on purpose, run `bump`.
 #   CLAUDE_CODE_VERSION  Claude Code release: a version number, or `stable`
 #                  for the newest stable
+#   OPENCODE_VERSION  OpenCode release (npm: opencode-linux-x64); another
+#                  version than the pinned one needs OPENCODE_SHA256 too, the
+#                  sha256 of its tarball, from a download you trust
 #   GH_VERSION     GitHub CLI release: a version number, or `latest`
 #   NODE_VERSION   Node.js release, with npm: a version number, or `lts`
 #   UBUNTU_SNAPSHOT  UTC timestamp (YYYYMMDDTHHMMSSZ) of the Ubuntu archive
@@ -65,9 +68,9 @@ suite=resolute
 out=${ROOTFS_OUT:-/var/lib/vms/images/rootfs}
 size=${ROOTFS_SIZE:-12G}
 # The pins, read without the environment's overrides, which win below.
-pins=$(env -i bash -c '. "$1" && printf "%s\n" "$CLAUDE_CODE_VERSION" "$GH_VERSION" "$NODE_VERSION" "$ZIG_VERSION" "$CHROMIUM_VERSION" "$CHROMIUM_SHA256" "$UBUNTU_SNAPSHOT"' _ "$(dirname "$0")/versions") ||
+pins=$(env -i bash -c '. "$1" && printf "%s\n" "$CLAUDE_CODE_VERSION" "$OPENCODE_VERSION" "$OPENCODE_SHA256" "$GH_VERSION" "$NODE_VERSION" "$ZIG_VERSION" "$CHROMIUM_VERSION" "$CHROMIUM_SHA256" "$UBUNTU_SNAPSHOT"' _ "$(dirname "$0")/versions") ||
   { echo "build: cannot read the pins in $(dirname "$0")/versions" >&2; exit 1; }
-{ read -r pin_claude; read -r pin_gh; read -r pin_node; read -r pin_zig
+{ read -r pin_claude; read -r pin_opencode; read -r pin_opencode_sha256; read -r pin_gh; read -r pin_node; read -r pin_zig
   read -r pin_chromium; read -r pin_chromium_sha256; read -r pin_snapshot; } <<<"$pins"
 snapshot=${UBUNTU_SNAPSHOT:-$pin_snapshot}
 if [[ ! $snapshot =~ ^[0-9]{8}T[0-9]{6}Z$ ]]; then
@@ -77,6 +80,13 @@ fi
 mirror=${ROOTFS_MIRROR:-https://snapshot.ubuntu.com/ubuntu/$snapshot}
 claude_version=${CLAUDE_CODE_VERSION:-$pin_claude}
 claude_releases=https://downloads.claude.ai/claude-code-releases
+# OpenCode: the sha256 pinned in `versions` goes with its version.
+opencode_version=${OPENCODE_VERSION:-$pin_opencode}
+opencode_sha256=${OPENCODE_SHA256:-}
+if [[ -z $opencode_sha256 && $opencode_version == "$pin_opencode" ]]; then
+  opencode_sha256=$pin_opencode_sha256
+fi
+opencode_registry=https://registry.npmjs.org
 gh_version=${GH_VERSION:-$pin_gh}
 gh_releases=https://github.com/cli/cli/releases
 rust_version=${RUST_VERSION:-}
@@ -169,6 +179,29 @@ claude_sum=$(curl -fsS "$claude_releases/$claude_version/manifest.json" |
 curl -fsS -o "$work/claude" "$claude_releases/$claude_version/linux-x64/claude"
 echo "$claude_sum  $work/claude" | sha256sum --check --quiet
 chmod 0755 "$work/claude"
+
+# OpenCode, the second agent program: the native binary in the npm package
+# opencode-linux-x64 (glibc). The tarball is checked against the pinned sha256
+# and against the registry's sha512 for the version, then only the binary is
+# kept, as /usr/local/bin/opencode. The provider package the adapter uses
+# (@ai-sdk/openai-compatible) is inside the binary, so nothing is installed
+# when a VM runs; it doesn't update itself (the adapter turns that off).
+if [[ ! $opencode_version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || ! $opencode_sha256 =~ ^[0-9a-f]{64}$ ]]; then
+  echo "build: OPENCODE_VERSION must be a version number, with its tarball's OPENCODE_SHA256" >&2
+  exit 1
+fi
+opencode_tgz=opencode-linux-x64-$opencode_version.tgz
+curl -fsS -o "$work/$opencode_tgz" "$opencode_registry/opencode-linux-x64/-/$opencode_tgz"
+echo "$opencode_sha256  $work/$opencode_tgz" | sha256sum --check --quiet
+opencode_integrity=$(curl -fsS "$opencode_registry/opencode-linux-x64/$opencode_version" |
+  python3 -c 'import json, sys; print(json.load(sys.stdin)["dist"]["integrity"])')
+[[ $opencode_integrity == sha512-* ]] ||
+  { echo "build: no sha512 integrity for opencode-linux-x64 $opencode_version" >&2; exit 1; }
+[[ $(openssl dgst -sha512 -binary "$work/$opencode_tgz" | base64 -w0) == "${opencode_integrity#sha512-}" ]] ||
+  { echo "build: $opencode_tgz doesn't match the registry's sha512" >&2; exit 1; }
+mkdir "$work/opencode-pkg"
+tar -C "$work/opencode-pkg" --strip-components=1 -xzf "$work/$opencode_tgz" package/bin/opencode
+install -m 0755 "$work/opencode-pkg/bin/opencode" "$work/opencode"
 
 # The GitHub CLI, from its release, checked against the release's checksums.
 # Installed in /usr/local/lib/gh; /usr/local/bin/gh (in the overlay) wraps it
@@ -274,6 +307,7 @@ mmdebstrap \
   --customize-hook="copy-in '$here/jete-agent' /usr/local/bin" \
   --customize-hook="copy-in '$here/mime' /usr/local/bin" \
   --customize-hook="copy-in '$work/claude' /usr/local/bin" \
+  --customize-hook="copy-in '$work/opencode' /usr/local/bin" \
   --customize-hook="copy-in '$work/gh' /usr/local/lib" \
   --customize-hook="copy-in '$work/rust' /tmp" \
   --customize-hook='for d in "$1"/tmp/rust/*/; do chroot "$1" bash "/tmp/rust/$(basename "$d")/install.sh" --prefix=/usr/local --without=rust-docs >/dev/null; done; rm -rf "$1/tmp/rust"' \
@@ -296,6 +330,7 @@ mmdebstrap \
 echo "jete-agent sha256:$(sha256sum "$here/jete-agent" | cut -d' ' -f1)" >> "$work/$name.manifest"
 echo "mime sha256:$(sha256sum "$here/mime" | cut -d' ' -f1)" >> "$work/$name.manifest"
 echo "claude-code $claude_version sha256:$claude_sum" >> "$work/$name.manifest"
+echo "opencode $opencode_version sha256:$opencode_sha256" >> "$work/$name.manifest"
 echo "gh $gh_version sha256:$gh_sum" >> "$work/$name.manifest"
 cat "$work/rust.manifest" >> "$work/$name.manifest"
 echo "node $node_version sha256:$node_sum" >> "$work/$name.manifest"

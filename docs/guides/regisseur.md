@@ -278,6 +278,49 @@ regisseur copies the tool skill and the role's skill folders into the directory 
 
 `regisseur check` reports as errors a skill named but missing, a `SKILL.md` without `name` and `description`, a `name` that isn't its folder's, and a name that isn't lowercase letters, digits and dashes. It warns when a role's skills total more than 1 MB, since they're copied at every spawn.
 
+## A role on a local model
+
+A role can run on a model a pool host serves instead of Claude: its harness is `opencode`, it names
+the model, and its rules name the model's endpoint, with no Anthropic name. The owner has declared the
+endpoint in barre (`barre_endpoints` in the Ansible inventory) and installed its key with
+`scripts/install-credential` ([held credentials](../design/local-models.md#2-a-credential-the-host-holds-built)).
+An example, with placeholders only:
+
+```toml
+[roles.worker-local]
+harness = "opencode"
+model = "MODEL-AS-THE-SERVER-NAMES-IT"
+github_app = "example-worker"
+delivers = "pull-request"
+allow = ["ENDPOINT.endpoint.internal@CREDENTIAL", "github.com@github-git", "api.github.com@github-api"]
+
+[[repos]]
+url = "https://github.com/OWNER/REPO"
+roles = ["worker", "worker-local"]
+
+# The same channels as a worker's, for the role: system -> worker-local (task, not-ready, review),
+# worker-local -> system (ready-for-review), worker-local -> human (question).
+```
+
+A ticket picks it with `role: worker-local`. What to know:
+
+- `model` is required when the harness's adapter uses `{model}` (`opencode` does) and refused when
+  it doesn't (`claude-code`): `regisseur check` says which. Its characters are letters, digits and
+  `. _ : / @ + -`.
+- The role's rules must name exactly one endpoint (`NAME.endpoint.internal@CREDENTIAL`): the adapter's
+  configuration file points at `https://NAME.endpoint.internal/v1`. The credential is the one the
+  owner installed; a host without it doesn't start the agent, with the reason on the ticket.
+- At spawn regisseur writes OpenCode's configuration in the VM
+  (`/home/agent/.config/opencode/opencode.json`, mode 0600): the provider, a placeholder key (barre
+  sets the real one), the model, and a limit of 60 model calls a turn. At spawn only, like skills: to
+  change the model, end the ticket's agent and start another.
+- OpenCode reads the role's skills from the same directory as Claude Code (`~/.claude/skills`).
+- `regisseur check` doesn't look the endpoint up on the host's barre (`barre endpoints` is readable
+  by root and the `barre` group only, and regisseur has no sudo line for it); an undeclared endpoint
+  shows up at spawn or in barre's log as a name that doesn't resolve.
+- Every host that runs such a role needs a guest image built with OpenCode in it: rebuild the image
+  (`scripts/build-rootfs`) after this change.
+
 ## A lead
 
 A role with `delivers = "messages"` is a lead: an agent the human talks with, that proposes tickets

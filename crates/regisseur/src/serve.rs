@@ -22,7 +22,7 @@ use crate::events::Record;
 use crate::github::{self, GitHub, Pull, Review};
 use crate::harness::Harness;
 use crate::host::{self, Host, Vms};
-use crate::instance::{Instance, github_repo};
+use crate::instance::{Instance, github_repo, role_endpoints};
 use crate::lifecycle::{self, Do, Seen, Updated};
 use crate::runner::{Control, Report, Runner};
 use crate::schedule;
@@ -4058,6 +4058,11 @@ impl Regisseur {
         };
         let r = &inst.roles[&role];
         let harness = Harness::get(&r.harness)?;
+        // The program's own configuration, read before a VM is started.
+        let files = harness.files_for(
+            r.model.as_deref(),
+            role_endpoints(r).first().map(String::as_str),
+        )?;
         let budget = r.budget.clone();
         let app = r.github_app.clone().unwrap();
         // The credentials the role needs were checked when the instance loaded.
@@ -4196,6 +4201,7 @@ impl Regisseur {
                     return Err(format!("preparing its clones: {}", out.stderr.trim()));
                 }
                 self.copy_skills(&vm, &harness.user, &skills).await?;
+                self.copy_files(&vm, &harness.user, &files).await?;
                 let body = json!({
                     "ticket": t.id, "title": t.title, "text": t.text,
                     "repos": clones, "workspace": workspace,
@@ -4219,6 +4225,7 @@ impl Regisseur {
                 return Err(format!("preparing its clone: {}", out.stderr.trim()));
             }
             self.copy_skills(&vm, &harness.user, &skills).await?;
+                self.copy_files(&vm, &harness.user, &files).await?;
             let body = json!({
                 "ticket": t.id, "title": t.title, "text": t.text, "repo": repo,
                 "branch": t.branch(), "workspace": workspace,
@@ -4279,6 +4286,41 @@ impl Regisseur {
         Ok(())
     }
 
+    /// Writes the harness's configuration files, as its user, at spawn.
+    async fn copy_files(
+        &self,
+        vm: &str,
+        user: &str,
+        files: &[(String, u32, String)],
+    ) -> Result<(), String> {
+        for (path, mode, content) in files {
+            let mode = format!("{mode:o}");
+            let argv: Vec<String> = [
+                "runuser",
+                "-u",
+                user,
+                "--",
+                "sh",
+                "-c",
+                crate::harness::WRITE_FILE,
+                "write",
+                path,
+                &mode,
+            ]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+            let out = self
+                .up(vm)?
+                .exec_with(vm, &argv, Some(content.as_bytes()))
+                .await?;
+            if out.code != Some(0) {
+                return Err(format!("writing {path}: {}", out.stderr.trim()));
+            }
+        }
+        Ok(())
+    }
+
     async fn start_runner(&mut self, vm: &str) -> Result<(), String> {
         let a = self.agents.get(vm).ok_or("no agent")?.clone();
         let inst = self.instance.as_ref().ok_or("no instance")?;
@@ -4288,6 +4330,7 @@ impl Regisseur {
             .ok_or_else(|| format!("no role {}", a.role))?;
         let harness = Harness::get(&a.harness)?;
         let budget = role.budget.clone();
+        let model = role.model.clone();
         let wait_after = inst.wait_after();
         let (repos, work) = (inst.repos_of(&a.role), inst.settings().work.clone());
         let preamble = crate::instructions::preamble(
@@ -4315,6 +4358,7 @@ impl Regisseur {
             author: (format!("{} (µVM {})", a.role, a.vm), email),
             agent: a,
             harness,
+            model,
             budget,
             preamble,
             wait_after,

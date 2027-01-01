@@ -94,6 +94,10 @@ pub struct Role {
     pub allow: Vec<String>,
     #[serde(default = "claude_code")]
     pub harness: String,
+    /// The model the harness runs, as the model server names it: for a
+    /// harness whose adapter takes one (`{model}`), and only for it.
+    #[serde(default)]
+    pub model: Option<String>,
     #[serde(default = "pull_request")]
     pub delivers: String,
     /// A Markdown file in the instance repo: what the role is for and how
@@ -263,6 +267,30 @@ pub const BUILT_IN_CREDENTIALS: [&str; 3] = ["claude", "github-git", "github-api
 /// The credential in an allow rule (`name[:ports]@credential`), if any.
 pub fn rule_credential(rule: &str) -> Option<&str> {
     rule.split_once('@').map(|(_, c)| c)
+}
+
+/// The model endpoints a role's rules name (`x.endpoint.internal@cred`):
+/// the reserved names, once each.
+pub fn role_endpoints(role: &Role) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for rule in &role.allow {
+        let name = rule.split_once('@').map_or(rule.as_str(), |(n, _)| n);
+        let name = name.split(':').next().unwrap_or_default();
+        if name.ends_with(crate::harness::ENDPOINT_SUFFIX) && !out.iter().any(|o| o == name) {
+            out.push(name.to_string());
+        }
+    }
+    out
+}
+
+/// Whether `model` is safe to put in a command and a JSON file: the
+/// characters a model server's names have.
+fn is_model_name(model: &str) -> bool {
+    !model.is_empty()
+        && model.len() <= 200
+        && model
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._:/@+-".contains(c))
 }
 
 /// The required fields of regisseur's own type `name`, from its schema, as
@@ -435,7 +463,33 @@ impl Instance {
                 ));
             }
             let mut needs: Vec<String> = match crate::harness::Harness::get(&role.harness) {
-                Ok(h) => h.credentials,
+                Ok(h) => {
+                    match (&role.model, h.takes_model()) {
+                        (None, true) => out.push(format!(
+                            "role {name}: harness {} runs a model: set model = \"...\"",
+                            role.harness
+                        )),
+                        (Some(_), false) => out.push(format!(
+                            "role {name}: harness {} takes no model: remove model",
+                            role.harness
+                        )),
+                        (Some(m), true) if !is_model_name(m) => out.push(format!(
+                            "role {name}: model {m:?} has characters a model name doesn't (letters, digits and . _ : / @ + -)"
+                        )),
+                        _ => {}
+                    }
+                    if h.takes_endpoint() {
+                        let n = role_endpoints(role).len();
+                        if n != 1 {
+                            out.push(format!(
+                                "role {name}: harness {} needs exactly one model endpoint in allow (x{}@credential), not {n}",
+                                role.harness,
+                                crate::harness::ENDPOINT_SUFFIX
+                            ));
+                        }
+                    }
+                    h.credentials
+                }
                 Err(e) => {
                     out.push(format!("role {name}: {e}"));
                     vec![]

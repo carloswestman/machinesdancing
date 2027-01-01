@@ -6,6 +6,11 @@ use regisseur::instance::Instance;
 use std::path::Path;
 
 fn write(dir: &Path, role: &str, allow: &str, types: &str) {
+    write_with(dir, role, allow, types, "");
+}
+
+/// `more` is more lines of the role (its harness, its model).
+fn write_with(dir: &Path, role: &str, allow: &str, types: &str, more: &str) {
     std::fs::create_dir_all(dir.join("mime")).unwrap();
     std::fs::write(dir.join("mime/q.json"), r#"{"type": "object"}"#).unwrap();
     std::fs::write(
@@ -16,6 +21,7 @@ name = "x"
 [roles.{role}]
 github_app = "a"
 allow = [{allow}]
+{more}
 [regisseur]
 work = "https://github.com/o/work"
 github_app = "r"
@@ -47,6 +53,60 @@ fn check(name: &str, role: &str, allow: &str, types: &str) -> (bool, String) {
     };
     let _ = std::fs::remove_dir_all(&dir);
     (r.is_ok(), out)
+}
+
+fn check_role(name: &str, allow: &str, more: &str) -> (bool, String) {
+    let dir = std::env::temp_dir().join(format!("regisseur-check-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    write_with(&dir, "worker", allow, "", more);
+    let r = Instance::load(&dir);
+    let out = match &r {
+        Ok(inst) => inst.warnings().join("\n"),
+        Err(e) => e.clone(),
+    };
+    let _ = std::fs::remove_dir_all(&dir);
+    (r.is_ok(), out)
+}
+
+const LOCAL: &str =
+    r#""x.endpoint.internal@llm", "github.com@github-git", "api.github.com@github-api""#;
+
+#[test]
+fn the_opencode_harness_needs_a_model_and_an_endpoint_and_claude_code_refuses_a_model() {
+    let (ok, t) = check_role(
+        "oc-ok",
+        LOCAL,
+        "harness = \"opencode\"\nmodel = \"qwen4-35b-a3b\"",
+    );
+    assert!(ok, "{t}");
+
+    let (ok, t) = check_role("oc-no-model", LOCAL, "harness = \"opencode\"");
+    assert!(!ok);
+    assert!(t.contains("role worker") && t.contains("set model"), "{t}");
+
+    // No Anthropic name is needed, and no endpoint is an error.
+    let (ok, t) = check_role(
+        "oc-no-endpoint",
+        r#""github.com@github-git", "api.github.com@github-api""#,
+        "harness = \"opencode\"\nmodel = \"m\"",
+    );
+    assert!(!ok);
+    assert!(t.contains("exactly one model endpoint"), "{t}");
+
+    let (ok, t) = check_role(
+        "oc-bad-model",
+        LOCAL,
+        "harness = \"opencode\"\nmodel = \"a\\\"b\"",
+    );
+    assert!(!ok);
+    assert!(t.contains("model"), "{t}");
+
+    // Claude Code takes no model; without one it is as before.
+    let (ok, t) = check_role("cc-model", ALL, "model = \"m\"");
+    assert!(!ok);
+    assert!(t.contains("takes no model"), "{t}");
+    let (ok, t) = check_role("cc-plain", ALL, "");
+    assert!(ok, "{t}");
 }
 
 const ALL: &str =

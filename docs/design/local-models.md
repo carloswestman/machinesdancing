@@ -166,7 +166,7 @@ key is the first that is neither: installed by the owner, the same for every VM 
   with agent-credentials' message, after the VM started and before the agent ran. After a regisseur restart the
   refresh gives the credentials again, as it does for the Claude token.
 
-### 3. The second harness
+### 3. The second harness (built)
 
 An adapter file, `harnesses/opencode.toml`, beside Claude Code's, and OpenCode in the guest image,
 pinned by version and checksum like Claude Code. The adapter format grows by what OpenCode needs and
@@ -184,7 +184,51 @@ The ticket starts by running OpenCode's non-interactive mode in a VM against the
 writing down what it prints, resumes, and stores (a parked VM keeps its disk, so a session stored
 there survives parking). The adapter follows from that.
 
-### 4. The role
+### What OpenCode does, and what differed (parts 3 and 4, built)
+
+Found by running OpenCode 1.19.6 (`opencode run`) against a stub OpenAI-compatible server (chat
+completions, streamed), with a config like the one below.
+
+- **A turn**: `opencode run --format json -m local/MODEL PROMPT`, in the agent's home; a resumed
+  one adds `-s SESSION`. `local` is the provider's name in the config.
+- **Output**: JSON lines on standard output, one event each: `step_start`, `text`, `tool_use`,
+  `step_finish` (one per model call) and, on a failure, `error`. Every line has `sessionID`
+  (`ses_…`). There's no final "result" event: the answer is the last `text` event's
+  `part.text`. Tokens are on each `step_finish` (`part.tokens`: `input`, `output`, `reasoning`,
+  `cache.write`, `cache.read`), so a turn's are summed over its steps; they're what the server's
+  `usage` said, and a step rereads the whole conversation, so its input grows with the turn.
+- **Failure**: an `error` event (`error.data.message`) and exit code 1. A server that can't be
+  reached was tried again for about a minute first. An untrusted certificate is an `error` too.
+- **Resume**: `-s SESSION`. Sessions are in `~/.local/share/opencode/opencode.db` (SQLite), so on
+  the VM's disk and kept through parking; the session is the project's, and the project is the
+  directory it ran in, so turns must run in the same directory (the runner's `cd`).
+- **Provider**: from `~/.config/opencode/opencode.json` (or `OPENCODE_CONFIG`): a provider with
+  `npm = "@ai-sdk/openai-compatible"` (bundled in the binary: it ran with the npm registry
+  unreachable), `options.baseURL`, `options.apiKey`, and its `models`. The key is sent as
+  `Authorization: Bearer` (barre replaces it). `OPENCODE_DISABLE_MODELS_FETCH=1` stops its fetch of
+  a model list from the internet (it failed and went on; the first run in a fresh home once hung
+  with it on), `OPENCODE_DISABLE_AUTOUPDATE=1` the update check.
+- **Trust in barre's CA**: `NODE_EXTRA_CA_CERTS` works (its binary is Bun): without it, "unable to
+  verify the first certificate"; with it, the request goes through over TLS to a private CA.
+- **Skills**: it reads Claude-style skills from `~/.claude/skills` (the skill's description
+  reached the model's request), so the adapter names the same directory as Claude Code's.
+- **A limit per turn**: `agent.build.steps` in the config (model calls a turn). After it, OpenCode
+  adds a "maximum steps reached" message telling the model to answer in text, and goes on asking. It
+  didn't stop a stub that kept calling tools (a real model follows the message); `turn_minutes`
+  remains the hard limit.
+- **Tools**: it allows everything the config does (`"permission": "allow"`); the VM is the
+  sandbox, as with Claude Code's `--dangerously-skip-permissions`.
+
+What differed from the plan above: the adapter's `output = "lines"` with `result_on`, `error_on` and
+`tokens_on` (an event whose pointer has a value), the files are `[[files]]` tables (`path`, `mode`,
+`content`), `{endpoint}` in a file is the role's one endpoint name, and the file is written with a
+`runuser -u agent -- sh -c` per file at spawn. `failed` is optional now (lines use `error_on`).
+The instance refuses `model` for a harness that doesn't use it, and a role whose adapter writes
+`{endpoint}` needs exactly one endpoint rule. **Not built:** `regisseur check` warning that the
+endpoint isn't declared on the home host's barre: `barre endpoints` reads `/etc/barre/endpoints.toml`
+(root, group `barre`), so asking needs a sudoers line and a new host call; left for later.
+
+### 4. The role (built)
 
 In the instance, a role like any other, with the harness, the model and the endpoint in its rules,
 and no Anthropic name:
