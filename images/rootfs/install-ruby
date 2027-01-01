@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# install-ruby: runs in the image while it is built (images/rootfs/build,
+# ROOTFS_RUBY): builds the Ruby release unpacked in /tmp/ruby-src into
+# /opt/ruby/<version> and links its commands ahead of the distribution's Ruby.
+# Usage: install-ruby VERSION
+set -euo pipefail
+
+version=$1
+prefix=/opt/ruby/$version
+
+cd /tmp/ruby-src
+# -std=gnu17: older Rubies' sources and bundled gems don't build under the
+# newer compilers' C23 default; rbconfig keeps it, so native gems build too.
+CC="gcc -std=gnu17" ./configure --prefix="$prefix" --disable-install-doc \
+  --disable-install-rdoc >/dev/null
+make -j"$(nproc)" >/dev/null
+make install >/dev/null
+
+# jete-agent's PATH has /usr/local/bin ahead of /usr/bin, so these win over the
+# distribution's Ruby. Login shells also get the whole bin directory (gems'
+# own executables land there).
+for b in ruby gem bundle bundler irb erb rake; do
+  [[ -x $prefix/bin/$b ]] && ln -s "$prefix/bin/$b" "/usr/local/bin/$b"
+done
+echo "export PATH=$prefix/bin:\$PATH" > /etc/profile.d/ruby-pinned.sh
+
+# The agent user installs gems (bundle install, gem install) into it: the VM is
+# its own, and nothing else uses this Ruby.
+chown -R agent:agent "$prefix"

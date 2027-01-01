@@ -35,6 +35,11 @@ guest_image_env: {}
 # Set it in the host's vars; rebuild after changing it (-e guest_image_rebuild=true).
 guest_image_packages: []
 
+# An exact Ruby version to build into the image (e.g. "3.2.2"), for repos that
+# pin Ruby: passed as ROOTFS_RUBY. Empty (the default) leaves the image's Ruby
+# as the packages give it. Rebuild after changing it.
+guest_image_ruby: ""
+
 # The image's symlink, as the build names it, and where the build runs.
 guest_image_link: ubuntu-26.04.ext4
 guest_images_build_dir: /var/tmp/machinesdancing-rootfs

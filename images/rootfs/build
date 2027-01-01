@@ -34,6 +34,17 @@
 #                  A large toolchain may need more than the default
 #                  ROOTFS_SIZE. scripts/build-rootfs reads it from the host's
 #                  guest_image_packages in the inventory.
+#   ROOTFS_RUBY    an exact Ruby version (e.g. 3.2.2) to build from ruby-lang's
+#                  release tarball into /opt/ruby/<version>, for repos that pin
+#                  Ruby exactly. Checked against the sha256 in
+#                  cache.ruby-lang.org/pub/ruby/index.txt. /usr/local/bin/ruby,
+#                  gem, bundle, ... link to it, ahead of the distribution's Ruby
+#                  (jete-agent's PATH has /usr/local/bin first); bundler is the
+#                  one the release bundles. Adds make and the -dev packages
+#                  it builds with and native gems need (openssl, yaml, zlib,
+#                  ffi). Empty (the default) adds nothing: the image is as
+#                  before. scripts/build-rootfs reads it from the host's
+#                  guest_image_ruby in the inventory.
 #   RUST_VERSION   Rust release to include, with the musl target (the build
 #                  stops without it; scripts/build-rootfs passes
 #                  rust-toolchain.toml's)
@@ -105,6 +116,14 @@ zig_version=${ZIG_VERSION:-$pin_zig}
 zig_index=https://ziglang.org/download/index.json
 barre_ca=${BARRE_CA:-/etc/barre/ca.crt}
 
+# A pinned Ruby: validated here too.
+ruby_version=${ROOTFS_RUBY:-}
+if [[ -n $ruby_version && ! $ruby_version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "build: ROOTFS_RUBY must be an exact version like 3.2.2, not '$ruby_version'" >&2
+  exit 1
+fi
+ruby_index=https://cache.ruby-lang.org/pub/ruby/index.txt
+
 # Extra packages: validated here, before anything is downloaded.
 extra_packages=()
 IFS=', ' read -r -a requested <<<"${ROOTFS_PACKAGES:-}"
@@ -129,6 +148,11 @@ chromium_packages=libasound2t64,libatk-bridge2.0-0t64,libatk1.0-0t64,libatspi2.0
 packages=systemd-sysv,udev,ca-certificates,curl,git,python3,gcc,libc6-dev,$chromium_packages
 if ((${#extra_packages[@]})); then
   packages+=,$(IFS=,; echo "${extra_packages[*]}")
+fi
+
+if [[ -n $ruby_version ]]; then
+  # To build Ruby and the native gems agents install.
+  packages+=,make,libssl-dev,libyaml-dev,zlib1g-dev,libffi-dev
 fi
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -296,6 +320,32 @@ echo "$zig_sum  $work/zig.tar.xz" | sha256sum --check --quiet
 mkdir "$work/zig"
 tar -C "$work/zig" --strip-components=1 -xJf "$work/zig.tar.xz"
 
+# A pinned Ruby, if asked for: built from the release tarball, because ruby-lang
+# publishes no binaries and Ubuntu has one Ruby. The tarball is checked against
+# the sha256 in ruby-lang's index of releases; the build itself runs in the
+# image (install-ruby, below), against the image's libraries.
+ruby_sum=
+if [[ -n $ruby_version ]]; then
+  ruby_info=$(curl -fsS "$ruby_index" |
+    awk -F'\t' -v n="ruby-$ruby_version.tar.xz" '$1 == n { print $2, $4 }')
+  read -r ruby_url ruby_sum <<<"$ruby_info"
+  [[ $ruby_url == https://cache.ruby-lang.org/pub/ruby/* && $ruby_sum =~ ^[0-9a-f]{64}$ ]] ||
+    { echo "build: no ruby-$ruby_version.tar.xz with a sha256 in $ruby_index" >&2; exit 1; }
+  curl -fsS -o "$work/ruby.tar.xz" "$ruby_url"
+  echo "$ruby_sum  $work/ruby.tar.xz" | sha256sum --check --quiet
+  mkdir "$work/ruby-src"
+  tar -C "$work/ruby-src" --strip-components=1 -xJf "$work/ruby.tar.xz"
+fi
+ruby_hooks=()
+if [[ -n $ruby_version ]]; then
+  ruby_hooks=(
+    --customize-hook="copy-in '$work/ruby-src' /tmp"
+    --customize-hook="copy-in '$here/install-ruby' /tmp"
+    --customize-hook="chroot \"\$1\" bash /tmp/install-ruby $ruby_version"
+    --customize-hook='rm -rf "$1/tmp/ruby-src" "$1/tmp/install-ruby"'
+  )
+fi
+
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 name=ubuntu-$version-$stamp
 
@@ -321,6 +371,7 @@ mmdebstrap \
   --customize-hook='chroot "$1" systemctl enable jete-agent.service' \
   --customize-hook='chroot "$1" useradd --create-home --shell /bin/bash agent' \
   --customize-hook='chroot "$1" passwd --lock root' \
+  "${ruby_hooks[@]}" \
   --customize-hook='rm -f "$1/etc/machine-id" && touch "$1/etc/machine-id"' \
   --customize-hook="chroot \"\$1\" dpkg-query -W -f='\${Package} \${Version}\n' > '$work/$name.manifest'" \
   "$suite" "$work/rootfs" \
@@ -336,6 +387,9 @@ cat "$work/rust.manifest" >> "$work/$name.manifest"
 echo "node $node_version sha256:$node_sum" >> "$work/$name.manifest"
 echo "chrome-headless-shell $chromium_version sha256:$chromium_sha256" >> "$work/$name.manifest"
 echo "zig $zig_version sha256:$zig_sum" >> "$work/$name.manifest"
+if [[ -n $ruby_version ]]; then
+  echo "ruby $ruby_version sha256:$ruby_sum" >> "$work/$name.manifest"
+fi
 for pkg in "${extra_packages[@]}"; do
   ver=$(awk -v p="$pkg" '$1 == p { print $2 }' "$work/$name.manifest")
   [[ -n $ver ]] || { echo "build: extra package $pkg is not in the image (a virtual package?); name a real one" >&2; exit 1; }
