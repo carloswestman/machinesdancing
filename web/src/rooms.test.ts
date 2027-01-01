@@ -17,14 +17,15 @@ test("a room's posts and the system's direct messages are merged in time order",
     // Not the system's: the room has these now.
     m("01X", "worker:vm1", "human", "question"),
     m("01Y", "human", "worker:vm1", "note"),
+    m("01P", "worker:vm1", "system", "propose-ticket"),
   ];
   const all = roomConversation(posts, direct);
   assert.deepEqual(
     all.map((x) => x.id),
-    ["01A", "01B", "01C", "01D", "01E"],
+    ["01A", "01B", "01C", "01D", "01E", "01P"],
   );
   // Seen twice (a fetch and the stream): once.
-  assert.equal(roomConversation([...posts, posts[0]!], direct).length, 5);
+  assert.equal(roomConversation([...posts, posts[0]!], direct).length, 6);
 });
 
 test("the box offers only the types the human may post in the room", () => {
