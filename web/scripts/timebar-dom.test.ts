@@ -67,7 +67,7 @@ test("the header pill: live is a status, not live is a button that goes live, re
   un();
 });
 
-test("the time bar: Space plays and pauses; arrows, Home and End do nothing; no live button or help text", () => {
+test("the time bar: Space plays and pauses; arrows, Home and End do nothing; no help text", () => {
   const calls: string[] = [];
   const wall = Date.now();
   const mk = (playing: boolean) => ({
@@ -90,7 +90,6 @@ test("the time bar: Space plays and pauses; arrows, Home and End do nothing; no 
   assert.ok(bar.getAttribute("aria-valuetext"), "still says where it is");
   const text = document.body.textContent ?? "";
   assert.ok(!/Not live|Click or drag|Drag the bar/.test(text));
-  assert.ok(![...document.querySelectorAll("button")].some((b) => /live/i.test(b.textContent ?? "")));
   un();
   calls.length = 0;
   un = m.mountBar("bar", { time: mk(true) });
@@ -107,5 +106,53 @@ test("the time bar: Space plays and pauses; arrows, Home and End do nothing; no 
   assert.match(speed.textContent ?? "", /^1×/, "live runs in real time");
   assert.equal(speed.disabled, true);
   assert.ok(document.body.textContent?.includes("◷"), "the time is shown live too");
+  un();
+});
+
+const mkTime = (live: boolean, playing: boolean, calls: string[]) => ({
+  state: { live, at: Date.now() - 3600_000, playing, speed: 60, busy: false, view: {} },
+  marks: [],
+  seek: (...a: unknown[]) => calls.push(`seek ${a.slice(1)}`),
+  scrub: () => calls.push("scrub"),
+  play: () => calls.push("play"),
+  pause: () => calls.push("pause"),
+  setSpeed: () => calls.push("speed"),
+  goLive: () => calls.push("live"),
+  setView: () => calls.push("view"),
+});
+
+const click = (bar: HTMLElement, x: number) => {
+  const el = bar as HTMLElement & { setPointerCapture?: () => void };
+  el.setPointerCapture = () => {};
+  el.getBoundingClientRect = () => ({ left: 0, top: 0, right: 1000, bottom: 48, width: 1000, height: 48, x: 0, y: 0, toJSON() {} });
+  const ev = (type: string) => new win.MouseEvent(type, { clientX: x, button: 0, bubbles: true, cancelable: true });
+  m.act(() => void bar.dispatchEvent(ev("pointerdown")));
+  m.act(() => void bar.dispatchEvent(ev("pointerup")));
+};
+
+test("a click on the bar seeks paused (or keeps playing if it was playing)", () => {
+  const calls: string[] = [];
+  let un = m.mountBar("bar", { time: mkTime(false, false, calls) });
+  click(q('[role="slider"]'), 300);
+  assert.deepEqual(calls, ["seek false"]);
+  un();
+  calls.length = 0;
+  un = m.mountBar("bar", { time: mkTime(false, true, calls) });
+  click(q('[role="slider"]'), 300);
+  assert.deepEqual(calls, ["seek true"]);
+  un();
+});
+
+test("the Go live button sits right after Play, goes live in a replay and is disabled live", () => {
+  const calls: string[] = [];
+  let un = m.mountBar("bar", { time: mkTime(false, false, calls) });
+  const btn = q<HTMLButtonElement>('button[aria-label="Go live"]');
+  assert.equal(btn.disabled, false);
+  assert.equal(btn.previousElementSibling?.getAttribute("aria-label"), "Play");
+  m.act(() => void btn.click());
+  assert.deepEqual(calls, ["live"]);
+  un();
+  un = m.mountBar("bar", { time: mkTime(true, false, calls) });
+  assert.equal(q<HTMLButtonElement>('button[aria-label="Go live"]').disabled, true);
   un();
 });

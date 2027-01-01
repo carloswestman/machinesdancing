@@ -149,8 +149,9 @@ export function momentParts(at: string | number, now: number): { text: string; c
   const t = typeof at === "number" ? at : Date.parse(at);
   if (Number.isNaN(t)) return { text: "", clock: false };
   const ms = now - t;
-  if (ms < 60_000) return { text: "just now", clock: false };
-  if (ms < 3_600_000) return { text: `${Math.floor(ms / 60_000)} min ago`, clock: false };
+  // A time to come (a schedule's next run) is always read as a clock time.
+  if (ms >= -5_000 && ms < 60_000) return { text: "just now", clock: false };
+  if (ms >= 60_000 && ms < 3_600_000) return { text: `${Math.floor(ms / 60_000)} min ago`, clock: false };
   const d = new Date(t).toISOString();
   const hm = d.slice(11, 16);
   if (d.slice(0, 10) === new Date(now).toISOString().slice(0, 10)) return { text: hm, clock: true };
@@ -209,6 +210,12 @@ export function sortTickets(list: Ticket[]): Ticket[] {
 export function proposedBy(t: Ticket): { by: string; on?: string } | undefined {
   if (!t.origin) return undefined;
   return { by: t.origin, ...(t.origin_ticket ? { on: t.origin_ticket } : {}) };
+}
+
+/** The schedule that made a ticket (`origin: schedule:<name>`), if one did. */
+export function scheduleOf(t: Pick<Ticket, "origin">): string | undefined {
+  const m = /^schedule:(.+)$/.exec(t.origin ?? "");
+  return m ? m[1] : undefined;
 }
 
 export function isDraft(t: Ticket): boolean {
@@ -660,6 +667,12 @@ export function timelineRow(e: TicketEvent, index = 0, now: number = Date.now())
       return row("plain", "discarded", str(e.why));
     case "ticket.invalid":
       return row("fault", "ticket can't be read", str(e.error));
+    case "schedule.ran": {
+      const time = fullTime(str(e.time) ?? "");
+      return row("plain", `made by schedule ${str(e.schedule) ?? "?"}${time ? ` for ${time.slice(0, 16)} UTC` : ""}`);
+    }
+    case "nothing-to-do":
+      return row("plain", `nothing to do${str(e.text) ? `: ${str(e.text)}` : ""}`);
     case "ticket.waiting-for-host":
       return row("plain", "waiting for a slot", str(e.reason));
     default:

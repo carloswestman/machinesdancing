@@ -22,6 +22,19 @@ export interface RoleInfo {
   /** The role's file in the instance repo; none for the lifecycle's default. */
   instructions_file: string | null;
 }
+/** A schedule as regisseur's `instance` op says it (docs/design/schedules.md). */
+export interface ScheduleInfo {
+  name: string;
+  cron: string;
+  tz: string;
+  /** The state the runs are made in. */
+  state: string;
+  followed_by: string | null;
+  /** The next run, RFC 3339; none when the cron has none. */
+  next: string | null;
+  last?: string | null;
+  last_ticket?: string | null;
+}
 export interface InstanceInfo {
   name: string;
   /** The instance repo's URL. */
@@ -42,6 +55,8 @@ export interface InstanceInfo {
   /** The schema of each type a channel carries, as the text of its file. */
   schemas: Record<string, string>;
   warnings: string[];
+  /** Absent from an older regisseur, and when the instance has none. */
+  schedules?: ScheduleInfo[];
 }
 
 const GITHUB = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?\/?$/;
@@ -115,4 +130,27 @@ export function refusalsFor(allow: AllowRule[], refused: Map<string, number> | u
   }
   also.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   return { by, also };
+}
+
+const DAYS = ["Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"];
+const num = (s: string, max: number, min = 0): number | undefined => (/^\d{1,2}$/.test(s) && Number(s) >= min && Number(s) <= max ? Number(s) : undefined);
+
+/** A schedule's time in words where the cron is simple ("weekdays at 07:00 UTC"); else the cron as written, with the zone. */
+export function cronWords(cron: string, tz: string): string {
+  const written = `${cron.trim()} (${tz})`;
+  const f = cron.trim().split(/\s+/);
+  if (f.length !== 5) return written;
+  const [mi, h, dom, mon, dow] = f;
+  const minute = num(mi, 59);
+  const hour = num(h, 23);
+  if (minute === undefined || hour === undefined || mon !== "*") return written;
+  const at = `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")} ${tz}`;
+  if (dom === "*" && dow === "*") return `every day at ${at}`;
+  if (dom === "*" && /^(1-5|MON-FRI)$/i.test(dow)) return `weekdays at ${at}`;
+  if (dom === "*" && /^(0,6|6,0|6-7|SAT,SUN)$/i.test(dow)) return `weekends at ${at}`;
+  const d = dom === "*" ? num(dow, 7) : undefined;
+  if (d !== undefined) return `${DAYS[d % 7]} at ${at}`;
+  const n = dow === "*" ? num(dom, 31, 1) : undefined;
+  if (n !== undefined) return `day ${n} of each month at ${at}`;
+  return written;
 }

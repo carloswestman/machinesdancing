@@ -1,11 +1,11 @@
 import { useState } from "react";
-import { isDraft, proposedBy, taskUrl, type Ticket, type TicketList } from "../model.ts";
+import { isDraft, proposedBy, scheduleOf, taskUrl, type Ticket, type TicketList } from "../model.ts";
 import { queuePlace } from "../board.ts";
 import { Markdown } from "../markdown.tsx";
 import * as write from "../write.ts";
 import { go, pageHref, replace } from "../route.ts";
 import { StopButton } from "./Actions.tsx";
-import { DraftActions, WaitReason } from "./Tickets.tsx";
+import { DraftActions, MadeBy, WaitReason } from "./Tickets.tsx";
 import { TicketForm, keptFields } from "./NewTicket.tsx";
 
 function AppLink({ to, children, className }: { to: string; children: React.ReactNode; className?: string }) {
@@ -72,7 +72,11 @@ export function TicketPage({ ticket, list, loading }: { ticket?: Ticket; list?: 
         </p>
         <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted" aria-label="Facts">
           {ticket.repo && <span>repo <span className="font-mono">{ticket.repo}</span></span>}
-          {by && (
+          {by && scheduleOf(ticket) ? (
+            <span>
+              <MadeBy name={scheduleOf(ticket)!} />
+            </span>
+          ) : by && (
             <span>
               proposed by <span className="font-mono">{by.by}</span>
               {by.on && (

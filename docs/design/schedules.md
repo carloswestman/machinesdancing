@@ -15,6 +15,8 @@ that instance's template, not here.
 
 ## In the instance
 
+*As built in S1. S3 moves schedules to the work repo, beside the tickets ([below](#schedules-you-read-and-edit-s3)); the fields stay the same.*
+
 A schedule is configuration, reviewed like the rest of the instance. In `instance.toml`:
 
 ```toml
@@ -99,6 +101,69 @@ skipped or fails wait for the need too.
 - A `nothing-to-do` reads in the conversation like the other system messages, and the finished
   ticket shows its reason on the board.
 
+## Schedules you read and edit (S3)
+
+S1 put schedules in `instance.toml`: configuration, changed only by a reviewed pull request, and
+shown read-only on the Instance tab. In use, a schedule is a ticket on repeat, and the human should
+read, change, pause and add one where tickets are, as easily as a ticket. So S3 moves them.
+
+### Where they live: the work repo, beside the tickets
+
+A schedule is a file, `schedules/<name>.md` in the work repo: the ticket template as the body, and
+its timing in the front matter.
+
+```markdown
+---
+title: "Quality check {date}"
+role: worker
+repo: owner/repo
+cron: "0 7 * * 1-5"
+tz: UTC
+state: queued
+followed_by: lead
+paused: false
+---
+What to check, what counts as a failure, what to fix, and when there's nothing to do.
+```
+
+- **Written as tickets are.** The web app writes it through regisseur's viewer socket
+  (`write-schedule`, `pause-schedule`, `resume-schedule`, `delete-schedule`, all viewer-only), and
+  regisseur commits it with its App. An edit on GitHub works too, as for tickets. An agent can't
+  write a schedule; a lead proposing one waits for a need.
+- **Checked on write** with the same rules `regisseur check` applies today: cron, zone, state,
+  `followed_by`, the template's fields. A file that doesn't parse (edited by hand) is shown with its
+  error and makes no runs, as a broken ticket is.
+- **`instance.toml`'s `[[schedules]]` goes.** No instance uses it yet; `regisseur check` warns if one
+  is there, pointing to the work repo.
+
+Why this is safe to change live: a schedule makes tickets, and the human already writes tickets live
+that start agents. A schedule does nothing a ticket doesn't; only the human's viewer socket changes
+one, and every change is a commit in the work repo's history.
+
+### What an edit means
+
+- **A new schedule, or one resumed, starts from now:** no past time runs, as in S1.
+- **A changed cron or zone** also starts from now, so an edit never triggers an immediate run for a
+  time that passed under the new timing.
+- **A changed template** takes effect at the next run; runs already made keep their text.
+- **Paused** makes no runs and records no skips. **Deleted** stops it; the tickets it made stay.
+- A schedule's id is its name: renaming is deleting one and adding another.
+
+### In the web app: a section of Tickets
+
+- **The board** gets a **Recurring** section: one row per schedule with its name, when in words
+  ("weekdays at 07:00 UTC"), the next run, and a chip for paused; and **New schedule** beside
+  **New ticket**. The Instance tab's read-only cards go: one place for schedules.
+- **A schedule's page** (`/tickets/schedules/<name>`) is a document, as a draft ticket's is: the
+  title, a line of facts (when, zone, state runs are made in, followed by, next run, paused), the
+  actions (**Edit**, **Pause** or **Resume**, **Delete**), the template rendered, and **its runs**,
+  newest first: each run's ticket with its state and, for a finished one, its reason ("nothing to
+  do: …", merged, cancelled).
+- **Edit** turns the page into the ticket form, with the schedule's fields added: cron (with the
+  "when" in words beside it as it's typed), zone, state, followed by. **New schedule** opens the same
+  form empty.
+- A run's ticket keeps "made by schedule <name>", now linking to the schedule's page.
+
 ## What it isn't
 
 - **Not a workflow engine.** No steps, branches or dependencies between runs; a run is one ticket.
@@ -113,8 +178,9 @@ skipped or fails wait for the need too.
 | | Goal | Done when |
 |---|---|---|
 | S1 | Schedules in regisseur (**built**, see below) | `[[schedules]]` loaded and checked; a run followed by the running lead of `followed_by`'s role, and unfollowed when none runs; a run written at its time with its id, `origin` and `state`; a second pass makes nothing; a run skipped while one is open; after downtime only the latest missed run; `schedule.ran` and `schedule.skipped` recorded; `nothing-to-do` ends a scheduled ticket and is refused on another. All driven by the test clock. |
-| S2 | The web app | The Instance tab lists the schedules with next and last runs; a scheduled ticket says which schedule made it; `nothing-to-do` in the conversation. |
-| S3 | First real schedule | One instance runs a daily schedule for a week: runs made on time, none doubled, one skipped while its pull request was in review, and at least one `nothing-to-do`. |
+| S2 | The web app (**built**, see below) | The Instance tab lists the schedules with next and last runs; a scheduled ticket says which schedule made it; `nothing-to-do` in the conversation. |
+| S3 | Schedules you read and edit | Schedules in the work repo, written and checked through the viewer ops; the Recurring section and the schedule's page, with Edit, Pause, Resume, Delete and New schedule; an edit starts from now; `[[schedules]]` in `instance.toml` warned about. |
+| S4 | First real schedule | One instance runs a daily schedule for a week: runs made on time, none doubled, one skipped while its pull request was in review, and at least one `nothing-to-do`. |
 
 ### What S1 built, and what differed
 
@@ -153,11 +219,21 @@ S1 is in `crates/regisseur` (`schedule.rs`, and `schedules_pass` in `serve.rs`).
 - **The `instance` op** answers with `schedules`: each with `next` and, from what's kept, `last`
   and `last_ticket`. `regisseur check` prints each with its next run.
 
+### What S2 built, and what differed
+
+S2 is in `web/` (`InstanceConfig.tsx`, `instanceView.ts`, `Tickets.tsx`, `TicketPage.tsx`, `Messages.tsx`, `model.ts`). The webapp crate needed no change: it passes the `instance` op through, `schedules` included.
+
+- **Schedules section** on the Instance tab, only when there are any: a card per schedule, in the roles' look (when, state, followed by, next run, last run with its ticket). The cron is in words for a daily time, weekdays, weekends, one weekday or one day of the month; anything else is shown as written with the zone.
+- **"made by schedule <name>"** replaces the raw origin on drafts, in the board's running rows, on the ticket page and in the conversation's facts line (the conversation had no "proposed by" before). It links to `/instance#schedule-<name>`, which scrolls to the card.
+- **`nothing-to-do`** is the worker's message to system, shown as a message with its text as headline (from the type's schema). The thread leaves out the event of the same name, as it does for `not-ready`; the timeline has it ("nothing to do: <text>"). The Finished list shows the ticket's reason when it starts with "nothing to do".
+- **`schedule.ran`** is worded in the ticket's timeline, if its events include it.
+- **`schedule.skipped` is not shown.** The Instance tab doesn't read regisseur's events (only barre's egress counts), so showing skips there would need a new read. Left out; a ticket could add it.
+
 ## Open questions
 
 1. **Pausing.** Today a schedule is turned off by removing it from the instance. A pause in the web
    app waits until a schedule needs turning off faster than a pull request.
 2. **Noise.** If a daily check opens many small pull requests, a run could instead gather a week's
-   findings. Decided by what S3 shows.
+   findings. Decided by what S4 shows.
 3. **No lead running.** If runs go unwatched because no lead is up, a schedule could start one
-   (a lead ticket) for the run. Waits for S3 to show it's needed.
+   (a lead ticket) for the run. Waits for S4 to show it's needed.

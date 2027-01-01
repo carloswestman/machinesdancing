@@ -353,7 +353,9 @@ its name, so nothing of one is on the screen when the other is.
    commit (linked to its tree on GitHub, when the instance repo is a GitHub one), when it loaded, and
    its warnings; a card per role (its App and what it delivers, repos with read or write, the allow
    list with each rule's credential by name, budget, parking, drafts, skills, and the instructions,
-   closed, as text); channels (from, to, types); and the instance-wide `max_agents`, work repo and
+   closed, as text); a **Schedules** section when the instance has any (a card per schedule: its time,
+   in words where the cron is simple and else as written with the zone, the state its runs are made
+   in, who follows, the next run, and the last run with a link to its ticket); channels (from, to, types); and the instance-wide `max_agents`, work repo and
    rules. A "view on GitHub" link for `instance.toml` and each role's file at the running commit.
    Beside an allowed name, what barre refused the role's VMs in the last 24 hours ("refused 12 in
    24h"), and "also refused" for names not on the list: from the egress counts, one request. A count
@@ -824,8 +826,10 @@ old code.
   and for links) and a page opened with `?replay=` has no bar. The bar covers the last 24 hours, or
   one UTC day picked (the date field has no lower bound: the page doesn't know how far the records
   go, so a day with nothing recorded says so). Its right end is **Live**: the default, always 1×, with
-  no speed control. A click or a drag anywhere left of it goes to that moment and plays from there;
-  play, pause and the speed (1×, 10×, 60×, 600×) and **Go live** show only when not live; playback
+  no speed control. A click or a drag anywhere left of it goes to that moment and lands **paused** (the human presses
+  Play; a bar that was already playing keeps playing from the new moment), as does picking a day;
+  play, pause, the speed (1×, 10×, 60×, 600×) and a **Go live** button (▶|, beside Play, disabled when live) sit in
+  the controls row, which keeps its height live or not; playback
   that catches up with now goes live by itself. Keyboard: arrows step a minute (Shift ten), Page
   Up/Down an hour, Home the start, End live. The moment watched is on the bar and in a banner, in
   UTC, and the page says it isn't live. Playback runs in proportion to time: nothing is skipped, a
@@ -1065,3 +1069,12 @@ view, the graph, Motion and Recharts.
    must be reachable (a question waiting, a refusal) stays in the DOM beside the canvas.
 10. **Visual assets.** Which fonts and textures, and that each is open-licensed and embeddable;
     checked with the libraries at W1.
+
+## Schedules in the app (S2)
+
+A ticket a schedule made (`origin: schedule:<name>`) says "made by schedule <name>" where a proposed
+ticket says "proposed by": on the board (drafts and running rows), on the ticket page, and under the
+conversation's title. The name links to its card on the Instance tab. Its timeline words
+`schedule.ran` ("made by schedule <name> for <time>") and `nothing-to-do` ("nothing to do: <text>"); the
+conversation shows the worker's `nothing-to-do` as a message with its text as the headline, and the
+finished ticket's reason shows on the board's Finished list. See `docs/design/schedules.md`.
