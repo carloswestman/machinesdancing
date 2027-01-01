@@ -247,7 +247,8 @@ is a lead the human attaches to such a ticket, after the fact.
   effect there.
 - **The news.** `notify-proposer` also tells each running follower what became of the ticket
   (queued, in review with its pull request, done, blocked, cancelled), so a following lead reviews it
-  when it reaches review, as it would its own.
+  when it reaches review, as it would its own. A lead attached to a ticket already in review (or
+  blocked) is told at once, once, as if it had been there (recorded `proposer.notified`, `why: "attached"`).
 - **The contract.** A role that may be a follower (a `messages` role named by a template's
   `follower` member) is told, as the proposer is: "You read room:ticket:ID of each ticket you
   follow, while it runs: you can't post there."

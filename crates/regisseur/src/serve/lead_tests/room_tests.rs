@@ -538,3 +538,60 @@ async fn a_leads_listing_says_which_tickets_it_follows() {
     assert_eq!(row("lead-1")["follows"], json!(["w-1"]));
     assert!(row("lead-1")["followers"].is_null());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lead_attached_late_is_told_where_the_ticket_stands() {
+    let mut lab = Lab::with("follow-catch-up", 60, true, &with_follower(), 3).await;
+    let lead = lab.lead("lead-1").await;
+    lab.r.hosts[0].vms.running.insert(lead.clone());
+    let pr = "https://github.com/o/r/pull/7";
+    let url = |id: &str| format!("https://github.com/o/work/blob/HEAD/tickets/{id}.md");
+    // In flight: nothing.
+    lab.worker("w-1").await;
+    assert_eq!(
+        lab.ask(follow("add-follower", "w-1", "lead-1")).await["ok"],
+        true
+    );
+    assert!(lab.sent("progress").is_empty());
+    // In review: the notice, with the pull request, once.
+    lab.write("w-2", "worker", "queued").await;
+    let t = lab.r.tickets["w-2"].as_ref().unwrap().clone();
+    lab.r
+        .set(&t, State::Review, Some(pr.into()), None, "ready")
+        .await
+        .unwrap();
+    lab.r.notify().await;
+    assert!(lab.sent("progress").is_empty());
+    assert_eq!(
+        lab.ask(follow("add-follower", "w-2", "lead-1")).await["ok"],
+        true
+    );
+    let told = lab.sent("progress");
+    assert_eq!(told.len(), 1, "{}", lab.fake("sent.log"));
+    assert_eq!(told[0].0, lead);
+    assert_eq!(told[0].2["text"], "w-2 is in review: pull request #7");
+    assert_eq!(told[0].1, vec![url("w-2"), pr.to_string()]);
+    // Attached again: nothing more.
+    lab.ask(follow("add-follower", "w-2", "lead-1")).await;
+    lab.r.notify().await;
+    assert_eq!(lab.sent("progress").len(), 1);
+    // Blocked: the notice with its reason.
+    lab.write("w-3", "worker", "queued").await;
+    let t = lab.r.tickets["w-3"].as_ref().unwrap().clone();
+    lab.r
+        .set(&t, State::Blocked, None, Some("stuck".into()), "stuck")
+        .await
+        .unwrap();
+    lab.r.notify().await;
+    let before = lab.sent("progress").len();
+    lab.ask(follow("add-follower", "w-3", "lead-1")).await;
+    let told = lab.sent("progress");
+    assert_eq!(told.len(), before + 1);
+    assert!(
+        told[before].2["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("w-3 is blocked"),
+        "{told:?}"
+    );
+}
