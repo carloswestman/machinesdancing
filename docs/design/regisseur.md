@@ -797,6 +797,7 @@ that would have to be undone.
   `[[regisseur.schedules]] every = "monday 09:00" ticket = "templates/dependency-updates.md"`. The
   id is the template's name and the date, so a second pass makes nothing new, and a run is skipped
   while the last one is still open. `origin` says which schedule made it.
+  Designed in [schedules.md](schedules.md).
 - **Dependencies and priority.** `after = ["other-ticket"]` keeps a ticket queued until those are
   `done`. `priority` orders the queue, then oldest first.
 - **Trackers.** A Jira or GitHub Issues connector writes ticket files, with `origin` naming the
