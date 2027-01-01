@@ -23,7 +23,7 @@ passes `regisseur check` as it is, and a test keeps it so. Then, once:
    ([why](../design/regisseur.md#its-github-app)):
 
    ```bash
-   scripts/create-github-app example-regisseur --permissions contents=write,pull_requests=read
+   scripts/create-github-app example-regisseur --permissions contents=write,pull_requests=write
    scripts/install-github-app example-regisseur
    ```
 
@@ -301,9 +301,9 @@ waiting to be woken.
 `post_reviews = true` in `[regisseur]` (default off) turns on **Post** in the web app: the lead's
 proposed review is posted on GitHub as regisseur's App, after your click
 ([why](../design/lead-assists.md#3-posting-a-review-through-regisseur)). regisseur's App needs
-**Pull requests: Read and write**, which you add on GitHub (the App's settings, *Permissions*, then
-accept the change on each installation); the `--permissions contents=write,pull_requests=read` above
-is enough only while the setting is off. `regisseur check` says whether it is on.
+**Pull requests: Read and write**, which the `--permissions` above gives it. An App made before
+this with `pull_requests=read` gets it on GitHub: the App's settings, *Permissions & events*, then
+accept the change on each installation. With the setting off, read is enough. `regisseur check` says whether it is on.
 
 ## Parking
 
