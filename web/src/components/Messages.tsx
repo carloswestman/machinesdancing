@@ -1,10 +1,10 @@
-import { useId, useMemo, useState } from "react";
+import { Fragment, useId, useMemo, useState } from "react";
 import { useEvents, useEventsOf, useInstance, useRoomsMessages, type Live, type Loaded } from "../hooks.ts";
 import { isDraft, isFinished, mergeMessages, scheduleOf, type Message, type Ticket, type TicketEvent, type TicketList } from "../model.ts";
 import { asReview, postedOf, postingFor, type Posting, type Review, type ReviewPosting } from "../review.ts";
 import { ProposedReview } from "./Review.tsx";
 import { whoWord } from "../thread.ts";
-import { conversations, closedCount, inRoom, membersLine, roomOfTicket, standing, ticketConversation, type Conversation, type Room } from "../rooms.ts";
+import { conversations, closedCount, inRoom, members, membersLine, roomOfTicket, standing, ticketConversation, type Conversation, type Room } from "../rooms.ts";
 import { deliversPullRequests, isLeadTicket, leadProposed, leadLine, leadRoles, slotLine } from "../lead.ts";
 import * as write from "../write.ts";
 import { AskUnder } from "./Actions.tsx";
@@ -22,6 +22,25 @@ import { Badge, Moment, Notice, cn } from "./ui.tsx";
 import { useConversation } from "./useConversation.ts";
 import { go, pageHref } from "../route.ts";
 import { pageFor } from "../board.ts";
+import { Avatar, RoleAvatar } from "./Avatar.tsx";
+
+/** The room's members in words, as `membersLine` says them, each with its avatar (18 px). */
+export function Members({ room, ticket }: { room: Room; ticket?: string }) {
+  return (
+    <>
+      {members(room).map((m, i) => (
+        <Fragment key={m.name}>
+          {i > 0 && " · "}
+          <span className="inline-flex items-center gap-1 align-middle">
+            <Avatar from={m.name} size={18} fallback={ticket} />
+            {m.who}
+            {m.reads && " (reads)"}
+          </span>
+        </Fragment>
+      ))}
+    </>
+  );
+}
 
 const open = (key: string) => `/messages/${encodeURIComponent(key)}`;
 
@@ -44,7 +63,7 @@ function AppLink({ to, children, className, current }: { to: string; children: R
 }
 
 /** The list: each conversation's title and id, its role, when it moved, and whether it waits on the human. */
-function List({ items, selected }: { items: Conversation[]; selected?: string }) {
+export function List({ items, selected }: { items: Conversation[]; selected?: string }) {
   if (items.length === 0) return <p className="p-3 text-sm text-muted">No conversations.</p>;
   return (
     <ul aria-label="Conversations" className="divide-y divide-line">
@@ -52,7 +71,11 @@ function List({ items, selected }: { items: Conversation[]; selected?: string })
         <li key={c.key}>
           <AppLink to={open(c.key)} current={c.key === selected} className={cn("block min-w-0 px-3 py-2 no-underline", c.key === selected ? "bg-raised" : "hover:bg-raised")}>
             <span className="flex items-baseline justify-between gap-2">
-              <span className="min-w-0 truncate font-semibold text-fg">{c.title}</span>
+              <span className="flex min-w-0 items-center gap-2">
+                {/* The avatar of the conversation's agent: its ticket's pattern, and its role's look. */}
+                {c.role && <RoleAvatar role={c.role} ticket={c.ticket?.ticket ?? c.key} size={28} />}
+                <span className="min-w-0 truncate font-semibold text-fg">{c.title}</span>
+              </span>
               {c.last && <Moment at={c.last} className="shrink-0 text-xs text-muted" />}
             </span>
             <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
@@ -230,7 +253,7 @@ function Pane({ conv, ticket, live, choices, slots, queue, tickets, hosts, cap, 
         <ConversationFacts conv={conv} ticket={ticket} cap={cap} />
         {((conv.room && membersLine(conv.room)) || (ticket && tickets && followShown(ticket, tickets, choices))) && (
           <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted" aria-label="Who is in the room">
-            {conv.room && membersLine(conv.room)}
+            {conv.room && membersLine(conv.room) && <Members room={conv.room} ticket={ticket?.ticket} />}
             {ticket && tickets && <Follow ticket={ticket} tickets={tickets} choices={choices} />}
           </p>
         )}

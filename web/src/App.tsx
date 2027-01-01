@@ -17,6 +17,7 @@ import { Badge, WatchedNow } from "./components/ui.tsx";
 import { Now, OverTime } from "./components/Dashboard.tsx";
 import { InstanceConfig } from "./components/InstanceConfig.tsx";
 import { useNow } from "./hooks.ts";
+import { AvatarWorldProvider } from "./components/Avatar.tsx";
 
 /** What the host's instances are, once the app has asked. */
 type Known = { names: string[] } | { error: string } | undefined;
@@ -81,9 +82,11 @@ function InstancePage({ name, names, route }: { name: string; names: string[]; r
   const wall = useNow(30_000);
   // The moment watched: the replay's or the time bar's, else the wall clock; to the half minute, so times redraw calmly.
   const watched = Math.floor((live.past ? live.time?.state.at ?? live.graph.now() : wall) / 30_000) * 30_000;
+  const world = useMemo(() => ({ choices: list.data?.choices, tickets: list.data?.tickets }), [list.data]);
   const pending = usePending(names, name, live.ticks.regisseur);
   return (
     <WatchedNow.Provider value={watched}>
+    <AvatarWorldProvider world={world}>
     <div className="mx-auto max-w-7xl overflow-x-clip px-4 py-4">
       <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold tracking-tight">
@@ -155,6 +158,7 @@ function InstancePage({ name, names, route }: { name: string; names: string[]; r
         )}
       </main>
     </div>
+    </AvatarWorldProvider>
     </WatchedNow.Provider>
   );
 }
