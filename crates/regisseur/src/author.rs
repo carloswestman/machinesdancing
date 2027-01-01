@@ -10,6 +10,7 @@ use std::path::Path;
 use serde_json::Value;
 
 use crate::instance::{Instance, github_repo};
+use crate::schedule::Schedule;
 use crate::ticket::{self, State};
 use crate::work::{Checkout, Pushed};
 
@@ -39,6 +40,24 @@ pub enum Op {
     Propose(Proposal),
     /// A schedule's run: a new ticket from its template.
     Run(Run),
+    /// The human writes a schedule (`write-schedule`): a new one, or all of an old one.
+    WriteSchedule(Value),
+    /// The human pauses or resumes a schedule.
+    PauseSchedule {
+        name: String,
+        paused: bool,
+    },
+    DeleteSchedule(String),
+}
+
+impl Op {
+    /// Where the op's file is in the work repo: a schedule's or a ticket's.
+    pub fn dir(&self) -> &'static str {
+        match self {
+            Op::WriteSchedule(_) | Op::PauseSchedule { .. } | Op::DeleteSchedule(_) => "schedules",
+            _ => "tickets",
+        }
+    }
 }
 
 /// A schedule's run, with everything filled in.
@@ -167,7 +186,139 @@ pub fn plan(
         Op::Write(req) => plan_write(req, None, dir, inst, seen),
         Op::Propose(p) => plan_write(&p.body, Some(p), dir, inst, seen),
         Op::Run(r) => plan_run(r, dir, inst, seen),
+        Op::WriteSchedule(req) => plan_write_schedule(req, dir, inst),
+        Op::PauseSchedule { name, paused } => plan_pause(name, *paused, dir),
+        Op::DeleteSchedule(name) => {
+            let _ = schedule_file(dir, name)?;
+            Ok(schedule_change(
+                name,
+                None,
+                "deleted by the human, from the web app",
+                "deleted",
+                false,
+            ))
+        }
     }
+}
+
+/// A schedule's file in the clone, as written, and whether it parses.
+fn schedule_file(dir: &Path, name: &str) -> Result<(String, Result<Schedule, String>), String> {
+    if !crate::is_name(name) {
+        return Err(format!(
+            "{name}: a schedule's name must be lowercase letters, digits and dashes"
+        ));
+    }
+    let raw = std::fs::read_to_string(dir.join("schedules").join(format!("{name}.md")))
+        .map_err(|_| format!("no schedule {name}"))?;
+    let parsed = Schedule::parse(name, &raw);
+    Ok((raw, parsed))
+}
+
+/// A schedule's change: `content` is the file's new text, none to delete it.
+fn schedule_change(
+    name: &str,
+    content: Option<String>,
+    why: &str,
+    what: &str,
+    unchanged: bool,
+) -> Change {
+    Change {
+        id: name.to_string(),
+        from: None,
+        to: None,
+        content,
+        why: why.to_string(),
+        subject: Some(format!("schedule {name}: {what}\n\n{why}")),
+        unchanged,
+    }
+}
+
+fn plan_pause(name: &str, paused: bool, dir: &Path) -> Result<Change, String> {
+    let (raw, parsed) = schedule_file(dir, name)?;
+    parsed.map_err(|e| {
+        format!("schedule {name} isn't valid, so it can't be paused or resumed: {e}")
+    })?;
+    let content = ticket::edit(&raw, &[("paused", Some(paused.to_string()))])?;
+    let (what, why) = if paused {
+        ("paused", "paused by the human, from the web app")
+    } else {
+        ("resumed", "resumed by the human, from the web app")
+    };
+    Ok(schedule_change(
+        name,
+        Some(content.clone()),
+        why,
+        what,
+        content == raw,
+    ))
+}
+
+/// `write-schedule`: `name`, `title`, `text`, `repo?`, `role?`, `cron`,
+/// `tz?`, `state`, `followed_by?` and `paused?` (kept, if not said).
+fn plan_write_schedule(req: &Value, dir: &Path, inst: &Instance) -> Result<Change, String> {
+    let Some(fields) = req.as_object() else {
+        return Err("write-schedule: not an object".into());
+    };
+    let mut fields = fields.clone();
+    fields.remove("op");
+    fields.remove("via");
+    let name = match fields.remove("name") {
+        Some(Value::String(n)) => n,
+        _ => return Err("name: it is required".into()),
+    };
+    let text = match fields.remove("text") {
+        Some(Value::String(t)) => t,
+        Some(_) => return Err("text: it must be text".into()),
+        None => String::new(),
+    };
+    if let Some(k) = fields.keys().find(|k| {
+        ![
+            "title",
+            "repo",
+            "role",
+            "cron",
+            "tz",
+            "state",
+            "followed_by",
+            "paused",
+        ]
+        .contains(&k.as_str())
+    }) {
+        return Err(format!("{k}: not a field of a schedule"));
+    }
+    if text.len() > MAX_TEXT {
+        return Err(format!(
+            "text: {} bytes, over the {} KiB it may be",
+            text.len(),
+            MAX_TEXT / 1024
+        ));
+    }
+    let path = dir.join("schedules").join(format!("{name}.md"));
+    let existing = std::fs::read_to_string(&path).ok();
+    // A pause isn't said by an edit: it stays as it was.
+    if !fields.contains_key("paused") {
+        let was = existing
+            .as_deref()
+            .and_then(|raw| Schedule::parse(&name, raw).ok())
+            .is_some_and(|s| s.paused);
+        fields.insert("paused".into(), Value::Bool(was));
+    }
+    // Blank optional fields are none.
+    for k in ["repo", "role", "followed_by"] {
+        if fields.get(k).and_then(Value::as_str) == Some("") {
+            fields.remove(k);
+        }
+    }
+    let s = Schedule::from_fields(&name, &Value::Object(fields), text)?;
+    inst.check_schedule(&s)?;
+    let content = s.render();
+    let (what, why) = if existing.is_some() {
+        ("edited", "edited by the human, from the web app")
+    } else {
+        ("written", "written by the human, from the web app")
+    };
+    let unchanged = existing.as_deref() == Some(content.as_str());
+    Ok(schedule_change(&name, Some(content), why, what, unchanged))
 }
 
 /// A schedule's run: a new ticket with the template's fields and the
@@ -510,11 +661,11 @@ pub async fn run(
         if change.unchanged {
             return Ok(change);
         }
-        let rel = format!("tickets/{}.md", change.id);
+        let rel = format!("{}/{}.md", op.dir(), change.id);
         let file = work.dir.join(&rel);
         match &change.content {
             Some(c) => {
-                std::fs::create_dir_all(work.dir.join("tickets")).map_err(|e| e.to_string())?;
+                std::fs::create_dir_all(work.dir.join(op.dir())).map_err(|e| e.to_string())?;
                 std::fs::write(&file, c).map_err(|e| format!("{rel}: {e}"))?;
             }
             None => std::fs::remove_file(&file).map_err(|e| format!("{rel}: {e}"))?,

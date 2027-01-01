@@ -191,7 +191,7 @@ pub struct Known {
 
 /// What a schedule last did: kept here, not read from the work repo, so a
 /// draft the human discarded isn't made again.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Last {
     /// The latest scheduled time dealt with, ran or skipped (epoch seconds):
     /// nothing at or before it is looked at again.
@@ -201,6 +201,13 @@ pub struct Last {
     pub ran: Option<i64>,
     #[serde(default)]
     pub ticket: Option<String>,
+    /// The cron and zone `handled` was worked out under: another starts the
+    /// schedule from now.
+    #[serde(default)]
+    pub timing: String,
+    /// Paused when last looked at: resuming starts it from now.
+    #[serde(default)]
+    pub paused: bool,
 }
 
 impl Store {
