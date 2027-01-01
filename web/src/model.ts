@@ -149,8 +149,9 @@ export function momentParts(at: string | number, now: number): { text: string; c
   const t = typeof at === "number" ? at : Date.parse(at);
   if (Number.isNaN(t)) return { text: "", clock: false };
   const ms = now - t;
-  if (ms < 60_000) return { text: "just now", clock: false };
-  if (ms < 3_600_000) return { text: `${Math.floor(ms / 60_000)} min ago`, clock: false };
+  // A time to come (a schedule's next run) is always read as a clock time.
+  if (ms >= -5_000 && ms < 60_000) return { text: "just now", clock: false };
+  if (ms >= 60_000 && ms < 3_600_000) return { text: `${Math.floor(ms / 60_000)} min ago`, clock: false };
   const d = new Date(t).toISOString();
   const hm = d.slice(11, 16);
   if (d.slice(0, 10) === new Date(now).toISOString().slice(0, 10)) return { text: hm, clock: true };
