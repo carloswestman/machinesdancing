@@ -944,7 +944,7 @@ async fn waking_a_parked_agent_copies_no_skills() {
 
 const REVIEW_POLICY: &str = "\n[roles.worker.parking]\nreview = \"1s\"\n\
     \n[[regisseur.rules]]\non = \"review.submitted\"\ndo = \"send-review\"\n";
-const PR: &str = "https://github.com/o/r/pull/1";
+pub(super) const PR: &str = "https://github.com/o/r/pull/1";
 
 pub(super) fn ready(id: &str) -> Value {
     json!({"id": id, "from": "worker:v", "type": "ready-for-review",
@@ -953,7 +953,7 @@ pub(super) fn ready(id: &str) -> Value {
 
 impl Lab {
     /// A worker whose ticket is in review, its pull request at `abc`.
-    async fn in_review(&mut self) -> String {
+    pub(super) async fn in_review(&mut self) -> String {
         let vm = self.worker("w-1").await;
         let mut ready = ready("01A00000000000000000000001");
         ready["from"] = json!(format!("worker:{vm}"));
@@ -964,7 +964,7 @@ impl Lab {
         vm
     }
 
-    fn pull(&self) -> crate::github::Pull {
+    pub(super) fn pull(&self) -> crate::github::Pull {
         crate::github::Pull {
             url: PR.into(),
             number: 1,
@@ -975,7 +975,7 @@ impl Lab {
         }
     }
 
-    fn commits(&self) -> usize {
+    pub(super) fn commits(&self) -> usize {
         let out = Command::new("git")
             .current_dir(self.dir.join("work"))
             .args(["rev-list", "--count", "HEAD"])
@@ -984,7 +984,7 @@ impl Lab {
         String::from_utf8_lossy(&out.stdout).trim().parse().unwrap()
     }
 
-    fn review(&mut self, id: u64) {
+    pub(super) fn review(&mut self, id: u64) {
         self.r.reviews.insert(
             "w-1".into(),
             vec![crate::github::Review {

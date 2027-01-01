@@ -501,6 +501,20 @@ impl Host {
         Ok(t)
     }
 
+    /// A token for regisseur's own App, narrowed to `repo` and to
+    /// `pull_requests: write` and nothing else: for one review the human chose
+    /// to post. Minted for the call; never kept.
+    pub async fn github_review_token(&self, app: &str, repo: &str) -> Result<String, String> {
+        let argv = [GITHUB_TOKEN, "--reviews", app, repo];
+        let t = String::from_utf8_lossy(&self.run(&argv, None).await?)
+            .trim()
+            .to_string();
+        if t.is_empty() {
+            return Err("github-token printed nothing".into());
+        }
+        Ok(t)
+    }
+
     /// Attaches VM `vm` to mime. A VM on the home host is attached there. On
     /// a remote host it takes two calls: the home host's mime is told the VM
     /// is on this host (`--host`), with the channels, and then this host's
@@ -600,6 +614,14 @@ impl Host {
         let mut argv = self.mime("log");
         argv.extend(["--from", vm]);
         Ok(lines(&self.run(&argv, None).await?))
+    }
+
+    /// The message with this id in mime's record, accepted or refused, if
+    /// there is one.
+    pub async fn message(&self, id: &str) -> Result<Option<Value>, String> {
+        let mut argv = self.mime("log");
+        argv.extend(["--id", id]);
+        Ok(lines(&self.run(&argv, None).await?).into_iter().next())
     }
 
     /// The last message id in mime's record.

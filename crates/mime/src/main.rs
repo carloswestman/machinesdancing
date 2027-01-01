@@ -133,6 +133,9 @@ enum Command {
         /// Only messages to this endpoint
         #[arg(long)]
         to: Option<String>,
+        /// Only the message with this id
+        #[arg(long)]
+        id: Option<String>,
         /// Only the last N
         #[arg(short = 'n', long)]
         last: Option<usize>,
@@ -362,6 +365,7 @@ async fn run(cli: Cli) -> io::Result<ExitCode> {
         Command::Log {
             from,
             to,
+            id,
             last,
             follow,
             dir,
@@ -370,7 +374,7 @@ async fn run(cli: Cli) -> io::Result<ExitCode> {
                 Some(d) => d,
                 None => record_dir(instance)?,
             };
-            log(&dir, from, to, last, follow).await?
+            log(&dir, from, to, id, last, follow).await?
         }
         Command::Serve {
             state,
@@ -656,6 +660,7 @@ async fn log(
     dir: &Path,
     from: Option<String>,
     to: Option<String>,
+    id: Option<String>,
     last: Option<usize>,
     follow: bool,
 ) -> io::Result<()> {
@@ -666,6 +671,7 @@ async fn log(
         let field = |k: &str| v[k].as_str().unwrap_or("").to_string();
         from.as_ref().is_none_or(|f| names(&field("from"), f))
             && to.as_ref().is_none_or(|t| names(&field("to"), t))
+            && id.as_ref().is_none_or(|i| field("id") == *i)
     };
     let mut days: Vec<PathBuf> = fs::read_dir(dir)?
         .filter_map(|e| e.ok().map(|e| e.path()))

@@ -1,6 +1,7 @@
-import { useId, useState } from "react";
-import { useEvents, type Live, type Loaded } from "../hooks.ts";
-import { isFinished, type Ticket, type TicketList } from "../model.ts";
+import { useId, useMemo, useState } from "react";
+import { useEvents, useEventsOf, useInstance, type Live, type Loaded } from "../hooks.ts";
+import { isFinished, type Message, type Ticket, type TicketList } from "../model.ts";
+import { asReview, postedOf, type ReviewPosting } from "../review.ts";
 import { conversations, closedCount, membersLine, ticketConversation, type Conversation, type Room } from "../rooms.ts";
 import { isLeadTicket, leadProposed, leadLine, leadRoles, slotLine } from "../lead.ts";
 import * as write from "../write.ts";
@@ -99,10 +100,30 @@ export function NewConversation({ choices, started, cancel, writeTicket = write.
   );
 }
 
+/** What the conversation's proposed reviews need to be posted: whether the instance turns it on, the tickets they review, and which were posted (from those tickets' events). */
+function useReviewPosting(all: Message[], tickets: Ticket[] | undefined, live: Live): ReviewPosting {
+  const info = useInstance();
+  const list = useMemo(() => tickets ?? [], [tickets]);
+  const prs = new Set(all.flatMap((m) => asReview(m)?.pullRequest ?? []));
+  const reviewed = list.filter((t) => t.pull_request && prs.has(t.pull_request)).map((t) => t.ticket);
+  const events = useEventsOf(reviewed, live.ticks.regisseur);
+  const enabled = info.data?.post_reviews === true;
+  return useMemo(
+    () => ({
+      enabled,
+      tickets: list,
+      posted: postedOf(events.data),
+      post: async (ticket, proposal, verdict, text) => void (await write.postReview(ticket, proposal, verdict, text)),
+    }),
+    [enabled, list, events.data],
+  );
+}
+
 /** The selected conversation: the thread (messages, events and proposals in time order) with the one box the human's types allow, and, for a ticket's, its facts. */
 function Pane({ conv, ticket, live, choices, slots, queue, tickets, hosts, cap, rooms }: { rooms?: Room[]; conv: Conversation; ticket?: Ticket; live: Live; choices: TicketList["choices"]; slots?: TicketList["slots"]; queue?: string[]; tickets?: Ticket[]; hosts?: number; cap?: number | null }) {
   const { msgs, all, answer, ask, room } = useConversation(conv.id, ticket, live);
   const timeline = useEvents(conv.id, live.ticks.regisseur);
+  const reviews = useReviewPosting(all, tickets, live);
   const events = Array.isArray(timeline.data?.events) ? timeline.data.events : undefined;
   const lead = ticket && isLeadTicket(ticket, choices);
   const slot = lead && !isFinished(ticket) ? slotLine(slots, queue) : undefined;
@@ -151,6 +172,7 @@ function Pane({ conv, ticket, live, choices, slots, queue, tickets, hosts, cap, 
               messages={all}
               events={ticket ? events : undefined}
               ticket={conv.id}
+              reviews={reviews}
               answer={answer}
               answerOn={box?.box === "answer" ? box.question : ""}
               className="h-[55vh] min-h-72 xl:h-[calc(100vh-22rem)]"

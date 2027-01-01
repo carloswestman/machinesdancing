@@ -30,5 +30,6 @@ regisseur ALL=(root) NOPASSWD: \
   /usr/local/bin/mime log --instance {{ i.name }} *, \
   /usr/local/sbin/github-token --contents {{ i.github_app }} *, \
   /usr/local/sbin/github-token --read {{ i.github_app }} *, \
+  /usr/local/sbin/github-token --reviews {{ i.github_app }} *, \
 {% endfor %}
   /usr/local/sbin/agent-credentials *

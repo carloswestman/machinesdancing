@@ -68,7 +68,7 @@ function InstancePage({ name, names, route }: { name: string; names: string[]; r
   const fetched = useTickets(live.ticks.regisseur);
   const rooms = useRooms(live.ticks.mime);
   // A question in a ticket's room waits on the human as a direct one does (until regisseur says it).
-  const list = useMemo(() => (fetched.data ? { ...fetched, data: { ...fetched.data, tickets: withRoomWaits(fetched.data.tickets, rooms.data) } } : fetched), [fetched, rooms.data]);
+  const list = useMemo(() => (fetched.data ? { ...fetched, data: { ...fetched.data, tickets: withRoomWaits(fetched.data.tickets, rooms.data, live.posted) } } : fetched), [fetched, rooms.data, live.posted]);
   // The Lead tab's address is the console's.
   const moved = redirectOf(route, list.data?.tickets, rooms.data);
   useEffect(() => {

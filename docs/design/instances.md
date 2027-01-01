@@ -123,6 +123,7 @@ channels with `system` out, since nothing answers there without regisseur.
 work = "https://github.com/example-org/example-work"
 github_app = "example-regisseur"
 max_agents = 2
+post_reviews = false                 # optional; true turns on Post for the lead's proposed reviews
 
 [roles.worker.budget]                # optional; these are the defaults
 turns = 30

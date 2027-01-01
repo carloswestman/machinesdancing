@@ -2,12 +2,13 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "propose-review",
   "x-headline": "text",
-  "description": "From the lead, to the human: a review of a pull request, as the human would post it. A proposal: nothing is posted on GitHub. `verdict` is approve, changes or comment. `text` is Markdown, up to 64 KiB: say which commit it reviewed, what you ran and the results, what you saw at each width (for a web change), and what you couldn't check. `refs` name the pull request and the ticket.",
+  "description": "From the lead, to the human: a review of a pull request, as the human would post it. A proposal: nothing is posted on GitHub. `verdict` is approve, changes or comment. `text` is Markdown, up to 64 KiB: say which commit it reviewed, what you ran and the results, what you saw at each width (for a web change), and what you couldn't check. `refs` name the pull request and the ticket. Give `commit`, the head you reviewed: the human's Post button needs it, and regisseur refuses to post if the pull request's head has moved since.",
   "type": "object",
   "required": ["pull_request", "verdict", "text"],
   "additionalProperties": false,
   "properties": {
     "pull_request": {"description": "The URL of the pull request reviewed.", "type": "string", "pattern": "^https://github\\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+$"},
+    "commit": {"description": "The head of the pull request you reviewed, 7 to 40 hex characters. Without it the review can't be posted through regisseur.", "type": "string", "pattern": "^[0-9a-fA-F]{7,40}$"},
     "verdict": {"description": "approve, changes or comment.", "enum": ["approve", "changes", "comment"]},
     "text": {"description": "The review, as Markdown: the commit reviewed, what you ran and its results, what you saw (for a web change), what you couldn't check.", "type": "string", "minLength": 1, "maxLength": 65536}
   }

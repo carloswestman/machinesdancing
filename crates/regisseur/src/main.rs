@@ -138,6 +138,13 @@ async fn run(cli: Cli) -> Result<(), String> {
             for w in inst.warnings() {
                 eprintln!("warning: {w}");
             }
+            if inst.settings().post_reviews {
+                println!(
+                    "post_reviews: on: Post on a proposed review posts it as the App, which needs Pull requests: Read and write"
+                );
+            } else {
+                println!("post_reviews: off: a proposed review is copied and posted by hand");
+            }
             if let Some(w) = work {
                 let c = regisseur::work::Checkout::new("", &w);
                 let mut bad = 0;
