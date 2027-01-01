@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import { ApiError, type Ticket, type TicketList } from "../model.ts";
-import { followChoices, followedBy, followingNow } from "../follow.ts";
+import { followChoices, followedBy, followingNow, shortName } from "../follow.ts";
 import * as write from "../write.ts";
 import { WriteError } from "./Actions.tsx";
 import { go, pageHref } from "../route.ts";
@@ -8,21 +8,21 @@ import { go, pageHref } from "../route.ts";
 const toError = (e: unknown): ApiError => (e instanceof ApiError ? e : new ApiError(e instanceof Error ? e.message : String(e)));
 
 /**
- * In the conversation's header, beside who is in the room: the leads following this ticket, each with a way to
- * stop, and "Follow with" the running leads to attach. Nothing when there is no one to attach and no one following.
+ * At the end of the conversation's members line: each lead following this ticket, by short name with a ×
+ * to stop, and a small "+ lead" to attach a running one (at once with one, from a short menu with several).
+ * Nothing when there is no one to attach and no one following.
  */
 export function Follow({ ticket, tickets, choices, follow = write.followTicket, unfollow = write.unfollowTicket }: { ticket: Ticket; tickets: Ticket[]; choices?: TicketList["choices"]; follow?: typeof write.followTicket; unfollow?: typeof write.unfollowTicket }) {
-  const pick = useId();
-  const [lead, setLead] = useState("");
+  const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError>();
   const options = followChoices(tickets, ticket, choices);
   const now = followingNow(tickets, ticket, choices);
   if (options.length === 0 && now.length === 0) return null;
-  const which = options.some((o) => o.ticket === lead) ? lead : options[0]?.ticket;
   const run = async (f: () => Promise<unknown>) => {
     setBusy(true);
     setError(undefined);
+    setOpen(false);
     try {
       await f();
     } catch (e) {
@@ -31,51 +31,53 @@ export function Follow({ ticket, tickets, choices, follow = write.followTicket, 
       setBusy(false);
     }
   };
+  const small = "rounded border border-line px-1.5 text-xs leading-5 hover:bg-raised disabled:opacity-50";
   return (
-    <div className="space-y-1 text-sm" aria-label="Followers">
-      {now.length > 0 && (
-        <ul className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          {now.map((f) => (
-            <li key={f.lead} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-              <span className="whitespace-nowrap text-muted">Followed by</span>
-              <a
-                href={pageHref(`/messages/${encodeURIComponent(f.lead)}`)}
-                className="min-w-0 [overflow-wrap:anywhere]"
-                onClick={(e) => {
-                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-                  e.preventDefault();
-                  go(`/messages/${encodeURIComponent(f.lead)}`);
-                }}
-              >
-                {f.title}
-              </a>
-              {f.ended && <span className="chip">ended</span>}
-              <button type="button" className="btn" disabled={busy} aria-label={`Stop following with ${f.title}`} onClick={() => void run(() => unfollow(ticket.ticket, f.lead))}>
-                Stop following
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {which && (
-        <div className="flex flex-wrap items-center gap-2">
-          <label htmlFor={pick} className="text-muted">
-            Follow with
-          </label>
-          <select id={pick} className="min-w-0 max-w-full rounded-md border border-line bg-raised p-1" value={which} onChange={(e) => setLead(e.target.value)}>
-            {options.map((o) => (
-              <option key={o.ticket} value={o.ticket}>
-                {o.title || o.ticket}
-              </option>
-            ))}
-          </select>
-          <button type="button" className="btn" disabled={busy} onClick={() => void run(() => follow(ticket.ticket, which))}>
-            Follow
+    <>
+      {now.map((f) => (
+        <span key={f.lead} className="inline-flex items-center gap-1 whitespace-nowrap" aria-label={`Followed by ${f.title}`}>
+          <a
+            href={pageHref(`/messages/${encodeURIComponent(f.lead)}`)}
+            title={f.title}
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+              e.preventDefault();
+              go(`/messages/${encodeURIComponent(f.lead)}`);
+            }}
+          >
+            {shortName(f.title, f.lead)}
+          </a>
+          {f.ended && <span className="chip">ended</span>}
+          <button type="button" className={small} disabled={busy} title={`Stop following with ${f.title}`} aria-label={`Stop following with ${f.title}`} onClick={() => void run(() => unfollow(ticket.ticket, f.lead))}>
+            ×
           </button>
-        </div>
+        </span>
+      ))}
+      {options.length === 1 && (
+        <button type="button" className={small} disabled={busy} title={`Follow with ${options[0].title || options[0].ticket}`} onClick={() => void run(() => follow(ticket.ticket, options[0].ticket))}>
+          + {shortName(options[0].title, options[0].ticket)}
+        </button>
+      )}
+      {options.length > 1 && (
+        <span className="relative inline-block">
+          <button type="button" className={small} disabled={busy} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+            + lead
+          </button>
+          {open && (
+            <ul role="menu" className="absolute left-0 top-full z-10 mt-1 min-w-max rounded-md border border-line bg-raised py-1 text-sm shadow">
+              {options.map((o) => (
+                <li key={o.ticket} role="none">
+                  <button type="button" role="menuitem" className="block w-full px-3 py-1 text-left hover:bg-line" title={o.title || o.ticket} onClick={() => void run(() => follow(ticket.ticket, o.ticket))}>
+                    {shortName(o.title, o.ticket)}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </span>
       )}
       {error && <WriteError error={error} />}
-    </div>
+    </>
   );
 }
 
@@ -89,7 +91,7 @@ export function LeadFollows({ ticket, tickets }: { ticket: Ticket; tickets: Tick
         Tickets it follows
       </h3>
       {items.length === 0 ? (
-        <p className="text-sm text-muted">None. Use Follow with, in a ticket's conversation, to attach it.</p>
+        <p className="text-sm text-muted">None. Use + lead, in the members line of a ticket's conversation, to attach it.</p>
       ) : (
         <ul className="space-y-3">
           {items.map((t) => (

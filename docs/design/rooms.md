@@ -251,7 +251,7 @@ is a lead the human attaches to such a ticket, after the fact.
 - **The contract.** A role that may be a follower (a `messages` role named by a template's
   `follower` member) is told, as the proposer is: "You read room:ticket:ID of each ticket you
   follow, while it runs: you can't post there."
-- **In the web app.** The conversation's header, next to who's in the room, has **Follow with**
+- **In the web app.** The conversation's header, ends the members line with a small **+ lead**
   and the running leads to choose from, and the lead's name with a way to stop following. The lead's
   own conversation lists the tickets it follows beside those it proposed.
 
