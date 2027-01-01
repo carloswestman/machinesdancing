@@ -1,7 +1,9 @@
 # Local models — notes
 
 **Status: notes, not a design yet.** What we've worked out so far, kept so the design starts from it.
-The spike is done (below); the design comes next.
+The spike is done (below). The direction is set: [the capability
+first](#the-capability-first-a-role-on-a-local-model), any role on a local model as on Claude Code;
+the design comes next.
 
 ## Why
 
@@ -55,6 +57,48 @@ diagnosis from logs, and three small coding tasks through an agent harness in a 
 What this changes: local models are worth designing for researcher and operator roles first, with
 coding next once larger tasks are measured. The design starts from the door to the model, the
 gateway's limits, and a harness with tool budgets.
+
+## The capability first: a role on a local model
+
+The aim is the **capability**: any role can run on a local model, started from a ticket the same way
+a role runs on Claude Code today, with the same room, budget, parking, review and merge. What a given
+model is good enough for is a separate question that changes as models do; the platform shouldn't
+wait on it, or be shaped by today's answer. An instance decides per role which harness and model it
+uses, and can move a role between them by changing its configuration.
+
+Most of the shape already exists. A role names its `harness`, and harnesses are adapter files
+(`harnesses/claude-code.toml`): how to start and continue a session, where the session id, the
+result, failure and token counts are in the output, where skills go, which credentials barre sets,
+and the environment ([architecture.md](../architecture.md#harnesses-plug-and-play)). A second
+harness is a second adapter file, plus what the adapter can't say:
+
+1. **An agent program that speaks an OpenAI-compatible API**, in the guest image, next to Claude
+   Code: OpenCode first (the spike ran its coding probes through it). It must run one turn
+   non-interactively with a prompt, print a machine-readable result with a session id, and resume a
+   session; its adapter says where each is.
+2. **The model, per role**: the instance says which model a role uses (`model = "..."` beside
+   `harness`), passed to the program by the adapter.
+3. **The door to the model** ([below](#the-door-to-the-model)): the VM reaches the model server
+   only through barre, which sets the server's key. The server's other endpoints (loading models,
+   slots, state) must not be reachable; the design decides between a small gateway that allows only
+   chat completions and a barre path rule.
+4. **A credential the host holds that isn't minted**: the server's key, installed on the home host
+   like the Claude token and given to barre for the VM. Today's credentials are the Claude token and
+   GitHub's minted tokens.
+5. **Tool budgets in the harness**: the spike showed models that never stop searching or thinking.
+   A limit on tool calls per turn, and a request for a final answer when it's reached, belong to the
+   harness's configuration, not the platform's.
+
+Not needed first: images per role (both programs fit in the one image), a router change, or a new
+kind of role. Those wait for a need.
+
+### Milestones
+
+| | Goal | Done when |
+|---|---|---|
+| M1 | A worker on a local model | A ticket for a role with the second harness runs end to end: a VM, a turn through the model, a pull request, `ready-for-review`, a review's changes, merged by the human. Its tokens counted, its requests in barre's log, the server's key never in the VM, the server's other endpoints refused. |
+| M2 | A lead on a local model | The same for a lead: a conversation in its room, a proposed ticket, a proposed review. |
+| M3 | Side by side | The same small ticket run on both harnesses, the results and costs compared in the record. It measures models; it changes nothing in the platform. |
 
 ## Tools live in the harness, not on the model server
 
@@ -114,4 +158,7 @@ Designed after the spike, which says which of those roles a local model can hold
 2. The gateway: through barre or over vsock; its limits; how token use is recorded and shown.
 3. Capacity: concurrency on one GPU, and turns when the model is busy or unavailable.
 4. Other harnesses besides OpenCode, and other models as they appear.
-5. The owner's instance for non-coding agents, and the scheduler's shape.
+5. The owner's instance for non-coding agents. (The scheduler's shape is designed:
+   [schedules.md](schedules.md).)
+6. Which agent program for the second harness: OpenCode first; what its non-interactive mode
+   prints, and whether its sessions resume across VM parking.
