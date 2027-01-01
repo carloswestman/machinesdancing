@@ -306,6 +306,10 @@ test("moments: just now, minutes ago, the time of day, the day and time", async 
   const { moment, momentParts, fullTime } = await import("./model.ts");
   const now = Date.UTC(2026, 11, 25, 15, 30, 0);
   const ago = (ms: number) => now - ms;
+  // A time to come reads as a clock time, never "just now".
+  assert.equal(moment(now + 3 * 86_400_000 + 3_600_000, now), "Dec 28, 16:30");
+  assert.equal(moment(now + 600_000, now), "15:40");
+  assert.equal(moment(now + 2_000, now), "just now");
   assert.equal(moment(ago(5_000), now), "just now");
   assert.equal(moment(ago(59_000), now), "just now");
   assert.equal(moment(ago(61_000), now), "1 min ago");
