@@ -308,7 +308,7 @@ Configure**; regisseur picks the check up again by itself.)
 cd ~/work/machinesdancing
 scripts/create-github-app TEAM-worker
 scripts/create-github-app TEAM-lead --permissions contents=read,pull_requests=read
-scripts/create-github-app TEAM-regisseur --permissions contents=write,pull_requests=read
+scripts/create-github-app TEAM-regisseur --permissions contents=write,pull_requests=write
 ```
 
 For an organization's repos, add `--org OWNER`. The script needs a browser on the machine you

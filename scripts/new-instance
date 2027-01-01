@@ -189,7 +189,7 @@ def closing(d, name, owner, repos, work, sample, existing, by_host):
         apps += [f"scripts/create-github-app {name}-lead --permissions contents=read,pull_requests=read\n"
                  f"                                                         install on: {code}"]
         keys += [f"scripts/install-github-app {name}-lead"]
-    apps += [f"scripts/create-github-app {name}-regisseur --permissions contents=write,pull_requests=read\n"
+    apps += [f"scripts/create-github-app {name}-regisseur --permissions contents=write,pull_requests=write\n"
              f"                                                         install on: {work}, {d.name} and {code}"]
     keys += [f"scripts/install-github-app {name}-regisseur"]
     apps = "\n       ".join(apps)
