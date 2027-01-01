@@ -608,9 +608,10 @@ normal text colours everywhere. Who wrote what is told by a generated **avatar**
   one of ten muted inks (`avatarInks`, chosen by the hash; they avoid the status hues). A role that
   delivers messages (a lead) has a coloured tile and a light pattern, one of three pairs
   (`leadTiles`), two colours and no frame.
-- **Where:** at the start of each agent message in the thread (26 px), on the Messages list rows
-  (28 px), in the room's members line (18 px) and on Graph nodes (about 22 px), beside the name.
-  Status keeps its own border, glow and marks.
+- **Where:** only in Messages: in its own column to the left of each agent's bubble in the thread
+  (26 px, top-aligned with the bubble), on the conversation list rows (28 px) and in the room's
+  members line (18 px), where the human's circle is too. Not on Graph nodes, the timeline, event
+  lines or the human's own bubbles (on the right, which already says "you").
 - **Bubbles:** only the human's bubble is tinted (`humanBubble`, on the right); agents' bubbles are
   the neutral panel, and a waiting question keeps its amber glow.
 

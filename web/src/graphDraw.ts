@@ -13,7 +13,6 @@
 
 import { accents, lines as lineColours, surfaces, text } from "./style/tokens.ts";
 import { CANT_WAKE, formatWait } from "./model.ts";
-import { avatarSpec, type AvatarSpec } from "./avatar.ts";
 import { detailAt, type Cam } from "./camera.ts";
 import { edgeParts, hubLabel, hubLines, FADE_MS, FLIGHT_MS, HEAT_HALF_MS, HUB_H, HUB_W, NODE_H, NODE_W, REFUSAL_WINDOW_MS, REFUSED_AT, STATE_WORD, TRANSITION_MS, agentRect, centre, edgeEnds, hubRect, type AgentNode, type AgentState, type GraphStore, type Hub, type Selection } from "./graph.ts";
 
@@ -185,22 +184,6 @@ export function nodeWord(n: AgentNode, now: number): string {
   return base + (n.parked && n.state !== "waiting" ? " · parked" : "") + (n.wakeFailing ? (n.parked ? "" : " ·") + ` · ${CANT_WAKE}` : "");
 }
 
-const specs = new Map<string, AvatarSpec>();
-/** A node's avatar, `size` px at (x, y): a rounded square of its 7×7 cells, drawn crisp (no smoothing, whole-pixel cells where it can). */
-function avatar(ctx: Ctx, n: AgentNode, lead: boolean, x: number, y: number, size: number): void {
-  const seed = n.ticket || n.role; // never the VM: the ticket keeps the avatar across restarts
-  const key = `${lead ? "m" : "p"}|${seed}`;
-  let a = specs.get(key);
-  if (!a) specs.set(key, (a = avatarSpec(seed, lead ? "messages" : "pull-request")));
-  const cell = size / 7;
-  ctx.beginPath();
-  ctx.roundRect(x, y, size, size, size * 0.22);
-  ctx.fillStyle = a.tile;
-  ctx.fill();
-  ctx.fillStyle = a.pattern;
-  for (let r = 0; r < 7; r++) for (let c = 0; c < 7; c++) if (a.cells[r][c]) ctx.fillRect(Math.round(x + c * cell), Math.round(y + r * cell), Math.ceil(cell), Math.ceil(cell));
-}
-
 function label(ctx: Ctx, n: AgentNode, tag: string | undefined, r: Box, detail: "name" | "full", k: number, now: number, c: string): void {
   const tk = Math.max(1, k);
   const NAME = `12px ${MONO}`;
@@ -215,26 +198,21 @@ function label(ctx: Ctx, n: AgentNode, tag: string | undefined, r: Box, detail: 
     return;
   }
   // The whole node. Text keeps 11 px at least, so a node a little under 100% is still read; it is laid out in the node's own units.
-  // The avatar sits at the left, beside the name; the text is centred in what is left.
-  const AV = 22;
-  const left = 6 + AV + 4;
-  const room = ((NODE_W - 8 - left) * k) / tk;
-  const cx = r.x + (left + (NODE_W - 8 - left) / 2) * k;
-  avatar(ctx, n, tag !== undefined, r.x + 6 * k, r.y + (r.h - AV * k) / 2, AV * k);
+  const room = ((NODE_W - 24) * k) / tk;
   const NAMEZ = `${12 * tk}px ${MONO}`;
   const WORDZ = `600 ${MIN_FONT * tk}px ${SANS}`;
   // A node whose ticket isn't known is named by its VM (so two can be told apart), with "ticket unknown" under it.
   const unknown = !n.ticket;
-  ctx.fillText(fit(ctx, NAME, n.ticket || n.vm, room, NAMEZ), cx, r.y + (unknown ? 11 : 16) * k);
+  ctx.fillText(fit(ctx, NAME, n.ticket || n.vm, room, NAMEZ), r.x + r.w / 2, r.y + (unknown ? 11 : 16) * k);
   if (unknown) {
     ctx.fillStyle = text.muted;
-    ctx.fillText(fit(ctx, WORD, "ticket unknown", room, WORDZ), cx, r.y + 24 * k);
+    ctx.fillText(fit(ctx, WORD, "ticket unknown", room, WORDZ), r.x + r.w / 2, r.y + 24 * k);
   }
   let word = (tag ? `${tag} · ` : "") + nodeWord(n, now);
   // On a node too narrow for the whole word, what matters most is kept: that it can't wake.
   if (n.wakeFailing && width(ctx, WORD, word) > room) word = `${tag ? `${tag} · ` : ""}${CANT_WAKE}`;
   ctx.fillStyle = n.wakeFailing ? accents.blocked : n.state === "waiting" || n.state === "gone" ? text.muted : c;
-  ctx.fillText(fit(ctx, WORD, word, room, WORDZ), cx, r.y + (unknown ? 37 : 32) * k);
+  ctx.fillText(fit(ctx, WORD, word, room, WORDZ), r.x + r.w / 2, r.y + (unknown ? 37 : 32) * k);
   if (n.checkFailedAt !== undefined && n.checkFailedAt > now - REFUSAL_WINDOW_MS) {
     ctx.fillStyle = accents.refused;
     ctx.beginPath();

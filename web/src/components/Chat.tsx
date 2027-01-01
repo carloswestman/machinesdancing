@@ -215,15 +215,14 @@ export function Bubble({ m, open, answer, note, ticket, types, reviews, all, pro
   const refused = isRefused(m);
   const glow = refused ? MEANING.refused.glow : open ? MEANING.question.glow : "transparent";
   return (
-    <li data-msg={m.id} className={cn("arrive flex", side === "right" ? "justify-end" : "justify-start")}>
+    <li data-msg={m.id} className={cn("arrive flex items-start gap-2", side === "right" ? "justify-end" : "justify-start")}>
+      {/* An agent's avatar is its own column to the left of the bubble, top-aligned with it; the human's bubble has none. */}
+      {side === "left" && <Avatar from={m.from} size={26} fallback={ticket} />}
       <article
         className={cn("glow min-w-0 max-w-[min(42rem,92%)] rounded-lg border px-3 py-2", side === "right" ? "" : "border-line bg-panel")}
         // Only the human's bubble is tinted (on the right); the agents' are the neutral panel.
         style={{ ["--glow" as string]: glow, ...(side === "right" && { backgroundColor: humanBubble.fill, borderColor: humanBubble.border }) }}
       >
-        <div className="flex gap-2">
-          <Avatar from={m.from} size={26} fallback={ticket} />
-          <div className="min-w-0 flex-1">
         <header className="flex flex-wrap items-baseline gap-x-2 text-xs text-muted">
           <span className="font-semibold text-fg" title={endpointTitle(m.from)}>
             {name}
@@ -281,8 +280,6 @@ export function Bubble({ m, open, answer, note, ticket, types, reviews, all, pro
         {m.type === "ready-for-review" && <ReadyFor m={m} review={proposedReview} />}
         {m.type === "propose-ticket" && proposals && <ProposalState m={m} all={all ?? [m]} proposals={proposals} dismissed={dismissed} />}
         {open && answer && <AnswerBox send={(text) => answer(m, text)} draftKey={answerKey(m.id)} />}
-          </div>
-        </div>
       </article>
     </li>
   );

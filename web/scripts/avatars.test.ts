@@ -71,11 +71,14 @@ const rgb = (hex: string) => {
 };
 const avatars = (root: ParentNode = document) => [...root.querySelectorAll<SVGElement>("svg[data-avatar]")];
 
-test("the thread: an avatar at the start of each agent message (26 px), a circle for the human, none for the system", () => {
+test("the thread: an avatar in its own column left of each agent bubble (26 px); none for the human's bubble or the system", () => {
   const un = m.mountChat([msg("1", "worker:a1b2c3d4"), msg("2", "lead:e5f6a7b8"), msg("3", "human", { to: "worker:a1b2c3d4", type: "note" }), msg("4", "system", { to: "human" })], world);
   const arts = [...document.querySelectorAll("article")];
   assert.equal(arts.length, 4);
-  const [w, l, h, s] = arts.map((a) => avatars(a));
+  // The avatar is beside the bubble (a sibling in the row), not inside it.
+  for (const a of arts) assert.equal(avatars(a).length, 0, "nothing inside a bubble");
+  const [w, l, h, s] = arts.map((a) => avatars(a.parentElement!));
+  assert.equal(arts[0].previousElementSibling, w[0], "in its own column, to the left");
   assert.equal(w.length, 1);
   assert.equal(w[0].getAttribute("width"), "26");
   assert.equal(w[0].getAttribute("shape-rendering"), "crispEdges");
@@ -85,13 +88,11 @@ test("the thread: an avatar at the start of each agent message (26 px), a circle
   assert.equal(l[0].getAttribute("data-seed"), "lead-demo");
   assert.equal(l[0].getAttribute("data-kind"), "messages");
   assert.ok(leadTiles.some((t) => t.tile === l[0].querySelector("rect")!.getAttribute("fill")), "a two-colour tile");
-  assert.equal(h[0].getAttribute("data-avatar"), "human");
-  assert.ok(h[0].querySelector("circle"), "a circle");
+  assert.equal(h.length, 0, "the human's own bubble has none");
   assert.equal(s.length, 0, "the system has none");
   // An accessible name, and no legend or help text anywhere.
   assert.equal(w[0].getAttribute("aria-label"), "worker demo");
   assert.equal(l[0].getAttribute("aria-label"), "lead lead-demo");
-  assert.equal(h[0].getAttribute("aria-label"), "you");
   assert.equal(document.querySelectorAll("title, desc, [title*='avatar' i], details").length, 0);
   // The pattern is the avatar's spec.
   const spec = avatarSpec("demo", "pull-request");
@@ -115,7 +116,7 @@ test("a waiting question keeps its glow, with the avatar beside it", () => {
   const un = m.mountChat([msg("1", "worker:a1b2c3d4", { type: "question", body: { text: "which?" } })], world);
   const a = document.querySelector<HTMLElement>("article")!;
   assert.ok(a.style.getPropertyValue("--glow") !== "transparent" && a.style.getPropertyValue("--glow") !== "");
-  assert.equal(avatars(a).length, 1);
+  assert.equal(avatars(a.parentElement!).length, 1);
   un();
 });
 
@@ -136,6 +137,8 @@ test("the members line: an avatar of 18 px before each member, the words as befo
   const a = avatars();
   assert.deepEqual(a.map((x) => x.getAttribute("width")), ["18", "18", "18"]);
   assert.deepEqual(a.map((x) => x.getAttribute("data-avatar")), ["agent", "human", "agent"]);
+  assert.equal(a[1].getAttribute("aria-label"), "you");
+  assert.ok(a[1].querySelector("circle"), "the human is a circle");
   un();
 });
 
