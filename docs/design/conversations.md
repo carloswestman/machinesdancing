@@ -54,6 +54,21 @@ longest waiting first.)
      question clears only when it is answered or the ticket is stopped (a parked agent is waiting for it).
    - A **proposed review** (Post / Edit on its card) and a **proposed ticket** (Queue / Edit / Discard on
      its bubble): clicking scrolls the thread to the message and lights it briefly. Each has **Dismiss**.
+   - In the conversation of any role that **delivers pull requests** (by what the role delivers, never its
+     name: `worker`, `worker-local`, …), two more lines, while its ticket is in `review`:
+     - **"Pull request #N ready for review"**, from the latest accepted `ready-for-review`, with the summary's
+       first words. Its action is **Open the pull request** (new tab); with no lead following the ticket and
+       one running, it also has **+ lead** (the members line's Follow). No Dismiss: the worker waits on it. It
+       clears when a review is posted on the pull request (by anyone: GitHub moves the ticket out of `review`;
+       Post through regisseur records `review.posted`), when it is merged, or when a newer `ready-for-review`
+       replaces it. The worker's `ready-for-review` bubble also shows Open the pull request.
+     - **The lead's proposed review of this pull request**, if a lead proposed one and it still stands: the same
+       `ProposedReview` card (Post / Edit / Dismiss, verdict, commit) in the right pane, since the message is in
+       the lead's room, not this thread; clicking the line scrolls to it, and the ready-for-review bubble
+       has a line with the verdict and a link to it. Post is the same op as in the lead's room and clears both.
+     - Data: no new server state or read. The page reads the messages of the running leads' rooms (and of a
+       room whose summary `waiting` is a proposed review of this pull request) with the existing room read,
+       and the leads' events for dismissals.
    - Acting clears the line and the notice: an answer, Post, Queue, Discard (a proposed ticket is open only
      while its ticket is a draft).
 3. **Read the ticket**, a link that opens the ticket full-window as a document, `/i/<inst>/tickets/<id>?read`:

@@ -48,3 +48,7 @@ export const shortName = (title: string | undefined, id: string): string => {
 /** Whether the members line has a follow control or a follower to show. */
 export const followShown = (ticket: Ticket, list: Ticket[], choices?: TicketList["choices"]): boolean =>
   followChoices(list, ticket, choices).length > 0 || (ticket.followers ?? []).length > 0;
+
+/** Whether "+ lead" is offered on a pull request ready for review: no lead follows the ticket and one is running. */
+export const followOffered = (ticket: Ticket, list: Ticket[], choices?: TicketList["choices"]): boolean =>
+  (ticket.followers ?? []).length === 0 && followChoices(list, ticket, choices).length > 0;
