@@ -60,3 +60,6 @@ export const rooms = (s?: AbortSignal) => getJson<{ rooms: import("./rooms.ts").
 /** A room's posts, oldest first. */
 export const roomMessages = (name: string, s?: AbortSignal) =>
   getJson<{ messages: Message[]; complete: boolean }>(apiPath(`/rooms/${encodeURIComponent(name)}/messages`), s);
+
+/** The instance's schedules: their fields, template, next run and the tickets they made. */
+export const schedules = (s?: AbortSignal) => getJson<{ schedules: import("./schedules.ts").Schedule[] }>(apiPath("/schedules"), s);

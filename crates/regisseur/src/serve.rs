@@ -321,6 +321,8 @@ struct Regisseur {
     known: BTreeMap<String, Known>,
     /// What each schedule last did, by name (`schedules_pass`).
     scheduled: BTreeMap<String, Last>,
+    /// The schedules in the work repo's clone, by name: or why one isn't valid.
+    schedules: BTreeMap<String, Result<schedule::Schedule, String>>,
     agents: BTreeMap<String, Agent>,
     runners: HashMap<String, watch::Sender<bool>>,
     /// Each runner's agent's inbox wait, read by regisseur (`crate::inbox`).
@@ -515,6 +517,7 @@ pub async fn serve(config: Config, paths: Paths) -> Result<(), String> {
         tickets: BTreeMap::new(),
         known,
         scheduled,
+        schedules: BTreeMap::new(),
         agents,
         runners: HashMap::new(),
         inboxes: HashMap::new(),
@@ -2367,19 +2370,13 @@ impl Regisseur {
                 None => json!({"ok": true, "types": {}}),
             },
             Some("instance") => match (&self.described, &self.instance) {
-                (Some(v), Some(inst)) => {
-                    let mut v = v.clone();
-                    let mut schedules = inst.describe_schedules(self.clock.epoch() as i64);
-                    for s in &mut schedules {
-                        let last = s["name"].as_str().and_then(|n| self.scheduled.get(n));
-                        s["last"] = json!(last.and_then(|l| l.ran).map(schedule::rfc3339));
-                        s["last_ticket"] = json!(last.and_then(|l| l.ticket.clone()));
-                    }
-                    v["schedules"] = json!(schedules);
-                    v
-                }
+                (Some(v), Some(_)) => v.clone(),
                 _ => json!({"ok": false, "error": "the instance isn't loaded yet"}),
             },
+            Some("schedules") => json!({"ok": true, "schedules": self.schedules_listing()}),
+            Some(
+                op @ ("write-schedule" | "pause-schedule" | "resume-schedule" | "delete-schedule"),
+            ) => self.schedule_op(op, req).await,
             Some("show") => {
                 let id = req["ticket"].as_str().unwrap_or_default();
                 match self.listing(Some(id)).pop() {
@@ -2463,9 +2460,98 @@ impl Regisseur {
                 Err(e) => json!({"ok": false, "error": e}),
             },
             _ => {
-                json!({"ok": false, "error": "ops: ls, show, stop, write, queue, discard, add-follower, remove-follower, post-review, dismiss"})
+                json!({"ok": false, "error": "ops: ls, show, schedules, stop, write, queue, discard, write-schedule, pause-schedule, resume-schedule, delete-schedule, add-follower, remove-follower, post-review, dismiss"})
             }
         }
+    }
+
+    /// `write-schedule`, `pause-schedule`, `resume-schedule` or
+    /// `delete-schedule`, from the web app: one commit to the work repo, and
+    /// then what regisseur keeps of the schedule, so an edit starts from now.
+    async fn schedule_op(&mut self, op: &str, req: &Value) -> Value {
+        if req["via"].as_str() != Some("viewer") {
+            return json!({"ok": false, "error": format!("{op} is for the viewer socket only")});
+        }
+        let name = match op {
+            "write-schedule" => req["name"].as_str(),
+            _ => req["schedule"].as_str(),
+        }
+        .unwrap_or_default()
+        .to_string();
+        let action = match op {
+            "write-schedule" => Op::WriteSchedule(req.clone()),
+            "pause-schedule" => Op::PauseSchedule {
+                name: name.clone(),
+                paused: true,
+            },
+            "resume-schedule" => Op::PauseSchedule {
+                name: name.clone(),
+                paused: false,
+            },
+            _ => Op::DeleteSchedule(name.clone()),
+        };
+        let change = match self.author(&action).await {
+            Ok(c) => c,
+            Err(e) => return json!({"ok": false, "error": e}),
+        };
+        self.read_schedules();
+        self.forget_gone();
+        if let Some(Ok(s)) = self.schedules.get(&name).cloned() {
+            let now = self.clock.epoch() as i64;
+            let _ = self.settle(&s, now);
+        }
+        if !change.unchanged {
+            let what = op.trim_end_matches("-schedule");
+            self.event(
+                json!({"event": "schedule.changed", "schedule": name, "what": what,
+                "why": change.why, "by": "human", "via": "viewer"}),
+            );
+        }
+        json!({"ok": true})
+    }
+
+    /// The schedules, for the web app: their fields and template, the next
+    /// run, what they last did, and the tickets they made, newest first.
+    fn schedules_listing(&self) -> Vec<Value> {
+        let now = self.clock.epoch() as i64;
+        self.schedules
+            .iter()
+            .map(|(name, s)| {
+                let s = match s {
+                    Ok(s) => s,
+                    Err(e) => return json!({"name": name, "error": e}),
+                };
+                let next = (!s.paused)
+                    .then(|| schedule::Timing::parse(&s.cron, &s.tz).ok()?.after(now))
+                    .flatten()
+                    .map(schedule::rfc3339);
+                let last = self.scheduled.get(name);
+                let origin = format!("schedule:{name}");
+                let mut runs: Vec<&Ticket> = self
+                    .tickets
+                    .values()
+                    .filter_map(|t| t.as_ref().ok())
+                    .filter(|t| t.origin.as_deref() == Some(origin.as_str()))
+                    .collect();
+                runs.sort_by(|a, b| b.id.cmp(&a.id));
+                let runs: Vec<Value> = runs
+                    .iter()
+                    .take(50)
+                    .map(|t| {
+                        json!({"ticket": t.id, "title": t.title, "state": t.state,
+                        "reason": t.reason})
+                    })
+                    .collect();
+                json!({
+                    "name": name, "title": s.title, "role": s.role, "repo": s.repo,
+                    "text": s.text, "cron": s.cron, "tz": s.tz, "state": s.state,
+                    "followed_by": s.followed_by, "paused": s.paused, "next": next,
+                    "last": last.and_then(|l| l.ran).map(schedule::rfc3339),
+                    "last_ticket": last.and_then(|l| l.ticket.clone()),
+                    "runs": runs,
+                })
+            })
+            .collect()
     }
 
     /// `post-review` `{ticket, proposal, verdict, text}`, from the web app:
@@ -2744,6 +2830,10 @@ impl Regisseur {
         let seen =
             |id: &str| self.record.mentions(id).unwrap_or(true) || self.known.contains_key(id);
         let change = author::run(work, &token, (&name, &email), op, inst, &seen).await?;
+        // A schedule's file: the caller sees to what's kept of it.
+        if op.dir() == "schedules" {
+            return Ok(change);
+        }
         let (id, why) = (change.id.clone(), change.why.clone());
         let Some(to) = change.to else {
             let gone = self.tickets.get(&id).and_then(|t| t.as_ref().ok());
@@ -3229,16 +3319,45 @@ impl Regisseur {
         self.push().await;
     }
 
+    /// The schedules in the work repo's clone: each parsed and checked
+    /// against the instance, or why it isn't (and then it makes no runs).
+    fn read_schedules(&mut self) {
+        let Some(work) = &self.work else { return };
+        let files = work.schedules();
+        let mut out = BTreeMap::new();
+        for (name, raw) in files {
+            let parsed = schedule::Schedule::parse(&name, &raw).and_then(|s| {
+                if let Some(i) = self.instance.as_ref() {
+                    i.check_schedule(&s)?;
+                }
+                Ok(s)
+            });
+            if let Err(e) = &parsed
+                && !matches!(self.schedules.get(&name), Some(Err(old)) if old == e)
+            {
+                self.event(json!({"event": "schedule.invalid", "schedule": name, "error": e}));
+            }
+            out.insert(name, parsed);
+        }
+        self.schedules = out;
+    }
+
     /// Each schedule's run, if one is due (docs/design/schedules.md): the
     /// latest scheduled time at or before now that hasn't been dealt with.
-    /// A schedule seen for the first time starts from now: what came before
-    /// isn't run.
+    /// A schedule seen for the first time, resumed, or with its cron or zone
+    /// changed starts from now: what came before isn't run.
     async fn schedules_pass(&mut self) {
-        let Some(inst) = self.instance.as_ref() else {
+        if self.instance.is_none() {
             return;
-        };
-        let schedules = inst.schedules.clone();
+        }
+        self.read_schedules();
+        self.forget_gone();
         let now = self.clock.epoch() as i64;
+        let schedules: Vec<schedule::Schedule> = self
+            .schedules
+            .values()
+            .filter_map(|s| s.as_ref().ok().cloned())
+            .collect();
         for s in schedules {
             if let Err(e) = self.schedule_pass(&s, now).await {
                 self.event(json!({"event": "error", "schedule": s.name, "error": e}));
@@ -3246,20 +3365,62 @@ impl Regisseur {
         }
     }
 
+    /// What's kept of a schedule whose file is gone (deleted) is dropped, so
+    /// one added again under the name starts from now.
+    fn forget_gone(&mut self) {
+        // A clone that isn't there says nothing of what's deleted.
+        if !self
+            .work
+            .as_ref()
+            .is_some_and(|w| w.dir.join(".git").exists())
+        {
+            return;
+        }
+        let before = self.scheduled.len();
+        let schedules = &self.schedules;
+        self.scheduled.retain(|n, _| schedules.contains_key(n));
+        if self.scheduled.len() != before {
+            self.save_scheduled();
+        }
+    }
+
+    /// What's kept of `s`, if it is to run by its times from now on. A
+    /// paused one isn't, and one new, resumed or with other timing is
+    /// started from now instead: its latest time is taken as dealt with.
+    fn settle(&mut self, s: &schedule::Schedule, now: i64) -> Option<Last> {
+        let key = s.timing_key();
+        let kept = self.scheduled.get(&s.name).cloned();
+        if s.paused {
+            if !kept.as_ref().is_some_and(|l| l.paused) {
+                let mut l = kept.unwrap_or_default();
+                l.paused = true;
+                self.remember(&s.name, l);
+            }
+            return None;
+        }
+        match kept {
+            Some(l) if !l.paused && l.timing == key => Some(l),
+            other => {
+                let due = schedule::Timing::parse(&s.cron, &s.tz)
+                    .ok()
+                    .and_then(|t| t.latest(now))
+                    .unwrap_or(now);
+                let mut l = other.unwrap_or_default();
+                l.handled = due;
+                l.timing = key;
+                l.paused = false;
+                self.remember(&s.name, l);
+                None
+            }
+        }
+    }
+
     async fn schedule_pass(&mut self, s: &schedule::Schedule, now: i64) -> Result<(), String> {
         let timing = schedule::Timing::parse(&s.cron, &s.tz)?;
-        let Some(due) = timing.latest(now) else {
+        let Some(last) = self.settle(s, now) else {
             return Ok(());
         };
-        let Some(last) = self.scheduled.get(&s.name).cloned() else {
-            self.remember(
-                &s.name,
-                Last {
-                    handled: due,
-                    ran: None,
-                    ticket: None,
-                },
-            );
+        let Some(due) = timing.latest(now) else {
             return Ok(());
         };
         if due <= last.handled {
@@ -3304,18 +3465,14 @@ impl Regisseur {
         } else if taken {
             skip(self, due, &format!("{id} is taken already"), None);
         } else {
-            let raw =
-                std::fs::read_to_string(self.instance.as_ref().unwrap().dir.join(&s.template))
-                    .map_err(|e| format!("template {}: {e}", s.template))?;
-            let template = schedule::Template::parse(&raw)?;
-            let (title, text) = template.fill(&date);
+            let (title, text) = s.fill(&date);
             let run = author::Run {
                 id: id.clone(),
                 schedule: s.name.clone(),
                 title,
                 text,
-                repo: template.repo,
-                role: template.role,
+                repo: s.repo.clone(),
+                role: s.role.clone(),
                 state: if s.state == "draft" {
                     State::Draft
                 } else {
@@ -3336,6 +3493,10 @@ impl Regisseur {
 
     fn remember(&mut self, name: &str, last: Last) {
         self.scheduled.insert(name.to_string(), last);
+        self.save_scheduled();
+    }
+
+    fn save_scheduled(&self) {
         if let Err(e) = self.store.save_schedules(&self.scheduled) {
             eprintln!("regisseur: saving the schedules' state: {e}");
         }
@@ -3348,9 +3509,9 @@ impl Regisseur {
             return;
         };
         let Some(role) = self
-            .instance
-            .as_ref()
-            .and_then(|i| i.schedules.iter().find(|s| s.name == name))
+            .schedules
+            .get(name)
+            .and_then(|s| s.as_ref().ok())
             .and_then(|s| s.followed_by.clone())
         else {
             return;
@@ -4687,6 +4848,7 @@ mod tests {
             tickets: BTreeMap::new(),
             known: BTreeMap::new(),
             scheduled: BTreeMap::new(),
+            schedules: BTreeMap::new(),
             agents: BTreeMap::new(),
             runners: HashMap::new(),
             inboxes: HashMap::new(),
@@ -4763,6 +4925,7 @@ mod tests {
             tickets: BTreeMap::new(),
             known: BTreeMap::new(),
             scheduled: BTreeMap::new(),
+            schedules: BTreeMap::new(),
             agents: BTreeMap::new(),
             runners: HashMap::new(),
             inboxes: HashMap::new(),
@@ -5065,6 +5228,7 @@ mod tests {
             tickets: BTreeMap::new(),
             known: BTreeMap::new(),
             scheduled: BTreeMap::new(),
+            schedules: BTreeMap::new(),
             agents: BTreeMap::new(),
             runners: HashMap::new(),
             inboxes: HashMap::new(),

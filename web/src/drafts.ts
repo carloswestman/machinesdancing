@@ -52,3 +52,5 @@ export const clearDraft = (key: string): void => setDraft(key, "");
 export const answerKey = (question: string) => `answer:${question}`;
 export const noteKey = (ticket: string, where = "ticket") => `note:${where}:${ticket}`;
 export const formKey = (ticket?: string) => (ticket ? `form:edit:${ticket}` : "form:new");
+/** The schedule form's, new or editing one. */
+export const scheduleKey = (name?: string) => (name ? `form:edit-schedule:${name}` : "form:new-schedule");

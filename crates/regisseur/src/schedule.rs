@@ -11,7 +11,6 @@ use chrono::{DateTime, TimeZone, Utc};
 use chrono_tz::Tz;
 use croner::Cron;
 use croner::parser::{CronParser, Seconds, Year};
-use serde::Deserialize;
 use serde_json::Value;
 
 use crate::ticket;
@@ -27,23 +26,143 @@ const MAX_NAME: usize = 64 - "-yyyymmdd-hhmm".len();
 /// after a long downtime doesn't walk a year of minutes.
 pub const MAX_MISSED: usize = 1000;
 
-/// One `[[schedules]]` of `instance.toml`, as written.
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// One schedule: the file `schedules/<name>.md` in the work repo. Its front
+/// matter is the timing and the template's fields; its body is the template's
+/// text.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Schedule {
+    /// The file's name: the ids' prefix.
     pub name: String,
-    /// A ticket file in the instance repo.
-    pub template: String,
+    /// The template's title; `{date}` becomes the run's date.
+    pub title: String,
+    pub repo: Option<String>,
+    pub role: Option<String>,
+    /// The template's text; `{date}` too.
+    pub text: String,
     /// Five fields: minute hour day month weekday.
     pub cron: String,
     /// An IANA zone.
-    #[serde(default = "utc")]
     pub tz: String,
-    /// `queued` or `draft`: required.
+    /// `queued` or `draft`.
     pub state: String,
     /// A role that delivers messages: its running lead follows each run.
-    #[serde(default)]
     pub followed_by: Option<String>,
+    /// Makes no runs, and records no skips.
+    pub paused: bool,
+}
+
+/// The front matter's fields a schedule may have.
+const FIELDS: &[&str] = &[
+    "title",
+    "role",
+    "repo",
+    "cron",
+    "tz",
+    "state",
+    "followed_by",
+    "paused",
+];
+
+impl Schedule {
+    /// Reads `schedules/<name>.md`: the error says what's wrong, for the human.
+    /// Everything that needs no more than the file is checked here; the
+    /// instance's roles and repos are `Instance::check_schedule`'s.
+    pub fn parse(name: &str, raw: &str) -> Result<Schedule, String> {
+        let (fields, text) = ticket::front(raw)?;
+        let map = fields.as_object().cloned().unwrap_or_default();
+        if let Some(k) = map.keys().find(|k| !FIELDS.contains(&k.as_str())) {
+            return Err(format!(
+                "{k}: not a field of a schedule ({})",
+                FIELDS.join(", ")
+            ));
+        }
+        let text = text.trim().to_string();
+        Self::from_fields(name, &fields, text)
+    }
+
+    /// From a file's fields, or a `write-schedule` request's.
+    pub fn from_fields(name: &str, fields: &Value, text: String) -> Result<Schedule, String> {
+        // What an author writes of a ticket, checked as the human's write is.
+        let mut authored = serde_json::Map::new();
+        for k in ["title", "repo", "role"] {
+            if !fields[k].is_null() {
+                authored.insert(k.into(), fields[k].clone());
+            }
+        }
+        authored.insert("id".into(), Value::from(name));
+        authored.insert("text".into(), Value::from(text.as_str()));
+        ticket::check_authored(&Value::Object(authored))?;
+        let string = |k: &str| -> Result<Option<String>, String> {
+            match &fields[k] {
+                Value::Null => Ok(None),
+                Value::String(s) => Ok(Some(s.clone())),
+                _ => Err(format!("{k}: it must be text")),
+            }
+        };
+        let paused = match &fields["paused"] {
+            Value::Null => false,
+            Value::Bool(b) => *b,
+            _ => return Err("paused: it must be true or false".into()),
+        };
+        let title = string("title")?.unwrap_or_default();
+        if title.trim().is_empty() {
+            return Err("title: it is empty".into());
+        }
+        let s = Schedule {
+            name: name.to_string(),
+            title,
+            repo: string("repo")?,
+            role: string("role")?,
+            text,
+            cron: string("cron")?.ok_or("cron: it is required")?,
+            tz: string("tz")?.unwrap_or_else(utc),
+            state: string("state")?.ok_or("state: it is required: queued or draft")?,
+            followed_by: string("followed_by")?.filter(|f| !f.is_empty()),
+            paused,
+        };
+        match problems(&s).into_iter().next() {
+            Some(e) => Err(e),
+            None => Ok(s),
+        }
+    }
+
+    /// The file, as written by regisseur.
+    pub fn render(&self) -> String {
+        let mut out = format!("---\ntitle: {}\n", ticket::yaml_str(&self.title));
+        if let Some(r) = &self.role {
+            out.push_str(&format!("role: {}\n", ticket::yaml_str(r)));
+        }
+        if let Some(r) = &self.repo {
+            out.push_str(&format!("repo: {}\n", ticket::yaml_str(r)));
+        }
+        out.push_str(&format!(
+            "cron: {}\ntz: {}\nstate: {}\n",
+            ticket::yaml_str(&self.cron),
+            ticket::yaml_str(&self.tz),
+            self.state
+        ));
+        if let Some(f) = &self.followed_by {
+            out.push_str(&format!("followed_by: {}\n", ticket::yaml_str(f)));
+        }
+        out.push_str(&format!("paused: {}\n---\n", self.paused));
+        if !self.text.trim().is_empty() {
+            out.push_str(&format!("\n{}\n", self.text.trim()));
+        }
+        out
+    }
+
+    /// What the timing is: a change of it starts the schedule from now.
+    pub fn timing_key(&self) -> String {
+        format!("{} | {}", self.cron, self.tz)
+    }
+
+    /// The run's title and text, with `{date}` filled in.
+    pub fn fill(&self, date: &str) -> (String, String) {
+        (
+            self.title.replace("{date}", date),
+            self.text.replace("{date}", date),
+        )
+    }
 }
 
 fn utc() -> String {
@@ -143,47 +262,6 @@ pub fn rfc3339(t: i64) -> String {
     )
 }
 
-/// What a template says: a ticket without an id or a state.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Template {
-    pub title: String,
-    pub repo: Option<String>,
-    pub role: Option<String>,
-    pub text: String,
-}
-
-impl Template {
-    /// Reads a template file's text: front matter of `title`, and optionally
-    /// `repo` and `role`, then the text.
-    pub fn parse(raw: &str) -> Result<Template, String> {
-        let (fields, text) = ticket::front(raw)?;
-        // What an author writes, checked as the human's write is.
-        let mut authored = fields.clone();
-        authored["id"] = Value::from("template");
-        authored["text"] = Value::from(text.trim());
-        ticket::check_authored(&authored)?;
-        let get = |k: &str| fields[k].as_str().map(String::from);
-        let title = get("title").unwrap_or_default();
-        if title.trim().is_empty() {
-            return Err("title: it is empty".into());
-        }
-        Ok(Template {
-            title,
-            repo: get("repo"),
-            role: get("role"),
-            text: text.trim().to_string(),
-        })
-    }
-
-    /// The run's title and text, with `{date}` filled in.
-    pub fn fill(&self, date: &str) -> (String, String) {
-        (
-            self.title.replace("{date}", date),
-            self.text.replace("{date}", date),
-        )
-    }
-}
-
 /// What is wrong with a schedule's own fields, all of it, none needing the
 /// rest of the instance.
 pub fn problems(s: &Schedule) -> Vec<String> {
@@ -203,12 +281,6 @@ pub fn problems(s: &Schedule) -> Vec<String> {
             "{who}: state {:?} must be {}",
             s.state,
             STATES.join(" or ")
-        ));
-    }
-    if !crate::instructions::relative(&s.template) {
-        out.push(format!(
-            "{who}: template {} must be a path inside the instance repo",
-            s.template
         ));
     }
     out
@@ -278,22 +350,30 @@ mod tests {
     }
 
     #[test]
-    fn a_template_has_a_title_and_fills_the_date() {
-        let t =
-            Template::parse("---\ntitle: \"Check {date}\"\nrole: worker\n---\n\nLook at {date}.\n")
-                .unwrap();
-        assert_eq!(t.role.as_deref(), Some("worker"));
+    fn a_schedule_file_is_read_checked_and_written_back() {
+        let raw = "---\ntitle: \"Check {date}\"\nrole: worker\ncron: \"0 7 * * 1-5\"\nstate: queued\nfollowed_by: lead\n---\n\nLook at {date}.\n";
+        let s = Schedule::parse("qc", raw).unwrap();
+        assert_eq!((s.tz.as_str(), s.paused), ("UTC", false));
+        assert_eq!(s.followed_by.as_deref(), Some("lead"));
         assert_eq!(
-            t.fill("2027-01-04"),
+            s.fill("2027-01-04"),
             ("Check 2027-01-04".into(), "Look at 2027-01-04.".into())
         );
+        assert_eq!(Schedule::parse("qc", &s.render()).unwrap(), s);
         for bad in [
             "no front matter",
-            "---\nrole: worker\n---\n",
+            "---\ncron: \"0 7 * * *\"\nstate: queued\n---\n",
             "---\ntitle: x\nstate: queued\n---\n",
-            "---\ntitle: x\nrepo: nope\n---\n",
+            "---\ntitle: x\ncron: \"0 7 * * *\"\n---\n",
+            "---\ntitle: x\ncron: \"0 7 * * *\"\nstate: done\n---\n",
+            "---\ntitle: x\ncron: \"0 7 * *\"\nstate: queued\n---\n",
+            "---\ntitle: x\ncron: \"0 7 * * *\"\nstate: queued\ntz: Mars/Olympus\n---\n",
+            "---\ntitle: x\ncron: \"0 7 * * *\"\nstate: queued\npaused: maybe\n---\n",
+            "---\ntitle: x\ncron: \"0 7 * * *\"\nstate: queued\nrepo: nope\n---\n",
+            "---\ntitle: x\ncron: \"0 7 * * *\"\nstate: queued\nwhat: 1\n---\n",
         ] {
-            assert!(Template::parse(bad).is_err(), "{bad}");
+            assert!(Schedule::parse("qc", bad).is_err(), "{bad}");
         }
+        assert!(Schedule::parse("Bad_Name", raw).is_err());
     }
 }

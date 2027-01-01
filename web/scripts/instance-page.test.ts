@@ -131,15 +131,10 @@ test("refusals go to a role only when every VM that reached the endpoint is its 
   assert.equal(span(7200), "2h");
 });
 
-test("the Schedules section lists each schedule, and is left out when there are none", () => {
-  const without = m.mount(made("alpha"), new Map());
+test("the Instance tab has no Schedules: they are in Tickets", () => {
+  const un = m.mount({ ...made("alpha"), schedules: SCHEDULES } as never, new Map());
   assert.ok(!(document.body.textContent ?? "").includes("Schedules"));
-  without();
-  const un = m.mount({ ...made("alpha"), schedules: SCHEDULES }, new Map());
-  const text = document.body.textContent ?? "";
-  for (const t of ["Schedules", "quality-check", "weekdays at 07:00 UTC", "*/90 3 1,15 * * (Europe/Berlin)", "queued", "draft", "lead", "no one", "07:00 UTC", "not yet"]) assert.ok(text.includes(t), t);
-  const a = document.querySelector('#schedule-quality-check a[href$="/messages/quality-check-20261201"]');
-  assert.ok(a, "the last run links to its ticket");
+  assert.ok(!document.querySelector('[id^="schedule-"]'));
   un();
 });
 
