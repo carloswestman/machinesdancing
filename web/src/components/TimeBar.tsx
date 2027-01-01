@@ -1,7 +1,8 @@
 // The time bar under the graph: the page is live, and the bar goes back to any moment in the last
-// 24 hours (or a day picked) and plays from there. Its right end is live. It is a plain player: click
-// or drag to move (it lands paused), play and pause (Space, with the bar focused), Go live, speed, the day. Whether the page is
-// live is said in the header only. The marks are a list of buttons, `Marks`, under the graph's legend.
+// 24 hours (or a day picked) and plays from there. Its right end is live. It is a plain player:
+// click or drag to move (it lands paused), play and pause (Space, with the bar focused), Go live,
+// speed, the day. Whether the page is live is said in the header only. The marks are a list of
+// buttons, `Marks`, under the graph's legend.
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNow, type TimeApi } from "../hooks.ts";
