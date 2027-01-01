@@ -24,6 +24,7 @@ template = "schedules/quality-check.md"
 cron = "0 7 * * 1-5"                   # five fields: minute hour day month weekday
 tz = "UTC"                             # an IANA zone; default UTC
 state = "queued"                       # or "draft": the human queues each run
+followed_by = "lead"                   # optional: the running lead of this role follows each run
 ```
 
 The **template** is a ticket file in the instance repo: front matter (`title`, `repo`, `role`) and
@@ -33,7 +34,8 @@ request.
 
 `regisseur check` refuses: an unknown or malformed `cron`, an unknown `tz`, a missing or unparseable
 template, a role or repo the instance doesn't have, a `name` that isn't id-safe or is used twice,
-and `state` other than `queued` or `draft`.
+`state` other than `queued` or `draft`, and a `followed_by` that isn't a role of the instance
+that delivers messages (a lead's).
 
 ## In regisseur
 
@@ -67,11 +69,25 @@ because regisseur reads it (the message-types principle). On a ticket not made b
 refused, so a worker can't close ordinary work by saying there's nothing to do. The role's
 instructions for scheduled work say when to use it.
 
-### Who hears about a run
+### Who watches a run
 
-No one more than for any ticket: a queued run shows on the board and in Messages once it starts,
-and the ticket's room has its members as usual. A lead follows a scheduled ticket the way it follows
-any other, with **Follow with**. Notices when a run is skipped or fails wait for the need.
+A run is watched the way any ticket is, by a **follower** ([rooms.md](rooms.md#followers)), with no
+new mechanism. With `followed_by = "lead"`, when a run starts regisseur attaches the running agents
+of that role as its followers (up to the usual three), as the human's **Follow with** would. From
+there it's the follower's usual part: it reads the room, wakes on the worker's questions, gets the
+"in review" and "done" notices (`notify-proposer`), and proposes its review in its own room, where
+the human posts or edits it.
+
+- **No lead running:** the run goes ahead unfollowed, like any ticket; the human can attach one by
+  hand.
+- **Nothing to fix:** the follower's "done" notice carries the `nothing-to-do` reason, so it knows
+  the check came back clean.
+- **Where it shows:** in the lead's conversation under "Tickets it follows", with its other work;
+  on the board, as any ticket. No screen of its own.
+
+Leads live until the human closes them, so a run is followed only while one is running. Starting a
+lead for a run when none is running waits for the need (open question 3). Notices when a run is
+skipped or fails wait for the need too.
 
 ## In the web app
 
@@ -95,7 +111,7 @@ any other, with **Follow with**. Notices when a run is skipped or fails wait for
 
 | | Goal | Done when |
 |---|---|---|
-| S1 | Schedules in regisseur | `[[schedules]]` loaded and checked; a run written at its time with its id, `origin` and `state`; a second pass makes nothing; a run skipped while one is open; after downtime only the latest missed run; `schedule.ran` and `schedule.skipped` recorded; `nothing-to-do` ends a scheduled ticket and is refused on another. All driven by the test clock. |
+| S1 | Schedules in regisseur | `[[schedules]]` loaded and checked; a run followed by the running lead of `followed_by`'s role, and unfollowed when none runs; a run written at its time with its id, `origin` and `state`; a second pass makes nothing; a run skipped while one is open; after downtime only the latest missed run; `schedule.ran` and `schedule.skipped` recorded; `nothing-to-do` ends a scheduled ticket and is refused on another. All driven by the test clock. |
 | S2 | The web app | The Instance tab lists the schedules with next and last runs; a scheduled ticket says which schedule made it; `nothing-to-do` in the conversation. |
 | S3 | First real schedule | One instance runs a daily schedule for a week: runs made on time, none doubled, one skipped while its pull request was in review, and at least one `nothing-to-do`. |
 
@@ -105,3 +121,5 @@ any other, with **Follow with**. Notices when a run is skipped or fails wait for
    app waits until a schedule needs turning off faster than a pull request.
 2. **Noise.** If a daily check opens many small pull requests, a run could instead gather a week's
    findings. Decided by what S3 shows.
+3. **No lead running.** If runs go unwatched because no lead is up, a schedule could start one
+   (a lead ticket) for the run. Waits for S3 to show it's needed.
