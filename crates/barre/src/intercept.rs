@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::body::{Bytes, Incoming};
-use hyper::header::{CONTENT_LENGTH, HOST, HeaderName, HeaderValue};
+use hyper::header::{CONNECTION, CONTENT_LENGTH, HOST, HeaderName, HeaderValue};
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use rustls::pki_types::ServerName;
@@ -64,9 +64,19 @@ pub struct Carry<'a> {
     pub log: &'a (dyn Fn(Value) + Sync),
     pub handshake: Duration,
     pub idle: Duration,
+    /// Opens a new TCP connection to the upstream, with the same checks as
+    /// the first (resolution, the private-destination rule, the endpoint's
+    /// declaration), when the one in use has closed.
+    pub reconnect: &'a (dyn Fn() -> Reconnect<'a> + Sync),
+    /// TLS to the host of a name that isn't an endpoint, in place of the
+    /// public authorities (for tests with an authority of their own).
+    pub upstream_tls: Option<Arc<ClientConfig>>,
     /// Set when `name` is an endpoint.
     pub endpoint: Option<EndpointCarry<'a>>,
 }
+
+/// A pending new upstream TCP connection, or why there isn't one.
+pub type Reconnect<'a> = Pin<Box<dyn Future<Output = Result<TcpStream, String>> + Send + 'a>>;
 
 /// An endpoint's side of a carried connection.
 pub struct EndpointCarry<'a> {
@@ -98,45 +108,16 @@ pub async fn carry<C: AsyncRead + AsyncWrite + Unpin + Send>(
             Ok(Err(e)) => return format!("VM's TLS handshake: {e}"),
             Err(_) => return "VM's TLS handshake timed out".into(),
         };
-    let (tls, server_name) = match &c.endpoint {
-        None => (Some(CLIENT.clone()), c.name.to_string()),
-        Some(e) => (
-            (e.connected.scheme == Scheme::Https)
-                .then(|| e.connected.tls.clone())
-                .flatten(),
-            e.connected.host.clone(),
-        ),
+    let first = match open(&c, upstream).await {
+        Ok(u) => u,
+        Err(why) => return why,
     };
-    let upstream: Box<dyn Io> = match tls {
-        None => Box::new(upstream),
-        Some(config) => {
-            let server_name = match ServerName::try_from(server_name) {
-                Ok(n) => n,
-                Err(e) => return format!("bad name: {e}"),
-            };
-            match tokio::time::timeout(
-                c.handshake,
-                TlsConnector::from(config).connect(server_name, upstream),
-            )
-            .await
-            {
-                Ok(Ok(s)) => Box::new(s),
-                Ok(Err(e)) => return format!("upstream TLS handshake: {e}"),
-                Err(_) => return "upstream TLS handshake timed out".into(),
-            }
-        }
-    };
-    let (sender, conn) = match hyper::client::conn::http1::handshake(TokioIo::new(upstream)).await {
-        Ok(s) => s,
-        Err(e) => return format!("upstream HTTP: {e}"),
-    };
-    let upstream_done = tokio::spawn(conn);
-    let sender = Mutex::new(sender);
+    let upstream = Mutex::new(first);
 
     let service = hyper::service::service_fn(|req: Request<Incoming>| {
         let c = &c;
-        let sender = &sender;
-        async move { Ok::<_, Infallible>(forward(c, sender, req).await) }
+        let upstream = &upstream;
+        async move { Ok::<_, Infallible>(forward(c, upstream, req).await) }
     });
     let served = hyper::server::conn::http1::Builder::new()
         .timer(TokioTimer::new())
@@ -144,7 +125,7 @@ pub async fn carry<C: AsyncRead + AsyncWrite + Unpin + Send>(
         .keep_alive(true)
         .serve_connection(TokioIo::new(client), service)
         .await;
-    upstream_done.abort();
+    upstream.into_inner().task.abort();
     match served {
         Ok(()) => "done".into(),
         Err(e) if e.is_timeout() => "idle".into(),
@@ -152,10 +133,61 @@ pub async fn carry<C: AsyncRead + AsyncWrite + Unpin + Send>(
     }
 }
 
+/// An open upstream connection: the handle requests are sent on, and the
+/// task driving the connection.
+struct Upstream {
+    sender: Sender,
+    task: tokio::task::JoinHandle<hyper::Result<()>>,
+}
+
+/// TLS (if the upstream has it) and HTTP over a new TCP connection.
+async fn open(c: &Carry<'_>, tcp: TcpStream) -> Result<Upstream, String> {
+    let (tls, server_name) = match &c.endpoint {
+        None => (
+            Some(c.upstream_tls.clone().unwrap_or_else(|| CLIENT.clone())),
+            c.name.to_string(),
+        ),
+        Some(e) => (
+            (e.connected.scheme == Scheme::Https)
+                .then(|| e.connected.tls.clone())
+                .flatten(),
+            e.connected.host.clone(),
+        ),
+    };
+    let io: Box<dyn Io> = match tls {
+        None => Box::new(tcp),
+        Some(config) => {
+            let server_name =
+                ServerName::try_from(server_name).map_err(|e| format!("bad name: {e}"))?;
+            match tokio::time::timeout(
+                c.handshake,
+                TlsConnector::from(config).connect(server_name, tcp),
+            )
+            .await
+            {
+                Ok(Ok(s)) => Box::new(s),
+                Ok(Err(e)) => return Err(format!("upstream TLS handshake: {e}")),
+                Err(_) => return Err("upstream TLS handshake timed out".into()),
+            }
+        }
+    };
+    let (sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(io))
+        .await
+        .map_err(|e| format!("upstream HTTP: {e}"))?;
+    Ok(Upstream {
+        sender,
+        task: tokio::spawn(conn),
+    })
+}
+
 /// One request: checked, given the credential, sent, and its response
 /// streamed back. Logged with its method, path and status, never the
 /// credential.
-async fn forward(c: &Carry<'_>, sender: &Mutex<Sender>, req: Request<Incoming>) -> Response<Body> {
+async fn forward(
+    c: &Carry<'_>,
+    upstream: &Mutex<Upstream>,
+    req: Request<Incoming>,
+) -> Response<Body> {
     let started = Instant::now();
     let mut line = json!({
         "event": "request", "name": c.name,
@@ -223,21 +255,50 @@ async fn forward(c: &Carry<'_>, sender: &Mutex<Sender>, req: Request<Incoming>) 
     };
     let req = Request::from_parts(parts, body);
 
-    let mut sender = sender.lock().await;
-    if let Err(e) = sender.ready().await {
-        return refuse(
-            &mut line,
-            StatusCode::BAD_GATEWAY,
-            format!("upstream closed: {e}"),
-        );
+    let mut up = upstream.lock().await;
+    // An upstream that closed while idle is replaced before anything of
+    // this request is sent. One that fails after is not retried.
+    if let Err(e) = up.sender.ready().await {
+        let was = e.to_string();
+        let fresh = match (c.reconnect)().await {
+            Ok(tcp) => open(c, tcp).await,
+            Err(why) => Err(why),
+        };
+        match fresh {
+            Ok(fresh) => {
+                up.task.abort();
+                *up = fresh;
+                (c.log)(json!({
+                    "event": "reconnect", "name": c.name,
+                    "reason": "upstream reconnected", "was": was,
+                }));
+            }
+            Err(why) => {
+                let mut resp = refuse(
+                    &mut line,
+                    StatusCode::BAD_GATEWAY,
+                    format!("upstream closed: {was}; reconnecting: {why}"),
+                );
+                // Close the client's connection, so it starts afresh
+                // instead of repeating into a dead upstream.
+                resp.headers_mut()
+                    .insert(CONNECTION, HeaderValue::from_static("close"));
+                return resp;
+            }
+        }
     }
+    let sender = &mut up.sender;
     match sender.send_request(req).await {
         Ok(resp) => {
             line["decision"] = json!("allow");
             line["status"] = json!(resp.status().as_u16());
             line["ms"] = json!(started.elapsed().as_millis() as u64);
             (c.log)(line);
-            resp.map(BodyExt::boxed)
+            // The upstream closing after this response is between barre and
+            // it; the VM's connection stays open (barre reconnects).
+            let mut resp = resp.map(BodyExt::boxed);
+            resp.headers_mut().remove(CONNECTION);
+            resp
         }
         Err(e) => {
             let mut source: Option<&dyn Error> = Some(&e);

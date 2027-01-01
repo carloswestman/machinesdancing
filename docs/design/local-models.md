@@ -96,7 +96,7 @@ kind of role. Those wait for a need.
 
 | | Goal | Done when |
 |---|---|---|
-| M1 | A worker on a local model | A ticket for a role with the second harness runs end to end: a VM, a turn through the model, a pull request, `ready-for-review`, a review's changes, merged by the human. Its tokens counted, its requests in barre's log, the server's key never in the VM, the server's other endpoints refused. |
+| M1 | A worker on a local model (**done**, 1 January 2027, [below](#m1-drilled)) | A ticket for a role with the second harness runs end to end: a VM, a turn through the model, a pull request, `ready-for-review`, a review's changes, merged by the human. Its tokens counted, its requests in barre's log, the server's key never in the VM, the server's other endpoints refused. |
 | M2 | A lead on a local model | The same for a lead: a conversation in its room, a proposed ticket, a proposed review. |
 | M3 | Side by side | The same small ticket run on both harnesses, the results and costs compared in the record. It measures models; it changes nothing in the platform. |
 
@@ -262,6 +262,30 @@ VM parked and woke.
 3. The adapter format's additions and `harnesses/opencode.toml`, OpenCode in the image, `model` in
    the instance.
 4. The drill, on one instance; the owner starts the model server.
+
+
+### M1, drilled
+
+Done on 1 January 2027 with a real ticket: a one-line comment fix in the web app, on a `worker-local`
+role (OpenCode 1.19.6, a 35B mixture-of-experts model with 3B active parameters, served by
+llama.cpp on the pool's GPU host), in a VM on that host. What was checked:
+
+- **The door.** OpenCode's config in the VM pointed at `local-llm.endpoint.internal`, with a
+  placeholder key; the installed credential's value was nowhere in the VM. 24 chat completions went
+  through barre (200); `GET /props`, `GET /tools` and `POST /tools` from inside the VM got barre's
+  403; `GET /v1/models` was allowed.
+- **The work.** Three turns: the first failed (below); the second made the change, opened the pull
+  request and sent `ready-for-review` (148 s, 11,048 tokens); after a review asking for the comment
+  to be re-wrapped, the third made it correctly (129 s, 8,260 tokens). The human merged it.
+- **Parking.** The VM parked ten minutes into review, woke six seconds after the review arrived, and
+  OpenCode resumed the same session (`-s`, the session id from before the stop).
+- **Tokens** were counted on every turn from OpenCode's `step_finish` lines.
+
+**What it found:** barre didn't reconnect when the model server closed an idle keep-alive
+connection. Every later request on that VM connection got 502 until the client's connection
+closed, which cost the first turn and 14 requests in all. It applies to every credentialed name, not
+only endpoints; fixed separately. Not re-run live: a host without the credential refusing the start
+(covered by regisseur's tests).
 
 ## Tools live in the harness, not on the model server
 
