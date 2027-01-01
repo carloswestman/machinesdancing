@@ -325,6 +325,19 @@ async fn carry(
     let read = || credentials::read(&config.credentials, vm.addr, credential);
     let log = |l: Value| vm.log(config, l);
     let current = || vm.endpoints.by_host(&name);
+    let port = line["dest"]
+        .as_str()
+        .and_then(|d| d.parse::<SocketAddr>().ok())
+        .map_or(443, |d| d.port());
+    let (handshake, connected) = (config.handshake, endpoint.clone());
+    let reconnect = || -> intercept::Reconnect<'_> {
+        Box::pin(async {
+            match &connected {
+                Some(e) => connect_endpoint(e, handshake).await,
+                None => connect_name(&name, port, handshake).await,
+            }
+        })
+    };
     intercept::carry(
         Carry {
             name: &name,
@@ -333,6 +346,8 @@ async fn carry(
             log: &log,
             handshake: config.handshake,
             idle: config.idle,
+            reconnect: &reconnect,
+            upstream_tls: None,
             endpoint: endpoint.map(|connected| EndpointCarry {
                 connected,
                 current: &current,
@@ -426,21 +441,32 @@ async fn decide(
             return Err("an endpoint needs a credential".into());
         };
         let endpoint = vm.endpoints.by_host(&name).ok_or("endpoint not declared")?;
-        let found: Vec<SocketAddrV4> =
-            tokio::net::lookup_host((endpoint.host.as_str(), endpoint.port))
-                .await
-                .map_err(|e| format!("endpoint doesn't resolve: {e}"))?
-                .filter_map(|a| match a {
-                    SocketAddr::V4(a) => Some(a),
-                    SocketAddr::V6(_) => None,
-                })
-                .collect();
-        let upstream = connect_to(&found, config.handshake).await?;
+        let upstream = connect_endpoint(&endpoint, config.handshake).await?;
         line["upstream"] = json!(upstream.peer_addr().ok());
         return Ok((upstream, head, Some(credential), Some(endpoint)));
     }
 
-    let found: Vec<SocketAddrV4> = tokio::net::lookup_host((name.as_str(), port))
+    let upstream = connect_name(&name, port, config.handshake).await?;
+    line["upstream"] = json!(upstream.peer_addr().ok());
+    Ok((upstream, head, credential, None))
+}
+
+/// A connection to an endpoint's declared address, and nowhere else.
+async fn connect_endpoint(endpoint: &Endpoint, timeout: Duration) -> Result<TcpStream, String> {
+    let found: Vec<SocketAddrV4> = tokio::net::lookup_host((endpoint.host.as_str(), endpoint.port))
+        .await
+        .map_err(|e| format!("endpoint doesn't resolve: {e}"))?
+        .filter_map(|a| match a {
+            SocketAddr::V4(a) => Some(a),
+            SocketAddr::V6(_) => None,
+        })
+        .collect();
+    connect_to(&found, timeout).await
+}
+
+/// A connection to one of a name's public addresses.
+async fn connect_name(name: &str, port: u16, timeout: Duration) -> Result<TcpStream, String> {
+    let found: Vec<SocketAddrV4> = tokio::net::lookup_host((name, port))
         .await
         .map_err(|e| format!("doesn't resolve: {e}"))?
         .filter_map(|a| match a {
@@ -460,9 +486,7 @@ async fn decide(
             "resolves only to non-public addresses".into()
         });
     }
-    let upstream = connect_to(&public, config.handshake).await?;
-    line["upstream"] = json!(upstream.peer_addr().ok());
-    Ok((upstream, head, credential, None))
+    connect_to(&public, timeout).await
 }
 
 async fn connect_to(addrs: &[SocketAddrV4], timeout: Duration) -> Result<TcpStream, String> {
