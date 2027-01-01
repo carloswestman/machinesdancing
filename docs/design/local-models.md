@@ -1,8 +1,9 @@
 # Local models — notes
 
 **Status: notes, not a design yet.** What we've worked out so far, kept so the design starts from it.
-The spike is done (below), and so is the first question after it, [what a local model is for
-today](#what-a-local-model-is-for-today); the design of that first use comes next.
+The spike is done (below). The direction is set: [the capability
+first](#the-capability-first-a-role-on-a-local-model), any role on a local model as on Claude Code;
+the design comes next.
 
 ## Why
 
@@ -57,45 +58,47 @@ What this changes: local models are worth designing for researcher and operator 
 coding next once larger tasks are measured. The design starts from the door to the model, the
 gateway's limits, and a harness with tool budgets.
 
-## What a local model is for today
+## The capability first: a role on a local model
 
-Not tokens: the hosted model isn't running out, and it is still the stronger one for coding, reviews
-and judgment. So a local model earns its place where a hosted agent in a turn is the wrong tool, not
-where it's merely the expensive one. Two places, from the spike's numbers:
+The aim is the **capability**: any role can run on a local model, started from a ticket the same way
+a role runs on Claude Code today, with the same room, budget, parking, review and merge. What a given
+model is good enough for is a separate question that changes as models do; the platform shouldn't
+wait on it, or be shaped by today's answer. An instance decides per role which harness and model it
+uses, and can move a role between them by changing its configuration.
 
-- **Many small judgments, in bulk.** Grading a pipeline's output, labelling records, extracting
-  fields from pages: thousands of short, similar calls. An agent doing that in its turns is slow and
-  awkward (one call at a time, its context filling with items). The recommended general model serves
-  four requests at once at about 30 tokens a second each and answers briefly; at a few hundred tokens
-  per judgment that is roughly a judgment every two or three seconds, some tens of thousands a day, on
-  a GPU that is otherwise idle. The faster model doubles that where the judgment is simple.
-- **Data that shouldn't leave the owner's machines.** Records a client or a person owns, which the
-  owner doesn't want sent to any hosted model. A local model reads them on the host.
+Most of the shape already exists. A role names its `harness`, and harnesses are adapter files
+(`harnesses/claude-code.toml`): how to start and continue a session, where the session id, the
+result, failure and token counts are in the output, where skills go, which credentials barre sets,
+and the environment ([architecture.md](../architecture.md#harnesses-plug-and-play)). A second
+harness is a second adapter file, plus what the adapter can't say:
 
-**What it isn't for yet:** replacing the hosted model as a worker's or lead's harness. The spike's
-coding tasks were small, and a second harness, its adapter and images per role are a lot to build for
-an unmeasured gain. That waits for a need the hosted model can't meet.
+1. **An agent program that speaks an OpenAI-compatible API**, in the guest image, next to Claude
+   Code: OpenCode first (the spike ran its coding probes through it). It must run one turn
+   non-interactively with a prompt, print a machine-readable result with a session id, and resume a
+   session; its adapter says where each is.
+2. **The model, per role**: the instance says which model a role uses (`model = "..."` beside
+   `harness`), passed to the program by the adapter.
+3. **The door to the model** ([below](#the-door-to-the-model)): the VM reaches the model server
+   only through barre, which sets the server's key. The server's other endpoints (loading models,
+   slots, state) must not be reachable; the design decides between a small gateway that allows only
+   chat completions and a barre path rule.
+4. **A credential the host holds that isn't minted**: the server's key, installed on the home host
+   like the Claude token and given to barre for the VM. Today's credentials are the Claude token and
+   GitHub's minted tokens.
+5. **Tool budgets in the harness**: the spike showed models that never stop searching or thinking.
+   A limit on tool calls per turn, and a request for a final answer when it's reached, belong to the
+   harness's configuration, not the platform's.
 
-### The first use: a tool, not a role
+Not needed first: images per role (both programs fit in the one image), a router change, or a new
+kind of role. Those wait for a need.
 
-The smallest useful step is a local model **as a tool an agent calls**, not as an agent. A worker
-(hosted model, as today) writes or runs a script that sends its many small judgments to the local
-model and reads the answers, then does the part that needs judgment itself: which failures matter,
-what to fix, the pull request. It fits [scheduled tickets](schedules.md): a daily quality check whose
-worker has the local model grade a day's output, then fixes the worst case.
+### Milestones
 
-What that needs, and nothing more:
-
-1. **The narrow door** ([below](#the-door-to-the-model)): a gateway that allows only chat completions
-   to the chosen models, adds the server's key, caps request size and rate, and records token use by
-   VM and role. A role that may use it has the gateway in its `allow`; others can't reach it.
-2. **One role allowed through it**, on one instance, for the first scheduled check.
-3. **A measure of trust:** on a sample of items, the local model's judgments compared with the hosted
-   model's, the agreement reported in the ticket. A judgment the local model gets wrong too often is
-   kept with the hosted model.
-
-No second harness, no images per role, no router changes. Those stay in the notes below until a role
-needs a local model as its own harness.
+| | Goal | Done when |
+|---|---|---|
+| M1 | A worker on a local model | A ticket for a role with the second harness runs end to end: a VM, a turn through the model, a pull request, `ready-for-review`, a review's changes, merged by the human. Its tokens counted, its requests in barre's log, the server's key never in the VM, the server's other endpoints refused. |
+| M2 | A lead on a local model | The same for a lead: a conversation in its room, a proposed ticket, a proposed review. |
+| M3 | Side by side | The same small ticket run on both harnesses, the results and costs compared in the record. It measures models; it changes nothing in the platform. |
 
 ## Tools live in the harness, not on the model server
 
@@ -157,5 +160,5 @@ Designed after the spike, which says which of those roles a local model can hold
 4. Other harnesses besides OpenCode, and other models as they appear.
 5. The owner's instance for non-coding agents. (The scheduler's shape is designed:
    [schedules.md](schedules.md).)
-6. The first use's numbers: judgments per hour through the gateway with agents and the owner sharing
-   the GPU, and the agreement with the hosted model that makes a kind of judgment safe to hand over.
+6. Which agent program for the second harness: OpenCode first; what its non-interactive mode
+   prints, and whether its sessions resume across VM parking.
