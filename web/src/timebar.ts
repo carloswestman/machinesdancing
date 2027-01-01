@@ -450,8 +450,8 @@ export class Travel {
     this.scrubTimer = this.d.clock.setTimeout(() => this.go(at, false), SCRUB_PAUSE_MS);
   }
 
-  /** Let go at a moment (or a click, a key, a mark): play on from there. */
-  seek(at: number, play = true) {
+  /** Let go at a moment (or a click, a key, a mark): land there paused, unless asked to play on. */
+  seek(at: number, play = false) {
     this.dragging = false;
     this.d.clock.clearTimeout(this.scrubTimer);
     this.go(at, play);
