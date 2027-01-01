@@ -32,6 +32,9 @@ enum Mode {
     CloseAfterResponse,
     /// Read the request's head, then drop the connection.
     DieMidRequest,
+    /// Close the first connection as soon as it's accepted, unread; serve
+    /// the others.
+    CloseFirstUnread,
 }
 
 struct Fixture {
@@ -91,7 +94,11 @@ async fn fixture(name: &str, endpoint: bool, mode: Mode) -> Fixture {
                     _ = stopped.changed() => return, // drops the listener
                     a = listener.accept() => a.unwrap().0,
                 };
-                connections.fetch_add(1, Ordering::SeqCst);
+                let earlier = connections.fetch_add(1, Ordering::SeqCst);
+                if mode == Mode::CloseFirstUnread && earlier == 0 {
+                    drop(stream);
+                    continue;
+                }
                 let (served, acceptor) = (served.clone(), acceptor.clone());
                 tokio::spawn(async move {
                     let service =
@@ -312,4 +319,20 @@ async fn a_request_being_sent_when_the_upstream_dies_isnt_resent() {
     assert_eq!(f.connections.load(Ordering::SeqCst), 1, "no second try");
     assert_eq!(f.served.load(Ordering::SeqCst), 0);
     assert_eq!(reconnects(&f), 0);
+}
+
+#[tokio::test]
+async fn an_upstream_closed_before_the_request_is_read_is_reconnected_once() {
+    let mut f = fixture("unread", true, Mode::CloseFirstUnread).await;
+    // Sent at once: barre's ready() may pass just before the close lands.
+    let resp = f
+        .sender
+        .send_request(post("local-llm.endpoint.internal"))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    assert_eq!(resp.into_body().collect().await.unwrap().to_bytes(), "ok");
+    assert_eq!(f.connections.load(Ordering::SeqCst), 2, "one reconnect");
+    assert_eq!(f.served.load(Ordering::SeqCst), 1);
+    assert_eq!(reconnects(&f), 1);
 }
