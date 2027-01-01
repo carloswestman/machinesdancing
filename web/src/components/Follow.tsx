@@ -84,16 +84,16 @@ export function LeadFollows({ ticket, tickets }: { ticket: Ticket; tickets: Tick
   const h = useId();
   const items = followedBy(tickets, ticket);
   return (
-    <section aria-labelledby={h} className="min-w-0 space-y-2">
+    <section aria-labelledby={h} className="panel min-w-0 space-y-2 p-3">
       <h3 id={h} className="text-lg font-semibold">
         Tickets it follows
       </h3>
       {items.length === 0 ? (
         <p className="text-sm text-muted">None. Use Follow with, in a ticket's conversation, to attach it.</p>
       ) : (
-        <ul className="space-y-2">
+        <ul className="space-y-3">
           {items.map((t) => (
-            <li key={t.ticket} className="panel min-w-0 p-3 text-sm [overflow-wrap:anywhere]">
+            <li key={t.ticket} className="min-w-0 text-sm [overflow-wrap:anywhere]">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <a
                   href={pageHref(`/messages/${encodeURIComponent(t.ticket)}`)}

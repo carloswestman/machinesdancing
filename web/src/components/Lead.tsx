@@ -72,16 +72,16 @@ export function LeadStart({ choices, start, starting, role }: { choices: Choices
 export function LeadDrafts({ drafts, messages = [], rooms }: { drafts: Ticket[]; slots?: TicketList["slots"]; queue?: string[]; messages?: Message[]; rooms?: Room[] }) {
   const h = useId();
   return (
-    <section aria-labelledby={h} className="min-w-0 space-y-2">
+    <section aria-labelledby={h} className="panel min-w-0 space-y-2 p-3">
       <h3 id={h} className="text-lg font-semibold">
         Tickets it proposed{drafts.length > FEW_DRAFTS && <span className="ml-2 text-sm font-normal text-muted">({drafts.length})</span>}
       </h3>
       {drafts.length === 0 ? (
         <p className="text-sm text-muted">None yet. When it proposes a ticket, the draft is here to read, queue, edit or discard.</p>
       ) : (
-        <ul className="space-y-2">
+        <ul className="space-y-3">
           {drafts.map((d) => (
-            <li key={d.ticket} className="panel min-w-0 p-3 text-sm [overflow-wrap:anywhere]">
+            <li key={d.ticket} className="min-w-0 text-sm [overflow-wrap:anywhere]">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <a
                   href={pageHref(ticketPath(d, rooms))}

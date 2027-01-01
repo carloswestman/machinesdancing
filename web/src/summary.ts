@@ -36,10 +36,11 @@ export interface EventLine {
   title: string;
 }
 
-/** The last `n` rows of the ticket's Timeline (the same rows the ticket page draws), oldest first. */
+/** The last `n` rows of the ticket's Timeline (the same rows the ticket page draws), newest first, like Recent. */
 export function lastEvents(events: TicketEvent[], n = 3): EventLine[] {
   return timelineRows(events)
     .slice(-n)
+    .reverse()
     .map((r) => ({ key: r.key, at: r.at, title: r.title }));
 }
 

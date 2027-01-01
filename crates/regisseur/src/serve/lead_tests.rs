@@ -149,6 +149,8 @@ case "$cmd" in
     printf '%s' "${*:1:$#-1}" > "$d/argv-$((n + 1))"
     while [ -e "$d/hold" ]; do sleep 0.05; done
     if [ -e "$d/bad-turn" ]; then echo "Killed"; exit 137; fi
+    # One turn that prints no result.
+    if [ -e "$d/badout-once" ]; then rm "$d/badout-once"; echo "not a result"; exit 1; fi
     echo '{"type":"result","is_error":false,"result":"ok","session_id":"s-1","usage":{"input_tokens":1,"output_tokens":1}}'
     exit 0 ;;
 esac

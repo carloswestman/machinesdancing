@@ -220,6 +220,24 @@ test("the timeline tells moments by one rule: min ago, clock, day and time; a da
   assert.doesNotMatch(html, /\d\d:\d\d:\d\d</, "no seconds in a row");
 });
 
+test("the timeline is newest first, and a day header shows where the day changes from the row above", () => {
+  const now = Date.UTC(2026, 11, 20, 12, 0);
+  const html = render("timeline", {
+    now,
+    events: [
+      { id: "a", at: "2026-12-17T10:00:00Z", event: "error", error: "first-old" },
+      { id: "b", at: "2026-12-17T11:00:00Z", event: "error", error: "second-old" },
+      { id: "c", at: "2026-12-18T09:00:00Z", event: "error", error: "third-mid" },
+      { id: "d", at: "2026-12-20T11:00:00Z", event: "error", error: "fourth-today" },
+    ],
+  });
+  const at = (w: string) => html.indexOf(w);
+  assert.ok(at("fourth-today") < at("third-mid") && at("third-mid") < at("second-old") && at("second-old") < at("first-old"), "newest at the top");
+  const days = [...html.matchAll(/(\d{4}-\d\d-\d\d)(?:<!-- -->)? UTC<\/p>/g)].map((m) => m[1]);
+  assert.deepEqual(days, ["2026-12-18", "2026-12-17"], "today has no header; each earlier day shows once, where it begins in this order");
+  assert.match(html, /<h3[^>]*>Timeline<\/h3>/, "the heading is inside the panel");
+});
+
 test("the timeline words blocks, failed checks and errors, links only https, and can't be widened", () => {
   const long = "x".repeat(300);
   const html = render("timeline", {

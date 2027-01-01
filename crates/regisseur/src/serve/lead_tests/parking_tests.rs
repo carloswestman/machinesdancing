@@ -882,6 +882,41 @@ async fn a_later_turn_cut_short_is_redone_with_its_messages_and_resumes_the_sess
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_first_turn_that_printed_no_result_is_redone_with_its_task() {
+    let mut lab = Lab::with("fail-first", 60, false, LONG, 3).await;
+    std::fs::write(lab.dir.join("fake/badout-once"), "").unwrap();
+    let vm = lab.worker("w-1").await;
+    lab.until_turn().await;
+    lab.until_turn().await;
+    let first = lab.fake("prompts/1");
+    let redo = lab.fake("prompts/2");
+    assert!(redo.contains("ended with an error"), "{redo}");
+    assert!(redo.contains("Do it."), "the task: {redo}");
+    let preamble = first.split("\n\n").next().unwrap();
+    assert!(redo.contains(preamble), "{redo}");
+    assert!(!lab.fake("argv-2").contains("--resume"));
+    assert_eq!(lab.r.agents[&vm].session.as_deref(), Some("s-1"));
+    assert!(lab.r.agents[&vm].turn_messages.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_later_failed_turn_resumes_its_session_without_the_task_again() {
+    let mut lab = Lab::with("fail-later", 60, false, LONG, 3).await;
+    let vm = lab.worker("w-1").await;
+    lab.until_turn().await;
+    assert_eq!(lab.r.agents[&vm].session.as_deref(), Some("s-1"));
+    std::fs::write(lab.dir.join("fake/badout-once"), "").unwrap();
+    lab.deliver(&vm, "01N00000000000000000000001");
+    lab.until_turn().await;
+    lab.until_turn().await;
+    let redo = lab.fake("prompts/3");
+    assert!(redo.contains("ended with an error"), "{redo}");
+    assert!(redo.contains("Carry on with your task."), "{redo}");
+    assert!(!redo.contains("Do it."), "{redo}");
+    assert!(lab.fake("argv-3").contains("--resume s-1"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_parked_agent_cut_short_wakes_and_redoes_its_messages() {
     let mut lab = Lab::with("cut-parked", 60, false, "", 3).await;
     let vm = lab.worker("w-1").await;

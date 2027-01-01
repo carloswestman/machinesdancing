@@ -417,7 +417,9 @@ impl Runner {
                 Turn::Unreachable => unreachable!("handled above"),
                 Turn::Ran(o) => o,
             };
-            self.agent.turn_messages.clear();
+            // Kept until the turn is known to have worked: a failed first turn
+            // is redone with them.
+            let turn_messages = std::mem::take(&mut self.agent.turn_messages);
             if let Some(o) = &outcome {
                 self.agent.tokens += o.tokens;
                 if let Some(s) = &o.session {
@@ -493,9 +495,23 @@ impl Runner {
                             format!("two turns in a row failed; the last: {why}"),
                         );
                     }
-                    redo = Some(format!(
-                        "Your last turn ended with an error: {why}\n\nCarry on with your task."
-                    ));
+                    redo = Some(
+                        if self.agent.session.is_none() && !turn_messages.is_empty() {
+                            // Nothing to resume: a new session starts, so the
+                            // redo is what the failed turn was for, again.
+                            let p = format!(
+                                "Your last turn ended with an error: {why}\n\nIt was for these messages; \
+                             carry on with them, checking what you already did (git status, git log, the pull request).\n\n{}",
+                                render(&turn_messages)
+                            );
+                            self.agent.turn_messages = turn_messages;
+                            self.with_preamble(p)
+                        } else {
+                            format!(
+                                "Your last turn ended with an error: {why}\n\nCarry on with your task."
+                            )
+                        },
+                    );
                 }
                 None if self.agent.failures > 0 => {
                     self.agent.failures = 0;

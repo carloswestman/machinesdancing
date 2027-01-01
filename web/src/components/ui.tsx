@@ -1,4 +1,4 @@
-import { createContext, memo, useContext, type ReactNode } from "react";
+import { createContext, memo, useContext, type ReactNode, type Ref } from "react";
 import * as ScrollArea from "@radix-ui/react-scroll-area";
 import { fullTime, momentParts, safeUrl, type Attention } from "../model.ts";
 
@@ -44,10 +44,10 @@ export function Link({ href, children }: { href: unknown; children?: ReactNode }
 }
 
 /** A scrolling box. `max` is for one as tall as its content up to a cap (a class such as `max-h-[28rem]`), instead of the height its `className` gives. */
-export function Scroll({ children, className, max }: { children: ReactNode; className?: string; max?: string }) {
+export function Scroll({ children, className, max, viewport }: { children: ReactNode; className?: string; max?: string; /** The scrolling box itself, for a caller that needs to move or read it. */ viewport?: Ref<HTMLDivElement> }) {
   return (
     <ScrollArea.Root className={cn("overflow-hidden", className)}>
-      <ScrollArea.Viewport className={cn(max ?? "h-full", "w-full [&>div]:!block")}>{children}</ScrollArea.Viewport>
+      <ScrollArea.Viewport ref={viewport} className={cn(max ?? "h-full", "w-full [&>div]:!block")}>{children}</ScrollArea.Viewport>
       <ScrollArea.Scrollbar orientation="vertical" className="flex w-2 touch-none select-none p-0.5">
         <ScrollArea.Thumb className="relative flex-1 rounded-full bg-line" />
       </ScrollArea.Scrollbar>
