@@ -1360,6 +1360,31 @@ impl Regisseur {
         }));
     }
 
+    /// A lead just attached as a follower hears where the ticket stands, as if
+    /// it had been there: the in-review or blocked notice, to it alone.
+    async fn catch_up(&mut self, id: &str, lead: &str) {
+        if !self
+            .instance
+            .as_ref()
+            .is_some_and(|i| i.settings().has_rule("notify-proposer"))
+        {
+            return;
+        }
+        let Some(t) = self.tickets.get(id).and_then(|t| t.as_ref().ok()) else {
+            return;
+        };
+        let (to, why) = match t.state {
+            State::Review if t.pull_request.is_some() => ("review", None),
+            State::Blocked => ("blocked", t.reason.clone()),
+            _ => return,
+        };
+        self.notices.lock().unwrap().push(json!({
+            "ticket": id, "to": to, "origin": null, "followers": [lead],
+            "why": why, "attached": true,
+        }));
+        self.notify().await;
+    }
+
     /// `notify-proposer`: tells each proposer still running what became of
     /// their ticket, with `progress` from system.
     async fn notify(&mut self) {
@@ -1435,9 +1460,13 @@ impl Regisseur {
                     .send("progress", vm, &refs, &json!({"text": text}))
                     .await
                 {
-                    Ok(_) => self.event(
-                        json!({"event": "proposer.notified", "ticket": id, "vm": vm, "to": to}),
-                    ),
+                    Ok(_) => {
+                        let mut e = json!({"event": "proposer.notified", "ticket": id, "vm": vm, "to": to});
+                        if n["attached"] == true {
+                            e["why"] = json!("attached");
+                        }
+                        self.event(e);
+                    }
                     Err(e) => self.event(
                         json!({"event": "error", "vm": vm, "error": format!("sending progress: {e}")}),
                     ),
@@ -2625,6 +2654,9 @@ impl Regisseur {
                         "event": "ticket.followers", "ticket": id, "lead": lead,
                         "followers": followers, "why": c.why, "by": "human", "via": "viewer",
                     }));
+                    if on {
+                        self.catch_up(&id, &lead).await;
+                    }
                 }
                 json!({"ok": true})
             }
@@ -3289,6 +3321,7 @@ impl Regisseur {
                     "event": "ticket.followers", "ticket": t.id, "lead": lead,
                     "followers": followers, "why": c.why, "by": format!("schedule:{name}"),
                 }));
+                self.catch_up(&t.id, &lead).await;
             }
             Ok(_) => {}
             Err(e) => self.event(json!({"event": "error", "ticket": t.id,
