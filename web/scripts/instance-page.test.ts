@@ -6,8 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "vite";
 import { JSDOM } from "jsdom";
-import { made } from "./instance-fixture.ts";
-import { commitUrl, fileUrl, refusalsByRole, refusalsFor, span, vmRoles } from "../src/instanceView.ts";
+import { made, SCHEDULES } from "./instance-fixture.ts";
+import { cronWords, commitUrl, fileUrl, refusalsByRole, refusalsFor, span, vmRoles } from "../src/instanceView.ts";
 
 const dom = new JSDOM("<!doctype html><body></body>", { pretendToBeVisual: true, url: "http://localhost/i/x/instance" });
 for (const k of ["window", "document", "navigator", "HTMLElement", "Node", "MutationObserver", "MouseEvent", "location", "history", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame"]) {
@@ -129,4 +129,29 @@ test("refusals go to a role only when every VM that reached the endpoint is its 
   assert.deepEqual(r.also, [["y.example", 3], ["z.example", 1]]);
   assert.equal(span(600), "10m");
   assert.equal(span(7200), "2h");
+});
+
+test("the Schedules section lists each schedule, and is left out when there are none", () => {
+  const without = m.mount(made("alpha"), new Map());
+  assert.ok(!(document.body.textContent ?? "").includes("Schedules"));
+  without();
+  const un = m.mount({ ...made("alpha"), schedules: SCHEDULES }, new Map());
+  const text = document.body.textContent ?? "";
+  for (const t of ["Schedules", "quality-check", "weekdays at 07:00 UTC", "*/90 3 1,15 * * (Europe/Berlin)", "queued", "draft", "lead", "no one", "07:00 UTC", "not yet"]) assert.ok(text.includes(t), t);
+  const a = document.querySelector('#schedule-quality-check a[href$="/messages/quality-check-20261201"]');
+  assert.ok(a, "the last run links to its ticket");
+  un();
+});
+
+test("a cron in words where it is simple, else as written with the zone", () => {
+  assert.equal(cronWords("30 6 * * *", "UTC"), "every day at 06:30 UTC");
+  assert.equal(cronWords("0 7 * * 1-5", "Europe/Berlin"), "weekdays at 07:00 Europe/Berlin");
+  assert.equal(cronWords("0 9 * * 1", "UTC"), "Mondays at 09:00 UTC");
+  assert.equal(cronWords("0 9 * * 0", "UTC"), "Sundays at 09:00 UTC");
+  assert.equal(cronWords("0 9 * * 7", "UTC"), "Sundays at 09:00 UTC");
+  assert.equal(cronWords("0 9 * * 6,0", "UTC"), "weekends at 09:00 UTC");
+  assert.equal(cronWords("0 9 15 * *", "UTC"), "day 15 of each month at 09:00 UTC");
+  assert.equal(cronWords("*/15 * * * *", "UTC"), "*/15 * * * * (UTC)");
+  assert.equal(cronWords("0 9 1 6 *", "UTC"), "0 9 1 6 * (UTC)");
+  assert.equal(cronWords("0 9 1 * 1", "UTC"), "0 9 1 * 1 (UTC)");
 });
