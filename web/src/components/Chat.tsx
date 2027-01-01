@@ -16,8 +16,8 @@ import { DraftActions } from "./Tickets.tsx";
 import { go, pageHref } from "../route.ts";
 import { ticketPath } from "../board.ts";
 import type { Room } from "../rooms.ts";
-import { markOf, roleOf } from "../roleColor.ts";
-import { useRoleColors, useRoleTint } from "../roleColor.tsx";
+import { Avatar } from "./Avatar.tsx";
+import { humanBubble } from "../style/tokens.ts";
 
 /** What a `propose-ticket` message needs to show what became of its ticket: the tickets, as the page reads them. */
 export interface Proposals {
@@ -214,17 +214,18 @@ export function Bubble({ m, open, answer, note, ticket, types, reviews, all, pro
   const { name, side } = who(m.from);
   const refused = isRefused(m);
   const glow = refused ? MEANING.refused.glow : open ? MEANING.question.glow : "transparent";
-  // A role's marks: its name in its colour, and the bubble filled with it (darkened, at the tint's strength). The human's bubble stays the raised surface, and the system's is plain.
-  const mark = markOf(m.from, useRoleColors(), useRoleTint());
   return (
     <li data-msg={m.id} className={cn("arrive flex", side === "right" ? "justify-end" : "justify-start")}>
       <article
-        className={cn("glow min-w-0 max-w-[min(42rem,92%)] rounded-lg border border-line px-3 py-2", side === "right" ? "bg-raised" : "bg-panel")}
-        data-role={roleOf(m.from)}
-        style={{ ["--glow" as string]: glow, ...(mark && { backgroundColor: mark.fill }) }}
+        className={cn("glow min-w-0 max-w-[min(42rem,92%)] rounded-lg border px-3 py-2", side === "right" ? "" : "border-line bg-panel")}
+        // Only the human's bubble is tinted (on the right); the agents' are the neutral panel.
+        style={{ ["--glow" as string]: glow, ...(side === "right" && { backgroundColor: humanBubble.fill, borderColor: humanBubble.border }) }}
       >
+        <div className="flex gap-2">
+          <Avatar from={m.from} size={26} fallback={ticket} />
+          <div className="min-w-0 flex-1">
         <header className="flex flex-wrap items-baseline gap-x-2 text-xs text-muted">
-          <span className="font-semibold text-fg" title={endpointTitle(m.from)} style={mark && { color: mark.color }}>
+          <span className="font-semibold text-fg" title={endpointTitle(m.from)}>
             {name}
             {name === "system" && <span className="sr-only"> (regisseur, the control plane)</span>}
           </span>
@@ -280,6 +281,8 @@ export function Bubble({ m, open, answer, note, ticket, types, reviews, all, pro
         {m.type === "ready-for-review" && <ReadyFor m={m} review={proposedReview} />}
         {m.type === "propose-ticket" && proposals && <ProposalState m={m} all={all ?? [m]} proposals={proposals} dismissed={dismissed} />}
         {open && answer && <AnswerBox send={(text) => answer(m, text)} draftKey={answerKey(m.id)} />}
+          </div>
+        </div>
       </article>
     </li>
   );

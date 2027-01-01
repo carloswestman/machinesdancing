@@ -22,18 +22,20 @@ import { Badge, Moment, Notice, cn } from "./ui.tsx";
 import { useConversation } from "./useConversation.ts";
 import { go, pageHref } from "../route.ts";
 import { pageFor } from "../board.ts";
-import { RoleName, useRoleColors } from "../roleColor.tsx";
-import { roleHex } from "../roleColor.ts";
+import { Avatar, RoleAvatar } from "./Avatar.tsx";
 
-/** The room's members in words, as `membersLine` says them, each role's name in its colour. */
-export function Members({ room }: { room: Room }) {
+/** The room's members in words, as `membersLine` says them, each with its avatar (18 px). */
+export function Members({ room, ticket }: { room: Room; ticket?: string }) {
   return (
     <>
       {members(room).map((m, i) => (
-        <Fragment key={m.who}>
+        <Fragment key={m.name}>
           {i > 0 && " · "}
-          {m.role ? <RoleName role={m.role} /> : m.who}
-          {m.reads && " (reads)"}
+          <span className="inline-flex items-center gap-1 align-middle">
+            <Avatar from={m.name} size={18} fallback={ticket} />
+            {m.who}
+            {m.reads && " (reads)"}
+          </span>
         </Fragment>
       ))}
     </>
@@ -62,7 +64,6 @@ function AppLink({ to, children, className, current }: { to: string; children: R
 
 /** The list: each conversation's title and id, its role, when it moved, and whether it waits on the human. */
 export function List({ items, selected }: { items: Conversation[]; selected?: string }) {
-  const colors = useRoleColors();
   if (items.length === 0) return <p className="p-3 text-sm text-muted">No conversations.</p>;
   return (
     <ul aria-label="Conversations" className="divide-y divide-line">
@@ -70,16 +71,16 @@ export function List({ items, selected }: { items: Conversation[]; selected?: st
         <li key={c.key}>
           <AppLink to={open(c.key)} current={c.key === selected} className={cn("block min-w-0 px-3 py-2 no-underline", c.key === selected ? "bg-raised" : "hover:bg-raised")}>
             <span className="flex items-baseline justify-between gap-2">
-              <span className="flex min-w-0 items-baseline gap-2">
-                {/* The conversation's role, as a filled dot in its colour (the role's name is in its chip). */}
-                {c.role && <span aria-hidden data-role-dot={c.role} className="inline-block h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: roleHex(c.role, colors) }} />}
+              <span className="flex min-w-0 items-center gap-2">
+                {/* The avatar of the conversation's agent: its ticket's pattern, and its role's look. */}
+                {c.role && <RoleAvatar role={c.role} ticket={c.ticket?.ticket ?? c.key} size={28} />}
                 <span className="min-w-0 truncate font-semibold text-fg">{c.title}</span>
               </span>
               {c.last && <Moment at={c.last} className="shrink-0 text-xs text-muted" />}
             </span>
             <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
               <span className="font-mono">{c.id}</span>
-              {c.role && <RoleName role={c.role} className="chip !py-0" />}
+              {c.role && <span className="chip !py-0">{c.role}</span>}
               {c.closed && <span className="chip !py-0">closed</span>}
               {c.waiting && <Badge kind="question">{c.waitFor ?? "waiting for you"}</Badge>}
             </span>
@@ -152,7 +153,7 @@ export function ConversationFacts({ conv, ticket, cap }: { conv: Conversation; t
   return (
     <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted">
       <span className="font-mono">{conv.id}</span>
-      {conv.role && <RoleName role={conv.role} className="chip" />}
+      {conv.role && <span className="chip">{conv.role}</span>}
       {ticket && <WaitReason t={ticket} cap={cap} />}
       {ticket && <span className="chip">{ticket.state}</span>}
       {conv.waiting && <Badge kind="question">{conv.waitFor ?? "waiting for you"}</Badge>}
@@ -252,7 +253,7 @@ function Pane({ conv, ticket, live, choices, slots, queue, tickets, hosts, cap, 
         <ConversationFacts conv={conv} ticket={ticket} cap={cap} />
         {((conv.room && membersLine(conv.room)) || (ticket && tickets && followShown(ticket, tickets, choices))) && (
           <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted" aria-label="Who is in the room">
-            {conv.room && membersLine(conv.room) && <Members room={conv.room} />}
+            {conv.room && membersLine(conv.room) && <Members room={conv.room} ticket={ticket?.ticket} />}
             {ticket && tickets && <Follow ticket={ticket} tickets={tickets} choices={choices} />}
           </p>
         )}

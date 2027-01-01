@@ -84,7 +84,7 @@ export interface TicketList {
   /** The instance's work repo, `https://github.com/OWNER/REPO`: its tickets' files are `<work>/blob/HEAD/tickets/<id>.md`. */
   work?: string;
   /** What a ticket can be written for: the roles that deliver a pull request, and their repos. */
-  choices?: { roles: { role: string; repos: string[]; delivers?: string; /** A name in the role palette, when the instance picked one. */ color?: string | null }[] };
+  choices?: { roles: { role: string; repos: string[]; delivers?: string }[] };
 }
 
 export interface Message {

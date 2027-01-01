@@ -21,8 +21,6 @@ export interface RoleInfo {
   instructions: string;
   /** The role's file in the instance repo; none for the lifecycle's default. */
   instructions_file: string | null;
-  /** The palette name the instance picked for the role; none (null) when the app takes one from its name. Absent from an older regisseur. */
-  color?: string | null;
 }
 export interface InstanceInfo {
   name: string;

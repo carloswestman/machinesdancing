@@ -398,8 +398,8 @@ test("a lead is an agent with its own look; its messages are edges", async () =>
   g.apply(line("regisseur", "l1", { event: "agent.spawned", at: T(0), vm: "L", ticket: "lead-1203-2031", role: "lead" }));
   g.apply(spawn("w", "t-w"));
   g.apply(line("mime", "m1", { at: T(1), from: "lead:L", to: "human", type: "question", outcome: "accepted" }));
-  assert.deepEqual({ ...agentLook(g.nodes.get("L")!), color: undefined }, { doubleOutline: true, tag: "lead", color: undefined });
-  assert.deepEqual({ ...agentLook(g.nodes.get("w")!), color: undefined }, { doubleOutline: false, color: undefined });
+  assert.deepEqual(agentLook(g.nodes.get("L")!), { doubleOutline: true, tag: "lead" });
+  assert.deepEqual(agentLook(g.nodes.get("w")!), { doubleOutline: false });
   assert.ok(g.edges.has(edgeId("L", "human")));
 });
 
@@ -411,7 +411,7 @@ test("a lead that is told of a proposed ticket keeps its own ticket and role", a
     g.apply(line("regisseur", "p1", { event: "proposer.notified", at: T(1), vm: "L", ticket: "t-prop" }));
     g.apply(line("regisseur", "p2", { event: "proposal.refused", at: T(2), vm: "L", ticket: "t-prop2" }));
     assert.equal(g.nodes.get("L")!.ticket, "lead-1");
-    assert.deepEqual({ ...agentLook(g.nodes.get("L")!), color: undefined }, { doubleOutline: true, tag: "lead", color: undefined });
+    assert.deepEqual(agentLook(g.nodes.get("L")!), { doubleOutline: true, tag: "lead" });
   }
 });
 
@@ -432,7 +432,7 @@ test("the next listing corrects a ticket guessed wrong", async () => {
   assert.equal(g.nodes.get("L")!.ticket, "t-prop");
   g.syncTickets([{ ticket: "lead-1", state: "in-flight", agents: [{ role: "lead", vm: "L", status: "active", turns: 0, tokens: 0, in_turn: false, waiting_for_answer: null }] } as never]);
   assert.equal(g.nodes.get("L")!.ticket, "lead-1");
-  assert.deepEqual({ ...agentLook(g.nodes.get("L")!), color: undefined }, { doubleOutline: true, tag: "lead", color: undefined });
+  assert.deepEqual(agentLook(g.nodes.get("L")!), { doubleOutline: true, tag: "lead" });
   g.apply(mime("m1", { at: new Date().toISOString(), from: "lead:L", to: "human", type: "progress" }));
   assert.equal((g as never as { vmTicket: Map<string, string> }).vmTicket.get("L"), "lead-1");
 });
@@ -699,9 +699,9 @@ test("a lead is drawn by what its role delivers: a messages role named coordinat
   g.apply(line("regisseur", "c2", { event: "agent.spawned", at: T(0), vm: "B", ticket: "b-1", role: "lead" }));
   const choices = { roles: [{ role: "coordinator", delivers: "messages" }, { role: "lead", delivers: "pull-request" }] };
   g.setChoices(choices);
-  assert.deepEqual({ ...g.look(g.nodes.get("C")!), color: 0 }, { doubleOutline: true, tag: "coordinator", color: 0 });
-  assert.deepEqual({ ...g.look(g.nodes.get("B")!), color: 0 }, { doubleOutline: false, color: 0 });
-  assert.deepEqual({ ...agentLook({ role: "coordinator" }, choices), color: 0 }, { doubleOutline: true, tag: "coordinator", color: 0 });
+  assert.deepEqual(g.look(g.nodes.get("C")!), { doubleOutline: true, tag: "coordinator" });
+  assert.deepEqual(g.look(g.nodes.get("B")!), { doubleOutline: false });
+  assert.deepEqual(agentLook({ role: "coordinator" }, choices), { doubleOutline: true, tag: "coordinator" });
   // Until the roles are known, the conventional name stands in.
   assert.equal(isLeadRole("lead"), true);
   assert.equal(isLeadRole("coordinator"), false);
@@ -709,12 +709,4 @@ test("a lead is drawn by what its role delivers: a messages role named coordinat
   const two = { roles: [{ role: "a", delivers: "messages" }, { role: "b", delivers: "messages" }] };
   assert.equal(agentLook({ role: "a" }, two).tag, "a");
   assert.equal(agentLook({ role: "b" }, two).tag, "b");
-});
-
-test("a node's look has its role's colour: the instance's pick, else from its name; stable", async () => {
-  const { agentLook } = await import("./graph.ts");
-  const { roles, defaultRoleColor } = await import("./style/tokens.ts");
-  assert.equal(agentLook({ role: "worker" }).color, roles[defaultRoleColor("worker")]);
-  assert.equal(agentLook({ role: "worker" }).color, agentLook({ role: "worker" }).color);
-  assert.equal(agentLook({ role: "worker" }, { roles: [{ role: "worker", color: "clay" }] }).color, roles.clay);
 });

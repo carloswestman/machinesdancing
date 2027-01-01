@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { RoleName } from "../roleColor.tsx";
 import { useTicket } from "../hooks.ts";
 import { isDraft, proposedBy, scheduleOf, taskUrl, type Ticket, type TicketList } from "../model.ts";
 import { queuePlace } from "../board.ts";
@@ -73,7 +72,7 @@ export function TicketPage({ ticket, list, loading, read }: { ticket?: Ticket; l
         <h2 className="text-xl font-semibold [overflow-wrap:anywhere]">{ticket.title || ticket.ticket}</h2>
         <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted">
           <span className="font-mono">{ticket.ticket}</span>
-          {ticket.role && <RoleName role={ticket.role} className="chip" />}
+          {ticket.role && <span className="chip">{ticket.role}</span>}
           <span className="chip">{ticket.state}</span>
         </p>
         <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted" aria-label="Facts">

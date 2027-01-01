@@ -283,36 +283,3 @@ fn check_refuses_what_a_schedule_must_not_have() {
     // A name that isn't id-safe.
     assert!(Schedule::parse("QC_1", &file(|f| f.to_string())).is_err());
 }
-
-#[test]
-fn a_role_color_must_be_in_the_palette() {
-    for c in regisseur::instance::ROLE_PALETTE {
-        let (ok, t) = check_role("color-ok", ALL, &format!("color = \"{c}\""));
-        assert!(ok, "{c}: {t}");
-    }
-    let (ok, t) = check_role("color-bad", ALL, "color = \"amber\"");
-    assert!(!ok);
-    assert!(
-        t.contains("color") && t.contains("amber") && t.contains("sage"),
-        "{t}"
-    );
-}
-
-/// The palette's names are the web app's (`web/src/style/tokens.ts`, `roles`).
-#[test]
-fn the_palette_is_the_web_apps() {
-    // At compile time: the test binary may run on another machine than the checkout.
-    let tokens = include_str!("../../../web/src/style/tokens.ts");
-    let block = tokens.split("export const roles = {").nth(1).unwrap();
-    let block = block.split("} as const").next().unwrap();
-    let names: Vec<&str> = block
-        .lines()
-        .filter_map(|l| {
-            l.trim()
-                .split(':')
-                .next()
-                .filter(|n| !n.is_empty() && !n.starts_with("//"))
-        })
-        .collect();
-    assert_eq!(names, regisseur::instance::ROLE_PALETTE);
-}

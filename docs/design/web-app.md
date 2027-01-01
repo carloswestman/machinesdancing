@@ -591,35 +591,34 @@ style guide with the first screens, and kept in the repo with the front end, so 
 extend it and don't invent their own. Fonts and any textures are open-licensed files in the
 binary, with their licenses listed with the libraries'.
 
-### Two families of colour
+### Colour is for meaning; avatars say who
 
-The style has two families, and they never mix.
+Colour in the app means one thing each: the status accents (`accents` in `web/src/style/tokens.ts`)
+are the only saturated colours (amber needs the human, violet is blocked, red is a refusal, cyan is
+an agent working, green is allowed or done). **Roles have no colour**: a role's name is in the
+normal text colours everywhere. Who wrote what is told by a generated **avatar**
+(`web/src/avatar.ts`, drawn as inline SVG with `shape-rendering="crispEdges"`, nothing fetched).
 
-- **Status accents** (`accents` in `web/src/style/tokens.ts`) carry **meaning** and are the only
-  saturated colours: amber needs the human, violet is blocked, red is a refusal, cyan is an agent
-  working, green is allowed or done.
-- **Role colours** (`roles`) carry **who**: six named, muted colours (slate, sage, mist, rose,
-  lilac, clay), low in chroma. An agent's message bubble is **filled** with its role's colour,
-  darkened and laid over the panel at one strength (`ROLE_TINT`, 0.25 by default; the app supports
-  0.15, 0.25 and 0.35), with the author's name in the role colour. A conversation's row in the
-  Messages list has a dot in it, a node in the Graph has a ring in it, and the role's name is in
-  it in the members line, the chips and the Instance tab. Status stays on top of them, unchanged
-  (the amber glow of a waiting question, the verdict chips, the node's glyph and glow).
+- **Pattern:** a 5×5 grid mirrored left to right (15 bits: columns 0 to 2, column 2 the middle) in a
+  7×7 cell grid with a one-cell margin, GitHub-identicon style. It is seeded (FNV-1a) from the
+  **ticket id**, never the VM id, so an agent keeps its avatar across restarts and parking.
+- **Shape:** agents are rounded squares (corner radius 22% of the size); the human is a circle with
+  a neutral person glyph; the system has no avatar.
+- **Look by delivery, never by name:** a role that delivers pull requests has the neutral tile and
+  one of ten muted inks (`avatarInks`, chosen by the hash; they avoid the status hues). A role that
+  delivers messages (a lead) has a coloured tile and a light pattern, one of three pairs
+  (`leadTiles`), two colours and no frame.
+- **Where:** at the start of each agent message in the thread (26 px), on the Messages list rows
+  (28 px), in the room's members line (18 px) and on Graph nodes (about 22 px), beside the name.
+  Status keeps its own border, glow and marks.
+- **Bubbles:** only the human's bubble is tinted (`humanBubble`, on the right); agents' bubbles are
+  the neutral panel, and a waiting question keeps its amber glow.
 
-The rule: a role colour is never the only signal (the name or word always stays), and it is never
-mistaken for a status. The tests hold both: every role colour has 4.5:1 as text on every surface,
-is at least 0.10 ΔE (OKLab) from every accent (a just-noticeable difference is about 0.02), and
-the text colours (`fg`, `body`, `muted`) and the role's own name keep 4.5:1 on every role's bubble
-fill at every supported strength. The human is neutral
-(the text colour; its bubbles are the raised surface) and the system is neutral (`muted`): amber
-stays for "needs you".
-
-A role's colour is, by default, a stable hash of its name into the cool four (slate, sage, mist,
-lilac; two roles may land on the same one). The warm two, rose and clay, sit near the amber of
-"needs you", so they are only an instance's pick, and every role colour is held farther from amber
-(0.16 ΔE) than from the other accents (0.10). An instance picks one with `color = "<palette name>"` on a role in `instance.toml`;
-`regisseur check` refuses a name that isn't in the palette, and regisseur sends the pick with the
-roles (`choices`, and the `instance` answer) to the app.
+Tests hold it: each ink keeps 3:1 on its tile (it is a graphic, not text), and stays apart from
+every accent (ΔE 7 or more in OKLab×100, which is what the ten inks given reach; 15 would need
+other inks), the same ticket id always gives the same avatar and different ids different patterns,
+leads get a two-colour tile and workers the neutral one, the human is a circle, and the human's
+bubble is tinted and the agents' aren't.
 
 ## Security
 

@@ -36,10 +36,6 @@ pub const BUILTIN: &[(&str, &str)] = &[
     ),
 ];
 
-/// The names of the web app's role palette (`web/src/style/tokens.ts`, `roles`):
-/// a role's `color` is one of them. A test reads the web file to keep the two equal.
-pub const ROLE_PALETTE: &[&str] = &["slate", "sage", "mist", "rose", "lilac", "clay"];
-
 /// Role names the platform keeps for itself: they are mime's own parties.
 pub const RESERVED_ROLES: &[&str] = &["human", "system", "barre"];
 
@@ -122,10 +118,6 @@ pub struct Role {
     /// When its idle agents are parked; none, if it's left out.
     #[serde(default)]
     pub parking: crate::parking::Parking,
-    /// A name in the web app's palette (`ROLE_PALETTE`): the role's colour in
-    /// the GUI. Left out, the app takes one from the role's name.
-    #[serde(default)]
-    pub color: Option<String>,
 }
 
 fn three() -> usize {
@@ -464,14 +456,6 @@ impl Instance {
                     "role name schedule is reserved: a scheduled ticket's origin is schedule:NAME"
                         .to_string(),
                 );
-            }
-            if let Some(c) = &role.color {
-                if !ROLE_PALETTE.contains(&c.as_str()) {
-                    out.push(format!(
-                        "role {name}: color {c:?} isn't in the palette ({})",
-                        ROLE_PALETTE.join(", ")
-                    ));
-                }
             }
             if RESERVED_ROLES.contains(&name.as_str()) {
                 out.push(format!(
@@ -858,7 +842,6 @@ impl Instance {
                     "skills": r.skills,
                     "instructions": self.role_text(r),
                     "instructions_file": r.instructions,
-                    "color": r.color,
                 });
                 if r.parking.any() {
                     let mut p = serde_json::Map::new();

@@ -199,11 +199,7 @@ export function membersLine(room: Room): string | undefined {
   return words.length > 0 ? words.join(" · ") : undefined;
 }
 
-/** The room's members, each as the word for it, whether it only reads, and its role (none for the human). */
-export function members(room: Room): { who: string; role?: string; reads: boolean }[] {
-  return Object.entries(room.members ?? {}).map(([name, rights]) => {
-    const human = name === "human";
-    const who = human ? "you" : name.split(":")[0];
-    return { who, role: human || who === "system" ? undefined : who, reads: !(rights.post && rights.post.length > 0) };
-  });
+/** The room's members: the endpoint's name, the word for it, and whether it only reads. */
+export function members(room: Room): { name: string; who: string; reads: boolean }[] {
+  return Object.entries(room.members ?? {}).map(([name, rights]) => ({ name, who: name === "human" ? "you" : name.split(":")[0], reads: !(rights.post && rights.post.length > 0) }));
 }

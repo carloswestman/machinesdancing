@@ -2906,7 +2906,7 @@ impl Regisseur {
             .roles
             .iter()
             .map(|(name, r)| {
-                json!({"role": name, "repos": inst.repos_of(name), "delivers": r.delivers, "color": r.color})
+                json!({"role": name, "repos": inst.repos_of(name), "delivers": r.delivers})
             })
             .collect();
         json!({"roles": roles})
