@@ -10,7 +10,68 @@ import { ProposedReview } from "./Review.tsx";
 import { EventRow } from "./EventLine.tsx";
 import { Rail } from "./Rail.tsx";
 import { threadItems, type ThreadItem, toWord, typeWord, whoWord } from "../thread.ts";
-import type { TicketEvent } from "../model.ts";
+import type { Ticket, TicketEvent } from "../model.ts";
+import { DraftActions } from "./Tickets.tsx";
+import { go, pageHref } from "../route.ts";
+import { ticketPath } from "../board.ts";
+import type { Room } from "../rooms.ts";
+
+/** What a `propose-ticket` message needs to show what became of its ticket: the tickets, as the page reads them. */
+export interface Proposals {
+  tickets: Ticket[];
+  rooms?: Room[];
+}
+
+/** A proposal's title, then its text: which ticket it is, in every state. */
+function ProposalText({ body }: { body: { title: string; text?: unknown } }) {
+  return (
+    <div className="mt-1 space-y-1 text-sm [overflow-wrap:anywhere]">
+      <p className="font-semibold">{body.title}</p>
+      {typeof body.text === "string" && body.text && (
+        <Folded>
+          <p className="whitespace-pre-wrap">{body.text}</p>
+        </Folded>
+      )}
+    </div>
+  );
+}
+
+/** Whether a `proposed` reply only repeats what its proposal's bubble says: it is there, and the reply wrote the draft. */
+function shownByProposal(m: Message, messages: Message[]): boolean {
+  const b = m.body as { ticket?: unknown; outcome?: unknown } | null;
+  return m.type === "proposed" && b?.outcome === "draft" && messages.some((p) => p.type === "propose-ticket" && !isRefused(p) && (p.body as { id?: unknown } | null)?.id === b.ticket);
+}
+
+/** Under a `propose-ticket`: Queue, Edit and Discard while its ticket is a draft; after, its state and a link to it. Edit goes to the draft's page, which opens in edit mode. */
+function ProposalState({ m, all, proposals }: { m: Message; all: Message[]; proposals: Proposals }) {
+  const id = (m.body as { id?: unknown } | null)?.id;
+  if (typeof id !== "string" || isRefused(m)) return null;
+  const t = proposals.tickets.find((x) => x.ticket === id);
+  // The ticket's file is gone: the reply that said it was written as a draft is the proof it was discarded.
+  const written = all.some((r) => r.type === "proposed" && (r.body as { ticket?: unknown; outcome?: unknown } | null)?.ticket === id && (r.body as { outcome?: unknown }).outcome === "draft");
+  if (!t && !written) return null;
+  const title = t?.title || (typeof (m.body as { title?: unknown }).title === "string" ? (m.body as { title: string }).title : undefined) || id;
+  const path = t ? ticketPath(t, proposals.rooms) : undefined;
+  if (t?.state === "draft") return <div className="mt-2"><DraftActions ticket={t.ticket} edit={() => go(ticketPath(t, proposals.rooms, { edit: true }))} /></div>;
+  return (
+    <p className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+      <span className="chip">{t ? t.state : "discarded"}</span>
+      {path && (
+        <a
+          href={pageHref(path)}
+          onClick={(e) => {
+            if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+            e.preventDefault();
+            go(path);
+          }}
+        >
+          {title}
+        </a>
+      )}
+      {!t && <span className="text-muted">{title}</span>}
+    </p>
+  );
+}
 
 /** When a thread item happened, as the rail wants it, to show a day only when it changes. */
 const atOf = (x?: ThreadItem): string | undefined => (x ? (x.kind === "event" ? x.row.at : x.m.at) : undefined);
@@ -106,7 +167,7 @@ function Fields({ r, full }: { r: Read; full?: boolean }) {
   );
 }
 
-export function Bubble({ m, open, answer, note, ticket, types, reviews, all }: { m: Message; open: boolean; answer?: Answer; note?: string; ticket?: string; types?: Schemas; reviews?: ReviewPosting; /** The conversation, to know which proposal of a pull request is the latest. */ all?: Message[] }) {
+export function Bubble({ m, open, answer, note, ticket, types, reviews, all, proposals }: { proposals?: Proposals; m: Message; open: boolean; answer?: Answer; note?: string; ticket?: string; types?: Schemas; reviews?: ReviewPosting; /** The conversation, to know which proposal of a pull request is the latest. */ all?: Message[] }) {
   // A proposed review is its card, once, where it was posted.
   const review = asReview(m);
   if (review) return (
@@ -151,7 +212,9 @@ export function Bubble({ m, open, answer, note, ticket, types, reviews, all }: {
           <Moment at={m.at} className="ml-auto font-mono" />
         </header>
         {/* Agent text, as text: no markup, no style. */}
-        {fields && (fields.headline || fields.rows.length > 0) ? <Fields r={fields} full={m.type === "task"} /> : <p className="mt-1 whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{bodyText(m)}</p>}
+        {m.type === "propose-ticket" && proposals && typeof (m.body as { title?: unknown } | null)?.title === "string" ? (
+          <ProposalText body={m.body as { title: string; text?: unknown }} />
+        ) : fields && (fields.headline || fields.rows.length > 0) ? <Fields r={fields} full={m.type === "task"} /> : <p className="mt-1 whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{bodyText(m)}</p>}
         {note && (
           <p className="mt-1 text-xs">
             <a
@@ -177,6 +240,7 @@ export function Bubble({ m, open, answer, note, ticket, types, reviews, all }: {
             ))}
           </ul>
         )}
+        {m.type === "propose-ticket" && proposals && <ProposalState m={m} all={all ?? [m]} proposals={proposals} />}
         {open && answer && <AnswerBox send={(text) => answer(m, text)} draftKey={answerKey(m.id)} />}
       </article>
     </li>
@@ -187,7 +251,7 @@ export function Bubble({ m, open, answer, note, ticket, types, reviews, all }: {
 const STICK_PX = 8;
 
 /** `ticket`: the ticket this is the conversation of; a ref to its own page isn't shown. */
-export function Chat({ messages, events, answer, answerOn, className, ticket, types, reviews }: { messages: Message[]; events?: TicketEvent[]; answer?: Answer; /** The one question that gets the answer box; without it, every open question has one. */ answerOn?: string; className?: string; ticket?: string; types?: Schemas; /** What a proposed review needs to be posted through regisseur; without it, it is copied. */ reviews?: ReviewPosting }) {
+export function Chat({ messages, events, answer, answerOn, className, ticket, types, reviews, proposals }: { proposals?: Proposals; messages: Message[]; events?: TicketEvent[]; answer?: Answer; /** The one question that gets the answer box; without it, every open question has one. */ answerOn?: string; className?: string; ticket?: string; types?: Schemas; /** What a proposed review needs to be posted through regisseur; without it, it is copied. */ reviews?: ReviewPosting }) {
   const fetched = useTypes().data?.types;
   const schemas = types ?? fetched;
   const open = openQuestions(messages);
@@ -195,7 +259,7 @@ export function Chat({ messages, events, answer, answerOn, className, ticket, ty
   const box = useRef<HTMLDivElement>(null);
   // Whether the reader is at the bottom (or hasn't scrolled): only then does a new item pull them down. Opens at the newest.
   const atBottom = useRef(true);
-  const items = useMemo(() => threadItems(messages, events), [messages, events]);
+  const items = useMemo(() => threadItems(proposals ? messages.filter((m) => !shownByProposal(m, messages)) : messages, events), [messages, events, proposals]);
   const n = items.length;
   useLayoutEffect(() => {
     const el = box.current;
@@ -220,7 +284,7 @@ export function Chat({ messages, events, answer, answerOn, className, ticket, ty
               </Rail>
             </li>
           ) : (
-            <Bubble key={x.m.id} m={x.m} open={open.has(x.m.id)} answer={answerOn === undefined || answerOn === x.m.id ? answer : undefined} note={noteOf(x.m, ids)} ticket={ticket} types={schemas} reviews={reviews} all={messages} />
+            <Bubble key={x.m.id} m={x.m} open={open.has(x.m.id)} answer={answerOn === undefined || answerOn === x.m.id ? answer : undefined} note={noteOf(x.m, ids)} ticket={ticket} types={schemas} reviews={reviews} all={messages} proposals={proposals} />
           ),
         )}
       </ol>

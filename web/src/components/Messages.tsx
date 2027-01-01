@@ -189,6 +189,7 @@ function Pane({ conv, ticket, live, choices, slots, queue, tickets, hosts, cap, 
               events={ticket ? events : undefined}
               ticket={conv.id}
               reviews={reviews}
+              proposals={tickets ? { tickets, rooms } : undefined}
               answer={answer}
               answerOn={box?.box === "answer" ? box.question : ""}
               className="h-[55vh] min-h-72 xl:h-[calc(100vh-22rem)]"

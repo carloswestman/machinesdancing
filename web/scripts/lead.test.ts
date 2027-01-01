@@ -173,3 +173,42 @@ test("in the Conversation, system stays, with a title that says who it is", () =
   assert.match(sys.textContent ?? "", /^system/);
   un();
 });
+
+const proposal = () => msg("P1", "worker:vmW", "system", "propose-ticket", { id: "next-one", title: "Next one", text: "Do it." });
+const proposedReply = () => msg("P2", "system", "worker:vmW", "proposed", { ticket: "next-one", outcome: "draft" });
+const btn = (l: string) => buttons(l)[0];
+
+test("a propose-ticket message of a draft has Queue, Edit and Discard; Queue makes the draft card's write", async () => {
+  const calls: string[] = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (p: string) => {
+    calls.push(String(p));
+    return new Response(JSON.stringify(String(p).endsWith("/session") ? { token: "T" } : { ticket: "next-one", state: "queued" }), { status: 200, headers: { "Content-Type": "application/json" } });
+  }) as never;
+  const un = m.mount("chat", { messages: [proposal(), proposedReply()], proposals: { tickets: [{ ticket: "next-one", title: "Next one", state: "draft" }] } });
+  for (const w of ["Queue", "Edit", "Discard"]) assert.equal(buttons(w).length, 1, w);
+  await m.act(async () => void btn("Queue").click());
+  await flush();
+  assert.ok(calls.some((c) => c.endsWith("/tickets/next-one/queue")), calls.join());
+  globalThis.fetch = real;
+  un();
+});
+
+test("a propose-ticket message of a queued or discarded ticket has no buttons and says its state", () => {
+  const un = m.mount("chat", { messages: [proposal(), proposedReply()], proposals: { tickets: [{ ticket: "next-one", title: "Next one", state: "queued" }] } });
+  for (const w of ["Queue", "Edit", "Discard"]) assert.equal(buttons(w).length, 0, w);
+  assert.ok([...document.querySelectorAll(".chip")].some((c) => c.textContent === "queued"));
+  assert.ok([...document.querySelectorAll("a")].some((a) => a.textContent === "Next one"));
+  un();
+  const un2 = m.mount("chat", { messages: [proposal(), proposedReply()], proposals: { tickets: [] } });
+  for (const w of ["Queue", "Edit", "Discard"]) assert.equal(buttons(w).length, 0, w);
+  assert.ok([...document.querySelectorAll(".chip")].some((c) => c.textContent === "discarded"));
+  un2();
+});
+
+test("a proposal shows its title in every state, and its proposed reply isn't repeated beside it", () => {
+  const un = m.mount("chat", { messages: [proposal(), proposedReply()], proposals: { tickets: [{ ticket: "next-one", title: "Next one", state: "draft" }] } });
+  assert.ok([...document.querySelectorAll("p")].some((p) => p.textContent === "Next one"));
+  assert.equal([...document.querySelectorAll("article")].length, 1);
+  un();
+});
