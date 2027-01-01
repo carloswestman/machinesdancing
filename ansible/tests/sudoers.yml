@@ -39,6 +39,9 @@
           - text.count('mime attach --instance') == 2
           - text.count('mime detach --instance') == 2
           - text.count('mime room --instance') == 2
+          - "'agent-credentials --check-static --instance a *' in text"
+          - "'agent-credentials --check-static --instance b *' in text"
+          - text.count('agent-credentials --check-static') == 2
           - text.rstrip().endswith('agent-credentials *')
         quiet: true
 

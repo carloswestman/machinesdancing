@@ -256,6 +256,15 @@ pub fn github_repo(url: &str) -> Option<String> {
     crate::is_repo(r).then(|| r.to_string())
 }
 
+/// The credentials barre sets itself from what the host mints or holds for
+/// every instance; any other a rule names is one the owner installed.
+pub const BUILT_IN_CREDENTIALS: [&str; 3] = ["claude", "github-git", "github-api"];
+
+/// The credential in an allow rule (`name[:ports]@credential`), if any.
+pub fn rule_credential(rule: &str) -> Option<&str> {
+    rule.split_once('@').map(|(_, c)| c)
+}
+
 /// The required fields of regisseur's own type `name`, from its schema, as
 /// "`field` (description), ...": what an agent is told in its preamble, so
 /// no hand-written list can drift from the schema.
@@ -365,6 +374,46 @@ impl Instance {
                 )
             })
             .collect()
+    }
+
+    /// The credentials the host holds that `role`'s rules use (`name@CRED`,
+    /// not built in), sorted, once each: names only, never a value.
+    pub fn static_credentials(&self, role: &str) -> Vec<String> {
+        let all: BTreeSet<&str> = self
+            .roles
+            .get(role)
+            .into_iter()
+            .flat_map(|r| r.allow.iter())
+            .filter_map(|a| rule_credential(a))
+            .filter(|c| !BUILT_IN_CREDENTIALS.contains(c))
+            .collect();
+        all.into_iter().map(String::from).collect()
+    }
+
+    /// Warnings for the credentials the roles' rules use that the host
+    /// doesn't have installed (`agent-credentials --check-static`, which
+    /// reads no value). If the host can't be asked, that is the warning.
+    pub async fn static_warnings(&self, host: &crate::host::Host) -> Vec<String> {
+        let mut w = vec![];
+        for role in self.roles.keys() {
+            let names = self.static_credentials(role);
+            if names.is_empty() {
+                continue;
+            }
+            match host.missing_static(&names).await {
+                Ok(missing) => w.extend(missing.into_iter().map(|c| {
+                    format!(
+                        "role {role}: credential {c} isn't installed for {n} (scripts/install-credential {n} {c})",
+                        n = self.name
+                    )
+                })),
+                Err(e) => w.push(format!(
+                    "role {role}: couldn't ask whether its credentials {} are installed: {e}",
+                    names.join(", ")
+                )),
+            }
+        }
+        w
     }
 
     /// Everything wrong with the instance that needs no files: reserved

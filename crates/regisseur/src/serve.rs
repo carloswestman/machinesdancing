@@ -258,9 +258,10 @@ impl Called<'_> {
         &self,
         vm: &str,
         claude: bool,
+        statics: &[String],
         github: Option<(&str, &[String], bool)>,
     ) -> Result<(), String> {
-        self.noted(self.host.credentials(vm, claude, github).await)
+        self.noted(self.host.credentials(vm, claude, statics, github).await)
     }
 
     async fn exec(&self, vm: &str, argv: &[String]) -> Result<host::Output, String> {
@@ -1852,6 +1853,7 @@ impl Regisseur {
         let claude = harness.credentials.iter().any(|c| c == "claude");
         let app = self.role_app(&a.role)?;
         let (scope, read_only) = self.github_scope(&a.role, &a.repo);
+        let statics = inst.static_credentials(&a.role);
         let config = self.attach_config(a)?;
         let vm = a.vm.as_str();
         // A wake cut short left it running: start again from stopped.
@@ -1863,7 +1865,7 @@ impl Regisseur {
         self.mark_running(vm);
         let ready = async {
             self.up(vm)?
-                .credentials(vm, claude, Some((&app, &scope, read_only)))
+                .credentials(vm, claude, &statics, Some((&app, &scope, read_only)))
                 .await?;
             self.up(vm)?.attach(vm, &a.role, &config).await
         }
@@ -3348,11 +3350,20 @@ impl Regisseur {
                         self.event(json!({"event": "instance.warning", "warning": w}));
                     }
                 }
-                self.described = Some(inst.describe(
-                    &self.instance_repo.url,
-                    head.as_deref(),
-                    &self.clock.now(),
-                ));
+                // Asked of the host, which reads no value: a credential a rule
+                // names that the owner hasn't installed.
+                let held = inst.static_warnings(self.home()).await;
+                for w in &held {
+                    if self.warned.insert(w.clone()) {
+                        self.event(json!({"event": "instance.warning", "warning": w}));
+                    }
+                }
+                let mut described =
+                    inst.describe(&self.instance_repo.url, head.as_deref(), &self.clock.now());
+                if let Some(w) = described["warnings"].as_array_mut() {
+                    w.extend(held.into_iter().map(Value::from));
+                }
+                self.described = Some(described);
                 self.instance = Some(inst);
             }
             Err(e) => self.event(json!({"event": "error", "error": format!("the instance: {e}")})),
@@ -4001,6 +4012,7 @@ impl Regisseur {
             Vec::new()
         };
         let (scope, read_only) = self.github_scope(&role, &repo);
+        let statics = inst.static_credentials(&role);
         // The skills, read before a VM is started: a missing one blocks the
         // ticket with no VM to remove.
         let skills = match harness.skills.clone() {
@@ -4103,6 +4115,7 @@ impl Regisseur {
             self.up(&vm)?.credentials(
 &vm,
                     harness.credentials.iter().any(|c| c == "claude"),
+                    &statics,
                     Some((&app, &scope, read_only)),
                 )
                 .await?;
@@ -4296,9 +4309,13 @@ impl Regisseur {
                 // After a restart, barre may have lost the Claude token too
                 // (it keeps credentials in memory, under /run).
                 let (scope, read_only) = self.github_scope(&a.role, &a.repo);
+                let statics = match (first, self.instance.as_ref()) {
+                    (true, Some(i)) => i.static_credentials(&a.role),
+                    _ => vec![],
+                };
                 let sent = match self.up(&a.vm) {
                     Ok(h) => {
-                        h.credentials(&a.vm, first, Some((&app, &scope, read_only)))
+                        h.credentials(&a.vm, first, &statics, Some((&app, &scope, read_only)))
                             .await
                     }
                     Err(e) => Err(e),

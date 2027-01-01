@@ -8,6 +8,9 @@
 # and each instance's regisseur App has its lines. The regisseurs share the
 # user, so each could use the others' lines: accepted for now, as are the
 # shared barre-vm and jete lines (docs/design/instances.md).
+# `agent-credentials --check-static` asks whether credentials the owner
+# installed exist, for one instance, and prints no value; the catch-all line
+# below covers it too, and stays until that line is narrowed.
 # The same file is on every host of the pool (the `pool` role writes it on the
 # others): a remote host's regisseur calls arrive here through ssh, as this
 # user (docs/design/pool.md).
@@ -31,5 +34,6 @@ regisseur ALL=(root) NOPASSWD: \
   /usr/local/sbin/github-token --contents {{ i.github_app }} *, \
   /usr/local/sbin/github-token --read {{ i.github_app }} *, \
   /usr/local/sbin/github-token --reviews {{ i.github_app }} *, \
+  /usr/local/sbin/agent-credentials --check-static --instance {{ i.name }} *, \
 {% endfor %}
   /usr/local/sbin/agent-credentials *

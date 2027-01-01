@@ -141,7 +141,7 @@ max_request_kib = 1024
   `local-llm.endpoint.internal@local-llm`. `regisseur check` refuses an endpoint name the host
   doesn't declare (it learns them from barre).
 
-### 2. A credential the host holds
+### 2. A credential the host holds (built)
 
 Today the Claude token is installed once, and GitHub's tokens are minted per task. The model server's
 key is the first that is neither: installed by the owner, the same for every VM that may use it.
@@ -151,8 +151,20 @@ key is the first that is neither: installed by the owner, the same for every VM 
 - `agent-credentials --static NAME...` gives each to barre for the VM, locally or on another host,
   when the VM starts and wakes. regisseur passes the names the role's rules use and never sees a
   value.
-- regisseur refuses to load an instance whose rules name a credential that's neither built in nor
+- regisseur warns of an instance whose rules name a credential that's neither built in nor
   installed, and an agent whose host lacks it doesn't start, with the reason on the ticket.
+
+- **What differed when built:** `install-credential` takes the instance's name, and the host with
+  `--host` or `MD_HOST`; it refuses a line that isn't `Name: value`, and the built-in names. The host
+  side answers "is it installed" with `agent-credentials --check-static --instance I NAME...`
+  (prints the missing names, exit 1), with a sudoers line per instance (the older catch-all
+  `agent-credentials *` line covers it too). `--static NAME...` takes the names up to the next option and
+  checks all before delivering any, so it goes before `--github`. Rules naming a credential
+  that isn't installed are a **warning**, not a refusal to load (the instance loads on a
+  laptop or before the owner has installed it): in `regisseur check` (when the host's tool is
+  there) and in `instance`. The start is where it's enforced: the spawn is blocked (`spawn-failed`)
+  with agent-credentials' message, after the VM started and before the agent ran. After a regisseur restart the
+  refresh gives the credentials again, as it does for the Claude token.
 
 ### 3. The second harness
 

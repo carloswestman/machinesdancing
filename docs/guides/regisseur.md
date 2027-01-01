@@ -18,6 +18,17 @@ passes `regisseur check` as it is, and a test keeps it so. Then, once:
    there: `scripts/install-claude-token --instance NAME` copies it from the Mac, over ssh's stdin, to
    `/etc/machinesdancing/credentials/NAME/claude/token`, root only (each instance has its own). regisseur never reads it:
    `agent-credentials` gives it to barre for each VM.
+   **A credential the host holds** (the key of a model server, say: not minted, the same for every VM
+   whose rules use it). Pipe its header line to `scripts/install-credential INSTANCE NAME [--host H]`
+   (`MD_HOST` if no `--host`), e.g. `read -rs h && printf '%s\n' "$h" | scripts/install-credential example llm-key --host HOST`
+   (typed at the prompt, so the value is in no file or history; `printf` is a shell builtin, so it is in no `ps`).
+   It must be one line, `Name: value`; it goes over ssh's stdin to
+   `/etc/machinesdancing/credentials/INSTANCE/static/NAME` (root, 0600) and is never printed or logged.
+   `NAME` is lowercase letters, digits and `-`, and not `claude`, `github-git` or `github-api`. A role's
+   rule `host@NAME` then uses it: regisseur passes the name to `agent-credentials --static` when it
+   starts or wakes a VM, and never reads the value. `regisseur check` (on the host) and the running
+   instance warn of a rule whose credential isn't installed; an agent started on a host that lacks it
+   isn't started, and its ticket is blocked with `credential NAME isn't installed`.
 2. **A work repo**, private, for the tickets: `tickets/<id>.md`, one file each.
 3. **regisseur's App.** Its own GitHub identity, so its commits are its own
    ([why](../design/regisseur.md#its-github-app)):
