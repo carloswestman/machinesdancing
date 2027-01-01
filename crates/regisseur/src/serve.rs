@@ -2709,8 +2709,10 @@ impl Regisseur {
                             v["waits"] = json!("cap");
                         }
                     }
-                    // A draft's text, for the web app's Edit.
-                    if t.state == State::Draft {
+                    // The text of a ticket that hasn't started (a draft or a queued
+                    // one), for the web app's ticket page and Edit. Once it runs, its
+                    // conversation carries the brief.
+                    if matches!(t.state, State::Draft | State::Queued) {
                         v["text"] = json!(t.text);
                     }
                     // The leads that follow it, and the tickets it follows itself.
@@ -4105,13 +4107,18 @@ fn finished_listing(
         .take(n)
         .map(|(finished, id, t)| {
             let s = spent.get(id);
-            json!({
+            let mut v = json!({
                 "ticket": id, "title": t.title, "state": t.state,
                 "pull_request": t.pull_request, "reason": t.reason, "role": t.role, "origin": t.origin,
                 "finished": finished,
                 "turns": s.map_or(0, |s| s.turns), "tokens": s.map_or(0, |s| s.tokens),
                 "agents": [],
-            })
+            });
+            // One that never started (no agent, no turns) is a document: its text is sent.
+            if t.agents.is_empty() && s.is_none_or(|s| s.turns == 0 && s.tokens == 0) {
+                v["text"] = json!(t.text);
+            }
+            v
         })
         .collect()
 }
@@ -4691,6 +4698,44 @@ mod tests {
             }
         }
         out
+    }
+
+    #[tokio::test]
+    async fn ls_sends_the_text_of_tickets_that_have_not_started() {
+        let (mut r, _sub, dir) = waiting_lab("txt");
+        for (id, state) in [("d", "draft"), ("q", "queued")] {
+            let raw = format!("---\ntitle: T\nstate: {state}\n---\nbody of {id}\n");
+            r.tickets
+                .insert(id.into(), Ok(crate::ticket::parse(id, &raw).unwrap()));
+        }
+        let l = r.listing(None);
+        let get = |id: &str| l.iter().find(|v| v["ticket"] == id).unwrap().clone();
+        assert_eq!(get("d")["text"], "body of d");
+        assert_eq!(get("q")["text"], "body of q");
+        // "t" is in review with an agent: its conversation carries the brief.
+        assert!(get("t").get("text").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_finished_ticket_sends_its_text_only_if_it_never_started() {
+        let raw = "---\ntitle: T\nstate: cancelled\n---\nthe brief\n";
+        let tickets: BTreeMap<_, _> = ["never", "ran"]
+            .map(|id| (id.to_string(), crate::ticket::parse(id, raw)))
+            .into();
+        let spent: BTreeMap<_, _> = [(
+            "ran".to_string(),
+            Spent {
+                finished: None,
+                turns: 2,
+                tokens: 9,
+            },
+        )]
+        .into();
+        let all = finished_listing(&tickets, &spent, 10);
+        let get = |id: &str| all.iter().find(|v| v["ticket"] == id).unwrap();
+        assert_eq!(get("never")["text"], "the brief");
+        assert!(get("ran").get("text").is_none());
     }
 
     fn api_wait(r: &Regisseur) -> (Value, Value) {

@@ -302,7 +302,7 @@ tickets view refetches and shows it without a reload.
 
 `GET /api/tickets` also carries what the form needs, which regisseur's `ls` and `show` now give:
 `choices` (`{roles: [{role, repos}]}`, the roles that deliver a pull request and the repos each
-works on), each ticket's `repo` and `role`, and a draft's `text` (for Edit). Nothing else of a
+works on), each ticket's `repo` and `role`, and `text` of a ticket that hasn't started (a draft, a queued ticket, one finished without ever starting: the ticket page and Edit). Nothing else of a
 ticket's text is sent.
 
 A write's body is JSON (`Content-Type: application/json`), at most 160 KiB (`413` past it; a ticket's text may be 64 KiB, and JSON can double it), with no
