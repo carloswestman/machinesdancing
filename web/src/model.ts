@@ -47,7 +47,7 @@ export interface Ticket {
   work?: string;
   repo?: string | null;
   role?: string | null;
-  /** A draft's text, for Edit. */
+  /** The text of a ticket that hasn't started (draft, queued, finished unstarted), for its page and Edit. */
   text?: string;
   /** Who proposed it, `<role>:<vm>`, if an agent did; regisseur sets it. */
   origin?: string | null;
