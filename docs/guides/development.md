@@ -362,6 +362,11 @@ npm test                   # Node's own test runner: contrast of the colour toke
                            # and its reconnects, the views rendered with hostile text, the licenses
 ```
 
+`npm test` builds the app once, shares it between the browser tests, and runs one test file at a
+time (about 1.3 GB at its peak; at three at a time it was 2.3 GB). A worker's VM has 3 GiB, and the
+Claude CLI runs in it too. **A test run killed with 137 means the VM ran out of memory**: run fewer
+things at once.
+
 The build fails if a library's license isn't MIT or as permissive (`web/scripts/licenses.ts`), or if
 `web/LICENSES.md` (every library's version and license, from the lock file) is out of date: after
 changing a dependency, run `npm run licenses -- --write` and commit it. Add a library only if

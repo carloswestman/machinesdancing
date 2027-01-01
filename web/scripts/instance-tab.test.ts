@@ -3,23 +3,18 @@
 // the Chromium in $CHROMIUM through playwright-core; skipped when there is none.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { createServer, type ServerResponse } from "node:http";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+
 import type { AddressInfo } from "node:net";
-import { chromium } from "playwright-core";
+import { launchChromium, testDist } from "./test-dist.ts";
 import { serveStatic } from "./shoot-routes.ts";
 import { made } from "./instance-fixture.ts";
 
-const web = new URL("..", import.meta.url).pathname;
 const NAMES = ["alpha", "beta"];
 const SHAS: Record<string, string> = { alpha: "a".repeat(40), beta: "b".repeat(40) };
 
 test("two instances: each one's Instance tab shows its own configuration", { skip: process.env.CHROMIUM ? false : "CHROMIUM is not set", timeout: 180_000 }, async () => {
-  const dist = mkdtempSync(join(tmpdir(), "instance-tab-"));
-  execFileSync(join(web, "node_modules/.bin/vite"), ["build", "--outDir", dist, "--emptyOutDir"], { cwd: web, stdio: "pipe" });
+  const dist = testDist();
   const json = (res: ServerResponse, body: unknown, status = 200) => void res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
   const asked: string[] = [];
   const server = createServer((req, res) => {
@@ -47,7 +42,7 @@ test("two instances: each one's Instance tab shows its own configuration", { ski
   }).listen(0, "127.0.0.1");
   await new Promise((r) => server.once("listening", r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, args: JSON.parse(process.env.CHROMIUM_ARGS ?? "[]"), headless: true });
+  const browser = await launchChromium();
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     for (const name of NAMES) {
@@ -81,6 +76,5 @@ test("two instances: each one's Instance tab shows its own configuration", { ski
     await browser.close();
     server.closeAllConnections();
     server.close();
-    rmSync(dist, { recursive: true, force: true });
   }
 });

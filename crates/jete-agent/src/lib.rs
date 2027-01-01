@@ -236,6 +236,13 @@ fn spawn(exec: &Exec) -> io::Result<Spawned> {
         .envs(exec.env.iter().map(|(k, v)| (k, v)))
         .current_dir(exec.cwd.as_deref().unwrap_or(HOME))
         .kill_on_drop(true);
+    // SAFETY: only async-signal-safe syscalls run between fork and exec.
+    unsafe {
+        cmd.pre_exec(|| {
+            reset_oom_score();
+            Ok(())
+        });
+    }
 
     let Some(size) = exec.tty else {
         cmd.stdin(Stdio::piped())
@@ -280,6 +287,20 @@ fn spawn(exec: &Exec) -> io::Result<Spawned> {
         stderr: None,
         pty: Some(master),
     })
+}
+
+/// The agent runs with an oom_score_adj of -1000 (its unit), so the kernel
+/// never picks it; what it runs must not inherit that, or nothing in the VM
+/// would be killable. Back to the normal 0. Best effort, and only
+/// async-signal-safe calls: it runs between fork and exec.
+fn reset_oom_score() {
+    if let Ok(fd) = rustix::fs::open(
+        c"/proc/self/oom_score_adj",
+        OFlags::WRONLY | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        let _ = rustix::io::write(&fd, b"0");
+    }
 }
 
 fn open_pty(size: WindowSize) -> io::Result<(OwnedFd, OwnedFd)> {

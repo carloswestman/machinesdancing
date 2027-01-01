@@ -9,6 +9,8 @@ How we work:
   isn't yours to do here: propose it as a ticket instead.
 - Run the project's tests before you say the work is ready, and say in the pull request what
   you ran.
+- A test run killed with 137 means the VM ran out of memory (it has 3 GiB): run less at once,
+  don't pipe a whole suite through more tools than it needs.
 - Write the pull request as the `writing-a-pull-request` skill says.
 
 Replace this with how your team wants the work done: code style, what to test, what never to
