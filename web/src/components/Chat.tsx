@@ -1,12 +1,13 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { bodyText, endpointTitle, isRefused, openQuestions, visibleRefs, type Message } from "../model.ts";
+import { bodyText, endpointTitle, isRefused, openQuestions, safeUrl, visibleRefs, type Message } from "../model.ts";
 import { Link, Scroll, MEANING, Moment, cn } from "./ui.tsx";
 import { answerKey } from "../drafts.ts";
 import { AnswerBox } from "./Actions.tsx";
 import { read, shortReason, type Read, type Schemas, type Value } from "../fields.ts";
 import { useTypes } from "../hooks.ts";
-import { asReview, postingFor, type ReviewPosting } from "../review.ts";
-import { ProposedReview } from "./Review.tsx";
+import { asReview, postingFor, type Review, type ReviewPosting } from "../review.ts";
+import { ProposedReview, VerdictChip } from "./Review.tsx";
+import { jumpTo } from "./NeedsYou.tsx";
 import { EventRow } from "./EventLine.tsx";
 import { Rail } from "./Rail.tsx";
 import { threadItems, type ThreadItem, toWord, typeWord, whoWord } from "../thread.ts";
@@ -70,6 +71,36 @@ function ProposalState({ m, all, proposals, dismissed }: { m: Message; all: Mess
         </a>
       )}
       {!t && <span className="text-muted">{title}</span>}
+    </p>
+  );
+}
+
+/** Under a worker's `ready-for-review`: Open the pull request and, when a lead has proposed a review, its verdict with a link that jumps to its card in the pane. */
+function ReadyFor({ m, review }: { m: Message; review?: Review }) {
+  const b = m.body as { pull_request?: unknown } | null;
+  const url = safeUrl(b?.pull_request);
+  if (!url && !review) return null;
+  return (
+    <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+      {url && (
+        <a href={url} target="_blank" rel="noopener noreferrer">
+          Open the pull request
+        </a>
+      )}
+      {review && (
+        <span className="flex items-center gap-2">
+          <VerdictChip verdict={review.verdict} />
+          <a
+            href={`#${review.id}`}
+            onClick={(e) => {
+              e.preventDefault();
+              jumpTo({ id: review.id, kind: "review" });
+            }}
+          >
+            The lead's proposed review
+          </a>
+        </span>
+      )}
     </p>
   );
 }
@@ -168,7 +199,7 @@ function Fields({ r, full }: { r: Read; full?: boolean }) {
   );
 }
 
-export function Bubble({ m, open, answer, note, ticket, types, reviews, all, proposals, dismissed }: { dismissed?: boolean; proposals?: Proposals; m: Message; open: boolean; answer?: Answer; note?: string; ticket?: string; types?: Schemas; reviews?: ReviewPosting; /** The conversation, to know which proposal of a pull request is the latest. */ all?: Message[] }) {
+export function Bubble({ m, open, answer, note, ticket, types, reviews, all, proposals, dismissed, proposedReview }: { /** For a ready-for-review: the lead's proposed review of its pull request, whose card is in the pane. */ proposedReview?: Review;  dismissed?: boolean; proposals?: Proposals; m: Message; open: boolean; answer?: Answer; note?: string; ticket?: string; types?: Schemas; reviews?: ReviewPosting; /** The conversation, to know which proposal of a pull request is the latest. */ all?: Message[] }) {
   // A proposed review is its card, once, where it was posted.
   const review = asReview(m);
   if (review) return (
@@ -241,6 +272,7 @@ export function Bubble({ m, open, answer, note, ticket, types, reviews, all, pro
             ))}
           </ul>
         )}
+        {m.type === "ready-for-review" && <ReadyFor m={m} review={proposedReview} />}
         {m.type === "propose-ticket" && proposals && <ProposalState m={m} all={all ?? [m]} proposals={proposals} dismissed={dismissed} />}
         {open && answer && <AnswerBox send={(text) => answer(m, text)} draftKey={answerKey(m.id)} />}
       </article>
@@ -252,7 +284,7 @@ export function Bubble({ m, open, answer, note, ticket, types, reviews, all, pro
 const STICK_PX = 8;
 
 /** `ticket`: the ticket this is the conversation of; a ref to its own page isn't shown. */
-export function Chat({ messages, events, answer, answerOn, className, ticket, types, reviews, proposals, dismissed }: { /** The ids of the proposals the human dismissed. */ dismissed?: ReadonlySet<string>; proposals?: Proposals; messages: Message[]; events?: TicketEvent[]; answer?: Answer; /** The one question that gets the answer box; without it, every open question has one. */ answerOn?: string; className?: string; ticket?: string; types?: Schemas; /** What a proposed review needs to be posted through regisseur; without it, it is copied. */ reviews?: ReviewPosting }) {
+export function Chat({ messages, events, answer, answerOn, className, ticket, types, reviews, proposals, dismissed, proposedReviews }: { /** By the id of a ready-for-review: the lead's proposed review of its pull request, whose card is elsewhere. */ proposedReviews?: ReadonlyMap<string, Review>; /** The ids of the proposals the human dismissed. */ dismissed?: ReadonlySet<string>; proposals?: Proposals; messages: Message[]; events?: TicketEvent[]; answer?: Answer; /** The one question that gets the answer box; without it, every open question has one. */ answerOn?: string; className?: string; ticket?: string; types?: Schemas; /** What a proposed review needs to be posted through regisseur; without it, it is copied. */ reviews?: ReviewPosting }) {
   const fetched = useTypes().data?.types;
   const schemas = types ?? fetched;
   const open = openQuestions(messages);
@@ -285,7 +317,7 @@ export function Chat({ messages, events, answer, answerOn, className, ticket, ty
               </Rail>
             </li>
           ) : (
-            <Bubble key={x.m.id} m={x.m} open={open.has(x.m.id)} answer={answerOn === undefined || answerOn === x.m.id ? answer : undefined} note={noteOf(x.m, ids)} ticket={ticket} types={schemas} reviews={reviews} all={messages} proposals={proposals} dismissed={dismissed?.has(x.m.id)} />
+            <Bubble key={x.m.id} m={x.m} open={open.has(x.m.id)} answer={answerOn === undefined || answerOn === x.m.id ? answer : undefined} note={noteOf(x.m, ids)} ticket={ticket} types={schemas} reviews={reviews} all={messages} proposals={proposals} dismissed={dismissed?.has(x.m.id)} proposedReview={proposedReviews?.get(x.m.id)} />
           ),
         )}
       </ol>

@@ -53,14 +53,14 @@ export const inRoom = (m: Message, room: Room | string): boolean => m.to === `ro
 
 /**
  * A ticket's conversation once its room exists: the room's posts, and the system's direct messages
- * (task, review, conflict, not-ready, progress) and its agents' `propose-ticket` from the ticket's own record, in time order. The other direct
+ * (task, review, conflict, not-ready, progress) and its agents' `propose-ticket` and `ready-for-review` from the ticket's own record, in time order. The other direct
  * messages are the room's now.
  */
 export function roomConversation(posts: Message[], direct: Message[]): Message[] {
   return mergeMessages(
     posts,
     // A proposal is sent to the system, not the room: the ticket's own agent's stays, for its buttons.
-    direct.filter((m) => (m.from === "system" || (m.type === "propose-ticket" && m.to === "system")) && !m.to?.startsWith("room:")),
+    direct.filter((m) => (m.from === "system" || ((m.type === "propose-ticket" || m.type === "ready-for-review") && m.to === "system")) && !m.to?.startsWith("room:")),
   );
 }
 

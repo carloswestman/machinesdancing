@@ -65,3 +65,12 @@ test("following and stopping are POSTs of the lead to the ticket's routes", asyn
     { path: "/api/tickets/w-1/unfollow", body: '{"lead":"lead-1"}' },
   ]);
 });
+
+test("+ lead on a pull request ready for review shows only when no lead follows and one is running", async () => {
+  const { followOffered } = await import("./follow.ts");
+  const w = { ticket: "w", state: "review", role: "worker-local", agents: [{ role: "worker-local", vm: "v" }] } as never;
+  const lead = { ticket: "l", state: "in flight", role: "lead", agents: [{ role: "lead", vm: "x" }] } as never;
+  assert.equal(followOffered(w, [w, lead], choices), true);
+  assert.equal(followOffered(w, [w], choices), false, "no lead running");
+  assert.equal(followOffered({ ...(w as object), followers: ["l"] } as never, [w, lead], choices), false, "one follows");
+});

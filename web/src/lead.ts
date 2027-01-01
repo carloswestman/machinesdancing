@@ -122,3 +122,10 @@ export function leadProposed(list: Ticket[], t: Ticket): Ticket[] {
 
 /** More tickets than this get a count in the heading. */
 export const FEW_DRAFTS = 3;
+
+/** Whether a ticket's role delivers pull requests, by what its role delivers and never by its name: a role that isn't a lead's (when the roles aren't known, any but `lead`). */
+export function deliversPullRequests(t: Ticket | undefined, c?: Choices): boolean {
+  if (!t?.role || t.error) return false;
+  const known = c?.roles.find((r) => r.role === t.role);
+  return known ? known.delivers !== "messages" : !isLeadRole(t.role, c);
+}

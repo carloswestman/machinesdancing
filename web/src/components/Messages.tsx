@@ -1,13 +1,15 @@
 import { useId, useMemo, useState } from "react";
-import { useEvents, useEventsOf, useInstance, type Live, type Loaded } from "../hooks.ts";
-import { isFinished, scheduleOf, type Message, type Ticket, type TicketEvent, type TicketList } from "../model.ts";
-import { asReview, postedOf, type ReviewPosting } from "../review.ts";
-import { conversations, closedCount, membersLine, ticketConversation, type Conversation, type Room } from "../rooms.ts";
-import { isLeadTicket, leadProposed, leadLine, leadRoles, slotLine } from "../lead.ts";
+import { useEvents, useEventsOf, useInstance, useRoomsMessages, type Live, type Loaded } from "../hooks.ts";
+import { isDraft, isFinished, mergeMessages, scheduleOf, type Message, type Ticket, type TicketEvent, type TicketList } from "../model.ts";
+import { asReview, postedOf, postingFor, type Posting, type Review, type ReviewPosting } from "../review.ts";
+import { ProposedReview } from "./Review.tsx";
+import { whoWord } from "../thread.ts";
+import { conversations, closedCount, inRoom, membersLine, roomOfTicket, standing, ticketConversation, type Conversation, type Room } from "../rooms.ts";
+import { deliversPullRequests, isLeadTicket, leadProposed, leadLine, leadRoles, slotLine } from "../lead.ts";
 import * as write from "../write.ts";
 import { AskUnder } from "./Actions.tsx";
 import { Chat } from "./Chat.tsx";
-import { followShown } from "../follow.ts";
+import { followOffered, followShown } from "../follow.ts";
 import { Follow, LeadFollows } from "./Follow.tsx";
 import { LeadDrafts, LeadStart } from "./Lead.tsx";
 import { TicketActions, TicketAgents } from "./TicketFacts.tsx";
@@ -146,13 +148,18 @@ export function ConversationFacts({ conv, ticket, cap }: { conv: Conversation; t
  * conversation needs from them, a link to read the ticket, the timeline, then what the ticket has (the lead's drafts and
  * follows) and Stop.
  */
-export function Facts({ ticket, conv, needs, dismiss, timeline, hosts, lead, tickets, messages, rooms, jump }: { ticket: Ticket; conv: Conversation; needs: Need[]; dismiss: (id: string) => Promise<void>; timeline: Loaded<{ events: TicketEvent[]; truncated?: boolean }>; hosts?: number; lead?: boolean; tickets?: Ticket[]; messages: Message[]; rooms?: Room[]; jump?: (n: Need) => void }) {
+export function Facts({ ticket, conv, needs, dismiss, timeline, hosts, lead, tickets, messages, rooms, jump, choices, cards }: { choices?: TicketList["choices"]; /** The lead's proposed reviews of this ticket's pull request: their cards, which aren't in this room's thread. */ cards?: { review: Review; from: string; posting?: Posting; dismissed?: boolean }[]; ticket: Ticket; conv: Conversation; needs: Need[]; dismiss: (id: string) => Promise<void>; timeline: Loaded<{ events: TicketEvent[]; truncated?: boolean }>; hosts?: number; lead?: boolean; tickets?: Ticket[]; messages: Message[]; rooms?: Room[]; jump?: (n: Need) => void }) {
   const events = Array.isArray(timeline.data?.events) ? timeline.data.events : undefined;
   return (
     <aside aria-label="Facts" className="min-w-0 space-y-4">
       <TicketAgents ticket={ticket} hosts={hosts} />
       {ticket.reason && <p className="text-sm text-muted">{ticket.reason}</p>}
-      <NeedsYou needs={needs} dismiss={dismiss} jump={jump} />
+      <NeedsYou needs={needs} dismiss={dismiss} jump={jump} follow={tickets && followOffered(ticket, tickets, choices) ? <Follow ticket={ticket} tickets={tickets} choices={choices} /> : undefined} />
+      {cards?.map((c) => (
+        <div key={c.review.id} data-msg={c.review.id} className="min-w-0">
+          <ProposedReview review={c.review} id={c.review.id} from={c.from} posting={c.posting} dismissed={c.dismissed} />
+        </div>
+      ))}
       <p className="panel p-3 text-sm">
         <AppLink to={`/tickets/${encodeURIComponent(conv.id)}?read`}>Read the ticket</AppLink>
       </p>
@@ -174,12 +181,38 @@ export function Facts({ ticket, conv, needs, dismiss, timeline, hosts, lead, tic
 function Pane({ conv, ticket, live, choices, slots, queue, tickets, hosts, cap, rooms }: { rooms?: Room[]; conv: Conversation; ticket?: Ticket; live: Live; choices: TicketList["choices"]; slots?: TicketList["slots"]; queue?: string[]; tickets?: Ticket[]; hosts?: number; cap?: number | null }) {
   const { msgs, all, answer, ask, room } = useConversation(conv.id, ticket, live);
   const timeline = useEvents(conv.id, live.ticks.regisseur);
-  const reviews = useReviewPosting(all, tickets, live);
   const events = Array.isArray(timeline.data?.events) ? timeline.data.events : undefined;
+  // A pull-request role's ticket in review: the lead rooms that may hold a proposed review of its pull request, read by their messages (the room summary's `waiting` only says the oldest ask).
+  const pr = ticket && deliversPullRequests(ticket, choices) && ticket.state === "review" ? ticket.pull_request : undefined;
+  const leadRooms = useMemo(() => {
+    if (!pr) return [];
+    return (tickets ?? []).flatMap((l) => {
+      const r = isLeadTicket(l, choices) ? roomOfTicket(rooms, l.ticket) : undefined;
+      if (!r || r.closed) return [];
+      const w = standing(r.waiting, tickets ?? []);
+      return (!isFinished(l) && !isDraft(l)) || (w?.type === "propose-review" && w.pull_request === pr) ? [{ lead: l.ticket, room: r.name }] : [];
+    });
+  }, [pr, tickets, rooms, choices]);
+  const fetchedLeads = useRoomsMessages(leadRooms, live.ticks.mime);
+  const leads = useMemo(
+    () => leadRooms.map((l) => ({ lead: l.lead, messages: mergeMessages(fetchedLeads.data?.find((x) => x.lead === l.lead)?.messages ?? [], live.mime.filter((m) => inRoom(m, l.room))) })),
+    [leadRooms, fetchedLeads.data, live.mime],
+  );
+  const allWithLeads = useMemo(() => mergeMessages(all, leads.flatMap((l) => l.messages.filter((m) => asReview(m)?.pullRequest === pr))), [all, leads, pr]);
+  const reviews = useReviewPosting(allWithLeads, tickets, live);
+  const leadEvents = useEventsOf(leads.map((l) => l.lead), live.ticks.regisseur);
   // The proposals the human set aside: the record says (the ticket's events), the stream says so at once, and this page's own click.
   const [dismissedHere, setDismissedHere] = useState<ReadonlySet<string>>(new Set());
-  const dismissed = useMemo(() => dismissedOf(events, new Set([...live.posted, ...dismissedHere])), [events, live.posted, dismissedHere]);
-  const needs = needsYou(all, { ticket, dismissed, reviews, tickets });
+  const dismissed = useMemo(() => dismissedOf([...(events ?? []), ...(leadEvents.data ?? [])], new Set([...live.posted, ...dismissedHere])), [events, leadEvents.data, live.posted, dismissedHere]);
+  const needs = needsYou(all, { ticket, dismissed, reviews, tickets, delivers: deliversPullRequests(ticket, choices), events, leads });
+  const cards = needs.flatMap((n) => {
+    const m = n.pane ? allWithLeads.find((x) => x.id === n.id) : undefined;
+    const review = m && asReview(m);
+    return m && review ? [{ review, from: whoWord(m.from), posting: postingFor(review, allWithLeads, reviews), dismissed: dismissed.has(n.id) }] : [];
+  });
+  const ready = needs.find((n) => n.kind === "ready");
+  const proposedReviews = useMemo(() => new Map(ready && cards[0] ? [[ready.id, cards[0].review] as const] : []), [ready, cards]);
+  const leadOf = new Map(needs.flatMap((n) => (n.pane ? [[n.id, n.pane.lead] as const] : [])));
   const lead = ticket && isLeadTicket(ticket, choices);
   const slot = lead && !isFinished(ticket) ? slotLine(slots, queue) : undefined;
   const live_ = !!ticket && !isFinished(ticket);
@@ -224,6 +257,7 @@ function Pane({ conv, ticket, live, choices, slots, queue, tickets, hosts, cap, 
               reviews={reviews}
               proposals={tickets ? { tickets, rooms } : undefined}
               dismissed={dismissed}
+              proposedReviews={proposedReviews}
               answer={answer}
               answerOn={box?.box === "answer" ? box.question : ""}
               className="h-[55vh] min-h-72 xl:h-[calc(100vh-22rem)]"
@@ -237,7 +271,7 @@ function Pane({ conv, ticket, live, choices, slots, queue, tickets, hosts, cap, 
             conv={conv}
             needs={needs}
             dismiss={async (id) => {
-              await write.dismiss(conv.id, id);
+              await write.dismiss(leadOf.get(id) ?? conv.id, id);
               setDismissedHere((s) => new Set([...s, id]));
             }}
             timeline={timeline}
@@ -246,6 +280,8 @@ function Pane({ conv, ticket, live, choices, slots, queue, tickets, hosts, cap, 
             tickets={tickets}
             messages={all}
             rooms={rooms}
+            choices={choices}
+            cards={cards}
           />
         )}
       </div>

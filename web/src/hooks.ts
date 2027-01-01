@@ -345,6 +345,11 @@ export function useRoomMessages(name: string | undefined, tick: number): Loaded<
   return { data: r.data ? list : seen.name === name && seen.list.length ? seen.list : undefined, error: r.error, loading: r.loading };
 }
 
+/** The posts of several rooms, each with the ticket it belongs to (none, for no rooms), fetched again as mime's messages arrive. */
+export function useRoomsMessages(rooms: { lead: string; room: string }[], tick: number): Loaded<{ lead: string; messages: Message[] }[]> {
+  return useFetched(async (s) => Promise.all(rooms.map(async (r) => ({ lead: r.lead, messages: (await api.roomMessages(r.room, s)).messages }))), tick, `rooms-${rooms.map((r) => r.room).join(",")}`);
+}
+
 /** The time, as milliseconds, renewed every `every` ms: for how long something has waited. */
 export function useNow(every: number): number {
   const [now, setNow] = useState(Date.now());
