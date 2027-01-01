@@ -127,12 +127,5 @@ on = "ticket.state"                  # the lead hears what became of its proposa
 do = "notify-proposer"
 
 # --- Schedules --------------------------------------------------------------
-# A ticket written on a timer, from a template file in this repo. See
-# docs/guides/regisseur.md#scheduled-tickets. Uncomment and adapt:
-# [[schedules]]
-# name = "quality-check"               # the ids' prefix: quality-check-20270104-0700
-# template = "schedules/quality-check.md"
-# cron = "0 7 * * 1-5"                 # minute hour day month weekday
-# tz = "UTC"                           # an IANA zone; default UTC
-# state = "queued"                     # or "draft": you queue each run
-# followed_by = "ROLE"                 # optional: a lead role; its running lead follows each run
+# Not here: a schedule is a file `schedules/<name>.md` in the work repo, added from the Recurring
+# section of the web app's Tickets tab. See docs/guides/regisseur.md#scheduled-tickets.

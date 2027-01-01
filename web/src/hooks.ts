@@ -240,6 +240,17 @@ export function useTickets(tick: number): Loaded<TicketList> {
   return useFetched((s) => api.tickets(s), tick, "tickets");
 }
 
+/** The schedules; read again when regisseur's events arrive and after the human changes one. */
+export function useSchedules(tick: number): Loaded<import("./schedules.ts").Schedule[]> {
+  const [bump, setBump] = useState(0);
+  useEffect(() => {
+    const on = () => setBump((b) => b + 1);
+    window.addEventListener("schedules-changed", on);
+    return () => window.removeEventListener("schedules-changed", on);
+  }, []);
+  return useFetched((s) => api.schedules(s).then((r) => r.schedules), tick + bump, "schedules");
+}
+
 /**
  * What waits for the human in the other instances, by name: fetched once and again whenever this instance's stream ticks
  * (a tick of another's isn't heard here, so the count can be a little behind), and every 15 seconds.

@@ -110,17 +110,25 @@ of tickets in review; on a conflict, the agent is told, with the files, and reso
 ## Scheduled tickets
 
 Work that recurs (a daily check, a weekly dependency update) can be written by regisseur on a
-timer, from a template in the instance repo ([design](../design/schedules.md)). Everything after the
+timer, from a template in the work repo ([design](../design/schedules.md)). Everything after the
 ticket is written is as for any ticket: its role, budget, room, pull request and your merge.
 
-1. **Write the template**, a ticket file in the instance repo, say `schedules/quality-check.md`. It
-   has a `title`, and `repo` and `role` as for any ticket, but no `state`; `{date}` in the title or
+1. **Add the schedule** from the **Recurring** section of the web app's Tickets tab (**New
+   schedule**), or by hand as a file `schedules/quality-check.md` in the work repo, beside `tickets/`.
+   Its front matter is the template's fields (`title`, and `repo` and `role` as for any ticket; no
+   `state` of the ticket) and the timing; its body is the template's text. `{date}` in the title or
    the text becomes the run's date (`2027-01-04`):
 
    ```markdown
    ---
    title: "Quality check {date}"
    role: worker
+   repo: OWNER/REPO
+   cron: "0 7 * * 1-5"                    # five fields: minute hour day month weekday
+   tz: Europe/Paris                       # an IANA zone; default UTC
+   state: queued                          # the runs' state: or draft, and you queue each run
+   followed_by: lead                      # optional: the running lead of this role follows each run
+   paused: false                          # true: no runs, and no skips recorded
    ---
 
    Measure the pipeline's output against the samples in `samples/`, and fix the worst case you
@@ -129,27 +137,24 @@ ticket is written is as for any ticket: its role, budget, room, pull request and
    If every sample passes, open no pull request: send `nothing-to-do` saying what you checked.
    ```
 
-2. **Add the schedule** to `instance.toml`:
+   The name is the file's, and starts each run's id. It is checked as you save it (and by
+   `regisseur check --work DIR`): a cron that isn't five fields or doesn't parse, an unknown `tz`, a
+   role or repo the instance doesn't have, a name that isn't lowercase letters, digits and dashes, a
+   `state` other than `queued` or `draft`, and a `followed_by` that isn't a role that delivers
+   messages. A file that doesn't pass (edited by hand) makes no runs and is shown with its error on
+   the board, as a broken ticket is. `[[schedules]]` in `instance.toml` is not read: `regisseur check`
+   warns if it is there.
 
-   ```toml
-   [[schedules]]
-   name = "quality-check"                 # unique; the ids' prefix
-   template = "schedules/quality-check.md"
-   cron = "0 7 * * 1-5"                   # five fields: minute hour day month weekday
-   tz = "Europe/Paris"                    # an IANA zone; default UTC
-   state = "queued"                       # or "draft": you queue each run
-   followed_by = "lead"                   # optional: the running lead of this role follows each run
-   ```
-
-3. **Let the worker send `nothing-to-do`**: a channel from the worker to `system` carrying it
+2. **Let the worker send `nothing-to-do`**: a channel from the worker to `system` carrying it
    (the example instance has one), so a check that finds nothing ends the ticket without a pull
    request.
 
-4. **Check it**: `regisseur check` refuses a cron that isn't five fields or doesn't parse, an unknown
-   `tz`, a missing or unparseable template, a role or repo the instance doesn't have, a name that
-   isn't lowercase letters, digits and dashes (or is used twice), a `state` other than `queued` or
-   `draft`, and a `followed_by` that isn't a role that delivers messages. It prints each schedule
-   with its next run; the same is in the `instance` answer.
+The Recurring section lists each schedule with when it runs in words and its next run; its page has
+**Edit**, **Pause** or **Resume**, and **Delete**, and lists the tickets it made, newest first, with
+why each finished. Each change is a commit by regisseur in the work repo; an edit on GitHub works too.
+A new or resumed schedule, or one whose cron or zone you changed, starts from now: a time that has
+passed doesn't run. A changed template applies from the next run. Deleting a schedule stops it; its
+tickets stay.
 
 Then, each minute or so, regisseur looks at each schedule. The latest time that's due and not yet
 dealt with makes a ticket `quality-check-20270104-0700` (the schedule's zone), with
@@ -158,7 +163,7 @@ dealt with makes a ticket `quality-check-20270104-0700` (the schedule's zone), w
 - A run is **skipped while an earlier ticket of the schedule is open** (not `done` or `cancelled`,
   a draft included): yesterday's pull request still in review means no second one today.
 - After **downtime**, only the latest missed time runs; the older ones are skipped.
-- A schedule regisseur sees for the first time starts from now: the times before it aren't run.
+- A schedule regisseur sees for the first time (or resumed, or with a new cron or zone) starts from now: the times before it aren't run.
 - What ran is kept in regisseur's own state, so a draft you discarded isn't made again.
 - Each run, and each skip with its reason, is an event (`schedule.ran`, `schedule.skipped`;
   `regisseur follow`).
@@ -167,7 +172,7 @@ With `followed_by`, when a run's agent starts, the running lead of that role bec
 (as **Follow with** does), and gets the "in review" and "done" notices. With no such lead running, the
 run goes ahead unfollowed. When a worker ends a scheduled ticket with `nothing-to-do`, the ticket is
 `done` with the reason "nothing to do: ..." and the VM is removed; on any other ticket the message is
-refused, and the worker is told why. To stop a schedule, remove it from the instance.
+refused, and the worker is told why. To stop a schedule, pause it (or delete it).
 
 ## Rules
 
