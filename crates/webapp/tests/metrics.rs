@@ -525,3 +525,21 @@ fn barre_refusals_are_problems_one_per_row_with_their_ticket() {
         .find(|p| p["reason"] == "203.0.113.5: no rule for this address and port");
     assert!(conn.is_some_and(|p| p["ticket"].is_string()), "{barre:?}");
 }
+
+#[test]
+fn a_proposed_review_regisseur_posted_stops_waiting_in_the_rooms_summary() {
+    let mut s = State::default();
+    let pr = "https://github.com/o/r/pull/7";
+    s.fold_mime(&json!({"id": "P1", "at": "2026-11-29T08:10:00Z", "from": "lead:v", "to": "room:ticket:lead",
+        "type": "propose-review", "outcome": "accepted", "body": {"pull_request": pr}}));
+    let tickets = [json!({"ticket": "w", "state": "review", "pull_request": pr})];
+    let waits = |s: &State| s.room_summary("ticket:lead", Some(&tickets)).1;
+    assert_eq!(waits(&s).unwrap()["message"], "P1");
+    s.fold_regisseur(&ev(
+        1,
+        "2026-11-29T08:20:00Z",
+        json!({"event": "review.posted", "ticket": "w", "proposal": "P1", "verdict": "changes",
+            "edited": false, "via": "viewer"}),
+    ));
+    assert!(waits(&s).is_none(), "posted: it no longer waits");
+}

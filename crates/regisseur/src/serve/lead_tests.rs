@@ -39,8 +39,9 @@ case "$cmd" in
     case "$1" in
       log)
         # What a VM sent, from `log-VM`: one JSON record a line.
-        f=""; while [ $# -gt 0 ]; do [ "$1" = --from ] && f="$2"; shift; done
+        f=""; i=""; while [ $# -gt 0 ]; do [ "$1" = --from ] && f="$2"; [ "$1" = --id ] && i="$2"; shift; done
         [ -n "$f" ] && cat "$d/log-$f" 2>/dev/null
+        [ -n "$i" ] && cat "$d"/log-* 2>/dev/null | grep "\"id\":\"$i\""
         exit 0 ;;
       ack) echo "$*" >> "$d/ack.log"; exit 0 ;;
       attach) echo "$*" >> "$d/attach.log"; echo "$4" >> "$d/attached"; cat > "$d/attach/$(next)"; exit 0 ;;
@@ -814,6 +815,8 @@ mod host_tests;
 #[cfg(test)]
 mod parking_tests;
 mod pool_tests;
+#[cfg(test)]
+mod review_tests;
 #[cfg(test)]
 mod room_tests;
 #[cfg(test)]

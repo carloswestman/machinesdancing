@@ -199,6 +199,7 @@ const TIMELINE: &[&str] = &[
     "turn.ended",
     "not-ready",
     "review",
+    "review.posted",
     "conflict",
     "branch.updated",
     "error",
@@ -284,6 +285,8 @@ pub struct State {
     rooms: BTreeMap<String, RoomLog>,
     /// The id of the latest accepted ready-for-review, by the pull request it names.
     ready: BTreeMap<String, String>,
+    /// The proposed reviews regisseur posted (`review.posted`), by the proposal's id.
+    posted: BTreeSet<String>,
     problems: Vec<Problem>,
     /// VMs with a turn started and not ended.
     open_turns: BTreeSet<String>,
@@ -366,6 +369,11 @@ impl State {
             }
         }
         match s(e, "event") {
+            Some("review.posted") => {
+                if let Some(p) = s(e, "proposal") {
+                    self.posted.insert(p.to_string());
+                }
+            }
             Some("ticket.seen") => {
                 self.post84(at);
                 if let Some(t) = ticket {
@@ -666,7 +674,8 @@ impl State {
                         .as_str()
                         .and_then(|pr| self.ready.get(pr))
                         .map(String::as_str);
-                    crate::api::review_stands(q, tickets, ready)
+                    let posted = q["id"].as_str().is_some_and(|i| self.posted.contains(i));
+                    crate::api::review_stands(q, tickets, ready, posted)
                 }),
             ),
             None => (None, None),

@@ -85,7 +85,7 @@ No regisseur action: the human's answer to a worker is already a human message.
 The lead's `propose-review` gains one optional field, `commit`: the head it reviewed. The skill
 already asks the review's text to name it.
 
-The ticket's proposed review gets **Post** (and **Edit**, then Post). Post sends regisseur a new
+*(Built: the ticket `post-review`.)* The ticket's proposed review gets **Post** (and **Edit**, then Post). Post sends regisseur a new
 viewer operation:
 
 ```json
@@ -107,6 +107,30 @@ role's, so `send-review` sends it to the worker as any other review: "changes" g
 to the worker, with no copying.
 
 The web app's copy-and-open button stays for instances that don't turn it on.
+
+**What differed from this design when it was built.**
+
+- The proposal is read from mime's record by its id (`mime log --id`, a read of the record's files
+  as regisseur's other reads are: no new socket request), since regisseur is not in the lead's room.
+  The lead posts `propose-review` in its own room (`room:ticket:<lead-ticket>`), so "an accepted
+  `propose-review` for this ticket's pull request" means: accepted, from an agent of the instance's
+  roles (`role:vm`), and its `pull_request` is the ticket's.
+- The token comes from a new mode of `github-token`, `--reviews`: `pull_requests: write` and nothing
+  else, minted for each post and never kept. The sudoers line for it is regisseur's, per instance.
+- The review is posted with the pull request's head as `commit_id`, after regisseur asked GitHub for
+  it (not from a poll); a proposal's `commit` that is a prefix of it is the head. A closed pull
+  request is refused too. GitHub's own words come back for a refusal of its.
+- A proposal is posted once: a second `post-review` for it is refused ("already posted: <review URL>"), read from regisseur's own record, so it holds across a restart. (A post whose answer was lost in a timeout isn't recorded, so it can be tried again.)
+- `review.posted` also carries the review's URL. It is on the ticket's timeline, so the web app
+  words it in the timeline and the conversation's event lines alike.
+- The posted review reaches the worker through `send-review` unchanged: that rule skips only the
+  worker role's own App, never regisseur's. "changes" and "comment" are sent; an approval, as any,
+  is not.
+- The web app learns a proposal was posted from `review.posted`: the room's waiting ends
+  (`review_stands`), and the page shows "posted" with the verdict. Post is offered only on the
+  latest proposal for a pull request whose ticket is in `review`.
+- The instance's own review skill is not changed by this: it should say to give `commit` in
+  `propose-review`; without it Post is refused with that reason and the copy button is the way.
 
 **Whose name.** The review shows as regisseur's App bot. That is honest: the human decided, the
 system posted. A repo whose rules require a person's approval before merging may not count the
@@ -138,7 +162,7 @@ rule). The lead's instructions in each instance say what to do with a copy.
 |---|---|---|
 | A1 | The lead follows the work | With `copy-to-lead`, a worker's question on any ticket reaches the running lead as `progress`, with the message's id in `refs`, while copies sent during a turn arrive together at the next. The lead answers the human with `reply`. No lead running: nothing is sent, nothing fails. |
 | A2 | Proposed answers | The lead sends `propose-answer`; the ticket shows it under the question with Send, Edit and Ignore; Send delivers the human's `answer` to the worker with `proposal` in the record; a typed answer retires it. |
-| A3 | Reviews posted through regisseur | Post on a proposed review posts it on GitHub as regisseur's App, after the checks above; a moved head, a ticket not in review, or an instance without `post_reviews` is refused with the reason; `review.posted` is recorded; "changes" reaches the worker through `send-review`. |
+| A3 *(built)* | Reviews posted through regisseur | Post on a proposed review posts it on GitHub as regisseur's App, after the checks above; a moved head, a ticket not in review, or an instance without `post_reviews` is refused with the reason; `review.posted` is recorded; "changes" reaches the worker through `send-review`. |
 
 A1 stands alone and is worth doing first: it is most of the value, and it shows whether the copies
 are useful or noise before the buttons are built.

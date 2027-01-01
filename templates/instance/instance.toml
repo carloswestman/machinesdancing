@@ -111,6 +111,7 @@ types = ["ready-for-review", "propose-ticket"]
 work = "https://github.com/OWNER/WORK-REPO"   # private repo for the tickets
 github_app = "OWNER-regisseur"       # contents: write, pull requests: read
 max_agents = 2                       # agents at once
+# post_reviews = true                # Post on the lead's proposed review posts it, as the App (needs Pull requests: write)
 
 # What regisseur does besides the lifecycle.
 [[regisseur.rules]]

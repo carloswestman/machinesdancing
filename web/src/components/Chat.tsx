@@ -5,7 +5,7 @@ import { answerKey } from "../drafts.ts";
 import { AnswerBox } from "./Actions.tsx";
 import { read, shortReason, type Read, type Schemas, type Value } from "../fields.ts";
 import { useTypes } from "../hooks.ts";
-import { asReview } from "../review.ts";
+import { asReview, postingFor, type ReviewPosting } from "../review.ts";
 import { ProposedReview } from "./Review.tsx";
 import { EventRow } from "./EventLine.tsx";
 import { Rail } from "./Rail.tsx";
@@ -92,12 +92,12 @@ function Fields({ r }: { r: Read }) {
   );
 }
 
-export function Bubble({ m, open, answer, note, ticket, types }: { m: Message; open: boolean; answer?: Answer; note?: string; ticket?: string; types?: Schemas }) {
+export function Bubble({ m, open, answer, note, ticket, types, reviews, all }: { m: Message; open: boolean; answer?: Answer; note?: string; ticket?: string; types?: Schemas; reviews?: ReviewPosting; /** The conversation, to know which proposal of a pull request is the latest. */ all?: Message[] }) {
   // A proposed review is its card, once, where it was posted.
   const review = asReview(m);
   if (review) return (
     <li data-msg={m.id} className="arrive">
-      <ProposedReview review={review} id={m.id} from={whoWord(m.from)} />
+      <ProposedReview review={review} id={m.id} from={whoWord(m.from)} posting={reviews ? postingFor(review, all ?? [m], reviews) : undefined} />
     </li>
   );
   const fields = read(m.body, types?.[m.type]);
@@ -170,7 +170,7 @@ export function Bubble({ m, open, answer, note, ticket, types }: { m: Message; o
 }
 
 /** `ticket`: the ticket this is the conversation of; a ref to its own page isn't shown. */
-export function Chat({ messages, events, answer, answerOn, className, ticket, types }: { messages: Message[]; events?: TicketEvent[]; answer?: Answer; /** The one question that gets the answer box; without it, every open question has one. */ answerOn?: string; className?: string; ticket?: string; types?: Schemas }) {
+export function Chat({ messages, events, answer, answerOn, className, ticket, types, reviews }: { messages: Message[]; events?: TicketEvent[]; answer?: Answer; /** The one question that gets the answer box; without it, every open question has one. */ answerOn?: string; className?: string; ticket?: string; types?: Schemas; /** What a proposed review needs to be posted through regisseur; without it, it is copied. */ reviews?: ReviewPosting }) {
   const fetched = useTypes().data?.types;
   const schemas = types ?? fetched;
   const open = openQuestions(messages);
@@ -193,7 +193,7 @@ export function Chat({ messages, events, answer, answerOn, className, ticket, ty
               </Rail>
             </li>
           ) : (
-            <Bubble key={x.m.id} m={x.m} open={open.has(x.m.id)} answer={answerOn === undefined || answerOn === x.m.id ? answer : undefined} note={noteOf(x.m, ids)} ticket={ticket} types={schemas} />
+            <Bubble key={x.m.id} m={x.m} open={open.has(x.m.id)} answer={answerOn === undefined || answerOn === x.m.id ? answer : undefined} note={noteOf(x.m, ids)} ticket={ticket} types={schemas} reviews={reviews} all={messages} />
           ),
         )}
         <li ref={end} aria-hidden />

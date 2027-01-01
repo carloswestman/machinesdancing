@@ -201,6 +201,10 @@ pub struct Settings {
     pub github_app: String,
     #[serde(default = "two")]
     pub max_agents: usize,
+    /// Whether the web app's Post on a proposed review posts it, as
+    /// regisseur's App (docs/design/lead-assists.md). Off unless set.
+    #[serde(default)]
+    pub post_reviews: bool,
     /// The reactions beyond the lifecycle.
     #[serde(default)]
     pub rules: Vec<Rule>,
@@ -744,6 +748,7 @@ impl Instance {
             "loaded_at": loaded_at,
             "work": crate::serve::normal_work_url(&settings.work),
             "max_agents": settings.max_agents,
+            "post_reviews": settings.post_reviews,
             "rules": rules,
             "roles": roles,
             "channels": channels,

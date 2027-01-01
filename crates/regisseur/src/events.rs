@@ -102,6 +102,16 @@ impl Record {
             .any(|e| e["ticket"].as_str() == Some(id)))
     }
 
+    /// The review URL of a `review.posted` for this proposal, if the record has one:
+    /// the proposal was posted, and stays so across a restart.
+    pub fn posted(&self, proposal: &str) -> io::Result<Option<String>> {
+        Ok(self
+            .read_after(None, usize::MAX)?
+            .iter()
+            .find(|e| e["event"] == "review.posted" && e["proposal"].as_str() == Some(proposal))
+            .map(|e| e["review"].as_str().unwrap_or("on GitHub").to_string()))
+    }
+
     /// What the record says of each ticket: when it last finished (done or
     /// cancelled), and the turns and tokens its agents spent. Reads it all.
     pub fn spent(&self) -> io::Result<BTreeMap<String, Spent>> {

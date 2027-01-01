@@ -163,6 +163,10 @@ pub struct Fake {
     pub bots: HashMap<String, u64>,
     /// When set, every call that would reach GitHub fails with this.
     pub error: Option<String>,
+    /// When set, posting a review fails with this, as GitHub's refusal.
+    pub post_error: Option<String>,
+    /// The reviews posted: the path and the body of each request.
+    pub posted: Vec<(String, Value)>,
 }
 
 impl Fake {
@@ -266,6 +270,52 @@ impl GitHub {
         reviews(&self.get(repo, path, false).await?)
     }
 
+    /// Posts a review on pull request `number` of `repo`, as the App, with a
+    /// token minted for this call: `event` is APPROVE, REQUEST_CHANGES or
+    /// COMMENT. The review's URL, or GitHub's own words if it refused.
+    pub async fn post_review(
+        &mut self,
+        repo: &str,
+        number: u64,
+        commit: &str,
+        event: &str,
+        body: &str,
+    ) -> Result<String, String> {
+        let path = format!("/repos/{repo}/pulls/{number}/reviews");
+        let payload = serde_json::json!({"commit_id": commit, "event": event, "body": body});
+        if let Some(f) = &mut self.fake {
+            f.check()?;
+            if let Some(e) = &f.post_error {
+                return Err(e.clone());
+            }
+            f.posted.push((path.clone(), payload));
+            let id = f.reviews.iter().map(|r| r.id).max().unwrap_or(0) + 1;
+            let url = format!("https://github.com/{repo}/pull/{number}#pullrequestreview-{id}");
+            f.reviews.push(Review {
+                id,
+                url: url.clone(),
+                author: format!("{}[bot]", self.app),
+                state: match event {
+                    "APPROVE" => "APPROVED",
+                    "REQUEST_CHANGES" => "CHANGES_REQUESTED",
+                    _ => "COMMENTED",
+                }
+                .into(),
+            });
+            return Ok(url);
+        }
+        let token = self.host.github_review_token(&self.app, repo).await?;
+        let r = request(Method::POST, &path, Some(&token), None, Some(&payload)).await?;
+        let v: Value = serde_json::from_slice(&r.body).unwrap_or_default();
+        if !(200..300).contains(&r.status) {
+            return Err(refusal(r.status, &v, &r.body));
+        }
+        Ok(v["html_url"].as_str().map_or_else(
+            || format!("https://github.com/{repo}/pull/{number}"),
+            String::from,
+        ))
+    }
+
     /// The commit at the head of `repo`'s default branch.
     pub async fn head(&mut self, repo: &str) -> Result<String, String> {
         if let Some(f) = &self.fake {
@@ -284,6 +334,24 @@ impl GitHub {
             .map(String::from)
             .ok_or_else(|| format!("{repo}'s head: no sha"))
     }
+}
+
+/// GitHub's words for a refusal: its message, and what it says is wrong.
+fn refusal(status: u16, v: &Value, body: &[u8]) -> String {
+    let mut words = v["message"]
+        .as_str()
+        .map(String::from)
+        .unwrap_or_else(|| String::from_utf8_lossy(body).chars().take(300).collect());
+    if let Some(errors) = v["errors"].as_array() {
+        for e in errors {
+            let e = e
+                .as_str()
+                .map(String::from)
+                .unwrap_or_else(|| e.to_string());
+            words.push_str(&format!("; {e}"));
+        }
+    }
+    format!("GitHub refused the review ({status}): {words}")
 }
 
 /// A review of a pull request.

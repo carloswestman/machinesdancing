@@ -630,6 +630,11 @@ export function timelineRow(e: TicketEvent, index = 0, now: number = Date.now())
       const state = str(e.state)?.replace(/_/g, " ");
       return row("plain", `review${url ? ` on ${prNo(url)}` : ""}${state ? ` · ${state}` : ""}`, undefined, url);
     }
+    case "review.posted": {
+      const verdict = str(e.verdict);
+      const words = verdict === "approve" ? "approve" : verdict === "changes" ? "changes requested" : verdict === "comment" ? "comment" : undefined;
+      return row("told", `review posted${words ? ` · ${words}` : ""}`, ["by you, as regisseur", e.edited === true && "edited"].filter(Boolean).join(" · "), safeUrl(e.review));
+    }
     case "conflict": {
       const files = Array.isArray(e.files) ? e.files.filter((f): f is string => typeof f === "string") : [];
       return row("told", "told: conflict with main", files.join(", "));

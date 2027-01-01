@@ -30,6 +30,8 @@
           - "'github-token --read a-regisseur *' in text"
           - "'github-token --contents b-regisseur *' in text"
           - "'github-token --read b-regisseur *' in text"
+          - "'github-token --reviews a-regisseur *' in text"
+          - "'github-token --reviews b-regisseur *' in text"
           - text.count('github-token --contents') == 2
           - "'mime send --instance a --as system *' in text"
           - "'mime send --instance b --as system *' in text"
