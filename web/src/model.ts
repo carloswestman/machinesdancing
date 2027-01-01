@@ -211,6 +211,12 @@ export function proposedBy(t: Ticket): { by: string; on?: string } | undefined {
   return { by: t.origin, ...(t.origin_ticket ? { on: t.origin_ticket } : {}) };
 }
 
+/** The schedule that made a ticket (`origin: schedule:<name>`), if one did. */
+export function scheduleOf(t: Pick<Ticket, "origin">): string | undefined {
+  const m = /^schedule:(.+)$/.exec(t.origin ?? "");
+  return m ? m[1] : undefined;
+}
+
 export function isDraft(t: Ticket): boolean {
   return t.state === "draft" && !t.error;
 }
@@ -660,6 +666,12 @@ export function timelineRow(e: TicketEvent, index = 0, now: number = Date.now())
       return row("plain", "discarded", str(e.why));
     case "ticket.invalid":
       return row("fault", "ticket can't be read", str(e.error));
+    case "schedule.ran": {
+      const time = fullTime(str(e.time) ?? "");
+      return row("plain", `made by schedule ${str(e.schedule) ?? "?"}${time ? ` for ${time.slice(0, 16)} UTC` : ""}`);
+    }
+    case "nothing-to-do":
+      return row("plain", `nothing to do${str(e.text) ? `: ${str(e.text)}` : ""}`);
     case "ticket.waiting-for-host":
       return row("plain", "waiting for a slot", str(e.reason));
     default:

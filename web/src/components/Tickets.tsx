@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { prLabel, plural, utc } from "../metrics.ts";
-import { slotCount, waitReason, agentStatus, parkedOf, wakeFailingOf, attention, proposedBy, ApiError, type Agent, type Ticket, type TicketList } from "../model.ts";
+import { slotCount, waitReason, agentStatus, parkedOf, wakeFailingOf, attention, proposedBy, scheduleOf, ApiError, type Agent, type Ticket, type TicketList } from "../model.ts";
 import type { Loaded } from "../hooks.ts";
 import { Badge, Link, MEANING, Moment, Notice, cn } from "./ui.tsx";
 import { inline } from "../markdown.tsx";
@@ -122,6 +122,7 @@ export function FinishedRow({ t, lead, rooms }: { t: Ticket; lead?: boolean; roo
       <p className="truncate" title={t.title ?? undefined}>
         {t.title || "\u00a0"}
       </p>
+      {t.reason && t.reason.startsWith("nothing to do") && <p className="text-xs [overflow-wrap:anywhere]">{t.reason}</p>}
       <p className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs">
         <span className="font-mono">{t.pull_request ? <Link href={t.pull_request}>{prLabel(t.pull_request)}</Link> : "no pull request"}</span>
         <time dateTime={t.finished ?? undefined}>{utc(t.finished) || "finish time unknown"}</time>
@@ -177,10 +178,35 @@ export function Finished({ tickets, shown = FINISHED_SHOWN, choices, rooms }: { 
 
 const FINISHED_SHOWN = 5;
 
-/** "proposed by worker:cfb213e9, on <ticket>", for a ticket an agent proposed. */
+/** "made by schedule <name>", linking to the schedule on the Instance tab. */
+export function MadeBy({ name }: { name: string }) {
+  const to = `/instance#schedule-${encodeURIComponent(name)}`;
+  return (
+    <>
+      made by schedule{" "}
+      <a
+        href={pageHref(to)}
+        onClick={(e) => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+          e.preventDefault();
+          go("/instance");
+          history.replaceState(null, "", `${location.pathname}#schedule-${encodeURIComponent(name)}`);
+          document.getElementById(`schedule-${name}`)?.scrollIntoView?.({ block: "start" });
+        }}
+        className="font-mono"
+      >
+        {name}
+      </a>
+    </>
+  );
+}
+
+/** "proposed by worker:cfb213e9, on <ticket>", for a ticket an agent proposed; "made by schedule <name>" for a scheduled one. */
 export function ProposedBy({ t }: { t: Ticket }) {
   const p = proposedBy(t);
   if (!p) return null;
+  const schedule = scheduleOf(t);
+  if (schedule) return <p className="text-xs text-muted"><MadeBy name={schedule} /></p>;
   return (
     <p className="text-xs text-muted">
       proposed by <span className="font-mono">{p.by}</span>
@@ -316,6 +342,7 @@ export function RunningRow({ t, cap, rooms }: { t: Ticket; cap?: number | null; 
       <p className="mt-0.5 flex flex-wrap items-center gap-x-3 text-xs text-muted">
         {t.error ? <span>{t.error}</span> : a ? <AgentLine a={a} /> : <span>no agent</span>}
         {t.pull_request && <Link href={t.pull_request}>{prLabel(t.pull_request)}</Link>}
+        {scheduleOf(t) && <span><MadeBy name={scheduleOf(t)!} /></span>}
       </p>
     </li>
   );
