@@ -1,6 +1,6 @@
 import { useId, useMemo, useState } from "react";
 import { useEvents, useEventsOf, useInstance, useTicket, type Live, type Loaded } from "../hooks.ts";
-import { isFinished, type Message, type Ticket, type TicketList } from "../model.ts";
+import { isFinished, scheduleOf, type Message, type Ticket, type TicketList } from "../model.ts";
 import { asReview, postedOf, type ReviewPosting } from "../review.ts";
 import { conversations, closedCount, membersLine, ticketConversation, type Conversation, type Room } from "../rooms.ts";
 import { isLeadTicket, leadProposed, leadLine, leadRoles, slotLine } from "../lead.ts";
@@ -11,7 +11,7 @@ import { followShown } from "../follow.ts";
 import { Follow, LeadFollows } from "./Follow.tsx";
 import { LeadDrafts, LeadStart } from "./Lead.tsx";
 import { TicketActions, TicketAgents, TicketText } from "./TicketFacts.tsx";
-import { WaitReason } from "./Tickets.tsx";
+import { MadeBy, WaitReason } from "./Tickets.tsx";
 import { Timeline } from "./Timeline.tsx";
 import { boxFor } from "../thread.ts";
 import { Badge, Moment, Notice, cn } from "./ui.tsx";
@@ -120,6 +120,25 @@ function useReviewPosting(all: Message[], tickets: Ticket[] | undefined, live: L
   );
 }
 
+/** The line under the conversation's title: its id, role, state, and, for a scheduled ticket, the schedule that made it. */
+export function ConversationFacts({ conv, ticket, cap }: { conv: Conversation; ticket?: Ticket; cap?: number | null }) {
+  const schedule = ticket && scheduleOf(ticket);
+  return (
+    <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted">
+      <span className="font-mono">{conv.id}</span>
+      {conv.role && <span className="chip">{conv.role}</span>}
+      {ticket && <WaitReason t={ticket} cap={cap} />}
+      {ticket && <span className="chip">{ticket.state}</span>}
+      {conv.waiting && <Badge kind="question">{conv.waitFor ?? "waiting for you"}</Badge>}
+      {schedule && (
+        <span>
+          <MadeBy name={schedule} />
+        </span>
+      )}
+    </p>
+  );
+}
+
 /** The selected conversation: the thread (messages, events and proposals in time order) with the one box the human's types allow, and, for a ticket's, its facts. */
 function Pane({ conv, ticket, live, choices, slots, queue, tickets, hosts, cap, rooms }: { rooms?: Room[]; conv: Conversation; ticket?: Ticket; live: Live; choices: TicketList["choices"]; slots?: TicketList["slots"]; queue?: string[]; tickets?: Ticket[]; hosts?: number; cap?: number | null }) {
   const { msgs, all, answer, ask, room } = useConversation(conv.id, ticket, live);
@@ -142,13 +161,7 @@ function Pane({ conv, ticket, live, choices, slots, queue, tickets, hosts, cap, 
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="min-w-0 text-xl font-semibold [overflow-wrap:anywhere]">{conv.title}</h2>
         </div>
-        <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted">
-          <span className="font-mono">{conv.id}</span>
-          {conv.role && <span className="chip">{conv.role}</span>}
-          {ticket && <WaitReason t={ticket} cap={cap} />}
-          {ticket && <span className="chip">{ticket.state}</span>}
-          {conv.waiting && <Badge kind="question">{conv.waitFor ?? "waiting for you"}</Badge>}
-        </p>
+        <ConversationFacts conv={conv} ticket={ticket} cap={cap} />
         {((conv.room && membersLine(conv.room)) || (ticket && tickets && followShown(ticket, tickets, choices))) && (
           <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted" aria-label="Who is in the room">
             {conv.room && membersLine(conv.room)}

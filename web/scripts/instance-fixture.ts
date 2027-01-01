@@ -62,3 +62,9 @@ export function made(name: string, full = FULL): InstanceInfo {
     warnings: ["type question: no x-headline (the field its message leads with)"],
   };
 }
+
+/** Two made-up schedules, as regisseur's `instance` op says them. */
+export const SCHEDULES: NonNullable<InstanceInfo["schedules"]> = [
+  { name: "quality-check", cron: "0 7 * * 1-5", tz: "UTC", state: "queued", followed_by: "lead", next: "2026-12-02T07:00:00Z", last: "2026-12-01T07:00:00Z", last_ticket: "quality-check-20261201" },
+  { name: "dependency-sweep", cron: "*/90 3 1,15 * *", tz: "Europe/Berlin", state: "draft", followed_by: null, next: "2026-12-15T02:00:00Z", last: null, last_ticket: null },
+];

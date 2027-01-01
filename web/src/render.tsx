@@ -12,13 +12,16 @@ import { Timeline } from "./components/Timeline.tsx";
 import { ProposedReview } from "./components/Review.tsx";
 import { latestReview } from "./review.ts";
 import { Markdown } from "./markdown.tsx";
+import { TicketPage } from "./components/TicketPage.tsx";
+import { ConversationFacts } from "./components/Messages.tsx";
+import { ticketConversation } from "./rooms.ts";
 import { Picker } from "./components/Picker.tsx";
 import { StopButton, Waiting } from "./components/Actions.tsx";
 import type { TicketEvent, Ticket, Message, TicketList, Waiting as W } from "./model.ts";
 import { setInstance } from "./instance.ts";
 import { ApiError } from "./model.ts";
 
-export function render(which: "tickets" | "down" | "chat" | "answerable" | "stop" | "actions" | "waiting" | "now" | "charts" | "finished" | "timeline" | "markdown" | "review" | "agents" | "ticketspage" | "slots" | "agentrow" | "picker" | "rail", data?: unknown): string {
+export function render(which: "tickets" | "down" | "chat" | "answerable" | "stop" | "actions" | "waiting" | "now" | "charts" | "finished" | "timeline" | "markdown" | "review" | "agents" | "ticketspage" | "slots" | "agentrow" | "picker" | "rail" | "ticketpage" | "convfacts", data?: unknown): string {
   switch (which) {
     case "tickets":
       if ((data as { instance?: string }).instance) setInstance((data as { instance: string }).instance);
@@ -82,6 +85,12 @@ export function render(which: "tickets" | "down" | "chat" | "answerable" | "stop
     case "picker": {
       const d = data as { names: string[]; current: string; pending?: Record<string, number> };
       return renderToString(<Picker names={d.names} current={d.current} pending={d.pending} choose={() => {}} />);
+    }
+    case "ticketpage":
+      return renderToString(<TicketPage ticket={data as Ticket} />);
+    case "convfacts": {
+      const t = data as Ticket;
+      return renderToString(<ConversationFacts conv={ticketConversation(t)} ticket={t} />);
     }
     case "agentrow":
       return renderToString(<AgentRow row={data as RowData} onSelect={() => {}} />);
