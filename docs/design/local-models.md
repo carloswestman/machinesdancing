@@ -100,6 +100,106 @@ kind of role. Those wait for a need.
 | M2 | A lead on a local model | The same for a lead: a conversation in its room, a proposed ticket, a proposed review. |
 | M3 | Side by side | The same small ticket run on both harnesses, the results and costs compared in the record. It measures models; it changes nothing in the platform. |
 
+## M1 in detail: a worker on a local model
+
+A ticket for a role whose `harness` is a second agent program runs end to end on a model served on a
+pool host. Four parts, each a ticket, then the drill.
+
+### 1. The door: an endpoint in barre
+
+barre refuses a name that resolves to a private address, and sets a credential only for a public
+name on 443, verified against the public certificate authorities
+([barre.md](barre.md#what-barre-does-with-those-connections)). A model server on the pool's private
+network is neither, so even a separate gateway would need barre to reach it. So the door is barre
+itself, with one new thing: an **endpoint**, a private service the host's owner declares.
+
+```toml
+# /etc/barre/endpoints.toml, written by Ansible from the owner's inventory (never in this repo)
+[endpoints.local-llm]
+url = "http://10.0.0.7:8080"          # the model server (or its router), on the pool's network
+allow = ["POST /v1/chat/completions", "GET /v1/models"]
+max_request_kib = 1024
+```
+
+- **Declared by root, not resolved.** A VM reaches an endpoint by a reserved name
+  (`local-llm.endpoint.internal`), which barre answers itself; no DNS answer can point a VM at a
+  private address, so the rule against private destinations stands.
+- **Only what's allowed.** barre terminates TLS as for credentialed names, reads each request, and
+  forwards only a method and path on the endpoint's list; anything else is refused and logged. The
+  server's model loading, slots and state are out of reach.
+- **The key is set by barre**, as for every credential: the VM never holds it.
+- **Upstream** is the endpoint's URL: plain HTTP on the pool's private network is accepted for a
+  declared endpoint (it never crosses the internet), or HTTPS with the endpoint's own CA.
+- **In the role's rules** the instance names the endpoint like any name:
+  `local-llm.endpoint.internal@local-llm`. `regisseur check` refuses an endpoint name the host
+  doesn't declare (it learns them from barre).
+
+### 2. A credential the host holds
+
+Today the Claude token is installed once, and GitHub's tokens are minted per task. The model server's
+key is the first that is neither: installed by the owner, the same for every VM that may use it.
+
+- `scripts/install-credential INSTANCE NAME` reads the header line (`Authorization: Bearer …`) on
+  standard input into the home host's credentials (root, 0600), like the Claude token. Never in git.
+- `agent-credentials --static NAME...` gives each to barre for the VM, locally or on another host,
+  when the VM starts and wakes. regisseur passes the names the role's rules use and never sees a
+  value.
+- regisseur refuses to load an instance whose rules name a credential that's neither built in nor
+  installed, and an agent whose host lacks it doesn't start, with the reason on the ticket.
+
+### 3. The second harness
+
+An adapter file, `harnesses/opencode.toml`, beside Claude Code's, and OpenCode in the guest image,
+pinned by version and checksum like Claude Code. The adapter format grows by what OpenCode needs and
+Claude Code didn't, each optional:
+
+- **`{model}`** in the start and continue commands, from the role's `model`.
+- **Files written at spawn**, like skills: the program's configuration (its provider pointing at the
+  endpoint's reserved name, a placeholder key, the model, a tool-call budget per turn).
+- **Output as JSON lines**, if that's what its non-interactive mode prints: which line holds the
+  session id, the result and the token counts.
+- **Skills**: the directory it reads them from, if it reads Claude-style skills; otherwise the
+  instructions name them, as the platform contract already does.
+
+The ticket starts by running OpenCode's non-interactive mode in a VM against the endpoint and
+writing down what it prints, resumes, and stores (a parked VM keeps its disk, so a session stored
+there survives parking). The adapter follows from that.
+
+### 4. The role
+
+In the instance, a role like any other, with the harness, the model and the endpoint in its rules,
+and no Anthropic name:
+
+```toml
+[roles.worker-local]
+harness = "opencode"
+model = "qwen4-35b-a3b"               # as the server names it
+delivers = "pull-request"
+repos = ["owner/repo"]
+allow = ["local-llm.endpoint.internal@local-llm", "github.com@github-git", "api.github.com@github-api"]
+```
+
+A ticket picks it with `role: worker-local`. Its room, budget, parking, review and merge are a
+worker's. `model` is required for a harness that takes one, and refused for one that doesn't.
+
+### The drill (M1 done)
+
+On a quiet instance, with the model server running on its pool host: a small ticket for
+`worker-local` ends in a pull request the human merges, after one round of changes from a review.
+Checked along the way: its turns and tokens counted; its requests in barre's log, every one to an
+allowed path; a request to another path of the server refused; no key in the VM (`env`, its files);
+an agent whose host lacks the credential not started, with the reason; the session resumed after the
+VM parked and woke.
+
+### Tickets, in order
+
+1. barre endpoints (the file, the reserved names, the method and path allowlist, private upstream),
+   with its Ansible role reading the owner's inventory.
+2. Held credentials (`install-credential`, `agent-credentials --static`, regisseur's checks).
+3. The adapter format's additions and `harnesses/opencode.toml`, OpenCode in the image, `model` in
+   the instance.
+4. The drill, on one instance; the owner starts the model server.
+
 ## Tools live in the harness, not on the model server
 
 A model server can be given tools itself (web search, fetch). For agents it must have none: tools on
@@ -120,9 +220,10 @@ The VM needs no internet to reach it. What matters is how narrow the door is:
   chat completions, adds the server's key, caps size and rate, and records token use. Nothing else on
   the server is reachable.
 
-The leaning: a gateway, one narrow audited door. Whether the VM reaches it through barre with a path
-rule or over vsock is then a detail. The concern it answers: an agent must not get a way to attack
-the host or the model server.
+Decided for M1 ([below](#1-the-door-an-endpoint-in-barre)): the door is barre, with a declared
+endpoint that allows only the model API's paths. A separate gateway would sit on a private address
+too, so barre would need the same change to reach it. The concern it answers: an agent must not get
+a way to attack the host or the model server.
 
 ## Harness and configuration
 
