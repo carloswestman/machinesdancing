@@ -190,6 +190,8 @@ async fn fixture(
                     log: &logger,
                     handshake: Duration::from_secs(5),
                     idle: Duration::from_secs(30),
+                    reconnect: &|| Box::pin(async { Err("not in this test".into()) }),
+                    upstream_tls: None,
                     endpoint: Some(EndpointCarry {
                         connected,
                         current: &current,
