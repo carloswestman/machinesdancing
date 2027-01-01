@@ -75,6 +75,8 @@ export const roomPost = (room: string, b: { type: string; text: string; re?: str
 /** Posts a proposed review of `ticket`'s pull request on GitHub, through regisseur: the text and verdict as the human has them. Rejects with regisseur's reason. */
 export const postReview = (ticket: string, proposal: string, verdict: string, text: string) =>
   post<{ ticket: string; proposal: string; verdict: string }>(apiPath(`/tickets/${encodeURIComponent(ticket)}/post-review`), { proposal, verdict, text });
+/** Sets a proposal (a proposed review or ticket) aside, through regisseur; it stays in the thread. Rejects with regisseur's reason: a question isn't dismissed. */
+export const dismiss = (ticket: string, message: string) => post<{ ticket: string; message: string }>(apiPath(`/tickets/${encodeURIComponent(ticket)}/dismiss`), { message });
 export const stop = (ticket: string) => post<{ ticket: string; state: string }>(apiPath("/stop"), { ticket });
 
 export interface TicketBody {

@@ -2193,6 +2193,8 @@ fn authoring(s: &Server) -> Sent {
                 "error": "this instance doesn't post reviews: post_reviews isn't on in its [regisseur] section"}),
             "post-review" if req["ticket"] == "moved" => json!({"ok": false,
                 "error": "the pull request has moved on since the review"}),
+            "dismiss" if req["ticket"] == "q" => json!({"ok": false,
+                "error": "01Q is a question: it is answered, not dismissed"}),
             "queue" | "discard" if req["ticket"] == "nope" => {
                 json!({"ok": false, "error": "no ticket nope"})
             }
@@ -3179,5 +3181,37 @@ async fn post_review_goes_to_regisseur_and_its_reasons_come_back_as_422() {
             .status,
         403
     );
+    assert_eq!(s.get(path, &[]).await.status, 405);
+}
+
+#[tokio::test]
+async fn dismiss_goes_to_regisseur_and_its_reasons_come_back_as_422() {
+    let s = start("dismiss-route", &[]).await;
+    let sent = authoring(&s);
+    let (t, own) = (s.token().await, s.own());
+    let body = r#"{"message":"01P00000000000000000000001"}"#;
+    let r = s
+        .post("/api/tickets/w-1/dismiss", body, Some(&t), Some(&own))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        sent.lock().unwrap()[0],
+        json!({"op": "dismiss", "ticket": "w-1", "message": "01P00000000000000000000001"})
+    );
+    let r = s
+        .post("/api/tickets/q/dismiss", body, Some(&t), Some(&own))
+        .await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    assert!(r.json()["error"].as_str().unwrap().contains("answered"));
+    let before = sent.lock().unwrap().len();
+    for bad in ["{}", r#"{"message":"../x"}"#, r#"{"message":"01P","y":1}"#] {
+        let r = s
+            .post("/api/tickets/w-1/dismiss", bad, Some(&t), Some(&own))
+            .await;
+        assert_eq!(r.status, 400, "{bad}");
+    }
+    assert_eq!(sent.lock().unwrap().len(), before);
+    let path = "/api/tickets/w-1/dismiss";
+    assert_eq!(s.post(path, body, None, Some(&own)).await.status, 403);
     assert_eq!(s.get(path, &[]).await.status, 405);
 }

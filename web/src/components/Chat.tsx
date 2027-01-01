@@ -43,7 +43,7 @@ function shownByProposal(m: Message, messages: Message[]): boolean {
 }
 
 /** Under a `propose-ticket`: Queue, Edit and Discard while its ticket is a draft; after, its state and a link to it. Edit goes to the draft's page, which opens in edit mode. */
-function ProposalState({ m, all, proposals }: { m: Message; all: Message[]; proposals: Proposals }) {
+function ProposalState({ m, all, proposals, dismissed }: { m: Message; all: Message[]; proposals: Proposals; dismissed?: boolean }) {
   const id = (m.body as { id?: unknown } | null)?.id;
   if (typeof id !== "string" || isRefused(m)) return null;
   const t = proposals.tickets.find((x) => x.ticket === id);
@@ -52,6 +52,7 @@ function ProposalState({ m, all, proposals }: { m: Message; all: Message[]; prop
   if (!t && !written) return null;
   const title = t?.title || (typeof (m.body as { title?: unknown }).title === "string" ? (m.body as { title: string }).title : undefined) || id;
   const path = t ? ticketPath(t, proposals.rooms) : undefined;
+  if (t?.state === "draft" && dismissed) return <p className="mt-2 text-sm text-muted">dismissed</p>;
   if (t?.state === "draft") return <div className="mt-2"><DraftActions ticket={t.ticket} edit={() => go(ticketPath(t, proposals.rooms, { edit: true }))} /></div>;
   return (
     <p className="mt-2 flex flex-wrap items-center gap-2 text-sm">
@@ -167,12 +168,12 @@ function Fields({ r, full }: { r: Read; full?: boolean }) {
   );
 }
 
-export function Bubble({ m, open, answer, note, ticket, types, reviews, all, proposals }: { proposals?: Proposals; m: Message; open: boolean; answer?: Answer; note?: string; ticket?: string; types?: Schemas; reviews?: ReviewPosting; /** The conversation, to know which proposal of a pull request is the latest. */ all?: Message[] }) {
+export function Bubble({ m, open, answer, note, ticket, types, reviews, all, proposals, dismissed }: { dismissed?: boolean; proposals?: Proposals; m: Message; open: boolean; answer?: Answer; note?: string; ticket?: string; types?: Schemas; reviews?: ReviewPosting; /** The conversation, to know which proposal of a pull request is the latest. */ all?: Message[] }) {
   // A proposed review is its card, once, where it was posted.
   const review = asReview(m);
   if (review) return (
     <li data-msg={m.id} className="arrive">
-      <ProposedReview review={review} id={m.id} from={whoWord(m.from)} posting={reviews ? postingFor(review, all ?? [m], reviews) : undefined} />
+      <ProposedReview review={review} id={m.id} from={whoWord(m.from)} posting={reviews ? postingFor(review, all ?? [m], reviews) : undefined} dismissed={dismissed} />
     </li>
   );
   const fields = read(m.body, types?.[m.type]);
@@ -240,7 +241,7 @@ export function Bubble({ m, open, answer, note, ticket, types, reviews, all, pro
             ))}
           </ul>
         )}
-        {m.type === "propose-ticket" && proposals && <ProposalState m={m} all={all ?? [m]} proposals={proposals} />}
+        {m.type === "propose-ticket" && proposals && <ProposalState m={m} all={all ?? [m]} proposals={proposals} dismissed={dismissed} />}
         {open && answer && <AnswerBox send={(text) => answer(m, text)} draftKey={answerKey(m.id)} />}
       </article>
     </li>
@@ -251,7 +252,7 @@ export function Bubble({ m, open, answer, note, ticket, types, reviews, all, pro
 const STICK_PX = 8;
 
 /** `ticket`: the ticket this is the conversation of; a ref to its own page isn't shown. */
-export function Chat({ messages, events, answer, answerOn, className, ticket, types, reviews, proposals }: { proposals?: Proposals; messages: Message[]; events?: TicketEvent[]; answer?: Answer; /** The one question that gets the answer box; without it, every open question has one. */ answerOn?: string; className?: string; ticket?: string; types?: Schemas; /** What a proposed review needs to be posted through regisseur; without it, it is copied. */ reviews?: ReviewPosting }) {
+export function Chat({ messages, events, answer, answerOn, className, ticket, types, reviews, proposals, dismissed }: { /** The ids of the proposals the human dismissed. */ dismissed?: ReadonlySet<string>; proposals?: Proposals; messages: Message[]; events?: TicketEvent[]; answer?: Answer; /** The one question that gets the answer box; without it, every open question has one. */ answerOn?: string; className?: string; ticket?: string; types?: Schemas; /** What a proposed review needs to be posted through regisseur; without it, it is copied. */ reviews?: ReviewPosting }) {
   const fetched = useTypes().data?.types;
   const schemas = types ?? fetched;
   const open = openQuestions(messages);
@@ -284,7 +285,7 @@ export function Chat({ messages, events, answer, answerOn, className, ticket, ty
               </Rail>
             </li>
           ) : (
-            <Bubble key={x.m.id} m={x.m} open={open.has(x.m.id)} answer={answerOn === undefined || answerOn === x.m.id ? answer : undefined} note={noteOf(x.m, ids)} ticket={ticket} types={schemas} reviews={reviews} all={messages} proposals={proposals} />
+            <Bubble key={x.m.id} m={x.m} open={open.has(x.m.id)} answer={answerOn === undefined || answerOn === x.m.id ? answer : undefined} note={noteOf(x.m, ids)} ticket={ticket} types={schemas} reviews={reviews} all={messages} proposals={proposals} dismissed={dismissed?.has(x.m.id)} />
           ),
         )}
       </ol>

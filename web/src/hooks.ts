@@ -45,7 +45,7 @@ export interface Live {
   ticks: Record<Source, number>;
   /** mime lines as they arrive, for the open conversation. */
   mime: Message[];
-  /** The ids of the proposed reviews regisseur posted (`review.posted`), as they arrive: they no longer wait. */
+  /** The ids of the proposals regisseur posted (`review.posted`) or the human dismissed (`ask.dismissed`), as they arrive: they no longer wait. */
   posted: ReadonlySet<string>;
   /** Set when the page is a replay: what it plays, and what to say about it. A live stream isn't opened then. */
   replay?: { config: ReplayConfig; note?: string } | { error: string };
@@ -103,6 +103,8 @@ export function useLive(): Live {
         if (!past) pending.ticks[source]++;
         if (source === "mime" && feed) pending.mime.push(event as unknown as Message);
         if (source === "regisseur" && !past && event.event === "review.posted" && typeof event.proposal === "string") pending.posted.push(event.proposal);
+        // A dismissed proposal stops waiting as a posted one does.
+        if (source === "regisseur" && !past && event.event === "ask.dismissed" && typeof event.message === "string") pending.posted.push(event.message);
       }
       schedule();
     };

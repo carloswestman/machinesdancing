@@ -79,3 +79,11 @@ test("a ticket's address follows its life: a document before it starts, a conver
   assert.equal(redirectOf(parse("/i/alpha/tickets"), list), undefined);
   assert.equal(redirectOf(parse("/messages"), list), undefined);
 });
+
+test("?read keeps a ticket that started on its document, for any state", async () => {
+  const { parse, redirectOf } = await import("./route.ts");
+  const started = [{ ticket: "w", state: "in-flight" }] as never;
+  assert.equal(redirectOf(parse("/tickets/w"), started), "/messages/w");
+  assert.equal(redirectOf(parse("/tickets/w"), started, undefined, true), undefined);
+  assert.equal(redirectOf(parse("/i/a/tickets/w"), [{ ticket: "w", state: "done" }] as never, undefined, true), undefined);
+});

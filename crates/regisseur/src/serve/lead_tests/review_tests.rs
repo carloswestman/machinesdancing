@@ -349,3 +349,104 @@ async fn its_token_is_minted_for_the_repo_with_pull_requests_write_only() {
     );
     assert_eq!(lab.r.described.as_ref().unwrap()["post_reviews"], false);
 }
+
+impl Lab {
+    /// A message in mime's record, as the fake's lead log has it.
+    fn in_log(&self, id: &str, to: &str, ty: &str, outcome: &str) {
+        let m = json!({"id": id, "from": "lead:vlead", "to": to, "type": ty, "outcome": outcome,
+            "body": {"text": "x"}});
+        std::fs::write(self.dir.join("fake/log-lead"), format!("{m}\n")).unwrap();
+    }
+
+    async fn dismiss(&mut self, message: &str) -> Value {
+        self.r
+            .ask(&json!({"op": "dismiss", "via": "viewer", "ticket": "w-1", "message": message}))
+            .await
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dismiss_records_it_for_a_proposed_review_and_a_proposed_ticket() {
+    let mut lab = Lab::with("dismiss-ok", 60, false, POLICY, 3).await;
+    lab.in_review().await;
+    let mut rx = lab.r.events.subscribe();
+    lab.in_log("01D1", "room:ticket:w-1", "propose-review", "accepted");
+    let a = lab.dismiss("01D1").await;
+    assert_eq!(a["ok"], true, "{a}");
+    let e = events(&mut rx);
+    let e = e
+        .iter()
+        .find(|e| e["event"] == "ask.dismissed")
+        .expect("ask.dismissed");
+    assert_eq!(e["ticket"], "w-1");
+    assert_eq!(e["message"], "01D1");
+    assert_eq!(e["via"], "viewer");
+    assert_eq!(e["by"], "human");
+    assert!(
+        lab.r.record.dismissed("01D1").unwrap(),
+        "the record keeps it"
+    );
+    // Twice is refused, and says so.
+    let a = lab.dismiss("01D1").await;
+    assert_eq!(a["ok"], false, "{a}");
+    assert!(
+        a["error"].as_str().unwrap().contains("dismissed already"),
+        "{a}"
+    );
+    // A proposed ticket: sent to system, its ticket is the one regisseur's record says.
+    lab.in_log("01D2", "system", "propose-ticket", "accepted");
+    let a = lab.dismiss("01D2").await;
+    assert_eq!(a["ok"], false, "not this ticket's: {a}");
+    lab.r.event(
+        json!({"event": "message", "type": "propose-ticket", "from": "lead:vlead",
+        "message": "01D2", "ticket": "w-1"}),
+    );
+    let a = lab.dismiss("01D2").await;
+    assert_eq!(a["ok"], true, "{a}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dismiss_is_refused_for_a_question_an_unknown_message_and_other_rooms() {
+    let mut lab = Lab::with("dismiss-no", 60, false, POLICY, 3).await;
+    lab.in_review().await;
+    lab.in_log("01Q1", "room:ticket:w-1", "question", "accepted");
+    let a = lab.dismiss("01Q1").await;
+    assert_eq!(a["ok"], false, "{a}");
+    assert!(
+        a["error"]
+            .as_str()
+            .unwrap()
+            .contains("answered, not dismissed"),
+        "{a}"
+    );
+    let a = lab.dismiss("01NOPE").await;
+    assert_eq!(a["ok"], false, "{a}");
+    assert!(a["error"].as_str().unwrap().contains("no message"), "{a}");
+    lab.in_log("01N1", "room:ticket:w-1", "note", "accepted");
+    assert!(
+        lab.dismiss("01N1").await["error"]
+            .as_str()
+            .unwrap()
+            .contains("isn't an open proposal")
+    );
+    lab.in_log("01R1", "room:ticket:other", "propose-review", "accepted");
+    assert!(
+        lab.dismiss("01R1").await["error"]
+            .as_str()
+            .unwrap()
+            .contains("isn't a proposal of w-1")
+    );
+    lab.in_log("01R2", "room:ticket:w-1", "propose-review", "refused");
+    assert!(
+        lab.dismiss("01R2").await["error"]
+            .as_str()
+            .unwrap()
+            .contains("isn't an open proposal")
+    );
+    let a = lab
+        .r
+        .ask(&json!({"op": "dismiss", "ticket": "w-1", "message": "01R1"}))
+        .await;
+    assert_eq!(a["ok"], false, "{a}");
+    assert!(!lab.r.record.dismissed("01Q1").unwrap());
+}

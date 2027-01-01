@@ -1,6 +1,6 @@
 import { useId, useMemo, useState } from "react";
-import { useEvents, useEventsOf, useInstance, useTicket, type Live, type Loaded } from "../hooks.ts";
-import { isFinished, scheduleOf, type Message, type Ticket, type TicketList } from "../model.ts";
+import { useEvents, useEventsOf, useInstance, type Live, type Loaded } from "../hooks.ts";
+import { isFinished, scheduleOf, type Message, type Ticket, type TicketEvent, type TicketList } from "../model.ts";
 import { asReview, postedOf, type ReviewPosting } from "../review.ts";
 import { conversations, closedCount, membersLine, ticketConversation, type Conversation, type Room } from "../rooms.ts";
 import { isLeadTicket, leadProposed, leadLine, leadRoles, slotLine } from "../lead.ts";
@@ -10,7 +10,9 @@ import { Chat } from "./Chat.tsx";
 import { followShown } from "../follow.ts";
 import { Follow, LeadFollows } from "./Follow.tsx";
 import { LeadDrafts, LeadStart } from "./Lead.tsx";
-import { TicketActions, TicketAgents, TicketText } from "./TicketFacts.tsx";
+import { TicketActions, TicketAgents } from "./TicketFacts.tsx";
+import { NeedsYou } from "./NeedsYou.tsx";
+import { dismissedOf, needsYou, type Need } from "../needs.ts";
 import { MadeBy, WaitReason } from "./Tickets.tsx";
 import { Timeline } from "./Timeline.tsx";
 import { boxFor } from "../thread.ts";
@@ -139,14 +141,45 @@ export function ConversationFacts({ conv, ticket, cap }: { conv: Conversation; t
   );
 }
 
+/**
+ * The conversation's right pane, in the order of what the human looks for: the agent (is it doing anything), what the
+ * conversation needs from them, a link to read the ticket, the timeline, then what the ticket has (the lead's drafts and
+ * follows) and Stop.
+ */
+export function Facts({ ticket, conv, needs, dismiss, timeline, hosts, lead, tickets, messages, rooms, jump }: { ticket: Ticket; conv: Conversation; needs: Need[]; dismiss: (id: string) => Promise<void>; timeline: Loaded<{ events: TicketEvent[]; truncated?: boolean }>; hosts?: number; lead?: boolean; tickets?: Ticket[]; messages: Message[]; rooms?: Room[]; jump?: (n: Need) => void }) {
+  const events = Array.isArray(timeline.data?.events) ? timeline.data.events : undefined;
+  return (
+    <aside aria-label="Facts" className="min-w-0 space-y-4">
+      <TicketAgents ticket={ticket} hosts={hosts} />
+      {ticket.reason && <p className="text-sm text-muted">{ticket.reason}</p>}
+      <NeedsYou needs={needs} dismiss={dismiss} jump={jump} />
+      <p className="panel p-3 text-sm">
+        <AppLink to={`/tickets/${encodeURIComponent(conv.id)}?read`}>Read the ticket</AppLink>
+      </p>
+      {timeline.error && (
+        <Notice kind={timeline.error.available ? "refused" : "blocked"} title={`${timeline.error.tool ?? "timeline"} is ${timeline.error.available ? "failing" : "down"}`}>
+          {timeline.error.message}. The rest of the page keeps working.
+        </Notice>
+      )}
+      {timeline.loading && !timeline.data && <p className="text-muted">Loading…</p>}
+      {events && <Timeline events={events} pullRequest={ticket.pull_request} finished={isFinished(ticket)} truncated={timeline.data?.truncated} />}
+      {tickets && lead && <LeadDrafts drafts={leadProposed(tickets, ticket)} messages={messages} rooms={rooms} />}
+      {tickets && lead && (ticket.follows?.length ?? 0) > 0 && <LeadFollows ticket={ticket} tickets={tickets} />}
+      {!isFinished(ticket) && !ticket.error && <TicketActions ticket={ticket} />}
+    </aside>
+  );
+}
+
 /** The selected conversation: the thread (messages, events and proposals in time order) with the one box the human's types allow, and, for a ticket's, its facts. */
 function Pane({ conv, ticket, live, choices, slots, queue, tickets, hosts, cap, rooms }: { rooms?: Room[]; conv: Conversation; ticket?: Ticket; live: Live; choices: TicketList["choices"]; slots?: TicketList["slots"]; queue?: string[]; tickets?: Ticket[]; hosts?: number; cap?: number | null }) {
   const { msgs, all, answer, ask, room } = useConversation(conv.id, ticket, live);
   const timeline = useEvents(conv.id, live.ticks.regisseur);
-  // The list leaves out the text of a ticket that started; the single ticket has it.
-  const one = useTicket(conv.id, live.ticks.regisseur);
   const reviews = useReviewPosting(all, tickets, live);
   const events = Array.isArray(timeline.data?.events) ? timeline.data.events : undefined;
+  // The proposals the human set aside: the record says (the ticket's events), the stream says so at once, and this page's own click.
+  const [dismissedHere, setDismissedHere] = useState<ReadonlySet<string>>(new Set());
+  const dismissed = useMemo(() => dismissedOf(events, new Set([...live.posted, ...dismissedHere])), [events, live.posted, dismissedHere]);
+  const needs = needsYou(all, { ticket, dismissed, reviews, tickets });
   const lead = ticket && isLeadTicket(ticket, choices);
   const slot = lead && !isFinished(ticket) ? slotLine(slots, queue) : undefined;
   const live_ = !!ticket && !isFinished(ticket);
@@ -190,6 +223,7 @@ function Pane({ conv, ticket, live, choices, slots, queue, tickets, hosts, cap, 
               ticket={conv.id}
               reviews={reviews}
               proposals={tickets ? { tickets, rooms } : undefined}
+              dismissed={dismissed}
               answer={answer}
               answerOn={box?.box === "answer" ? box.question : ""}
               className="h-[55vh] min-h-72 xl:h-[calc(100vh-22rem)]"
@@ -198,21 +232,21 @@ function Pane({ conv, ticket, live, choices, slots, queue, tickets, hosts, cap, 
           {msgs.data && box?.box === "note" && <AskUnder ticket={ticket} ask={ask} room={!!room} />}
         </div>
         {ticket && (
-          <aside aria-label="Facts" className="min-w-0 space-y-4">
-            {ticket.reason && <p className="text-sm text-muted">{ticket.reason}</p>}
-            <TicketText text={one.data?.ticket.text} />
-            {timeline.error && (
-              <Notice kind={timeline.error.available ? "refused" : "blocked"} title={`${timeline.error.tool ?? "timeline"} is ${timeline.error.available ? "failing" : "down"}`}>
-                {timeline.error.message}. The rest of the page keeps working.
-              </Notice>
-            )}
-            {timeline.loading && !timeline.data && <p className="text-muted">Loading…</p>}
-            {events && <Timeline events={events} pullRequest={ticket.pull_request} finished={isFinished(ticket)} truncated={timeline.data?.truncated} />}
-            <TicketAgents ticket={ticket} hosts={hosts} />
-            {tickets && lead && <LeadDrafts drafts={leadProposed(tickets, ticket)} messages={all} rooms={rooms} />}
-            {tickets && lead && (ticket.follows?.length ?? 0) > 0 && <LeadFollows ticket={ticket} tickets={tickets} />}
-            {!isFinished(ticket) && !ticket.error && <TicketActions ticket={ticket} choices={choices} />}
-          </aside>
+          <Facts
+            ticket={ticket}
+            conv={conv}
+            needs={needs}
+            dismiss={async (id) => {
+              await write.dismiss(conv.id, id);
+              setDismissedHere((s) => new Set([...s, id]));
+            }}
+            timeline={timeline}
+            hosts={hosts}
+            lead={!!lead}
+            tickets={tickets}
+            messages={all}
+            rooms={rooms}
+          />
         )}
       </div>
     </section>

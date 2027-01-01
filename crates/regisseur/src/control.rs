@@ -38,6 +38,7 @@ pub const VIEWER_OPS: &[&str] = &[
     "add-follower",
     "remove-follower",
     "post-review",
+    "dismiss",
 ];
 
 /// What only the viewer socket takes: tickets written from the web app.
@@ -48,6 +49,7 @@ pub const VIEWER_ONLY: &[&str] = &[
     "add-follower",
     "remove-follower",
     "post-review",
+    "dismiss",
 ];
 
 /// Why a request isn't taken, if it isn't: which socket it came on.
@@ -372,6 +374,7 @@ mod tests {
             "add-follower",
             "remove-follower",
             "post-review",
+            "dismiss",
         ] {
             let r = ask(&control, json!({"op": op, "ticket": "t"})).await;
             assert_eq!(r["ok"], false, "{r}");

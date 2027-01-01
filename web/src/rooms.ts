@@ -75,12 +75,12 @@ function waiter(t: Ticket, w: RoomWait): Agent | undefined {
  * reviews is no longer in `review` (done, cancelled, or back in flight), or isn't in the list. The server
  * has applied the same rule (and the other two: the human posted after it, a newer ready-for-review came)
  * to the record when it summed the room up; this keeps the page right between its polls. Mirrors
- * `review_stands` in crates/webapp/src/api.rs. A review regisseur posted for it (`posted`: the proposals' ids, from the stream) ends it too.
+ * `review_stands` in crates/webapp/src/api.rs. A review regisseur posted for it, or a proposal the human dismissed (`posted`: the proposals' ids, from the stream), ends it too.
  */
 export function standing(w: RoomWait | null | undefined, list: Ticket[], posted?: ReadonlySet<string>): RoomWait | undefined {
   if (!w) return undefined;
-  if (w.type !== "propose-review") return w;
   if (posted?.has(w.message)) return undefined;
+  if (w.type !== "propose-review") return w;
   if (!w.pull_request) return w;
   return list.some((t) => t.pull_request === w.pull_request && t.state === "review") ? w : undefined;
 }

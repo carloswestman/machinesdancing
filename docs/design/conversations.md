@@ -43,19 +43,39 @@ longest waiting first.)
 - one box at a time: the answer box while a question is open, the note box otherwise, each
   offering only the types the human may post there.
 
-**The facts**, on the right, when the conversation is a ticket's: everything the ticket page shows
-today, kept as it is: first the **Ticket** section, the ticket's text as rendered Markdown, folded
-to its first lines with the "show more" control the thread uses (nothing when the ticket has no
-text; it is read from `GET /api/tickets/:id`, so it shows whether or not the `task` message is in
-the loaded record; the `task` message stays in the thread as the record of what the agent was
-sent); then the timeline (newest first, in a box of its own with a height cap, like the thread;
-the quickest way to see where a ticket stands), the agents with their budget, the pull request, Stop. A room that belongs to no ticket
-(none exist yet, [rooms.md](rooms.md#open-questions)) has no facts panel; nothing else changes
-for it.
+**The right pane**, when the conversation is a ticket's, in the order of what the human looks for
+(a room that belongs to no ticket has none, [rooms.md](rooms.md#open-questions)):
 
-At 390 wide, the list, then the conversation, one at a time, with the way back; the facts follow
-the thread, the timeline capped the same way. Each section (Ticket, Timeline, Agents) has its heading inside its
-panel.
+1. **Agents** (the card): running, waiting, parked or blocked, its turns and tokens, with its budget. First,
+   so it says at a glance whether the agent is doing anything.
+2. **Needs you**, only when something is open, and only this conversation's: one short line for each
+   open request (what kind, its first words, when), in time order, in the Graph's Needs you style.
+   - A **question**: clicking scrolls the thread to it and focuses its answer box. It has no Dismiss: a
+     question clears only when it is answered or the ticket is stopped (a parked agent is waiting for it).
+   - A **proposed review** (Post / Edit on its card) and a **proposed ticket** (Queue / Edit / Discard on
+     its bubble): clicking scrolls the thread to the message and lights it briefly. Each has **Dismiss**.
+   - Acting clears the line and the notice: an answer, Post, Queue, Discard (a proposed ticket is open only
+     while its ticket is a draft).
+3. **Read the ticket**, a link that opens the ticket full-window as a document, `/i/<inst>/tickets/<id>?read`:
+   rendered Markdown, the page of a draft (`TicketPage`), for a ticket in any state, with "← back to the
+   conversation". Read-only (no Queue, Edit or Stop). `?read` is the one case where a ticket that started
+   isn't redirected to Messages (`redirectOf`). The ticket's text isn't in the pane: it floods it, and the
+   `task` message stays in the thread as the record of what the agent was sent.
+4. The **timeline** (newest first, in a box of its own with a height cap, like the thread; the quickest way
+   to see where a ticket stands).
+5. What else the ticket has: the tickets it proposed and follows (a lead), the pull request, Stop.
+
+**Dismiss** is recorded. The web app's `POST /api/tickets/:id/dismiss` `{message}` asks regisseur's
+viewer-only op `dismiss` `{ticket, message}`, which records `ask.dismissed` (the ticket, the message's id,
+`via: "viewer"`, `by: "human"`). It refuses, with the reason, a question ("answered, not dismissed"), and a
+message that isn't an accepted `propose-review` in the ticket's room or `propose-ticket` from the ticket's
+record, or that was dismissed already. A dismissed proposal no longer waits, as a posted one (`review.posted`)
+doesn't: the room summary drops it, so the badge clears in the Messages list, the Graph and the Dashboard, and
+in other tabs (the stream carries the event; `standing` keeps the page right between polls). The message stays
+in the thread and reads "dismissed" in place of its buttons.
+
+At 390 wide, the list, then the conversation, one at a time, with the way back; the pane follows
+the thread, in the same order.
 
 ## The list
 
@@ -64,7 +84,7 @@ post"), then the most recent. A lead's conversation is one of them, started with
 conversation**. Closed rooms of finished tickets are hidden behind Show closed, as now.
 
 **What waits on the human** is one rule, the same in the list, the Graph and the Dashboard: an
-open question until it's answered; a proposed review until the human acts on it, or its pull
+open question until it's answered; a proposed review until the human acts on it (Post, or Dismiss), or its pull
 request is merged or closed, or gets a newer commit than the one reviewed.
 
 ## Addresses
