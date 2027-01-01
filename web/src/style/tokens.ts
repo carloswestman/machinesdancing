@@ -24,6 +24,24 @@ export const accents = {
   allowed: "#5ee38f", // allowed, done
 } as const;
 
+/**
+ * Avatars: a generated pixel pattern per agent, seeded from its ticket id (avatar.ts). Workers and every role that
+ * delivers pull requests have a neutral tile and one of these inks, a muted band that avoids the status hues.
+ */
+export const avatarInks = ["#cf8cb8", "#8894d0", "#63b5b4", "#e39e86", "#c5abd9", "#72bca8", "#cb87a1", "#7195c3"] as const;
+/** The tile behind a worker's pattern. */
+export const workerTile = "#1c2024";
+/** Leads, and every role that delivers messages: a coloured tile and a light pattern, two colours. */
+export const leadTiles = [
+  { tile: "#2f5f5a", pattern: "#d7f0ec" },
+  { tile: "#3c4f7a", pattern: "#dde6fa" },
+  { tile: "#5a4a72", pattern: "#ece3f7" },
+] as const;
+/** The human's avatar: a circle with a person glyph. */
+export const humanAvatar = { glyph: "#9aa9bd", tile: "#25364d" } as const;
+/** The human's bubble, on the right: the only tinted bubble. */
+export const humanBubble = { fill: "#1e2f44", border: "#2f4868" } as const;
+
 export const lines = {
   line: "#2b3a50", // borders: not text, 3:1 against the panel is enough
 } as const;
@@ -93,3 +111,30 @@ export function contrast(a: string, b: string): number {
   const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
   return (hi + 0.05) / (lo + 0.05);
 }
+
+/** A colour in OKLab (Björn Ottosson's matrices), for distances that follow what the eye sees. */
+export function oklab(hex: string): [number, number, number] {
+  const n = parseInt(hex.slice(1), 16);
+  const r = channel((n >> 16) & 255), g = channel((n >> 8) & 255), b = channel(n & 255);
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s];
+}
+
+/** The distance of two colours in OKLab (ΔE_OK, the Euclidean distance; ×100 it is the "ΔE 15" of the avatar rule). */
+export function deltaE(a: string, b: string): number {
+  const [x, y] = [oklab(a), oklab(b)];
+  return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]);
+}
+
+/**
+ * Each avatar ink stays at least this far (ΔE_OK; 0.065 is ΔE 6.5 on the ×100 scale) from every status accent. No bright ink
+ * can be ΔE 15 from all five accents (they cover the hue circle); the eight inks reach 6.9. What keeps an avatar apart from a
+ * status is its form: a small pattern on a tile, against borders, glows and marks.
+ */
+export const MIN_INK_DISTANCE = 0.065;
+/** An avatar's pattern on its tile: at least 3:1, as a graphic (not text). */
+export const MIN_AVATAR_CONTRAST = 3;
+/** A worker's ink on its tile: at least 4.5:1 (the inks reach 5.3). */
+export const MIN_INK_CONTRAST = 4.5;

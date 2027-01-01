@@ -591,6 +591,38 @@ style guide with the first screens, and kept in the repo with the front end, so 
 extend it and don't invent their own. Fonts and any textures are open-licensed files in the
 binary, with their licenses listed with the libraries'.
 
+### Colour is for meaning; avatars say who
+
+Colour in the app means one thing each: the status accents (`accents` in `web/src/style/tokens.ts`)
+are the only saturated colours (amber needs the human, violet is blocked, red is a refusal, cyan is
+an agent working, green is allowed or done). **Roles have no colour**: a role's name is in the
+normal text colours everywhere. Who wrote what is told by a generated **avatar**
+(`web/src/avatar.ts`, drawn as inline SVG with `shape-rendering="crispEdges"`, nothing fetched).
+
+- **Pattern:** a 5×5 grid mirrored left to right (15 bits: columns 0 to 2, column 2 the middle) in a
+  7×7 cell grid with a one-cell margin, GitHub-identicon style. It is seeded (FNV-1a) from the
+  **ticket id**, never the VM id, so an agent keeps its avatar across restarts and parking.
+- **Shape:** agents are rounded squares (corner radius 22% of the size); the human is a circle with
+  a neutral person glyph; the system has no avatar.
+- **Look by delivery, never by name:** a role that delivers pull requests has the neutral tile and
+  one of eight muted inks (`avatarInks`, chosen by the hash; they avoid the status hues). A role that
+  delivers messages (a lead) has a coloured tile and a light pattern, one of three pairs
+  (`leadTiles`), two colours and no frame.
+- **Where:** only in Messages: in its own column to the left of each agent's bubble in the thread
+  (26 px with an 8 px gap, 20 px and 6 px on a phone; top-aligned with the bubble), one per run of
+  messages from the same agent (the next bubbles keep the column, empty; another sender or an event
+  line ends a run), on the conversation list rows (28 px) and in the room's
+  members line (18 px), where the human's circle is too. Not on Graph nodes, the timeline, event
+  lines or the human's own bubbles (on the right, which already says "you").
+- **Bubbles:** only the human's bubble is tinted (`humanBubble`, on the right); agents' bubbles are
+  the neutral panel, and a waiting question keeps its amber glow.
+
+Tests hold it: each ink keeps 4.5:1 on the worker tile, and stays apart from every accent (ΔE 6.5
+or more in OKLab×100; the eight inks reach 6.9, and no bright ink can be 15 from all five accents:
+what keeps an avatar from reading as a status is its form), the same ticket id always gives the same avatar and different ids different patterns,
+leads get a two-colour tile and workers the neutral one, the human is a circle, and the human's
+bubble is tinted and the agents' aren't.
+
 ## Security
 
 The web app is the one tool that takes requests from a browser, and its user is the human: anyone
