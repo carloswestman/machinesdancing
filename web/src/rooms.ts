@@ -195,9 +195,15 @@ export function ticketConversation(t: Ticket): Conversation {
  * `:`), "you" for the human, "(reads)" for a member that can't post. Undefined with no members.
  */
 export function membersLine(room: Room): string | undefined {
-  const words = Object.entries(room.members ?? {}).map(([name, rights]) => {
-    const who = name === "human" ? "you" : name.split(":")[0];
-    return rights.post && rights.post.length > 0 ? who : `${who} (reads)`;
-  });
+  const words = members(room).map((m) => (m.reads ? `${m.who} (reads)` : m.who));
   return words.length > 0 ? words.join(" · ") : undefined;
+}
+
+/** The room's members, each as the word for it, whether it only reads, and its role (none for the human). */
+export function members(room: Room): { who: string; role?: string; reads: boolean }[] {
+  return Object.entries(room.members ?? {}).map(([name, rights]) => {
+    const human = name === "human";
+    const who = human ? "you" : name.split(":")[0];
+    return { who, role: human || who === "system" ? undefined : who, reads: !(rights.post && rights.post.length > 0) };
+  });
 }

@@ -24,6 +24,76 @@ export const accents = {
   allowed: "#5ee38f", // allowed, done
 } as const;
 
+/**
+ * The second family: a quiet colour per role, for marks (a name, a thin edge, an outline, a very faint tint), never a
+ * loud fill. Muted on purpose: low chroma (OKLab chroma under 0.07) and mid-to-high lightness, so each reads as text on
+ * the dark surfaces yet can't be taken for a status accent, which are the only saturated colours. Named, so an
+ * instance can pick one with `color = "<name>"` on a role (regisseur's `PALETTE` must list the same names; a regisseur
+ * test reads this file to check).
+ */
+export const roles = {
+  slate: "#8fa6c7", // dusty slate blue
+  sage: "#9bb59a", // sage
+  sand: "#c4b28c", // sand
+  rose: "#bf9c9f", // rose-taupe
+  lilac: "#a9a3bd", // lilac-grey
+  clay: "#c09a84", // clay
+} as const;
+
+export type RoleColorName = keyof typeof roles;
+export const ROLE_COLOR_NAMES = Object.keys(roles) as RoleColorName[];
+
+/** How much of the role colour is laid over the panel as a bubble's fill: one constant. 0 is the edge alone; the PR compares 0, 0.06 and 0.10. */
+export const ROLE_TINT = 0.06;
+/** The strongest tint the tests allow (the comparison's third option): text must stay readable up to here. */
+export const MAX_ROLE_TINT = 0.1;
+
+/** A role's palette name by default: a stable hash (FNV-1a) of its name into the palette. */
+export function defaultRoleColor(role: string): RoleColorName {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < role.length; i++) h = Math.imul(h ^ role.charCodeAt(i), 0x01000193) >>> 0;
+  return ROLE_COLOR_NAMES[h % ROLE_COLOR_NAMES.length];
+}
+
+/** The hex of a role's colour: its instance's pick if that is in the palette, else the default from its name. */
+export function roleColor(role: string, picked?: string | null): string {
+  return roles[picked && picked in roles ? (picked as RoleColorName) : defaultRoleColor(role)];
+}
+
+/** `hex` laid over `under` at `alpha`, as #rrggbb. */
+export function mix(hex: string, under: string, alpha: number): string {
+  const a = parseInt(hex.slice(1), 16);
+  const b = parseInt(under.slice(1), 16);
+  const c = (sh: number) => Math.round(((a >> sh) & 255) * alpha + ((b >> sh) & 255) * (1 - alpha));
+  return `#${((c(16) << 16) | (c(8) << 8) | c(0)).toString(16).padStart(6, "0")}`;
+}
+
+/** `hex` as a CSS colour with an alpha, for a fill that lies over whatever is under it. */
+export function withAlpha(hex: string, alpha: number): string {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+}
+
+/** A colour in OKLab (Björn Ottosson's matrices), for distances that follow what the eye sees. */
+export function oklab(hex: string): [number, number, number] {
+  const n = parseInt(hex.slice(1), 16);
+  const lin = (v: number) => channel(v);
+  const r = lin((n >> 16) & 255), g = lin((n >> 8) & 255), b = lin(n & 255);
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s];
+}
+
+/** The distance of two colours in OKLab (ΔE_OK: the Euclidean distance; 0.02 is about a just-noticeable difference). */
+export function deltaE(a: string, b: string): number {
+  const [x, y] = [oklab(a), oklab(b)];
+  return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]);
+}
+
+/** Each role colour stays at least this far (ΔE_OK) from every status accent, and from the other role colours' accents alike: well past "just noticeable" (0.02), so a role mark is never read as a status. */
+export const MIN_ACCENT_DISTANCE = 0.1;
+
 export const lines = {
   line: "#2b3a50", // borders: not text, 3:1 against the panel is enough
 } as const;
@@ -52,6 +122,7 @@ export const chart = {
 } as const;
 
 export const colors = { ...surfaces, ...text, ...accents, ...lines };
+
 
 export const fontFamily = {
   // System fonts only: nothing is fetched, the CSP has no exceptions.

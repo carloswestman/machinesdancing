@@ -4,6 +4,7 @@
 // events, a VM's egress), so a replay never reads the live instance. Positions are in the graph's
 // CSS pixels (the graph is as wide as its container), and a node keeps its place for as long as it exists.
 
+import { roleHex } from "./roleColor.ts";
 import { MILESTONE_EVENTS, milestoneOf, recentMilestones, barreReason, barreTarget, isDnsRefusal, isRefused, LookupRefusals, refsUrl, taskUrl, ulidTime, waitOf, wakeFailingOf, type Agent, type Message, type Milestone, type Ticket, type TicketEvent } from "./model.ts";
 import type { ReplayLine } from "./replay.ts";
 import { Camera, NAME_ZOOM } from "./camera.ts";
@@ -26,7 +27,7 @@ export const LEAD_ROLE = "lead";
 
 /** What the graph knows of the instance's roles (regisseur's `choices`): which deliver messages. */
 export interface RoleChoices {
-  roles: { role: string; delivers?: string }[];
+  roles: { role: string; delivers?: string; color?: string | null }[];
 }
 
 /** Whether a role is a lead's: it delivers messages, a conversation and not a pull request. By the role's delivery, never its name, once the instance's roles are known; until then, by the name `lead`. */
@@ -35,9 +36,10 @@ export function isLeadRole(role: string, c?: RoleChoices): boolean {
   return known ? known.delivers === "messages" : role === LEAD_ROLE;
 }
 
-/** How an agent is drawn beyond its state: a lead has a second outline, inside the first, and its role's own name as a tag. No colour of its own: the accents keep their meanings. */
-export function agentLook(n: { role: string }, c?: RoleChoices): { doubleOutline: boolean; tag?: string } {
-  return isLeadRole(n.role, c) ? { doubleOutline: true, tag: n.role } : { doubleOutline: false };
+/** How an agent is drawn beyond its state: a lead has a second outline, inside the first, and its role's own name as a tag; every role has its quiet colour, the outline of a thin ring round the node (the state's accents keep their own meanings inside it). */
+export function agentLook(n: { role: string }, c?: RoleChoices): { doubleOutline: boolean; tag?: string; color: string } {
+  const color = roleHex(n.role, c);
+  return isLeadRole(n.role, c) ? { doubleOutline: true, tag: n.role, color } : { doubleOutline: false, color };
 }
 /** What an agent node shows. `turn`: in a turn. `waiting`: between turns, or its work in review. */
 export type AgentState = "turn" | "waiting" | "blocked" | "question" | "review" | "gone";
@@ -340,7 +342,7 @@ export class GraphStore {
   choices?: RoleChoices;
   /** Sets the instance's roles; the canvas redraws if they change what is drawn. */
   setChoices(c: RoleChoices | undefined) {
-    const key = (x?: RoleChoices) => JSON.stringify(x?.roles.map((r) => [r.role, r.delivers]));
+    const key = (x?: RoleChoices) => JSON.stringify(x?.roles.map((r) => [r.role, r.delivers, r.color]));
     if (key(c) === key(this.choices)) return;
     this.choices = c;
     this.changed(true);

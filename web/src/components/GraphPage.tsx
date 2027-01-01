@@ -3,6 +3,7 @@
 // never the live instance, so the page doesn't mix the two.
 
 import { Rail, RailRow } from "./Rail.tsx";
+import { RoleName } from "../roleColor.tsx";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useEvents, useGraphVersion, useTicket, type Live, type Loaded } from "../hooks.ts";
 import { CANT_WAKE, formatWait, isFinished, openQuestions, safeUrl, type Message, type Milestone, type TicketEvent, type TicketList } from "../model.ts";
@@ -306,7 +307,7 @@ function AgentSummary({ id, node, live, now, hosts }: { id: string; node?: Agent
       <header className="min-w-0 space-y-1">
         <h3 className="text-lg font-semibold [overflow-wrap:anywhere]">{d.openable ? <OpenTicketTitle id={id} title={t?.title} /> : <><span className="font-mono">{id}</span>{t?.title && <span className="ml-2 font-normal">{t.title}</span>}</>}</h3>
         <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-          {node && <span className="chip">{node.role}</span>}
+          {node && <RoleName role={node.role} className="chip" />}
           {t?.state && <span className="chip">{t.state}</span>}
           {node ? <StateWord n={node} now={now} /> : <span className="text-muted">no agent is running for it</span>}
           {hosts > 1 && agent?.host && <span className="text-xs text-muted">on {agent.host}</span>}

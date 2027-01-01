@@ -254,6 +254,18 @@ function lead(ctx: Ctx, state: AgentState, r: Box, s: number) {
   ctx.globalAlpha = 1;
 }
 
+/** A role's ring: a thin outline in its quiet colour, just outside the body's own. Not state: the body's outline and glow say that. */
+function ring(ctx: Ctx, r: Box, s: number, colour: string, quiet: boolean) {
+  const d = 3 * s;
+  ctx.lineWidth = Math.max(1, Math.min(s, 1.5));
+  ctx.strokeStyle = colour;
+  ctx.globalAlpha = quiet ? PARKED_DIM : 1;
+  ctx.beginPath();
+  ctx.roundRect(r.x - d, r.y - d, r.w + 2 * d, r.h + 2 * d, 8 * s);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+}
+
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
 /**
@@ -506,6 +518,7 @@ export function drawGraph(ctx: Ctx, g: GraphStore, sel: Selection | undefined, f
     }
     body(ctx, n.state, r, res, flat, 1, k, quiet(n), !!n.wakeFailing);
     if (g.look(n).doubleOutline) lead(ctx, n.state, r, k);
+    ring(ctx, r, k, g.look(n).color, quiet(n));
     if (selected) {
       ctx.lineWidth = 2;
       ctx.strokeStyle = text.fg;

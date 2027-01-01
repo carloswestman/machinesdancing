@@ -1,10 +1,10 @@
-import { useId, useMemo, useState } from "react";
+import { Fragment, useId, useMemo, useState } from "react";
 import { useEvents, useEventsOf, useInstance, useRoomsMessages, type Live, type Loaded } from "../hooks.ts";
 import { isDraft, isFinished, mergeMessages, scheduleOf, type Message, type Ticket, type TicketEvent, type TicketList } from "../model.ts";
 import { asReview, postedOf, postingFor, type Posting, type Review, type ReviewPosting } from "../review.ts";
 import { ProposedReview } from "./Review.tsx";
 import { whoWord } from "../thread.ts";
-import { conversations, closedCount, inRoom, membersLine, roomOfTicket, standing, ticketConversation, type Conversation, type Room } from "../rooms.ts";
+import { conversations, closedCount, inRoom, members, membersLine, roomOfTicket, standing, ticketConversation, type Conversation, type Room } from "../rooms.ts";
 import { deliversPullRequests, isLeadTicket, leadProposed, leadLine, leadRoles, slotLine } from "../lead.ts";
 import * as write from "../write.ts";
 import { AskUnder } from "./Actions.tsx";
@@ -22,6 +22,22 @@ import { Badge, Moment, Notice, cn } from "./ui.tsx";
 import { useConversation } from "./useConversation.ts";
 import { go, pageHref } from "../route.ts";
 import { pageFor } from "../board.ts";
+import { RoleName } from "../roleColor.tsx";
+
+/** The room's members in words, as `membersLine` says them, each role's name in its colour. */
+export function Members({ room }: { room: Room }) {
+  return (
+    <>
+      {members(room).map((m, i) => (
+        <Fragment key={m.who}>
+          {i > 0 && " · "}
+          {m.role ? <RoleName role={m.role} /> : m.who}
+          {m.reads && " (reads)"}
+        </Fragment>
+      ))}
+    </>
+  );
+}
 
 const open = (key: string) => `/messages/${encodeURIComponent(key)}`;
 
@@ -57,7 +73,7 @@ function List({ items, selected }: { items: Conversation[]; selected?: string })
             </span>
             <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
               <span className="font-mono">{c.id}</span>
-              {c.role && <span className="chip !py-0">{c.role}</span>}
+              {c.role && <RoleName role={c.role} className="chip !py-0" />}
               {c.closed && <span className="chip !py-0">closed</span>}
               {c.waiting && <Badge kind="question">{c.waitFor ?? "waiting for you"}</Badge>}
             </span>
@@ -130,7 +146,7 @@ export function ConversationFacts({ conv, ticket, cap }: { conv: Conversation; t
   return (
     <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted">
       <span className="font-mono">{conv.id}</span>
-      {conv.role && <span className="chip">{conv.role}</span>}
+      {conv.role && <RoleName role={conv.role} className="chip" />}
       {ticket && <WaitReason t={ticket} cap={cap} />}
       {ticket && <span className="chip">{ticket.state}</span>}
       {conv.waiting && <Badge kind="question">{conv.waitFor ?? "waiting for you"}</Badge>}
@@ -230,7 +246,7 @@ function Pane({ conv, ticket, live, choices, slots, queue, tickets, hosts, cap, 
         <ConversationFacts conv={conv} ticket={ticket} cap={cap} />
         {((conv.room && membersLine(conv.room)) || (ticket && tickets && followShown(ticket, tickets, choices))) && (
           <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted" aria-label="Who is in the room">
-            {conv.room && membersLine(conv.room)}
+            {conv.room && membersLine(conv.room) && <Members room={conv.room} />}
             {ticket && tickets && <Follow ticket={ticket} tickets={tickets} choices={choices} />}
           </p>
         )}

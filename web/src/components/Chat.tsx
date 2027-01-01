@@ -16,6 +16,8 @@ import { DraftActions } from "./Tickets.tsx";
 import { go, pageHref } from "../route.ts";
 import { ticketPath } from "../board.ts";
 import type { Room } from "../rooms.ts";
+import { markOf, roleOf } from "../roleColor.ts";
+import { useRoleColors, useRoleTint } from "../roleColor.tsx";
 
 /** What a `propose-ticket` message needs to show what became of its ticket: the tickets, as the page reads them. */
 export interface Proposals {
@@ -212,14 +214,17 @@ export function Bubble({ m, open, answer, note, ticket, types, reviews, all, pro
   const { name, side } = who(m.from);
   const refused = isRefused(m);
   const glow = refused ? MEANING.refused.glow : open ? MEANING.question.glow : "transparent";
+  // A role's marks: its name, a thin edge, a faint tint over the panel. The human's bubble stays the raised surface, and the system's is plain.
+  const mark = markOf(m.from, useRoleColors(), useRoleTint());
   return (
     <li data-msg={m.id} className={cn("arrive flex", side === "right" ? "justify-end" : "justify-start")}>
       <article
-        className={cn("glow min-w-0 max-w-[min(42rem,92%)] rounded-lg border border-line px-3 py-2", side === "right" ? "bg-raised" : "bg-panel")}
-        style={{ ["--glow" as string]: glow }}
+        className={cn("glow min-w-0 max-w-[min(42rem,92%)] rounded-lg border border-line px-3 py-2", side === "right" ? "bg-raised" : "bg-panel", mark && "border-l-[3px]")}
+        data-role={roleOf(m.from)}
+        style={{ ["--glow" as string]: glow, ...(mark && { borderLeftColor: mark.color, backgroundImage: `linear-gradient(${mark.fill}, ${mark.fill})` }) }}
       >
         <header className="flex flex-wrap items-baseline gap-x-2 text-xs text-muted">
-          <span className="font-semibold text-fg" title={endpointTitle(m.from)}>
+          <span className="font-semibold text-fg" title={endpointTitle(m.from)} style={mark && { color: mark.color }}>
             {name}
             {name === "system" && <span className="sr-only"> (regisseur, the control plane)</span>}
           </span>

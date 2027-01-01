@@ -590,6 +590,32 @@ style guide with the first screens, and kept in the repo with the front end, so 
 extend it and don't invent their own. Fonts and any textures are open-licensed files in the
 binary, with their licenses listed with the libraries'.
 
+### Two families of colour
+
+The style has two families, and they never mix.
+
+- **Status accents** (`accents` in `web/src/style/tokens.ts`) carry **meaning** and are the only
+  saturated colours: amber needs the human, violet is blocked, red is a refusal, cyan is an agent
+  working, green is allowed or done.
+- **Role colours** (`roles`) carry **who**: six named, muted colours (slate, sage, sand, rose,
+  lilac, clay), low in chroma. They mark, and never fill loudly: the author's name, a thin left
+  edge and a very faint tint on a message bubble (one constant, `ROLE_TINT`, 6% by default),
+  a node's outline in the Graph, and the role's name in the members line, the chips and the
+  Instance tab. Status stays on top of them, unchanged (the amber glow of a waiting question, the
+  verdict chips, the node's glyph and glow).
+
+The rule: a role colour is never the only signal (the name or word always stays), and it is never
+mistaken for a status. The tests hold both: every role colour has 4.5:1 as text on every surface,
+is at least 0.10 ΔE (OKLab) from every accent (a just-noticeable difference is about 0.02), and
+the text colours keep 4.5:1 on every tinted bubble fill, up to a 10% tint. The human is neutral
+(the text colour; its bubbles are the raised surface) and the system is neutral (`muted`): amber
+stays for "needs you".
+
+A role's colour is, by default, a stable hash of its name into the palette (two roles may land on
+the same one). An instance picks one with `color = "<palette name>"` on a role in `instance.toml`;
+`regisseur check` refuses a name that isn't in the palette, and regisseur sends the pick with the
+roles (`choices`, and the `instance` answer) to the app.
+
 ## Security
 
 The web app is the one tool that takes requests from a browser, and its user is the human: anyone

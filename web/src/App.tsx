@@ -16,6 +16,7 @@ import { Badge, WatchedNow } from "./components/ui.tsx";
 import { Now, OverTime } from "./components/Dashboard.tsx";
 import { InstanceConfig } from "./components/InstanceConfig.tsx";
 import { useNow } from "./hooks.ts";
+import { RoleColorsProvider } from "./roleColor.tsx";
 
 /** What the host's instances are, once the app has asked. */
 type Known = { names: string[] } | { error: string } | undefined;
@@ -82,6 +83,7 @@ function InstancePage({ name, names, route }: { name: string; names: string[]; r
   const pending = usePending(names, name, live.ticks.regisseur);
   return (
     <WatchedNow.Provider value={watched}>
+    <RoleColorsProvider choices={list.data?.choices}>
     <div className="mx-auto max-w-7xl overflow-x-clip px-4 py-4">
       <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold tracking-tight">
@@ -151,6 +153,7 @@ function InstancePage({ name, names, route }: { name: string; names: string[]; r
         )}
       </main>
     </div>
+    </RoleColorsProvider>
     </WatchedNow.Provider>
   );
 }

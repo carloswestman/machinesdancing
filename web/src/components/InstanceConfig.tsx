@@ -1,4 +1,6 @@
 import { useEffect, type ReactNode } from "react";
+import { roleOf } from "../roleColor.ts";
+import { roleColor } from "../style/tokens.ts";
 import { go, pageHref } from "../route.ts";
 import { useDayOfEgress, useInstance } from "../hooks.ts";
 import type { TicketList } from "../model.ts";
@@ -36,12 +38,20 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+/** A channel's end: a role's name in its colour (the instance's pick, else from its name); the human, the system and the rest stay neutral. */
+function Endpoint({ name, picks }: { name: string; picks: Record<string, RoleInfo> }) {
+  const role = roleOf(name);
+  return role && picks[role] ? <span style={{ color: roleColor(role, picks[role].color) }}>{name}</span> : <>{name}</>;
+}
+
 function RoleCard({ name, role, info, refused }: { name: string; role: RoleInfo; info: InstanceInfo; refused: Map<string, number> | undefined }) {
   const { by, also } = refusalsFor(role.allow, refused);
   const file = role.instructions_file ? fileUrl(info.repo, info.commit.full, role.instructions_file) : undefined;
   return (
     <section aria-label={`Role ${name}`} className="panel min-w-0 space-y-3 p-3">
-      <h3 className="text-lg font-semibold">{name}</h3>
+      <h3 className="text-lg font-semibold" style={{ color: roleColor(name, role.color) }}>
+        {name}
+      </h3>
       <dl className="space-y-1 text-sm">
         <Row label="GitHub App">{role.github_app ?? "none"}</Row>
         <Row label="Delivers">{role.delivers}</Row>
@@ -263,8 +273,8 @@ export function InstanceView({ info, refusals, stale }: { info: InstanceInfo; re
             <tbody>
               {info.channels.map((c) => (
                 <tr key={`${c.from}>${c.to}>${c.types.join()}`} className="border-t border-line align-top">
-                  <td className="py-1 pr-3 font-mono">{c.from}</td>
-                  <td className="py-1 pr-3 font-mono">{c.to}</td>
+                  <td className="py-1 pr-3 font-mono"><Endpoint name={c.from} picks={info.roles} /></td>
+                  <td className="py-1 pr-3 font-mono"><Endpoint name={c.to} picks={info.roles} /></td>
                   <td className="py-1">
                     <div className="flex flex-wrap gap-x-3">
                       {c.types.map((t) => (

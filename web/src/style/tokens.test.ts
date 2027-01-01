@@ -40,3 +40,61 @@ test("series that sit side by side in one chart are different colours", () => {
   ] as const;
   for (const g of groups) assert.equal(new Set(g.map((k) => chart[k])).size, g.length, g.join(", "));
 });
+
+import { accents, oklab, defaultRoleColor, deltaE, MAX_ROLE_TINT, MIN_ACCENT_DISTANCE, mix, ROLE_COLOR_NAMES, ROLE_TINT, roleColor, roles, text } from "./tokens.ts";
+
+test("every role colour reaches 4.5:1 as text on every surface", () => {
+  for (const [name, hex] of Object.entries(roles)) {
+    for (const [s, bg] of Object.entries(surfaces)) {
+      const c = contrast(hex, bg);
+      assert.ok(c >= MIN_TEXT_CONTRAST, `${name} on ${s} is ${c.toFixed(2)}:1`);
+    }
+  }
+});
+
+test("the palette has six distinct colours, none equal to a token", () => {
+  assert.equal(ROLE_COLOR_NAMES.length, 6);
+  const all = [...Object.values(roles), ...Object.values(colors)];
+  assert.equal(new Set(all).size, all.length);
+});
+
+test(`every role colour is at least ${MIN_ACCENT_DISTANCE} ΔE(OKLab) from every status accent`, () => {
+  for (const [name, hex] of Object.entries(roles)) {
+    for (const [a, acc] of Object.entries(accents)) {
+      const d = deltaE(hex, acc);
+      assert.ok(d >= MIN_ACCENT_DISTANCE, `${name} is ${d.toFixed(3)} from ${a}`);
+    }
+  }
+});
+
+test("the role colours are quiet: low chroma", () => {
+  for (const [name, hex] of Object.entries(roles)) {
+    const [, a, b] = oklab(hex);
+    assert.ok(Math.hypot(a, b) < 0.07, `${name} chroma ${Math.hypot(a, b).toFixed(3)}`);
+  }
+});
+
+test("text keeps 4.5:1 on every tinted bubble fill, up to the strongest tint", () => {
+  for (const tint of [ROLE_TINT, MAX_ROLE_TINT]) {
+    for (const [name, hex] of Object.entries(roles)) {
+      for (const under of [surfaces.panel, surfaces.raised]) {
+        const fill = mix(hex, under, tint);
+        for (const t of ["fg", "body", "muted"] as const) {
+          const c = contrast(text[t], fill);
+          assert.ok(c >= MIN_TEXT_CONTRAST, `${t} on ${name} at ${tint} over ${under} is ${c.toFixed(2)}:1`);
+        }
+        // and the role's own name on its own fill
+        assert.ok(contrast(hex, fill) >= MIN_TEXT_CONTRAST, `${name} on its own tint ${tint}`);
+      }
+    }
+  }
+});
+
+test("a role's colour is stable from its name, and an instance's pick wins", () => {
+  assert.equal(defaultRoleColor("worker"), defaultRoleColor("worker"));
+  assert.equal(roleColor("worker"), roles[defaultRoleColor("worker")]);
+  assert.equal(roleColor("worker", "clay"), roles.clay);
+  assert.equal(roleColor("worker", "nonsense"), roles[defaultRoleColor("worker")]);
+  const used = new Set(["worker", "lead", "reviewer", "scribe", "planner", "tester", "ops", "docs"].map(defaultRoleColor));
+  assert.ok(used.size >= 3, "the hash spreads over the palette");
+});
