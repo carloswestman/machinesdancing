@@ -30,6 +30,7 @@ function ProposalState({ m, all, proposals }: { m: Message; all: Message[]; prop
   // The ticket's file is gone: the reply that said it was written as a draft is the proof it was discarded.
   const written = all.some((r) => r.type === "proposed" && (r.body as { ticket?: unknown; outcome?: unknown } | null)?.ticket === id && (r.body as { outcome?: unknown }).outcome === "draft");
   if (!t && !written) return null;
+  const title = t?.title || (typeof (m.body as { title?: unknown }).title === "string" ? (m.body as { title: string }).title : undefined) || id;
   const path = t ? ticketPath(t, proposals.rooms) : undefined;
   if (t?.state === "draft") return <div className="mt-2"><DraftActions ticket={t.ticket} edit={() => go(ticketPath(t, proposals.rooms, { edit: true }))} /></div>;
   return (
@@ -43,12 +44,11 @@ function ProposalState({ m, all, proposals }: { m: Message; all: Message[]; prop
             e.preventDefault();
             go(path);
           }}
-          className="font-mono"
         >
-          {id}
+          {title}
         </a>
       )}
-      {!t && <span className="font-mono text-muted">{id}</span>}
+      {!t && <span className="text-muted">{title}</span>}
     </p>
   );
 }

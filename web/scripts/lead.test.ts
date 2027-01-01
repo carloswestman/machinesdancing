@@ -198,7 +198,7 @@ test("a propose-ticket message of a queued or discarded ticket has no buttons an
   const un = m.mount("chat", { messages: [proposal(), proposedReply()], proposals: { tickets: [{ ticket: "next-one", title: "Next one", state: "queued" }] } });
   for (const w of ["Queue", "Edit", "Discard"]) assert.equal(buttons(w).length, 0, w);
   assert.ok([...document.querySelectorAll(".chip")].some((c) => c.textContent === "queued"));
-  assert.ok([...document.querySelectorAll("a")].some((a) => a.textContent === "next-one"));
+  assert.ok([...document.querySelectorAll("a")].some((a) => a.textContent === "Next one"));
   un();
   const un2 = m.mount("chat", { messages: [proposal(), proposedReply()], proposals: { tickets: [] } });
   for (const w of ["Queue", "Edit", "Discard"]) assert.equal(buttons(w).length, 0, w);
