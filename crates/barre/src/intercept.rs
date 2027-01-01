@@ -259,36 +259,29 @@ async fn forward(
     // An upstream that closed while idle is replaced before anything of
     // this request is sent. One that fails after is not retried.
     if let Err(e) = up.sender.ready().await {
-        let was = e.to_string();
-        let fresh = match (c.reconnect)().await {
-            Ok(tcp) => open(c, tcp).await,
-            Err(why) => Err(why),
-        };
-        match fresh {
-            Ok(fresh) => {
-                up.task.abort();
-                *up = fresh;
-                (c.log)(json!({
-                    "event": "reconnect", "name": c.name,
-                    "reason": "upstream reconnected", "was": was,
-                }));
-            }
-            Err(why) => {
-                let mut resp = refuse(
-                    &mut line,
-                    StatusCode::BAD_GATEWAY,
-                    format!("upstream closed: {was}; reconnecting: {why}"),
-                );
-                // Close the client's connection, so it starts afresh
-                // instead of repeating into a dead upstream.
-                resp.headers_mut()
-                    .insert(CONNECTION, HeaderValue::from_static("close"));
-                return resp;
-            }
+        if let Err(resp) = replace_upstream(c, &mut up, e.to_string(), &mut line).await {
+            return *resp;
         }
     }
-    let sender = &mut up.sender;
-    match sender.send_request(req).await {
+    // `ready()` can succeed just before the upstream's close lands. A
+    // request handed back unsent is sent once on a new connection; one that
+    // was (partly) sent is a 502, never resent.
+    let sent = match up.sender.try_send_request(req).await {
+        Err(e) if e.message().is_some() => {
+            let was = e.error().to_string();
+            let mut e = e;
+            let req = e.take_message().expect("checked");
+            if let Err(resp) = replace_upstream(c, &mut up, was, &mut line).await {
+                return *resp;
+            }
+            up.sender
+                .try_send_request(req)
+                .await
+                .map_err(|e| e.into_error())
+        }
+        other => other.map_err(|e| e.into_error()),
+    };
+    match sent {
         Ok(resp) => {
             line["decision"] = json!("allow");
             line["status"] = json!(resp.status().as_u16());
@@ -388,6 +381,44 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for Prefixed<T> {
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+}
+
+/// Replaces the upstream connection with a new one, logging the
+/// `reconnect`. `Err` is the 502 to answer, closing the client's connection.
+async fn replace_upstream(
+    c: &Carry<'_>,
+    up: &mut Upstream,
+    was: String,
+    line: &mut Value,
+) -> Result<(), Box<Response<Body>>> {
+    let fresh = match (c.reconnect)().await {
+        Ok(tcp) => open(c, tcp).await,
+        Err(why) => Err(why),
+    };
+    match fresh {
+        Ok(fresh) => {
+            up.task.abort();
+            *up = fresh;
+            (c.log)(json!({
+                "event": "reconnect", "name": c.name,
+                "reason": "upstream reconnected", "was": was,
+            }));
+            Ok(())
+        }
+        Err(why) => {
+            let reason = format!("upstream closed: {was}; reconnecting: {why}");
+            line["decision"] = json!("refuse");
+            line["reason"] = json!(reason);
+            line["status"] = json!(StatusCode::BAD_GATEWAY.as_u16());
+            (c.log)(line.clone());
+            let mut resp = plain(StatusCode::BAD_GATEWAY, &reason);
+            // Close the client's connection, so it starts afresh instead of
+            // repeating into a dead upstream.
+            resp.headers_mut()
+                .insert(CONNECTION, HeaderValue::from_static("close"));
+            Err(Box::new(resp))
+        }
     }
 }
 
