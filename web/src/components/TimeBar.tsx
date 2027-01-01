@@ -1,6 +1,6 @@
 // The time bar under the graph: the page is live, and the bar goes back to any moment in the last
 // 24 hours (or a day picked) and plays from there. Its right end is live. It is a plain player: click
-// or drag to move, play and pause (Space, with the bar focused), speed, the day. Whether the page is
+// or drag to move (it lands paused), play and pause, Go live (Space, with the bar focused), speed, the day. Whether the page is
 // live is said in the header only. The marks are a list of buttons, `Marks`, under the graph's legend.
 
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -123,7 +123,8 @@ export function TimeBar({ time, attached = false }: { time: TimeApi; attached?: 
             const to = m ? m.first - MARK_LEAD_MS : at(e.clientX);
             // The right end is Live (in the 24 hours; a day picked ends where it ends).
             if (viewingToday && to >= end - span * 0.004) return time.goLive();
-            time.seek(to);
+            // Lands paused; a bar that was playing keeps playing from there.
+            time.seek(to, s.playing);
           }}
           onPointerCancel={() => {
             drag.current = undefined;
@@ -170,6 +171,11 @@ export function TimeBar({ time, attached = false }: { time: TimeApi; attached?: 
         <button type="button" className="ctl shrink-0" aria-label={s.playing || s.live ? "Pause" : "Play"} onClick={s.playing || s.live ? time.pause : time.play} disabled={s.busy && !s.playing && !s.live}>
           <span aria-hidden className="inline-block w-6 text-center">
             {s.playing || s.live ? "❚❚" : "▶"}
+          </span>
+        </button>
+        <button type="button" className="ctl shrink-0" aria-label="Go live" title="Go live" onClick={time.goLive} disabled={s.live}>
+          <span aria-hidden className="inline-block w-6 text-center">
+            ▶|
           </span>
         </button>
         <SpeedMenu speed={s.live ? 1 : s.speed} onPick={time.setSpeed} disabled={s.live} />

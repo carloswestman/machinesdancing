@@ -824,8 +824,10 @@ old code.
   and for links) and a page opened with `?replay=` has no bar. The bar covers the last 24 hours, or
   one UTC day picked (the date field has no lower bound: the page doesn't know how far the records
   go, so a day with nothing recorded says so). Its right end is **Live**: the default, always 1×, with
-  no speed control. A click or a drag anywhere left of it goes to that moment and plays from there;
-  play, pause and the speed (1×, 10×, 60×, 600×) and **Go live** show only when not live; playback
+  no speed control. A click or a drag anywhere left of it goes to that moment and lands **paused** (the human presses
+  Play; a bar that was already playing keeps playing from the new moment), as does picking a day;
+  play, pause, the speed (1×, 10×, 60×, 600×) and a **Go live** button (▶|, beside Play, disabled when live) sit in
+  the controls row, which keeps its height live or not; playback
   that catches up with now goes live by itself. Keyboard: arrows step a minute (Shift ten), Page
   Up/Down an hour, Home the start, End live. The moment watched is on the bar and in a banner, in
   UTC, and the page says it isn't live. Playback runs in proportion to time: nothing is skipped, a
