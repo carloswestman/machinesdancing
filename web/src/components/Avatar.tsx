@@ -1,16 +1,16 @@
 import { createContext, useContext, type ReactNode } from "react";
-import { avatarOf, avatarSpec, deliversOf, humanAvatar, type AvatarOf, type AvatarWorld } from "../avatar.ts";
+import { agentRole, avatarOf, avatarSpec, deliversOf, humanAvatar, type AvatarOf, type AvatarWorld } from "../avatar.ts";
 
 /** What the page knows to place an agent's avatar: the roles' delivery and the tickets' agents (the ticket list's). */
 const World = createContext<AvatarWorld>({});
 export const AvatarWorldProvider = ({ world, children }: { world: AvatarWorld; children: ReactNode }) => <World.Provider value={world}>{children}</World.Provider>;
 export const useAvatarWorld = () => useContext(World);
 
-/** The avatar as inline SVG (nothing fetched), `size` px: a rounded square for an agent, a circle for the human. Decoration: the name is beside it. */
-export function AvatarSvg({ who, size }: { who: AvatarOf; size: number }) {
+/** The avatar as inline SVG (nothing fetched), `size` px: a rounded square for an agent, a circle for the human. Its accessible name is the role and the ticket ("lead lead-0101-0429"); there is no legend or help text anywhere: it is learned by seeing it. */
+export function AvatarSvg({ who, size, role }: { who: AvatarOf; size: number; role?: string }) {
   if (who.kind === "human") {
     return (
-      <svg width={size} height={size} viewBox="0 0 100 100" aria-hidden focusable="false" shapeRendering="crispEdges" className="shrink-0" data-avatar="human">
+      <svg width={size} height={size} viewBox="0 0 100 100" role="img" aria-label="you" focusable="false" shapeRendering="crispEdges" className="shrink-0" data-avatar="human">
         <circle cx="50" cy="50" r="50" fill={humanAvatar.tile} />
         <circle cx="50" cy="38" r="15" fill={humanAvatar.glyph} />
         <path d="M22 80a28 24 0 0 1 56 0v2a50 50 0 0 1-56 0z" fill={humanAvatar.glyph} />
@@ -19,7 +19,7 @@ export function AvatarSvg({ who, size }: { who: AvatarOf; size: number }) {
   }
   const a = avatarSpec(who.seed, who.delivers);
   return (
-    <svg width={size} height={size} viewBox="0 0 7 7" aria-hidden focusable="false" shapeRendering="crispEdges" className="shrink-0" data-avatar="agent" data-kind={who.delivers} data-seed={who.seed}>
+    <svg width={size} height={size} viewBox="0 0 7 7" role="img" aria-label={role ? `${role} ${who.seed}` : who.seed} focusable="false" shapeRendering="crispEdges" className="shrink-0" data-avatar="agent" data-kind={who.delivers} data-seed={who.seed}>
       <rect width="7" height="7" rx={7 * 0.22} fill={a.tile} />
       {a.cells.flatMap((row, y) => row.map((on, x) => (on ? <rect key={`${x}-${y}`} x={x} y={y} width="1" height="1" fill={a.pattern} /> : null)))}
     </svg>
@@ -30,11 +30,11 @@ export function AvatarSvg({ who, size }: { who: AvatarOf; size: number }) {
 export function Avatar({ from, size, fallback }: { from?: string; size: number; fallback?: string }) {
   const w = useAvatarWorld();
   const who = avatarOf(from, fallback ? { ...w, fallback } : w);
-  return who ? <AvatarSvg who={who} size={size} /> : null;
+  return who ? <AvatarSvg who={who} size={size} role={agentRole(from)} /> : null;
 }
 
 /** The avatar of a role's agent on `ticket`, where only those are known (a row of the Messages list). */
 export function RoleAvatar({ role, ticket, size }: { role: string; ticket: string; size: number }) {
   const w = useAvatarWorld();
-  return <AvatarSvg who={{ kind: "agent", seed: ticket, delivers: deliversOf(role, w.choices) }} size={size} />;
+  return <AvatarSvg who={{ kind: "agent", seed: ticket, delivers: deliversOf(role, w.choices) }} size={size} role={role} />;
 }

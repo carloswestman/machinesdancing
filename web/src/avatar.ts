@@ -74,6 +74,9 @@ export function deliversOf(role: string, choices?: AvatarWorld["choices"]): Avat
   return (known ? known.delivers === "messages" : role === "lead") ? "messages" : "pull-request";
 }
 
+/** The role of an agent endpoint, for an avatar's accessible name. */
+export const agentRole = (endpoint?: string): string | undefined => agentOf(endpoint)?.role;
+
 export function avatarOf(from: string | undefined, w: AvatarWorld = {}): AvatarOf | undefined {
   if (from === "human") return { kind: "human" };
   const a = agentOf(from);

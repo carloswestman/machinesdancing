@@ -88,6 +88,11 @@ test("the thread: an avatar at the start of each agent message (26 px), a circle
   assert.equal(h[0].getAttribute("data-avatar"), "human");
   assert.ok(h[0].querySelector("circle"), "a circle");
   assert.equal(s.length, 0, "the system has none");
+  // An accessible name, and no legend or help text anywhere.
+  assert.equal(w[0].getAttribute("aria-label"), "worker demo");
+  assert.equal(l[0].getAttribute("aria-label"), "lead lead-demo");
+  assert.equal(h[0].getAttribute("aria-label"), "you");
+  assert.equal(document.querySelectorAll("title, desc, [title*='avatar' i], details").length, 0);
   // The pattern is the avatar's spec.
   const spec = avatarSpec("demo", "pull-request");
   assert.equal(w[0].querySelectorAll("rect").length - 1, spec.cells.flat().filter(Boolean).length);
