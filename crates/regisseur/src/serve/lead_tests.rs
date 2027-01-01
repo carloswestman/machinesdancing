@@ -265,6 +265,12 @@ fn instance(
         )
         .unwrap();
     }
+    std::fs::create_dir_all(dir.join("schedules")).unwrap();
+    std::fs::write(
+        dir.join("schedules/check.md"),
+        "---\ntitle: \"Check {date}\"\nrole: worker\n---\n\nLook at {date}, and fix the worst.\n",
+    )
+    .unwrap();
     let text = INSTANCE
         .replace("TURNS", &turns.to_string())
         .replace("MAX", &max.to_string())
@@ -347,6 +353,7 @@ impl Lab {
             instance: Some(inst),
             tickets: BTreeMap::new(),
             known: BTreeMap::new(),
+            scheduled: BTreeMap::new(),
             agents: BTreeMap::new(),
             runners: HashMap::new(),
             inboxes: HashMap::new(),
@@ -472,6 +479,8 @@ impl Drop for Lab {
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
+
+mod schedules;
 
 fn propose(from: &str, id: &str, role: &str) -> Value {
     json!({"id": "01M00000000000000000000099", "from": from, "type": "propose-ticket",

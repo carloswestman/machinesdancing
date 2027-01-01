@@ -29,6 +29,7 @@ pub const BUILTIN: &[(&str, &str)] = &[
         include_str!("../types/propose-ticket.json"),
     ),
     ("proposed", include_str!("../types/proposed.json")),
+    ("nothing-to-do", include_str!("../types/nothing-to-do.json")),
     (
         "propose-review",
         include_str!("../types/propose-review.json"),
@@ -77,6 +78,9 @@ pub struct Instance {
     pub mime: Option<Mime>,
     #[serde(default)]
     pub regisseur: Option<Settings>,
+    /// Tickets written on a timer (docs/design/schedules.md).
+    #[serde(default)]
+    pub schedules: Vec<crate::schedule::Schedule>,
     /// The instance's directory, for the schema files.
     #[serde(skip)]
     pub dir: PathBuf,
@@ -369,6 +373,12 @@ impl Instance {
     fn setup_problems(&self) -> Vec<String> {
         let mut out = vec![];
         for (name, role) in &self.roles {
+            if name == "schedule" {
+                out.push(
+                    "role name schedule is reserved: a scheduled ticket's origin is schedule:NAME"
+                        .to_string(),
+                );
+            }
             if RESERVED_ROLES.contains(&name.as_str()) {
                 out.push(format!(
                     "role name {name} is reserved ({}): rename the role",
@@ -522,7 +532,70 @@ impl Instance {
                 return Err(e);
             }
         }
+        let schedules = self.schedule_problems();
+        if !schedules.is_empty() {
+            return Err(schedules.join("\n"));
+        }
         Ok(())
+    }
+
+    /// Everything wrong with the schedules: all of it.
+    fn schedule_problems(&self) -> Vec<String> {
+        let mut out = vec![];
+        let mut seen = BTreeSet::new();
+        for s in &self.schedules {
+            if !seen.insert(&s.name) {
+                out.push(format!("schedule name {} is used twice", s.name));
+                continue;
+            }
+            out.extend(crate::schedule::problems(s));
+            let fine = crate::instructions::relative(&s.template);
+            let who = format!("schedule {}", s.name);
+            if fine {
+                match std::fs::read_to_string(self.dir.join(&s.template))
+                    .map_err(|e| format!("template {}: {e}", s.template))
+                    .and_then(|raw| {
+                        crate::schedule::Template::parse(&raw)
+                            .map_err(|e| format!("template {}: {e}", s.template))
+                    }) {
+                    Ok(t) => {
+                        if let Err(e) = self.assign(t.role.as_deref(), t.repo.as_deref()) {
+                            out.push(format!("{who}: template {}: {e}", s.template));
+                        }
+                    }
+                    Err(e) => out.push(format!("{who}: {e}")),
+                }
+            }
+            if let Some(f) = &s.followed_by {
+                match self.roles.get(f) {
+                    None => out.push(format!("{who}: followed_by {f} is not a role of the instance")),
+                    Some(r) if r.delivers != "messages" => out.push(format!(
+                        "{who}: followed_by {f} must be a role that delivers messages (a lead's), not {}",
+                        r.delivers
+                    )),
+                    Some(_) => {}
+                }
+            }
+        }
+        out
+    }
+
+    /// Each schedule, as the `instance` op and `regisseur check` say it:
+    /// with the next time it runs after `now` (epoch seconds).
+    pub fn describe_schedules(&self, now: i64) -> Vec<Value> {
+        self.schedules
+            .iter()
+            .map(|s| {
+                let next = crate::schedule::Timing::parse(&s.cron, &s.tz)
+                    .ok()
+                    .and_then(|t| t.after(now))
+                    .map(crate::schedule::rfc3339);
+                json!({
+                    "name": s.name, "template": s.template, "cron": s.cron, "tz": s.tz,
+                    "state": s.state, "followed_by": s.followed_by, "next": next,
+                })
+            })
+            .collect()
     }
 
     /// Every warning `regisseur check` prints for a loaded instance.

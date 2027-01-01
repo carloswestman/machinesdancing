@@ -27,14 +27,40 @@ pub enum Op {
     Write(Value),
     Queue(String),
     Discard(String),
-    /// The human attaches a lead ticket's agent to a ticket (or detaches it).
+    /// The human attaches a lead ticket's agent to a ticket (or detaches it);
+    /// or, with `by`, a schedule does (`schedule:<name>`).
     Follow {
         ticket: String,
         lead: String,
         on: bool,
+        by: Option<String>,
     },
     /// An agent's proposal: its `propose-ticket` body, as a draft.
     Propose(Proposal),
+    /// A schedule's run: a new ticket from its template.
+    Run(Run),
+}
+
+/// A schedule's run, with everything filled in.
+pub struct Run {
+    /// `<schedule>-<yyyymmdd>-<hhmm>`.
+    pub id: String,
+    pub schedule: String,
+    pub title: String,
+    pub text: String,
+    pub repo: Option<String>,
+    pub role: Option<String>,
+    /// `draft` or `queued`.
+    pub state: State,
+    /// When it was scheduled, for the commit.
+    pub time: String,
+}
+
+impl Run {
+    /// `schedule:<name>`, as `origin` says it.
+    pub fn origin(&self) -> String {
+        format!("schedule:{}", self.schedule)
+    }
 }
 
 /// A `propose-ticket` message, and who sent it.
@@ -132,16 +158,90 @@ pub fn plan(
                 unchanged: false,
             })
         }
-        Op::Follow { ticket, lead, on } => plan_follow(dir, ticket, lead, *on),
+        Op::Follow {
+            ticket,
+            lead,
+            on,
+            by,
+        } => plan_follow(dir, ticket, lead, *on, by.as_deref()),
         Op::Write(req) => plan_write(req, None, dir, inst, seen),
         Op::Propose(p) => plan_write(&p.body, Some(p), dir, inst, seen),
+        Op::Run(r) => plan_run(r, dir, inst, seen),
     }
+}
+
+/// A schedule's run: a new ticket with the template's fields and the
+/// schedule as its origin. An id in use, in the clone, makes nothing (the
+/// change is `unchanged`); one used before, and gone, is refused.
+fn plan_run(
+    run: &Run,
+    dir: &Path,
+    inst: &Instance,
+    seen: &dyn Fn(&str) -> bool,
+) -> Result<Change, String> {
+    ticket::check_id(&run.id)?;
+    if !matches!(run.state, State::Draft | State::Queued) {
+        return Err(format!("a run is a draft or queued, not {}", run.state));
+    }
+    if run.title.trim().is_empty() {
+        return Err("title: it is empty".into());
+    }
+    if run.text.len() > MAX_TEXT {
+        return Err(format!(
+            "text: {} bytes, over the {} KiB it may be",
+            run.text.len(),
+            MAX_TEXT / 1024
+        ));
+    }
+    inst.assign(run.role.as_deref(), run.repo.as_deref())?;
+    let path = dir.join("tickets").join(format!("{}.md", run.id));
+    let why = format!("made by schedule {}, for {}", run.schedule, run.time);
+    let mut content = format!("---\ntitle: {}\n", ticket::yaml_str(&run.title));
+    if let Some(r) = &run.repo {
+        content.push_str(&format!("repo: {}\n", ticket::yaml_str(r)));
+    }
+    if let Some(r) = &run.role {
+        content.push_str(&format!("role: {}\n", ticket::yaml_str(r)));
+    }
+    content.push_str(&format!(
+        "state: {}\norigin: {}\n---\n",
+        run.state,
+        ticket::yaml_str(&run.origin())
+    ));
+    if !run.text.trim().is_empty() {
+        content.push_str(&format!("\n{}\n", run.text.trim()));
+    }
+    ticket::parse(&run.id, &content)
+        .map_err(|e| format!("what would be written is invalid: {e}"))?;
+    let existing = std::fs::read_to_string(&path).ok();
+    if existing.is_none() && seen(&run.id) {
+        return Err(format!(
+            "{} was a ticket before, even if it's gone: ids aren't used twice",
+            run.id
+        ));
+    }
+    Ok(Change {
+        id: run.id.clone(),
+        from: existing.is_some().then_some(run.state),
+        to: Some(run.state),
+        // An id taken makes nothing, whatever the file says now.
+        unchanged: existing.is_some(),
+        content: Some(content),
+        subject: Some(format!("{}: {}\n\n{why}", run.id, run.state)),
+        why,
+    })
 }
 
 /// `follow` or `unfollow`: the ticket's `followers`, with `lead` added or
 /// removed. The lead ticket's own checks (a messages role, running) are
 /// regisseur's, from what it knows; these are the ticket's.
-fn plan_follow(dir: &Path, id: &str, lead: &str, on: bool) -> Result<Change, String> {
+fn plan_follow(
+    dir: &Path,
+    id: &str,
+    lead: &str,
+    on: bool,
+    by: Option<&str>,
+) -> Result<Change, String> {
     ticket::check_id(id)?;
     ticket::check_id(lead)?;
     let raw = std::fs::read_to_string(dir.join("tickets").join(format!("{id}.md")))
@@ -179,14 +279,16 @@ fn plan_follow(dir: &Path, id: &str, lead: &str, on: bool) -> Result<Change, Str
     } else {
         "no longer followed by"
     };
+    let who = match by {
+        Some(b) => b.to_string(),
+        None => "the human, from the web app".to_string(),
+    };
     Ok(Change {
         id: id.to_string(),
         from: Some(t.state),
         to: Some(t.state),
-        why: format!("{what} {lead}, by the human from the web app"),
-        subject: Some(format!(
-            "{id}: {what} {lead}\n\nby the human, from the web app"
-        )),
+        why: format!("{what} {lead}, by {who}"),
+        subject: Some(format!("{id}: {what} {lead}\n\nby {who}")),
         unchanged: content == raw,
         content: Some(content),
     })

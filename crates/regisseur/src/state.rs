@@ -189,6 +189,20 @@ pub struct Known {
     pub first_seen: u64,
 }
 
+/// What a schedule last did: kept here, not read from the work repo, so a
+/// draft the human discarded isn't made again.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Last {
+    /// The latest scheduled time dealt with, ran or skipped (epoch seconds):
+    /// nothing at or before it is looked at again.
+    pub handled: i64,
+    /// The latest scheduled time that ran, and its ticket.
+    #[serde(default)]
+    pub ran: Option<i64>,
+    #[serde(default)]
+    pub ticket: Option<String>,
+}
+
 impl Store {
     pub fn new(dir: &Path) -> io::Result<Store> {
         std::fs::create_dir_all(dir.join("agents"))?;
@@ -242,6 +256,17 @@ impl Store {
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default()
+    }
+
+    pub fn schedules(&self) -> BTreeMap<String, Last> {
+        std::fs::read(self.dir.join("schedules.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save_schedules(&self, k: &BTreeMap<String, Last>) -> io::Result<()> {
+        write(&self.dir.join("schedules.json"), k)
     }
 
     pub fn save_known(&self, k: &BTreeMap<String, Known>) -> io::Result<()> {

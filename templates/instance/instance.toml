@@ -51,8 +51,8 @@ roles = ["lead", "worker"]
 # --- Messages ---------------------------------------------------------------
 # Channels say who may send which type to whom. The types named below that you
 # don't define are the platform's: task, note, reply, question, answer, progress,
-# ready-for-review, not-ready, review, conflict, propose-ticket, proposed and
-# propose-review. They come with regisseur: don't add them under [mime.types]
+# ready-for-review, nothing-to-do, not-ready, review, conflict, propose-ticket,
+# proposed and propose-review. They come with regisseur: don't add them under [mime.types]
 # (it is ignored, with a warning). What each carries, and who reads it:
 # https://github.com/carloswestman/machinesdancing/blob/main/docs/design/message-types.md
 [mime]
@@ -104,7 +104,7 @@ types = ["task", "not-ready", "review", "conflict", "proposed", "progress"]
 [[mime.channels]]
 from = "worker"
 to = "system"
-types = ["ready-for-review", "propose-ticket"]
+types = ["ready-for-review", "nothing-to-do", "propose-ticket"]
 
 # --- regisseur --------------------------------------------------------------
 [regisseur]
@@ -125,3 +125,14 @@ do = "update-branches"
 [[regisseur.rules]]
 on = "ticket.state"                  # the lead hears what became of its proposals
 do = "notify-proposer"
+
+# --- Schedules --------------------------------------------------------------
+# A ticket written on a timer, from a template file in this repo. See
+# docs/guides/regisseur.md#scheduled-tickets. Uncomment and adapt:
+# [[schedules]]
+# name = "quality-check"               # the ids' prefix: quality-check-20270104-0700
+# template = "schedules/quality-check.md"
+# cron = "0 7 * * 1-5"                 # minute hour day month weekday
+# tz = "UTC"                           # an IANA zone; default UTC
+# state = "queued"                     # or "draft": you queue each run
+# followed_by = "lead"                 # optional: the running lead follows each run

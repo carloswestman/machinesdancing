@@ -173,6 +173,28 @@ fn split(raw: &str) -> Result<(Vec<&str>, &str), String> {
     Err("its front matter doesn't end (no second `---` line)".into())
 }
 
+/// A file's front matter, as fields, and the text after it: no schema applied.
+pub fn front(raw: &str) -> Result<(Value, &str), String> {
+    let (lines, text) = split(raw)?;
+    let fields: BTreeMap<String, Value> =
+        serde_saphyr::from_str(&lines.join("\n")).map_err(|e| format!("its front matter: {e}"))?;
+    Ok((Value::Object(fields.into_iter().collect()), text))
+}
+
+/// The schedule that made a ticket, from its `origin` (`schedule:<name>`).
+pub fn schedule_of(origin: &str) -> Option<&str> {
+    origin.strip_prefix("schedule:")
+}
+
+/// The role and VM of whoever proposed a ticket, from its `origin`
+/// (`<role>:<vm>`): none for a schedule's origin, which has no one to tell.
+pub fn proposer(origin: &str) -> Option<(&str, &str)> {
+    if schedule_of(origin).is_some() {
+        return None;
+    }
+    origin.split_once(':')
+}
+
 /// Whether `id` can be a ticket's: the file's name.
 pub fn check_id(id: &str) -> Result<(), String> {
     if crate::is_name(id) {

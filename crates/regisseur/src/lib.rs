@@ -22,6 +22,7 @@ pub mod message_types;
 pub mod parking;
 pub mod rooms;
 pub mod runner;
+pub mod schedule;
 pub mod serve;
 pub mod skills;
 pub mod state;

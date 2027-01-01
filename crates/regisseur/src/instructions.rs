@@ -39,6 +39,12 @@ const SENTENCES: &[(&str, Dir, &str)] = &[
          missing, it says what.",
     ),
     (
+        "nothing-to-do",
+        Dir::Send,
+        "On a scheduled ticket, when the check finds nothing to change, send `nothing-to-do` to \
+         system instead of a pull request.",
+    ),
+    (
         "not-ready",
         Dir::Receive,
         "If the system answers with `not-ready`, it names what's missing: fix that, push, and send \

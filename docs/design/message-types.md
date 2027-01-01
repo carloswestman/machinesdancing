@@ -61,6 +61,17 @@ Read by: the agent.
 | `text` | string | yes | What the human tells you. |
 | `refs` | string[] | no | URLs the note concerns, such as the ticket. |
 
+## nothing-to-do
+
+From a worker on a scheduled ticket, to system: the check found nothing to change, so there is no pull request. regisseur marks the ticket done with your text as the reason and removes the VM. It is refused on a ticket no schedule made.
+
+Read by: regisseur: it marks a scheduled ticket done, with the text as the reason.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `text` | string | yes | What you checked and why nothing needs changing, in a sentence or two. |
+| `refs` | string[] | no | What the check looked at: URLs, paths or ids. |
+
 ## progress
 
 What became of a ticket: regisseur tells the lead about the tickets it proposed, and the lead may pass it on to the human.
