@@ -18,6 +18,15 @@ the conversation.
 
 ## The conversation view
 
+**The order, one rule** (the web app follows it everywhere): **a conversation reads like a chat**: oldest
+at the top, newest at the bottom, opened scrolled to the newest, with the box to write in under it. The
+thread follows a new item only when the reader is at the bottom (within a few pixels); scrolled up to read
+history, they stay where they are. **Every other list of moments reads like a log: newest first**, at the
+top: the Timeline, the graph's Recent and a summary's last events, the board's finished tickets, the egress
+lines. A rail's day header shows when the day changes from the row above, in whatever order it is read.
+(Queues and what waits for the human are not logs: they keep their own order: the order they'll start,
+longest waiting first.)
+
 **The thread**, on the left:
 
 - the room's posts (the agent's, the human's, a proposer's are read-only to it);
@@ -39,13 +48,14 @@ today, kept as it is: first the **Ticket** section, the ticket's text as rendere
 to its first lines with the "show more" control the thread uses (nothing when the ticket has no
 text; it is read from `GET /api/tickets/:id`, so it shows whether or not the `task` message is in
 the loaded record; the `task` message stays in the thread as the record of what the agent was
-sent); then the timeline (the latest events, the quickest way to see where a ticket
-stands), the agents with their budget, the pull request, Stop. A room that belongs to no ticket
+sent); then the timeline (newest first, in a box of its own with a height cap, like the thread;
+the quickest way to see where a ticket stands), the agents with their budget, the pull request, Stop. A room that belongs to no ticket
 (none exist yet, [rooms.md](rooms.md#open-questions)) has no facts panel; nothing else changes
 for it.
 
 At 390 wide, the list, then the conversation, one at a time, with the way back; the facts follow
-the thread, as the ticket page's timeline follows its chat today.
+the thread, the timeline capped the same way. Each section (Ticket, Timeline, Agents) has its heading inside its
+panel.
 
 ## The list
 

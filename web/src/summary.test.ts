@@ -28,11 +28,11 @@ test("a blocked agent gives its reason", () => {
   assert.equal(doingNow({ state: "blocked", reason: "needs a key" }, NOW), "blocked: needs a key");
 });
 
-test("the last three events are the last three rows of the timeline, oldest first", () => {
+test("the last three events are the last three rows of the timeline, newest first", () => {
   const ev = ["a", "b", "c", "d", "e"].map((x, i) => ({ id: x, at: `2026-12-01T10:0${i}:00Z`, event: "ticket.state", to: `s-${x}`, from: "q" }));
   const rows = lastEvents([{ event: "ticket.seen", at: "2026-12-01T09:00:00Z" }, ...ev]);
   assert.equal(rows.length, 3);
-  assert.deepEqual(rows.map((r) => r.key), ["c", "d", "e"]);
+  assert.deepEqual(rows.map((r) => r.key), ["e", "d", "c"]);
   assert.equal(lastEvents([]).length, 0);
   assert.equal(lastEvents(ev.slice(0, 2)).length, 2);
 });

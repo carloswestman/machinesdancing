@@ -364,7 +364,7 @@ its name, so nothing of one is on the screen when the other is.
 3. **Ticket view** (since C3 of [conversations.md](conversations.md) the conversation in Messages is this view; Tickets is the planning board, and `/i/<name>/tickets/<id>` redirects to `/i/<name>/messages/<id>`). A chat: the `task`, the agent's progress and questions, the human's answers
    inline with a box to answer an open question, reviews, conflicts and the checks (`not-ready`
    with its reason), each with its refs; the ticket's state changes and turns as a timeline beside
-   it, the pull request linked out. A stop button, with a confirmation.
+   it (newest first, capped in height with its own scroll), the pull request linked out. A stop button, with a confirmation. **Order**, one rule (in full in [conversations.md](conversations.md)): a conversation reads oldest at the top, opened at the newest, and stays put when scrolled up; every other list of moments is newest first.
    **A ticket with a room** (`ticket:<id>`, from R3, part 1; [rooms.md](rooms.md)) shows the room's
    posts in the chat, merged in time order with the system's direct messages to its agents (`task`,
    `review`, `conflict`, `not-ready`, `progress` from `system`), which keep their style; the other
@@ -804,7 +804,7 @@ old code.
   the whole right pane (on a phone, the place of Needs you under the graph) with "← Needs you", and
   says what it is in a few lines. An agent: its ticket's title (linked), role, state and host (when
   there is more than one), what it is doing now, its last three Timeline events (the ticket page's
-  own rows), what it waits on with the actions that exist for it (answer, ask), and "Open ticket →".
+  own rows, newest first like Recent), what it waits on with the actions that exist for it (answer, ask), and "Open ticket →".
   An edge to a hub: the message count, the last message's type and time. barre, or an agent's
   egress edge: one table from the start: the window chips (1 h, 24 h, 7 d; 24 h at first), one
   line of totals for that window ("N connections · M refused"), and the top five endpoints with a
