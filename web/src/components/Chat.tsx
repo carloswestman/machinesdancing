@@ -183,21 +183,34 @@ export function Bubble({ m, open, answer, note, ticket, types, reviews, all }: {
   );
 }
 
+/** How far from the bottom (px) still counts as at the bottom. */
+const STICK_PX = 8;
+
 /** `ticket`: the ticket this is the conversation of; a ref to its own page isn't shown. */
 export function Chat({ messages, events, answer, answerOn, className, ticket, types, reviews }: { messages: Message[]; events?: TicketEvent[]; answer?: Answer; /** The one question that gets the answer box; without it, every open question has one. */ answerOn?: string; className?: string; ticket?: string; types?: Schemas; /** What a proposed review needs to be posted through regisseur; without it, it is copied. */ reviews?: ReviewPosting }) {
   const fetched = useTypes().data?.types;
   const schemas = types ?? fetched;
   const open = openQuestions(messages);
   const ids = new Set(messages.map((m) => m.id));
-  const end = useRef<HTMLLIElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  // Whether the reader is at the bottom (or hasn't scrolled): only then does a new item pull them down. Opens at the newest.
+  const atBottom = useRef(true);
   const items = useMemo(() => threadItems(messages, events), [messages, events]);
   const n = items.length;
-  useEffect(() => {
-    end.current?.scrollIntoView({ block: "end" });
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (el && atBottom.current) el.scrollTop = el.scrollHeight;
   }, [n]);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const onScroll = () => void (atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight <= STICK_PX);
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => el.removeEventListener("scroll", onScroll);
+  }, [n > 0]);
   if (n === 0) return <p className="p-4 text-sm text-muted">No messages for this ticket yet.</p>;
   return (
-    <Scroll className={className ?? "h-[60vh] min-h-72"}>
+    <Scroll viewport={box} className={className ?? "h-[60vh] min-h-72"}>
       <ol className="space-y-3 p-3" aria-label="Conversation">
         {items.map((x, i) =>
           x.kind === "event" ? (
@@ -210,7 +223,6 @@ export function Chat({ messages, events, answer, answerOn, className, ticket, ty
             <Bubble key={x.m.id} m={x.m} open={open.has(x.m.id)} answer={answerOn === undefined || answerOn === x.m.id ? answer : undefined} note={noteOf(x.m, ids)} ticket={ticket} types={schemas} reviews={reviews} all={messages} />
           ),
         )}
-        <li ref={end} aria-hidden />
       </ol>
     </Scroll>
   );
