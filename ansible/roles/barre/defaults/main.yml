@@ -22,3 +22,20 @@ barre_viewer_group: webapp
 # in /var/lib/barre/record (about 2 MB a day on a host running agents now).
 # Older files are deleted at start and once a day. The dashboard reads 30.
 barre_record_days: 90
+
+# The private services a VM may reach through barre, by a reserved name
+# (<name>.endpoint.internal), for the requests listed and no others
+# (docs/design/barre.md, "Endpoints"). Written to /etc/barre/endpoints.toml on
+# every pool host, since a VM on any host may need one; barre re-reads it
+# without a restart. Each: name, url (http:// or https://, host and port),
+# allow (a list of "METHOD /path", a path may end in *), max_request_kib,
+# and optionally ca (a PEM file on the host, for an https url with a private
+# authority). The addresses are the owner's: set this in the inventory, never
+# in this repository.
+#
+#   barre_endpoints:
+#     - name: local-llm
+#       url: http://llm.example:8080
+#       allow: ["POST /v1/chat/completions", "GET /v1/models"]
+#       max_request_kib: 1024
+barre_endpoints: []

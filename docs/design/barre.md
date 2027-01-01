@@ -241,6 +241,58 @@ the way out. `/run/agent/github-token` is gone.
   Claude Code all fall back.
 - **A new certificate authority means a new image.** Rotating `ca.key` needs the guest image rebuilt.
 
+## Endpoints
+
+A **private service the host's owner declares**, which a VM may reach through barre: a model server
+on the pool's network, say. barre otherwise refuses a name that resolves to a private address and
+sets a credential only for a public name on 443 ([above](#what-barre-does-with-those-connections)).
+An endpoint is the one exception, and only through its declaration.
+
+```toml
+# /etc/barre/endpoints.toml, written by Ansible from the owner's inventory (`barre_endpoints`)
+[endpoints.local-llm]
+url = "http://llm.example:8080"                 # http:// or https://, host and port, no path
+allow = ["POST /v1/chat/completions", "GET /v1/models", "GET /v1/files/*"]
+max_request_kib = 1024
+# ca = "/etc/barre/local-llm-ca.pem"            # an https url with a private authority
+```
+
+- **The file.** barre reads it at start and every half second after, as it does policies. A file
+  it can't use (bad TOML, an unknown field, a bad url or allow entry, an unreadable `ca`) is logged
+  once (`event: endpoints`, `decision: ignore`, with the reason) and the last good one stays.
+  Without the file, nothing is declared. Ansible writes it on every pool host, empty unless the
+  inventory sets `barre_endpoints`.
+- **The name.** A VM reaches endpoint `local-llm` as `local-llm.endpoint.internal`, port 443.
+  barre answers that name's DNS itself, like any other, and never looks it up: the address it
+  connects to is the declaration's. A policy names it like a credentialed name,
+  `local-llm.endpoint.internal@local-llm`. The credential is required, the name is exact (no
+  `*.endpoint.internal`, no other port), and `barre allow` refuses a rule for an endpoint the file
+  doesn't declare. If the declaration is later removed, the name answers NXDOMAIN and connections
+  are refused.
+- **Each request**, after the TLS termination and the SNI and `Host` checks of a credentialed name:
+  1. Method and path must match an `allow` entry: `METHOD /path`, exact, or a path ending in `*`
+     for a prefix (nothing else is a wildcard). The query string is ignored. A path with `.` or `..`
+     segments, a backslash, or an encoded dot or slash (`%2e`, `%2f`, `%5c`) is refused, so a
+     prefix can't be walked out of. Otherwise **403** with the reason, logged as a refusal
+     (`decision: refuse`, with `endpoint`, `method`, `path`, `status`, `reason`).
+  2. The body may not exceed `max_request_kib`: **413** from the `Content-Length`, or when a body
+     without one (chunked) runs over, at the point it does.
+  3. The credential's header is set, the client's own of that name removed, as for any credential.
+  4. `Host` is rewritten to the url's authority, and the request forwarded and the response
+     streamed back as it comes.
+- **Upstream.** The url's host is resolved at connection, and no rule about private addresses
+  applies to it, because a VM can't choose it. `http://` is accepted: the declaration is the
+  owner's, and the traffic stays on the pool's network. `https://` is verified against `ca` if
+  given (only that authority), and against the public authorities if not.
+- **A changed declaration applies at once**, to connections already open too: each request looks
+  the endpoint up again. A connection made for a url or `ca` that has since changed refuses its
+  next request (502, "connect again"); a removed endpoint refuses it (403).
+- **`barre endpoints`** lists the declared names, one a line, with nothing else, so regisseur can
+  learn them later.
+- **Known limits:** HTTP/1.1 only, like other credentialed names. No upstream URL path prefix. IPv4
+  only. The allow list bounds what a VM can ask, not what the allowed paths do: a model server's
+  `POST /v1/chat/completions` is whatever that server makes of it.
+
 ## The viewer socket
 
 For a viewer of the log, the web app first ([web-app.md](web-app.md)), `barre serve --viewer

@@ -77,6 +77,16 @@
     creates: /etc/barre/ca.key
   notify: Restart barre
 
+# Read by barre on change, so no restart: a file it can't use is logged and
+# the last good one kept. Empty unless the inventory declares endpoints.
+- name: Declare barre's endpoints
+  ansible.builtin.template:
+    src: endpoints.toml.j2
+    dest: /etc/barre/endpoints.toml
+    owner: root
+    group: barre
+    mode: "0640"
+
 - name: Install the barre service
   ansible.builtin.template:
     src: barre.service.j2

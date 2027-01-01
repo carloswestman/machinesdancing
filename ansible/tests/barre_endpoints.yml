@@ -1,0 +1,76 @@
+# The barre role's endpoints.toml, rendered empty and with one endpoint (then
+# two, one with a CA), and read back as TOML. Run by scripts/test-ansible.
+- name: Render barre's endpoints
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    tmpl: "{{ playbook_dir }}/../roles/barre/templates/endpoints.toml.j2"
+    check: |
+      import sys, tomllib
+      print(tomllib.load(open(sys.argv[1], "rb")))
+  tasks:
+    - name: Read the default from the role
+      ansible.builtin.set_fact:
+        default_endpoints: "{{ (lookup('file', playbook_dir ~ '/../roles/barre/defaults/main.yml') | from_yaml).barre_endpoints }}"
+
+    - name: It is empty by default
+      ansible.builtin.assert:
+        that: default_endpoints == []
+
+    - name: Render it empty
+      vars:
+        barre_endpoints: "{{ default_endpoints }}"
+      ansible.builtin.template:
+        src: "{{ tmpl }}"
+        dest: /tmp/barre-endpoints-test-empty.toml
+        mode: "0600"
+      changed_when: false
+
+    - name: Render it with one endpoint
+      vars:
+        barre_endpoints:
+          - name: example
+            url: http://llm.example:8080
+            allow: ["POST /v1/chat/completions", "GET /v1/models"]
+            max_request_kib: 1024
+      ansible.builtin.template:
+        src: "{{ tmpl }}"
+        dest: /tmp/barre-endpoints-test-one.toml
+        mode: "0600"
+      changed_when: false
+
+    - name: Render it with two, one with a CA
+      vars:
+        barre_endpoints:
+          - name: example
+            url: http://llm.example:8080
+            allow: ["POST /v1/chat/completions"]
+            max_request_kib: 1024
+          - name: other
+            url: https://other.example:8443
+            allow: ["GET /v1/models", "GET /v1/files/*"]
+            max_request_kib: 64
+            ca: /etc/barre/other-ca.pem
+      ansible.builtin.template:
+        src: "{{ tmpl }}"
+        dest: /tmp/barre-endpoints-test-two.toml
+        mode: "0600"
+      changed_when: false
+
+    - name: Read them back as TOML
+      ansible.builtin.command:
+        argv: [python3, -I, -c, "{{ check }}", "/tmp/barre-endpoints-test-{{ item }}.toml"]
+      loop: [empty, one, two]
+      loop_control: { label: "{{ item }}" }
+      register: parsed
+      changed_when: false
+
+    - name: They say what was declared
+      ansible.builtin.assert:
+        that:
+          - "parsed.results[0].stdout | trim == '{}'"
+          - "'example' in parsed.results[1].stdout and 'POST /v1/chat/completions' in parsed.results[1].stdout"
+          - "\"'ca':\" not in parsed.results[1].stdout"
+          - "\"'max_request_kib': 1024\" in parsed.results[1].stdout"
+          - "'/etc/barre/other-ca.pem' in parsed.results[2].stdout and 'GET /v1/files/*' in parsed.results[2].stdout"
