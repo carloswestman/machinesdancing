@@ -67,8 +67,14 @@ export function render(which: "tickets" | "down" | "chat" | "answerable" | "stop
       const r = latestReview(messages, ticket);
       return r ? renderToString(<ProposedReview review={r} />) : "";
     }
-    case "agents":
-      return renderToString(<TicketAgents ticket={data as Ticket} />);
+    case "agents": {
+      const { now, ...ticket } = data as Ticket & { now?: number };
+      return renderToString(
+        <WatchedNow.Provider value={now}>
+          <TicketAgents ticket={ticket as Ticket} />
+        </WatchedNow.Provider>,
+      );
+    }
     case "ticketspage":
       return renderToString(<TicketsPage state={{ data: data as TicketList, loading: false }} />);
     case "slots":

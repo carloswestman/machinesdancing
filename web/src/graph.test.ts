@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import { generateDay } from "../scripts/generate-day.ts";
 import { barreReason, collapseLookups, type Agent } from "./model.ts";
 import { GraphStore, edgeParts, isBarreRefusal, hit, hubRect, nodeId, walk, edgeId, type Selection } from "./graph.ts";
 import type { ReplayLine } from "./replay.ts";
 import { parseReplay } from "./replay.ts";
 import { parse } from "./route.ts";
+
+// The fixtures are dated 15 Jan 2026: the wall clock is pinned to the day after, so "now" is the same in any year.
+mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 0, 16) });
 
 const line = (source: ReplayLine["source"], id: string, event: Record<string, unknown>): ReplayLine => ({ source, id, event });
 const T = (min: number) => new Date(Date.UTC(2026, 0, 15, 12, min)).toISOString();

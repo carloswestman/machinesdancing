@@ -223,6 +223,7 @@ test("the timeline tells moments by one rule: min ago, clock, day and time; a da
 test("the timeline words blocks, failed checks and errors, links only https, and can't be widened", () => {
   const long = "x".repeat(300);
   const html = render("timeline", {
+    now: Date.UTC(2026, 11, 1, 12),
     pullRequest: "https://github.com/o/r/pull/3",
     events: [
       { id: "1", at: "2026-11-29T19:56:20Z", event: "ticket.state", from: "ready", to: "in-flight" },
@@ -398,7 +399,7 @@ const flat = (html: string) => html.replace(/<!-- -->/g, "");
 const parkedWorker = { role: "worker", vm: "vm1", status: "parked", parked_since: "2026-12-17T17:42:10Z", parked_reason: "review", turns: 1, tokens: 5, in_turn: false };
 
 test("a parked agent: the Agents section says since when and why, in the system's words", () => {
-  const html = flat(render("agents", { ticket: "t", state: "in-flight", agents: [parkedWorker, { role: "worker", vm: "vm2", status: "active", turns: 1, tokens: 5, in_turn: true }] }));
+  const html = flat(render("agents", { ticket: "t", state: "in-flight", agents: [parkedWorker, { role: "worker", vm: "vm2", status: "active", turns: 1, tokens: 5, in_turn: true }], now: Date.UTC(2026, 11, 18, 12) }));
   assert.match(html, /parked since .*Dec 17, 17:42.* · review/);
   assert.match(html, /in a turn/);
 });
