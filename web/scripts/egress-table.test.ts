@@ -40,10 +40,13 @@ async function headerMatchesTable(page: Page) {
   assert.deepEqual([Number(head[1]), Number(head[2])], sums, "the header is the table's sums");
 }
 
+// A fixed now for the lines and for the page, so the fixture's dates (2026) read the same in any year.
+const NOW = Date.UTC(2026, 11, 2, 12);
+
 test("the egress panel: endpoints, their order, a row opened", { skip: process.env.CHROMIUM ? false : "CHROMIUM is not set", timeout: 180_000 }, async () => {
   const dist = mkdtempSync(join(tmpdir(), "egress-table-"));
   execFileSync(join(web, "node_modules/.bin/vite"), ["build", "--outDir", dist, "--emptyOutDir"], { cwd: web, stdio: "pipe" });
-  const lines = madeUpLines(Date.now());
+  const lines = madeUpLines(NOW);
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://x");
     // The page's routes are its instance's (`/api/i/main/…`); the fixture's and these are without it.
@@ -54,7 +57,7 @@ test("the egress panel: endpoints, their order, a row opened", { skip: process.e
       res.write(": open\n\n");
       // One line of barre's once the agents are known, so that this one has an egress to pick.
       setTimeout(() => {
-        const l = streamLine(Date.now());
+        const l = streamLine(NOW);
         if (!res.destroyed) res.write(`id: r=;m=;b=stream-1\nevent: barre\ndata: ${JSON.stringify({ source: "barre", id: "stream-1", event: l })}\n\n`);
       }, 1500);
       return;
@@ -75,6 +78,7 @@ test("the egress panel: endpoints, their order, a row opened", { skip: process.e
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, args: JSON.parse(process.env.CHROMIUM_ARGS ?? "[]"), headless: true });
   try {
     const page: Page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    await page.clock.setFixedTime(NOW);
     await page.goto(base + "/", { waitUntil: "domcontentloaded" });
     const keys = () => page.locator('table[aria-label="Endpoints"] tbody > tr:not(:has(td[colspan])) button[aria-expanded]').evaluateAll((bs) => bs.map((b) => b.querySelector(".font-mono")!.textContent));
     const until = async (what: string, ok: () => Promise<boolean>) => {
@@ -177,6 +181,7 @@ test("the egress panel: endpoints, their order, a row opened", { skip: process.e
 
     // On a phone: the same, the sparkline under the name at the width of its cell, names broken at dots only.
     const phone = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    await phone.clock.setFixedTime(NOW);
     await phone.goto(base + "/", { waitUntil: "domcontentloaded" });
     await new Promise((r) => setTimeout(r, 2500));
     await phone.getByRole("button", { name: /^egress/ }).first().click();
