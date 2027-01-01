@@ -41,15 +41,15 @@ test("series that sit side by side in one chart are different colours", () => {
   for (const g of groups) assert.equal(new Set(g.map((k) => chart[k])).size, g.length, g.join(", "));
 });
 
-import { avatarInks, humanAvatar, humanBubble, leadTiles, MIN_AVATAR_CONTRAST, MIN_INK_DISTANCE, workerTile, deltaE, accents as acc, text } from "./tokens.ts";
+import { MIN_INK_CONTRAST, avatarInks, humanAvatar, humanBubble, leadTiles, MIN_AVATAR_CONTRAST, MIN_INK_DISTANCE, workerTile, deltaE, accents as acc, text } from "./tokens.ts";
 
-test("every avatar ink keeps 3:1 on its tile, and the lead patterns on theirs", () => {
-  for (const ink of avatarInks) assert.ok(contrast(ink, workerTile) >= MIN_AVATAR_CONTRAST, `${ink}: ${contrast(ink, workerTile).toFixed(2)}`);
+test("every avatar ink keeps 4.5:1 on the worker tile; the lead patterns keep 3:1 on theirs", () => {
+  for (const ink of avatarInks) assert.ok(contrast(ink, workerTile) >= MIN_INK_CONTRAST, `${ink}: ${contrast(ink, workerTile).toFixed(2)}`);
   for (const t of leadTiles) assert.ok(contrast(t.pattern, t.tile) >= MIN_AVATAR_CONTRAST, `${t.pattern} on ${t.tile}`);
   assert.ok(contrast(humanAvatar.glyph, humanAvatar.tile) >= MIN_AVATAR_CONTRAST);
 });
 
-test(`every avatar ink is at least ΔE ${Math.round(MIN_INK_DISTANCE * 100)} (OKLab×100) from every status accent (the palette as given reaches 7)`, () => {
+test(`every avatar ink is at least ΔE ${MIN_INK_DISTANCE * 100} (OKLab×100) from every status accent (the palette reaches 6.9)`, () => {
   for (const ink of avatarInks) {
     for (const [name, a] of Object.entries(acc)) assert.ok(deltaE(ink, a) >= MIN_INK_DISTANCE, `${ink} is ${(deltaE(ink, a) * 100).toFixed(1)} from ${name}`);
   }

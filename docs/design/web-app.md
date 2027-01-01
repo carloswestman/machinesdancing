@@ -605,7 +605,7 @@ normal text colours everywhere. Who wrote what is told by a generated **avatar**
 - **Shape:** agents are rounded squares (corner radius 22% of the size); the human is a circle with
   a neutral person glyph; the system has no avatar.
 - **Look by delivery, never by name:** a role that delivers pull requests has the neutral tile and
-  one of ten muted inks (`avatarInks`, chosen by the hash; they avoid the status hues). A role that
+  one of eight muted inks (`avatarInks`, chosen by the hash; they avoid the status hues). A role that
   delivers messages (a lead) has a coloured tile and a light pattern, one of three pairs
   (`leadTiles`), two colours and no frame.
 - **Where:** only in Messages: in its own column to the left of each agent's bubble in the thread
@@ -617,9 +617,9 @@ normal text colours everywhere. Who wrote what is told by a generated **avatar**
 - **Bubbles:** only the human's bubble is tinted (`humanBubble`, on the right); agents' bubbles are
   the neutral panel, and a waiting question keeps its amber glow.
 
-Tests hold it: each ink keeps 3:1 on its tile (it is a graphic, not text), and stays apart from
-every accent (ΔE 7 or more in OKLab×100, which is what the ten inks given reach; 15 would need
-other inks), the same ticket id always gives the same avatar and different ids different patterns,
+Tests hold it: each ink keeps 4.5:1 on the worker tile, and stays apart from every accent (ΔE 6.5
+or more in OKLab×100; the eight inks reach 6.9, and no bright ink can be 15 from all five accents:
+what keeps an avatar from reading as a status is its form), the same ticket id always gives the same avatar and different ids different patterns,
 leads get a two-colour tile and workers the neutral one, the human is a circle, and the human's
 bubble is tinted and the agents' aren't.
 

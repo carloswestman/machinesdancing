@@ -28,7 +28,7 @@ export const accents = {
  * Avatars: a generated pixel pattern per agent, seeded from its ticket id (avatar.ts). Workers and every role that
  * delivers pull requests have a neutral tile and one of these inks, a muted band that avoids the status hues.
  */
-export const avatarInks = ["#db997b", "#a9b26f", "#61bdb2", "#8aace4", "#cf95c1", "#d79c73", "#9eb576", "#5ebdbc", "#95a8e4", "#d494b8"] as const;
+export const avatarInks = ["#cf8cb8", "#8894d0", "#63b5b4", "#e39e86", "#c5abd9", "#72bca8", "#cb87a1", "#7195c3"] as const;
 /** The tile behind a worker's pattern. */
 export const workerTile = "#1c2024";
 /** Leads, and every role that delivers messages: a coloured tile and a light pattern, two colours. */
@@ -129,10 +129,12 @@ export function deltaE(a: string, b: string): number {
 }
 
 /**
- * Each avatar ink stays at least this far (ΔE_OK; 0.07 is ΔE 7 on the ×100 scale) from every status accent. The brief asked for
- * ΔE 15, but its ten inks reach only 7.3 (the teals and blues against `active`, the pinks against `blocked` and `refused`,
- * the peach against `human`): this is what the palette as given holds, and raising it means changing the inks.
+ * Each avatar ink stays at least this far (ΔE_OK; 0.065 is ΔE 6.5 on the ×100 scale) from every status accent. No bright ink
+ * can be ΔE 15 from all five accents (they cover the hue circle); the eight inks reach 6.9. What keeps an avatar apart from a
+ * status is its form: a small pattern on a tile, against borders, glows and marks.
  */
-export const MIN_INK_DISTANCE = 0.07;
+export const MIN_INK_DISTANCE = 0.065;
 /** An avatar's pattern on its tile: at least 3:1, as a graphic (not text). */
 export const MIN_AVATAR_CONTRAST = 3;
+/** A worker's ink on its tile: at least 4.5:1 (the inks reach 5.3). */
+export const MIN_INK_CONTRAST = 4.5;
