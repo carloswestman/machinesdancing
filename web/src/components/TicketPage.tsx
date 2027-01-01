@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useTicket } from "../hooks.ts";
 import { isDraft, proposedBy, scheduleOf, taskUrl, type Ticket, type TicketList } from "../model.ts";
 import { queuePlace } from "../board.ts";
 import { Markdown } from "../markdown.tsx";
@@ -29,13 +30,17 @@ function AppLink({ to, children, className }: { to: string; children: React.Reac
  * Tickets tab. Title, facts, the actions, the text. Edit turns the page into the form, in place; `?edit`
  * opens it editing. No timeline, agents or messages: it has none yet.
  */
-export function TicketPage({ ticket, list, loading }: { ticket?: Ticket; list?: TicketList; loading?: boolean }) {
-  const [editing, setEditing] = useState(() => (typeof location !== "undefined" && new URLSearchParams(location.search).has("edit")) || (!!ticket && keptFields(ticket.ticket) !== undefined));
+export function TicketPage({ ticket, list, loading, read }: { ticket?: Ticket; list?: TicketList; loading?: boolean; /** Opened from a conversation (`?read`): read-only, with the text the full ticket has, and back goes to the conversation. */ read?: { text?: string } }) {
+  const [editing, setEditing] = useState(() => !read && (typeof location !== "undefined" && new URLSearchParams(location.search).has("edit")) || (!!ticket && keptFields(ticket.ticket) !== undefined));
   const stopEditing = () => {
     setEditing(false);
     if (location.search) replace(location.pathname);
   };
-  const back = (
+  const back = read && ticket ? (
+    <AppLink to={`/messages/${encodeURIComponent(ticket.ticket)}`} className="text-sm">
+      ← back to the conversation
+    </AppLink>
+  ) : (
     <AppLink to="/tickets" className="text-sm">
       ← Tickets
     </AppLink>
@@ -52,7 +57,7 @@ export function TicketPage({ ticket, list, loading }: { ticket?: Ticket; list?: 
   const by = proposedBy(ticket);
   const file = taskUrl(list?.work ?? ticket.work, ticket.ticket);
   const place = ticket.state === "queued" ? queuePlace(ticket.ticket, list?.queue) : undefined;
-  if (editing && draft) {
+  if (editing && draft && !read) {
     return (
       <section aria-label="Ticket" className="max-w-prose space-y-3">
         {back}
@@ -93,14 +98,14 @@ export function TicketPage({ ticket, list, loading }: { ticket?: Ticket; list?: 
           {ticket.state === "queued" && <WaitReason t={ticket} cap={list?.slots?.max} />}
         </p>
       </header>
-      {draft ? (
+      {read ? null : draft ? (
         <DraftActions ticket={ticket.ticket} edit={() => setEditing(true)} discarded={() => go("/tickets")} />
       ) : ticket.state === "queued" ? (
         <StopButton ticket={ticket.ticket} stop={async () => void (await write.stop(ticket.ticket))} />
       ) : null}
-      {ticket.text !== undefined ? (
+      {(ticket.text ?? read?.text) !== undefined ? (
         <div aria-label="The ticket's text">
-          <Markdown text={ticket.text} />
+          <Markdown text={(ticket.text ?? read?.text)!} />
         </div>
       ) : (
         // regisseur sends the text of a draft only: for the others, the file in the work repo has it.
@@ -116,4 +121,10 @@ export function TicketPage({ ticket, list, loading }: { ticket?: Ticket; list?: 
       )}
     </section>
   );
+}
+
+/** A ticket read full-window from its conversation, in any state: the page's document, with the text `show` sends for every ticket. */
+export function ReadTicket({ ticket, list, loading, tick }: { ticket?: Ticket; list?: TicketList; loading?: boolean; tick: number }) {
+  const one = useTicket(ticket?.ticket ?? "", tick);
+  return <TicketPage ticket={ticket} list={list} loading={loading} read={{ text: one.data?.ticket.text }} />;
 }

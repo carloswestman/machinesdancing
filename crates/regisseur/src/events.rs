@@ -112,6 +112,23 @@ impl Record {
             .map(|e| e["review"].as_str().unwrap_or("on GitHub").to_string()))
     }
 
+    /// Whether the human dismissed this proposal (`ask.dismissed`), which a restart keeps.
+    pub fn dismissed(&self, message: &str) -> io::Result<bool> {
+        Ok(self
+            .read_after(None, usize::MAX)?
+            .iter()
+            .any(|e| e["event"] == "ask.dismissed" && e["message"].as_str() == Some(message)))
+    }
+
+    /// The ticket the record's `message` event for mime message `id` names, if it has one.
+    pub fn ticket_of_message(&self, id: &str) -> io::Result<Option<String>> {
+        Ok(self
+            .read_after(None, usize::MAX)?
+            .iter()
+            .find(|e| e["event"] == "message" && e["message"].as_str() == Some(id))
+            .and_then(|e| e["ticket"].as_str().map(String::from)))
+    }
+
     /// What the record says of each ticket: when it last finished (done or
     /// cancelled), and the turns and tokens its agents spent. Reads it all.
     pub fn spent(&self) -> io::Result<BTreeMap<String, Spent>> {

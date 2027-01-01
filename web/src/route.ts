@@ -78,10 +78,12 @@ export function switchPath(from: Route, name: string): string {
  * Where a page that isn't the one goes. The Lead tab's address is the console's. A ticket's page follows its
  * life (`pageFor`): `/tickets/<id>` of one that started is its conversation, `/messages/<id>` of one that hasn't
  * is its document. With the tickets unknown (not yet loaded) a ticket's address stays; one nobody has goes to
- * the conversation, which says there is no such ticket.
+ * the conversation, which says there is no such ticket. `read` (`/tickets/<id>?read`) keeps a ticket that started on its document.
  */
-export function redirectOf(r: Route, tickets?: Ticket[], rooms?: Room[]): string | undefined {
+export function redirectOf(r: Route, tickets?: Ticket[], rooms?: Room[], read = false): string | undefined {
   if (r.page === "lead") return "/messages";
+  // `?read` opens any ticket as a document, from its conversation.
+  if (r.page === "ticket" && read) return undefined;
   if (r.page !== "ticket" && !(r.page === "messages" && r.conversation !== undefined)) return undefined;
   if (!tickets) return undefined;
   const id = r.page === "ticket" ? r.id : r.conversation!;
