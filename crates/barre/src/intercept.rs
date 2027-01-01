@@ -258,10 +258,10 @@ async fn forward(
     let mut up = upstream.lock().await;
     // An upstream that closed while idle is replaced before anything of
     // this request is sent. One that fails after is not retried.
-    if let Err(e) = up.sender.ready().await {
-        if let Err(resp) = replace_upstream(c, &mut up, e.to_string(), &mut line).await {
-            return *resp;
-        }
+    if let Err(e) = up.sender.ready().await
+        && let Err(resp) = replace_upstream(c, &mut up, e.to_string(), &mut line).await
+    {
+        return *resp;
     }
     // `ready()` can succeed just before the upstream's close lands. A
     // request handed back unsent is sent once on a new connection; one that
