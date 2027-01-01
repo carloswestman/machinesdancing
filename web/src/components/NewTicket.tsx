@@ -1,11 +1,11 @@
 import * as Tabs from "@radix-ui/react-tabs";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { ApiError, type Ticket } from "../model.ts";
 import { Markdown } from "../markdown.tsx";
 import { asksWhere, body, isClean, problems, render, reposFor, roleChoices, suggestId, type Choices, type Fields } from "../ticketForm.ts";
 import * as write from "../write.ts";
 import { WriteError } from "./Actions.tsx";
-import { cn } from "./ui.tsx";
+import { GrowingText, cn } from "./ui.tsx";
 import { clearDraft, formKey, getDraft, setDraft } from "../drafts.ts";
 
 const EMPTY: Fields = { id: "", title: "", text: "", repo: "", role: "" };
@@ -35,23 +35,6 @@ function Field({ id, label, error, children }: { id: string; label: string; erro
       )}
     </div>
   );
-}
-
-/** A textarea that is as tall as its text, so the page scrolls and the box doesn't. */
-function GrowingText(props: React.TextareaHTMLAttributes<HTMLTextAreaElement>) {
-  const ref = useRef<HTMLTextAreaElement>(null);
-  const fit = () => {
-    const el = ref.current;
-    if (!el) return;
-    el.style.height = "auto";
-    if (el.scrollHeight) el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`; // the border is outside scrollHeight
-  };
-  useLayoutEffect(() => {
-    fit();
-    window.addEventListener("resize", fit);
-    return () => window.removeEventListener("resize", fit);
-  });
-  return <textarea ref={ref} {...props} />;
 }
 
 const TAB = cn("border-b-2 border-transparent px-3 py-1.5 text-sm text-muted", "data-[state=active]:border-active data-[state=active]:text-fg");

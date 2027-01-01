@@ -2,7 +2,8 @@ import { useId, useState } from "react";
 import { type Message, type Ticket, type TicketList } from "../model.ts";
 import { FEW_DRAFTS, startBody } from "../lead.ts";
 import { ApiError } from "../model.ts";
-import { WriteError, useDraft } from "./Actions.tsx";
+import { useDraft } from "./Actions.tsx";
+import { Composer } from "./Composer.tsx";
 import { go, pageHref } from "../route.ts";
 import { latestReview } from "../review.ts";
 import { VerdictChip } from "./Review.tsx";
@@ -34,37 +35,24 @@ export function LeadStart({ choices, start, starting, role }: { choices: Choices
   };
   if (starting) return <p role="status" className="panel p-4 text-muted">Starting {role ? `the ${role}` : "the lead"}…</p>;
   return (
-    <form
-      className="panel max-w-2xl space-y-2 p-4"
-      aria-label={role ? `Start the ${role}` : "Start a lead"}
-      onSubmit={(e) => {
-        e.preventDefault();
-        void submit();
-      }}
-    >
-      <label className="block text-lg font-semibold" htmlFor={id}>
-        {role ? `${role}: what do you want to work on?` : "What do you want to work on?"}
-      </label>
-      <textarea
+    <div className="panel max-w-2xl space-y-2 p-4">
+      <Composer
         id={id}
-        className="w-full rounded-md border border-line bg-raised p-2 text-sm text-fg"
-        rows={5}
+        className="!mt-0"
+        label={role ? `${role}: what do you want to work on?` : "What do you want to work on?"}
+        placeholder="What do you want to work on?"
         value={text}
-        disabled={busy}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-            e.preventDefault();
-            void submit();
-          }
-        }}
+        onChange={setText}
+        onSend={() => void submit()}
+        action="Start"
+        busyAction="Starting…"
+        busy={busy}
+        canSend={!!body}
+        error={error}
+        formLabel={role ? `Start the ${role}` : "Start a lead"}
       />
       {noRole && <p className="text-sm text-muted">This instance has no role that delivers messages, so there is no lead to start.</p>}
-      {error && <WriteError error={error} />}
-      <button type="submit" className="btn" disabled={!body || busy}>
-        {busy ? "Starting…" : "Start"}
-      </button>
-    </form>
+    </div>
   );
 }
 

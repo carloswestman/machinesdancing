@@ -375,9 +375,10 @@ its name, so nothing of one is on the screen when the other is.
    (until regisseur's `waiting_for_human` says it, the app sets it from `/api/rooms`' `waiting`).
    The graph's side panel is the same conversation. A ticket without a room is unchanged.
    Under the chat, for a ticket with an agent that isn't finished, the **Ask box** (L2,
-   [lead.md](lead.md#part-2-saying-something-to-an-agent)): a textarea and Send (Ctrl/⌘+Enter),
-   beside it what a note costs (a turn of the budget, read when the current turn ends; "it wakes
-   the agent" when the ticket is in review). A refusal is shown as the answer box's are and the
+   [lead.md](lead.md#part-2-saying-something-to-an-agent)): the one **composer** every message box
+   shares (the answer box, this one, and New conversation): a line that grows with the text (to about 8
+   lines), a small button on it, a placeholder in place of a label; Enter sends, Shift+Enter is a new
+   line, and on a touch device the button sends. A refusal is shown as the answer box's are and the
    text stays. The same box is under the Conversation in the graph's side panel. In the chat a
    `note` is the human's bubble, and a `reply` the agent's with a link, "↩ to your note", to the
    note it names.

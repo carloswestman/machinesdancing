@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { ApiError, askable, formatWait, isFinished, safeUrl, type Ask, type Ticket, type Waiting } from "../model.ts";
 import { Badge, Notice, cn } from "./ui.tsx";
 import { go, pageHref } from "../route.ts";
+import { Composer } from "./Composer.tsx";
 import { clearDraft, getDraft, noteKey, setDraft } from "../drafts.ts";
 
 /** `useState` for a text that is kept under `key` until it is sent (see drafts.ts). */
@@ -57,60 +58,20 @@ export function AnswerBox({ send, draftKey }: { send: (text: string) => Promise<
       setBusy(false);
     }
   };
-  return (
-    <form
-      className="mt-2 space-y-2"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void submit();
-      }}
-    >
-      <label className="block text-xs text-muted" htmlFor="answer-box">
-        Your answer, sent to the agent as the human
-      </label>
-      <textarea
-        id="answer-box"
-        className="w-full rounded-md border border-line bg-raised p-2 text-sm text-fg"
-        rows={3}
-        maxLength={3000}
-        value={text}
-        disabled={busy}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-            e.preventDefault();
-            void submit();
-          }
-        }}
-      />
-      {error && <WriteError error={error} />}
-      <button type="submit" className="btn" disabled={empty || busy}>
-        {busy ? "Sending…" : "Answer"}
-      </button>
-    </form>
-  );
+  return <Composer id="answer-box" label="Your answer, sent to the agent as the human" placeholder="Answer the worker…" value={text} onChange={setText} onSend={() => void submit()} action="Answer" busyAction="Sending…" busy={busy} canSend={!empty} error={error} maxLength={3000} />;
 }
 
 /**
  * The box under the Conversation, to say something to a ticket's agent. `send` resolves when the
  * note is in the record; with several agents, `agents` lists them and the human picks one.
  */
-export function AskBox({ send, agents = [], review = false, label = "Ask or tell the agent", disabled = false, draftKey }: { send: Ask; agents?: string[]; review?: boolean; label?: string; disabled?: boolean; draftKey?: string }) {
+export function AskBox({ send, agents = [], label = "Ask or tell the agent", placeholder = "Message the lead…", disabled = false, draftKey }: { send: Ask; agents?: string[]; label?: string; placeholder?: string; disabled?: boolean; draftKey?: string }) {
   const [text, setText, clearText] = useDraft(draftKey);
   const [to, setTo] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError>();
-  const area = useRef<HTMLTextAreaElement>(null);
-  const refocus = useRef(false);
   const empty = text.trim() === "";
   const target = agents.length > 1 ? (agents.includes(to) ? to : agents[0]) : undefined;
-  // A disabled textarea loses focus: it comes back once the note is sent.
-  useEffect(() => {
-    if (!busy && refocus.current) {
-      refocus.current = false;
-      area.current?.focus();
-    }
-  }, [busy]);
   const submit = async () => {
     if (empty || busy) return;
     setBusy(true);
@@ -118,56 +79,21 @@ export function AskBox({ send, agents = [], review = false, label = "Ask or tell
     try {
       await send(text, target);
       clearText();
-      refocus.current = true;
     } catch (e) {
       setError(toError(e));
     } finally {
       setBusy(false);
     }
   };
-  return (
-    <form
-      className="mt-2 space-y-2"
-      aria-label="Ask the agent"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void submit();
-      }}
-    >
-      <label className="block text-sm font-semibold" htmlFor="ask-box">
-        {label}
-      </label>
-      {target !== undefined && (
-        <select aria-label="To which agent" className="rounded-md border border-line bg-raised p-1 font-mono text-xs text-fg" value={target} disabled={busy} onChange={(e) => setTo(e.target.value)}>
-          {agents.map((a) => (
-            <option key={a}>{a}</option>
-          ))}
-        </select>
-      )}
-      <textarea
-        id="ask-box"
-        ref={area}
-        className="w-full rounded-md border border-line bg-raised p-2 text-sm text-fg"
-        rows={3}
-        value={text}
-        disabled={busy || disabled}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-            e.preventDefault();
-            void submit();
-          }
-        }}
-      />
-      <p className="text-xs text-muted">
-        A note costs a turn of this ticket's budget. {review ? "It wakes the agent for a turn." : "The agent reads it when its current turn ends."}
-      </p>
-      {error && <WriteError error={error} />}
-      <button type="submit" className="btn" disabled={empty || busy || disabled}>
-        {busy ? "Sending…" : "Send"}
-      </button>
-    </form>
-  );
+  const picker =
+    target !== undefined ? (
+      <select aria-label="To which agent" className="shrink-0 rounded-md border border-line bg-raised px-1 py-1 font-mono text-xs text-fg" value={target} disabled={busy} onChange={(e) => setTo(e.target.value)}>
+        {agents.map((a) => (
+          <option key={a}>{a}</option>
+        ))}
+      </select>
+    ) : undefined;
+  return <Composer id="ask-box" formLabel="Ask the agent" label={label} placeholder={placeholder} value={text} onChange={setText} onSend={() => void submit()} action="Send" busyAction="Sending…" busy={busy} disabled={disabled} canSend={!empty} error={error} leading={picker} />;
 }
 
 /** The Ask box for a ticket, when it has an agent and isn't finished. */
@@ -177,7 +103,7 @@ export function AskUnder({ ticket, ask, room = false }: { ticket?: Ticket; ask?:
   const agents = room ? [] : askable(ticket);
   if (!room && agents.length === 0) return null;
   if (room && (isFinished(ticket) || ticket.error)) return null;
-  return <AskBox send={ask} draftKey={noteKey(ticket.ticket)} agents={agents} review={ticket.state === "review"} />;
+  return <AskBox send={ask} draftKey={noteKey(ticket.ticket)} agents={agents} placeholder={room ? "Message the room…" : "Message the lead…"} />;
 }
 
 /** Stop, behind a confirmation in the page that says what it does. */

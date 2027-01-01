@@ -67,21 +67,53 @@ const type = async (text: string) => {
 };
 const flush = () => m.act(async () => void (await new Promise((r) => setTimeout(r, 0))));
 
-test("the box is there for a ticket with an agent, with what a note costs", () => {
+const key = (init: object) => box().dispatchEvent(new win.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...init }));
+
+test("the box is there for a ticket with an agent: the shared composer, one line, no label or help text", () => {
   const un = m.mount("ask", { ticket: ticket(), ask: async () => {} });
   assert.ok(box());
-  assert.match(document.body.textContent ?? "", /A note costs a turn of this ticket's budget\. The agent reads it when its current turn ends\./);
-  assert.ok(!/wakes the agent/.test(document.body.textContent ?? ""));
+  assert.ok(document.querySelector("form[data-composer]"), "the shared composer");
+  assert.equal(box().rows, 1);
+  assert.equal(box().placeholder, "Message the lead…");
+  assert.equal(document.querySelector("label")!.className, "sr-only");
+  assert.ok(!/A note costs/.test(document.body.textContent ?? ""), "no help line");
   assert.equal(button().textContent, "Send");
   assert.equal(button().disabled, true, "nothing to send");
+  assert.ok(box().parentElement!.contains(button()), "the button is on the box's line");
   un();
 });
 
-test("for an agent waiting for review it says the note wakes it", () => {
-  const un = m.mount("ask", { ticket: ticket({ state: "review" }), ask: async () => {} });
-  const text = document.body.textContent ?? "";
-  assert.match(text, /A note costs a turn of this ticket's budget\. It wakes the agent for a turn\./);
-  assert.ok(!/current turn/.test(text), "no current turn in review");
+test("a room's box says so", () => {
+  const un = m.mount("ask", { ticket: ticket(), ask: async () => {}, room: true });
+  assert.equal(box().placeholder, "Message the room…");
+  un();
+});
+
+test("Enter sends; Shift+Enter does not", async () => {
+  const sent: string[] = [];
+  const un = m.mount("ask", { ticket: ticket(), ask: async (t: string) => void sent.push(t) });
+  await type("hi");
+  await m.act(() => void key({ shiftKey: true }));
+  await flush();
+  assert.deepEqual(sent, [], "Shift+Enter is a new line");
+  await m.act(() => void key({}));
+  await flush();
+  assert.deepEqual(sent, ["hi"]);
+  un();
+});
+
+test("an answer box is the shared composer too, and Enter sends its answer", async () => {
+  const answered: string[] = [];
+  const q = { id: "Q1", from: "worker:vmA", to: "human", type: "question", body: { text: "which?" } };
+  const un = m.mount("chat", { messages: [q], answer: async (_m: unknown, t: string) => void answered.push(t) });
+  assert.ok(document.querySelector("form[data-composer]"));
+  assert.equal(box().placeholder, "Answer the worker…");
+  assert.equal(button().textContent, "Answer");
+  assert.equal(button().disabled, true);
+  await type("the first");
+  await m.act(() => void key({}));
+  await flush();
+  assert.deepEqual(answered, ["the first"]);
   un();
 });
 

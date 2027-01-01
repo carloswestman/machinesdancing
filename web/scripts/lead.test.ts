@@ -73,7 +73,9 @@ const msg = (id: string, from: string, to: string, type: string, body: object) =
 test("with no lead: one box, and Start sends a queued ticket for the lead's role with a lead- id", async () => {
   const sent: Record<string, unknown>[] = [];
   const un = m.mount("start", { choices, start: async (b: Record<string, unknown>) => void sent.push(b) });
-  assert.match(text(), /What do you want to work on\?/);
+  assert.ok(document.querySelector("form[data-composer]"), "the shared composer");
+  assert.equal(box().placeholder, "What do you want to work on?");
+  assert.equal(box().rows, 1);
   assert.equal(buttons("Start")[0].disabled, true, "nothing written");
   await type("Let me zoom the graph\nand stop it jumping");
   await m.act(() => void buttons("Start")[0].click());
@@ -84,6 +86,20 @@ test("with no lead: one box, and Start sends a queued ticket for the lead's role
   assert.equal(sent[0].state, "queued");
   assert.equal(sent[0].title, "Let me zoom the graph");
   assert.equal(sent[0].text, "Let me zoom the graph\nand stop it jumping");
+  un();
+});
+
+test("Enter starts the lead; Shift+Enter does not", async () => {
+  const sent: unknown[] = [];
+  const un = m.mount("start", { choices, start: async (b: unknown) => void sent.push(b) });
+  await type("a plan");
+  const key = (init: object) => box().dispatchEvent(new win.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...init }));
+  await m.act(() => void key({ shiftKey: true }));
+  await flush();
+  assert.equal(sent.length, 0);
+  await m.act(() => void key({}));
+  await flush();
+  assert.equal(sent.length, 1);
   un();
 });
 
