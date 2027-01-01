@@ -79,13 +79,33 @@ pub struct Shared {
 /// Listens on `path`: with `group`, the viewer socket, mode 0660 for that
 /// group; without, the control socket, regisseur's user's only (and root's).
 pub async fn serve(path: &Path, group: Option<u32>, shared: Shared) -> io::Result<()> {
-    let _ = std::fs::remove_file(path);
-    let listener = UnixListener::bind(path)?;
+    // Bound in a private (0700) directory beside `path`, given its group and
+    // mode there, and only then renamed into place: the socket never shows
+    // at `path` with looser permissions than intended, and whoever sees it
+    // there can rely on them. (No umask: that's process-wide.)
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
+    let parent = parent.unwrap_or(Path::new("."));
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::other("no file name"))?;
+    let staging = parent.join(format!(
+        ".{}.{}.tmp",
+        name.to_string_lossy(),
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&staging);
+    std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
+        .create(&staging)?;
+    let staged = staging.join("s");
+    let listener = UnixListener::bind(&staged)?;
     if let Some(g) = group {
-        std::os::unix::fs::chown(path, None, Some(g))?;
+        std::os::unix::fs::chown(&staged, None, Some(g))?;
     }
     let mode = if group.is_some() { 0o660 } else { 0o600 };
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))?;
+    std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(mode))?;
+    let _ = std::fs::remove_file(path);
+    std::fs::rename(&staged, path)?;
+    let _ = std::fs::remove_dir(&staging);
     let viewer = group.is_some();
     loop {
         let (stream, _) = listener.accept().await?;
