@@ -1,3 +1,4 @@
+import { cn } from "./components/ui.tsx";
 // A small Markdown reader for the form's preview: headings, paragraphs, lists, quotes, code, bold,
 // italic, code spans, and links (https only). It builds React elements, never HTML, so nothing written
 // in a ticket runs in the page.
@@ -54,11 +55,11 @@ function heading(level: number, key: number, children: ReactNode) {
   return <H key={key}>{children}</H>;
 }
 
-export function Markdown({ text }: { text: string }) {
+export function Markdown({ text, className }: { text: string; className?: string }) {
   const bs = blocks(text);
   if (bs.length === 0) return <p className="text-sm text-muted">Nothing to preview yet.</p>;
   return (
-    <div className="prose prose-invert [overflow-wrap:anywhere]">
+    <div className={cn("prose prose-invert [overflow-wrap:anywhere]", className)}>
       {bs.map((b, i) => {
         switch (b.kind) {
           case "heading":

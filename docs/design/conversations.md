@@ -35,7 +35,11 @@ the conversation.
   offering only the types the human may post there.
 
 **The facts**, on the right, when the conversation is a ticket's: everything the ticket page shows
-today, kept as it is: the timeline (the latest events, the quickest way to see where a ticket
+today, kept as it is: first the **Ticket** section, the ticket's text as rendered Markdown, folded
+to its first lines with the "show more" control the thread uses (nothing when the ticket has no
+text; it is read from `GET /api/tickets/:id`, so it shows whether or not the `task` message is in
+the loaded record; the `task` message stays in the thread as the record of what the agent was
+sent); then the timeline (the latest events, the quickest way to see where a ticket
 stands), the agents with their budget, the pull request, Stop. A room that belongs to no ticket
 (none exist yet, [rooms.md](rooms.md#open-questions)) has no facts panel; nothing else changes
 for it.

@@ -1,5 +1,5 @@
 import { useId, useMemo, useState } from "react";
-import { useEvents, useEventsOf, useInstance, type Live, type Loaded } from "../hooks.ts";
+import { useEvents, useEventsOf, useInstance, useTicket, type Live, type Loaded } from "../hooks.ts";
 import { isFinished, type Message, type Ticket, type TicketList } from "../model.ts";
 import { asReview, postedOf, type ReviewPosting } from "../review.ts";
 import { conversations, closedCount, membersLine, ticketConversation, type Conversation, type Room } from "../rooms.ts";
@@ -9,7 +9,7 @@ import { AskUnder } from "./Actions.tsx";
 import { Chat } from "./Chat.tsx";
 import { Follow, LeadFollows } from "./Follow.tsx";
 import { LeadDrafts, LeadStart } from "./Lead.tsx";
-import { TicketActions, TicketAgents } from "./TicketFacts.tsx";
+import { TicketActions, TicketAgents, TicketText } from "./TicketFacts.tsx";
 import { WaitReason } from "./Tickets.tsx";
 import { Timeline } from "./Timeline.tsx";
 import { boxFor } from "../thread.ts";
@@ -123,6 +123,8 @@ function useReviewPosting(all: Message[], tickets: Ticket[] | undefined, live: L
 function Pane({ conv, ticket, live, choices, slots, queue, tickets, hosts, cap, rooms }: { rooms?: Room[]; conv: Conversation; ticket?: Ticket; live: Live; choices: TicketList["choices"]; slots?: TicketList["slots"]; queue?: string[]; tickets?: Ticket[]; hosts?: number; cap?: number | null }) {
   const { msgs, all, answer, ask, room } = useConversation(conv.id, ticket, live);
   const timeline = useEvents(conv.id, live.ticks.regisseur);
+  // The list leaves out the text of a ticket that started; the single ticket has it.
+  const one = useTicket(conv.id, live.ticks.regisseur);
   const reviews = useReviewPosting(all, tickets, live);
   const events = Array.isArray(timeline.data?.events) ? timeline.data.events : undefined;
   const lead = ticket && isLeadTicket(ticket, choices);
@@ -183,6 +185,7 @@ function Pane({ conv, ticket, live, choices, slots, queue, tickets, hosts, cap, 
         {ticket && (
           <aside aria-label="Facts" className="min-w-0 space-y-4">
             {ticket.reason && <p className="text-sm text-muted">{ticket.reason}</p>}
+            <TicketText text={one.data?.ticket.text} />
             <section aria-labelledby="timeline-h" className="space-y-2">
               <h3 id="timeline-h" className="text-lg font-semibold">
                 Timeline
