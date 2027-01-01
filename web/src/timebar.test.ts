@@ -91,7 +91,7 @@ test("questions, blocks and refusals are marks; the rest are not", () => {
 test("a seek applies the day up to the moment at once, with nothing travelling, then plays on", async () => {
   const r = rig({ "2026-11-29": [reg("a", "2026-11-29T10:00:00"), mime("b", "2026-11-29T10:00:10"), mime("c", "2026-11-29T10:00:40")] });
   r.clear();
-  r.travel.seek(at("2026-11-29T10:00:20"));
+  r.travel.seek(at("2026-11-29T10:00:20"), true);
   assert.equal(r.state().live, false);
   await r.advance(0);
   assert.deepEqual(r.log, ["live-close", "still:true", "reset:past", "a", "b", "still:false"]);
@@ -137,7 +137,7 @@ test("a drag changes states and nothing plays until it is let go", async () => {
   assert.ok(r.log.includes("reset:past"), "applied once it pauses");
   assert.equal(r.state().playing, false);
   assert.ok(!r.log.includes("still:false"));
-  r.travel.seek(at("2026-11-29T11:59:30"));
+  r.travel.seek(at("2026-11-29T11:59:30"), true);
   await r.advance(0);
   assert.equal(r.state().playing, true);
   assert.equal(r.log.at(-1), "still:false");
@@ -156,7 +156,7 @@ test("a day is fetched once and kept, within a limit", async () => {
 test("a quiet stretch takes the time it takes: two hours at 1×, 12 s at 600×, nothing skipped or said", async () => {
   const lines = [mime("a", "2026-11-29T09:00:00"), mime("b", "2026-11-29T11:00:00")];
   const r = rig({ "2026-11-29": lines });
-  r.travel.seek(at("2026-11-29T09:00:00"));
+  r.travel.seek(at("2026-11-29T09:00:00"), true);
   await r.advance(0);
   r.clear();
   await r.advance(7_199_000);
@@ -195,7 +195,7 @@ test("the playhead is computed from the playback clock, in proportion to time", 
 
 test("the playback clock is in the state while playing, and not when paused", async () => {
   const r = rig({ "2026-11-29": [mime("a", "2026-11-29T09:00:00")] });
-  r.travel.seek(at("2026-11-29T09:00:00"));
+  r.travel.seek(at("2026-11-29T09:00:00"), true);
   await r.advance(1_000);
   assert.deepEqual(r.state().play, { at: at("2026-11-29T09:00:00"), when: 0, speed: 1 });
   r.travel.setSpeed(60);
@@ -206,7 +206,7 @@ test("the playback clock is in the state while playing, and not when paused", as
 
 test("playing across midnight fetches the next day", async () => {
   const r = rig({ "2026-11-28": [mime("a", "2026-11-28T23:59:50")], "2026-11-29": [mime("b", "2026-11-29T00:00:10")] });
-  r.travel.seek(at("2026-11-28T23:59:40"));
+  r.travel.seek(at("2026-11-28T23:59:40"), true);
   await r.advance(0);
   assert.deepEqual(r.fetched, ["2026-11-28"]);
   r.clear();
@@ -218,7 +218,7 @@ test("playing across midnight fetches the next day", async () => {
 
 test("when playback catches up with now, it goes live by itself; Go live does too", async () => {
   const r = rig({ "2026-11-29": [mime("a", "2026-11-29T11:59:00")] });
-  r.travel.seek(T0 - 30_000);
+  r.travel.seek(T0 - 30_000, true);
   await r.advance(0);
   assert.equal(r.state().live, false);
   r.clear();
@@ -237,7 +237,7 @@ test("when playback catches up with now, it goes live by itself; Go live does to
 
 test("pausing stops the lines; a day that can't be loaded is said and the page stays", async () => {
   const r = rig({ "2026-11-29": [mime("a", "2026-11-29T09:00:00"), mime("b", "2026-11-29T09:00:10")] });
-  r.travel.seek(at("2026-11-29T09:00:00"));
+  r.travel.seek(at("2026-11-29T09:00:00"), true);
   await r.advance(0);
   r.travel.pause();
   r.clear();
@@ -281,7 +281,7 @@ test("a day picked while playing takes the moment watched with it, at the same t
     "2026-11-28": [mime("a", "2026-11-28T07:27:30"), mime("b", "2026-11-28T07:40:00")],
   });
   r.travel.setView({ day: "2026-11-28" });
-  r.travel.seek(at("2026-11-28T07:27:00"));
+  r.travel.seek(at("2026-11-28T07:27:00"), true);
   await r.advance(0);
   r.travel.setSpeed(60);
   assert.equal(r.state().playing, true);
@@ -329,4 +329,18 @@ test("pause while live stops the graph at about now: not live, not playing; Play
   assert.equal(r.state().playing, true);
   assert.equal(r.state().speed, 60);
   assert.equal(r.state().play?.at, s.at);
+});
+
+test("a seek lands paused unless asked to play on", async () => {
+  const r = rig({ "2026-11-29": [reg("a", "2026-11-29T10:00:00"), mime("b", "2026-11-29T10:00:10")] });
+  r.travel.seek(at("2026-11-29T10:00:05"));
+  await r.advance(0);
+  assert.equal(r.state().live, false);
+  assert.equal(r.state().playing, false);
+  await r.advance(60_000);
+  assert.equal(r.state().playing, false);
+  assert.equal(r.state().at, at("2026-11-29T10:00:05"));
+  r.travel.seek(at("2026-11-29T10:00:05"), true);
+  await r.advance(0);
+  assert.equal(r.state().playing, true);
 });
