@@ -67,6 +67,57 @@ grep -q 'Bearer tok-alpha' "$tmp/ac/out-aaaa0000"
 ! ac --instance beta --claude 2>"$tmp/ac/err"
 grep -q "creds/beta/claude/token" "$tmp/ac/err"
 ! ac --claude 2>/dev/null
+no() { if "$@"; then echo "unexpected success: $*" >&2; exit 1; fi; }
+echo "== agent-credentials --static, --check-static"
+mkdir -p "$tmp/ac/creds/alpha/static"
+printf 'Authorization: Bearer sk-secret\r\nsecond\n' >"$tmp/ac/creds/alpha/static/llm-key"
+printf 'X-Api-Key: k2\n' >"$tmp/ac/creds/alpha/static/other"
+rm -f "$tmp/ac/out-aaaa0000"
+ac --instance alpha --static llm-key 2>/dev/null
+[[ $(cat "$tmp/ac/out-aaaa0000") == "Authorization: Bearer sk-secret" ]]
+# Missing: fails with the name and no value, and nothing is delivered (even for the ones that are there).
+rm -f "$tmp/ac/out-aaaa0000"
+no ac --instance alpha --static other nope >"$tmp/ac/o" 2>"$tmp/ac/err"
+grep -q "credential nope isn't installed" "$tmp/ac/err"
+no grep -q "sk-secret\|k2" "$tmp/ac/o" "$tmp/ac/err"
+[[ ! -e $tmp/ac/out-aaaa0000 ]]
+# Built-in names, bad names, and no instance are refused.
+no ac --instance alpha --static claude 2>/dev/null
+no ac --instance alpha --static ../x 2>/dev/null
+no ac --static llm-key 2>/dev/null
+# A file that isn't a header line is refused, not delivered.
+echo "not a header" >"$tmp/ac/creds/alpha/static/bad"
+no ac --instance alpha --static bad 2>"$tmp/ac/err"
+no grep -q "not a header" "$tmp/ac/err"
+cc() { MD_CREDENTIALS=$tmp/ac/creds bash roles/credentials/files/agent-credentials --check-static "$@"; }
+[[ -z $(cc --instance alpha llm-key other) ]]
+[[ $(cc --instance alpha llm-key nope; true) == nope ]]
+no cc --instance alpha nope >/dev/null
+no cc --instance beta llm-key >/dev/null
+no cc --instance alpha claude 2>/dev/null
+echo "== install-credential"
+mkdir -p "$tmp/ic/bin"
+cat >"$tmp/ic/bin/ssh" <<'EOS'
+#!/bin/sh
+echo "$*" >>"$IC_LOG"
+case "$2" in *"cat >"*) cat >"$IC_OUT" ;; esac
+EOS
+chmod +x "$tmp/ic/bin/ssh"
+ic() { IC_LOG=$tmp/ic/log IC_OUT=$tmp/ic/out PATH=$tmp/ic/bin:$PATH MD_HOST= bash ../scripts/install-credential "$@"; }
+printf 'Authorization: Bearer sk-secret-value\n' | ic alpha llm-key --host h1 2>"$tmp/ic/err"
+[[ $(cat "$tmp/ic/out") == "Authorization: Bearer sk-secret-value" ]]
+grep -q "credentials/alpha/static/llm-key" "$tmp/ic/log"
+no grep -q "sk-secret-value" "$tmp/ic/log" "$tmp/ic/err"
+for bad in 'SECRETX no colon' 'Authorization:SECRETX' $'A: SECRETX\rc' 'Authorization: ' ': SECRETX' $'A: SECRETX\x01c'; do
+  rm -f "$tmp/ic/out"
+  printf '%s\n' "$bad" | no ic alpha llm-key --host h1 2>"$tmp/ic/err"
+  [[ ! -e $tmp/ic/out ]]
+  no grep -q "SECRETX" "$tmp/ic/err" "$tmp/ic/log"
+done
+printf 'A: b\nC: d\n' | no ic alpha llm-key --host h1 2>/dev/null
+printf '' | no ic alpha llm-key --host h1 2>/dev/null
+for n in claude github-git github-api Bad_Name -x ""; do printf 'A: b\n' | no ic alpha "$n" --host h1 2>/dev/null; done
+printf 'A: b\n' | no ic alpha llm-key 2>/dev/null
 echo "== regisseur.yml installs agent-credentials"
 grep -q "role: credentials" roles/regisseur/meta/main.yml && grep -q "dest: /usr/local/sbin/agent-credentials" roles/credentials/tasks/main.yml
 echo "== ansible_managed only in templates"

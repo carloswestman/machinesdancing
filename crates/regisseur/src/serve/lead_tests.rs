@@ -34,7 +34,13 @@ case "$cmd" in
         grep -v "^$2" "$d/stopped" > "$d/stopped.new"; mv "$d/stopped.new" "$d/stopped"; echo "$2" >> "$d/vms"; echo "$2"; exit 0 ;;
     esac ;;
   */github-token) echo "$*" >> "$d/token.log"; echo tok; exit 0 ;;
-  */agent-credentials) echo "$*" >> "$d/creds.log"; exit 0 ;;
+  */agent-credentials)
+    case "$1" in
+      --check-static) echo "$*" >> "$d/check-static.log"; [ -e "$d/missing-static" ] && { cat "$d/missing-static"; exit 1; }; exit 0 ;;
+    esac
+    echo "$*" >> "$d/creds.log"
+    if [ -e "$d/fail-creds" ]; then echo "agent-credentials: credential llm-key isn't installed" >&2; exit 1; fi
+    exit 0 ;;
   */mime)
     case "$1" in
       log)
@@ -178,7 +184,7 @@ name = "example"
 [roles.worker]
 github_app = "example-worker"
 skills = ["alpha"]
-allow = ["api.anthropic.com@claude", "github.com@github-git", "api.github.com@github-api"]
+allow = ["api.anthropic.com@claude", "github.com@github-git", "api.github.com@github-api", "x.endpoint.internal@llm-key"]
 
 [roles.lead]
 harness = "claude-code"
@@ -825,8 +831,9 @@ async fn with_its_budget_spent_the_ticket_is_blocked_and_a_note_is_refused() {
     assert!(matches!(lab.r.agents[&vm].status, Status::Blocked { .. }));
 }
 
-mod host_tests;
 #[cfg(test)]
+mod held_tests;
+mod host_tests;
 mod parking_tests;
 mod pool_tests;
 #[cfg(test)]

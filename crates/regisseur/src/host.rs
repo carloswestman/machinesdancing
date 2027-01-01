@@ -464,6 +464,7 @@ impl Host {
         &self,
         vm: &str,
         claude: bool,
+        statics: &[String],
         github: Option<(&str, &[String], bool)>,
     ) -> Result<(), String> {
         // Minted on the home host, which delivers them to a remote host
@@ -477,6 +478,11 @@ impl Host {
         if claude {
             argv.push("--claude");
         }
+        // Before `--github`, which takes the rest of the line.
+        if !statics.is_empty() {
+            argv.push("--static");
+            argv.extend(statics.iter().map(String::as_str));
+        }
         if let Some((app, repos, read)) = github {
             if read {
                 argv.push("--read");
@@ -485,6 +491,30 @@ impl Host {
             argv.extend(repos.iter().map(String::as_str));
         }
         home.run(&argv, None).await.map(drop)
+    }
+
+    /// Which of the credentials `names` the home host lacks for the
+    /// instance (`agent-credentials --check-static`): it answers whether
+    /// each is installed and never reads a value out.
+    pub async fn missing_static(&self, names: &[String]) -> Result<Vec<String>, String> {
+        let mut argv = vec![
+            AGENT_CREDENTIALS,
+            "--check-static",
+            "--instance",
+            &self.instance,
+        ];
+        argv.extend(names.iter().map(String::as_str));
+        let out = self.home().raw(&argv, None).await?;
+        match out.code {
+            Some(0) => Ok(vec![]),
+            Some(1) => Ok(String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(String::from)
+                .collect()),
+            _ => Err(failed(&argv, &out)),
+        }
     }
 
     /// A token for regisseur's own App, narrowed to `repo`: read only, or
