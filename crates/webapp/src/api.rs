@@ -91,6 +91,7 @@ fn is_instance_route(segments: &[&str]) -> bool {
         ["tickets"]
         | ["types"]
         | ["instance"]
+        | ["schedules"]
         | ["metrics"]
         | ["history"]
         | ["stream"]
@@ -101,6 +102,7 @@ fn is_instance_route(segments: &[&str]) -> bool {
         | ["note"]
         | ["stop"] => true,
         ["rooms", name, "messages"] => valid_room(name),
+        ["schedules", name, "pause" | "resume" | "delete"] => valid_schedule(name),
         ["tickets", id]
         | [
             "tickets",
@@ -128,6 +130,19 @@ async fn instance_route(
             ["note"] => write(app, inst, headers, body, note).await,
             ["stop"] => write(app, inst, headers, body, stop).await,
             ["tickets"] => write(app, inst, headers, body, write_ticket).await,
+            ["schedules"] => write(app, inst, headers, body, write_schedule).await,
+            ["schedules", name, op @ ("pause" | "resume" | "delete")] if valid_schedule(name) => {
+                let name = name.to_string();
+                let op = match *op {
+                    "pause" => "pause-schedule",
+                    "resume" => "resume-schedule",
+                    _ => "delete-schedule",
+                };
+                write(app, inst, headers, body, move |inst, _: Nothing| {
+                    change_schedule(inst, op, name)
+                })
+                .await
+            }
             ["rooms", name, "messages"] => {
                 if !valid_room(name) {
                     return error_response(StatusCode::BAD_REQUEST, ROOM_NAME);
@@ -197,11 +212,19 @@ async fn instance_route(
             )
             .await
         }
+        ["schedules"] => {
+            tool(
+                inst.regisseur.call(&json!({"op": "schedules"})),
+                &inst.regisseur,
+            )
+            .await
+        }
         ["metrics"] => metrics(app, inst, query).await,
         ["history"] => history(app, inst, query).await,
         ["answer"]
         | ["note"]
         | ["stop"]
+        | ["schedules", _, "pause" | "resume" | "delete"]
         | [
             "tickets",
             _,
@@ -227,6 +250,15 @@ fn valid_ticket(id: &str) -> bool {
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+/// A schedule's name is a file name in the work repo too.
+fn valid_schedule(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 fn query(uri: &Uri) -> Vec<(String, String)> {
@@ -859,6 +891,65 @@ async fn write_ticket(inst: &Instance, b: TicketBody) -> Resp {
     match inst.regisseur.call(&req).await {
         Ok(_) => json_response(StatusCode::OK, &json!({"ticket": b.id, "state": b.state})),
         Err(Error::Refused(m)) => refusal(m, StatusCode::UNPROCESSABLE_ENTITY),
+        Err(e) => tool_error(&inst.regisseur, e),
+    }
+}
+
+/// A schedule as the form writes it; regisseur checks it the way
+/// `regisseur check` does, and says why when it refuses.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScheduleBody {
+    name: String,
+    title: String,
+    text: String,
+    repo: Option<String>,
+    role: Option<String>,
+    cron: String,
+    tz: Option<String>,
+    state: String,
+    followed_by: Option<String>,
+}
+
+/// `POST /api/schedules`: regisseur's `write-schedule`, a new schedule or all
+/// of an old one (a pause stays as it was).
+async fn write_schedule(inst: &Instance, b: ScheduleBody) -> Resp {
+    if !valid_schedule(&b.name) {
+        return error_response(StatusCode::BAD_REQUEST, "name isn't a schedule's name");
+    }
+    let mut req = json!({
+        "op": "write-schedule", "name": b.name, "title": b.title, "text": b.text,
+        "cron": b.cron, "state": b.state,
+    });
+    for (k, v) in [
+        ("repo", &b.repo),
+        ("role", &b.role),
+        ("tz", &b.tz),
+        ("followed_by", &b.followed_by),
+    ] {
+        if let Some(v) = v {
+            req[k] = json!(v);
+        }
+    }
+    match inst.regisseur.call(&req).await {
+        Ok(_) => json_response(StatusCode::OK, &json!({"schedule": b.name})),
+        Err(Error::Refused(m)) => refusal(m, StatusCode::UNPROCESSABLE_ENTITY),
+        Err(e) => tool_error(&inst.regisseur, e),
+    }
+}
+
+/// `POST /api/schedules/:name/pause`, `/resume` and `/delete`.
+async fn change_schedule(inst: &Instance, op: &'static str, name: String) -> Resp {
+    match inst
+        .regisseur
+        .call(&json!({"op": op, "schedule": name}))
+        .await
+    {
+        Ok(_) => json_response(StatusCode::OK, &json!({"schedule": name})),
+        Err(Error::Refused(m)) if m.starts_with("no schedule") => {
+            error_response(StatusCode::NOT_FOUND, &m)
+        }
+        Err(Error::Refused(m)) => refusal(m, StatusCode::CONFLICT),
         Err(e) => tool_error(&inst.regisseur, e),
     }
 }

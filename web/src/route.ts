@@ -4,7 +4,7 @@ import { pageFor } from "./board.ts";
 import type { Ticket } from "./model.ts";
 import type { Room } from "./rooms.ts";
 
-export type Route = ({ page: "home" } | { page: "tickets" } | { page: "lead" } | { page: "messages"; conversation?: string } | { page: "dashboard" } | { page: "instance" } | { page: "ticket"; id: string }) & {
+export type Route = ({ page: "home" } | { page: "tickets" } | { page: "lead" } | { page: "messages"; conversation?: string } | { page: "dashboard" } | { page: "instance" } | { page: "ticket"; id: string } | { page: "schedule"; name: string }) & {
   /** The instance in the address (`/i/<name>/…`); none in an address from before instances. */
   instance?: string;
 };
@@ -38,6 +38,14 @@ function parsePage(path: string): Route {
   }
   if (/^\/dashboard\/?$/.test(path)) return { page: "dashboard" };
   if (/^\/instance\/?$/.test(path)) return { page: "instance" };
+  const sch = /^\/tickets\/schedules\/([^/]+)\/?$/.exec(path);
+  if (sch) {
+    try {
+      return { page: "schedule", name: decodeURIComponent(sch[1]) };
+    } catch {
+      return { page: "home" };
+    }
+  }
   const m = /^\/tickets\/([^/]+)\/?$/.exec(path);
   if (m) {
     try {
@@ -56,6 +64,8 @@ export function pageOf(r: Route): string {
       return "/";
     case "ticket":
       return `/tickets/${encodeURIComponent(r.id)}`;
+    case "schedule":
+      return `/tickets/schedules/${encodeURIComponent(r.name)}`;
     case "messages":
       // A conversation is one instance's: switching instance goes to the list.
       return "/messages";
@@ -70,7 +80,7 @@ export function pageOf(r: Route): string {
  * instance's tickets.
  */
 export function switchPath(from: Route, name: string): string {
-  const page = from.page === "ticket" ? "/tickets" : pageOf(from);
+  const page = from.page === "ticket" || from.page === "schedule" ? "/tickets" : pageOf(from);
   return pagePath(page, name);
 }
 

@@ -1,5 +1,5 @@
 import { replayBanner } from "./replay.ts";
-import { useLive, usePending, useRooms, useTickets } from "./hooks.ts";
+import { useLive, usePending, useRooms, useSchedules, useTickets } from "./hooks.ts";
 import { GraphPage } from "./components/GraphPage.tsx";
 import { useEffect, useMemo, useState } from "react";
 import { withRoomWaits } from "./rooms.ts";
@@ -9,6 +9,7 @@ import { useRoute, useSearch, go, pageHref, redirectOf, replace, switchPath, wit
 import { Picker } from "./components/Picker.tsx";
 import { Slots, TicketsPage } from "./components/Tickets.tsx";
 import { ReadTicket, TicketPage } from "./components/TicketPage.tsx";
+import { SchedulePage } from "./components/SchedulePage.tsx";
 import { MessagesPage } from "./components/Messages.tsx";
 import { hasLeadTab } from "./lead.ts";
 import { Health, LiveStatus } from "./components/LiveStatus.tsx";
@@ -67,6 +68,7 @@ function InstancePage({ name, names, route }: { name: string; names: string[]; r
   const live = useLive();
   const fetched = useTickets(live.ticks.regisseur);
   const rooms = useRooms(live.ticks.mime);
+  const schedules = useSchedules(live.ticks.regisseur);
   // A question in a ticket's room waits on the human as a direct one does (until regisseur says it).
   const list = useMemo(() => (fetched.data ? { ...fetched, data: { ...fetched.data, tickets: withRoomWaits(fetched.data.tickets, rooms.data, live.posted) } } : fetched), [fetched, rooms.data, live.posted]);
   // The Lead tab's address is the console's.
@@ -118,7 +120,7 @@ function InstancePage({ name, names, route }: { name: string; names: string[]; r
         </p>
       )}
       <nav aria-label="Pages" className="mb-5 flex gap-1 border-b border-line">
-        {([["/", "Graph", route.page === "home"], ["/messages", "Messages", route.page === "messages" || route.page === "lead" || read], ["/tickets", "Tickets", route.page === "tickets" || (route.page === "ticket" && !read)], ["/dashboard", "Dashboard", route.page === "dashboard"], ["/instance", "Instance", route.page === "instance"]] as const).filter(([href]) => href !== "/messages" || hasLeadTab(list.data?.choices) || !!rooms.data?.length).map(([href, label, on]) => (
+        {([["/", "Graph", route.page === "home"], ["/messages", "Messages", route.page === "messages" || route.page === "lead" || read], ["/tickets", "Tickets", route.page === "tickets" || route.page === "schedule" || (route.page === "ticket" && !read)], ["/dashboard", "Dashboard", route.page === "dashboard"], ["/instance", "Instance", route.page === "instance"]] as const).filter(([href]) => href !== "/messages" || hasLeadTab(list.data?.choices) || !!rooms.data?.length).map(([href, label, on]) => (
           <a
             key={href}
             href={pageHref(href)}
@@ -135,7 +137,9 @@ function InstancePage({ name, names, route }: { name: string; names: string[]; r
         ))}
       </nav>
       <main>
-        {route.page === "ticket" ? (moved ? null : read ? <ReadTicket ticket={list.data?.tickets.find((t) => t.ticket === route.id)} list={list.data} loading={!list.data} tick={live.ticks.regisseur} /> : <TicketPage ticket={list.data?.tickets.find((t) => t.ticket === route.id)} list={list.data} loading={!list.data} />) : route.page === "dashboard" ? (
+        {route.page === "schedule" ? (
+          <SchedulePage name={route.name} state={schedules} choices={list.data?.choices} />
+        ) : route.page === "ticket" ? (moved ? null : read ? <ReadTicket ticket={list.data?.tickets.find((t) => t.ticket === route.id)} list={list.data} loading={!list.data} tick={live.ticks.regisseur} /> : <TicketPage ticket={list.data?.tickets.find((t) => t.ticket === route.id)} list={list.data} loading={!list.data} />) : route.page === "dashboard" ? (
           <div className="space-y-6">
             <Now list={list.data} />
             <OverTime />
@@ -147,7 +151,7 @@ function InstancePage({ name, names, route }: { name: string; names: string[]; r
         ) : route.page === "home" ? (
           <GraphPage live={live} list={list} />
         ) : (
-          <TicketsPage state={list} rooms={rooms.data} />
+          <TicketsPage state={list} rooms={rooms.data} schedules={schedules} />
         )}
       </main>
     </div>

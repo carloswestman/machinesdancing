@@ -793,10 +793,10 @@ that would have to be undone.
   alone, once (principle 8), and the host carries it out with credentials the agent never sees.
   That needs approvals, which aren't designed. They probably come after the web app, which is where
   the human would approve.
-- **Schedules.** Recurring work is a ticket made from a template on a cron: `[[schedules]]` in
-  `instance.toml`. The id is the schedule's name and the time, so a second pass makes nothing new,
+- **Schedules.** Recurring work is a ticket made from a template on a cron: a file `schedules/<name>.md`
+  in the work repo. The id is the schedule's name and the time, so a second pass makes nothing new,
   and a run is skipped while the last one is still open. `origin` says which schedule made it.
-  Designed in [schedules.md](schedules.md); S1 (regisseur) is built.
+  Designed in [schedules.md](schedules.md); S1 (regisseur) and S3 (in the work repo, edited from the web app) are built.
 - **Dependencies and priority.** `after = ["other-ticket"]` keeps a ticket queued until those are
   `done`. `priority` orders the queue, then oldest first.
 - **Trackers.** A Jira or GitHub Issues connector writes ticket files, with `origin` naming the

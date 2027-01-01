@@ -3215,3 +3215,117 @@ async fn dismiss_goes_to_regisseur_and_its_reasons_come_back_as_422() {
     assert_eq!(s.post(path, body, None, Some(&own)).await.status, 403);
     assert_eq!(s.get(path, &[]).await.status, 405);
 }
+
+const NEW_SCHEDULE: &str = r#"{"name":"qc","title":"Check {date}","text":"Look.\n","role":"worker","cron":"0 7 * * *","tz":"UTC","state":"queued","followed_by":"lead"}"#;
+
+/// A regisseur that answers the schedule ops as the real one does.
+fn scheduling(s: &Server) -> Sent {
+    let sent: Sent = Arc::default();
+    let seen = sent.clone();
+    fake(&s.sock("regisseur"), move |req| {
+        let op = req["op"].as_str().unwrap_or_default().to_string();
+        seen.lock().unwrap().push(req.clone());
+        Reply::Lines(vec![match op.as_str() {
+            "schedules" => json!({"ok": true, "schedules": [
+                {"name": "qc", "title": "Check {date}", "cron": "0 7 * * *", "tz": "UTC",
+                 "state": "queued", "paused": false, "next": "2023-11-15T07:00:00Z", "runs": []}]}),
+            "write-schedule" if req["cron"] == "0 7 * *" => {
+                json!({"ok": false, "error": "schedule qc: cron \"0 7 * *\" must have five fields: minute hour day month weekday"})
+            }
+            "pause-schedule" | "resume-schedule" | "delete-schedule"
+                if req["schedule"] == "nope" =>
+            {
+                json!({"ok": false, "error": "no schedule nope"})
+            }
+            _ => json!({"ok": true}),
+        }])
+    });
+    sent
+}
+
+#[tokio::test]
+async fn schedules_are_listed_written_paused_resumed_and_deleted_through_regisseur() {
+    let s = start("schedules", &[]).await;
+    let sent = scheduling(&s);
+    let (t, own) = (s.token().await, s.own());
+    let r = s.get("/api/schedules", &[]).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["schedules"][0]["name"], "qc");
+    assert!(r.json().get("ok").is_none());
+    let r = s
+        .post("/api/schedules", NEW_SCHEDULE, Some(&t), Some(&own))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    for op in ["pause", "resume", "delete"] {
+        let r = s
+            .post(
+                &format!("/api/schedules/qc/{op}"),
+                "{}",
+                Some(&t),
+                Some(&own),
+            )
+            .await;
+        assert_eq!(r.status, 200, "{op}: {}", r.body);
+    }
+    let sent = sent.lock().unwrap();
+    assert_eq!(sent[0], json!({"op": "schedules"}));
+    assert_eq!(
+        sent[1],
+        json!({"op": "write-schedule", "name": "qc", "title": "Check {date}", "text": "Look.\n",
+            "cron": "0 7 * * *", "state": "queued", "role": "worker", "tz": "UTC",
+            "followed_by": "lead"})
+    );
+    assert_eq!(sent[2], json!({"op": "pause-schedule", "schedule": "qc"}));
+    assert_eq!(sent[3], json!({"op": "resume-schedule", "schedule": "qc"}));
+    assert_eq!(sent[4], json!({"op": "delete-schedule", "schedule": "qc"}));
+}
+
+#[tokio::test]
+async fn regisseurs_reason_for_refusing_a_schedule_reaches_the_page() {
+    let s = start("schedules-refused", &[]).await;
+    scheduling(&s);
+    let (t, own) = (s.token().await, s.own());
+    let bad = NEW_SCHEDULE.replace("0 7 * * *", "0 7 * *");
+    let r = s.post("/api/schedules", &bad, Some(&t), Some(&own)).await;
+    assert_eq!(r.status, 422);
+    assert!(r.json()["error"].as_str().unwrap().contains("five fields"));
+    assert_eq!(r.json()["tool"], "regisseur");
+    let r = s
+        .post("/api/schedules/nope/pause", "{}", Some(&t), Some(&own))
+        .await;
+    assert_eq!(r.status, 404);
+    // A name that isn't one is refused before regisseur sees it.
+    let r = s
+        .post("/api/schedules/Bad_Name/pause", "{}", Some(&t), Some(&own))
+        .await;
+    assert_eq!(r.status, 404);
+}
+
+#[tokio::test]
+async fn a_schedule_write_needs_the_token_and_the_apps_own_origin() {
+    let s = start("schedules-guard", &[]).await;
+    let sent = scheduling(&s);
+    let t = s.token().await;
+    let own = s.own();
+    for (path, body) in [
+        ("/api/schedules", NEW_SCHEDULE),
+        ("/api/schedules/qc/pause", "{}"),
+        ("/api/schedules/qc/delete", "{}"),
+    ] {
+        assert_eq!(s.post(path, body, None, Some(&own)).await.status, 403);
+        for origin in [None, Some("http://evil.example")] {
+            assert_eq!(s.post(path, body, Some(&t), origin).await.status, 403);
+        }
+    }
+    // Fields a schedule doesn't have are refused, `paused` among them: a pause is its own op.
+    let r = s
+        .post(
+            "/api/schedules",
+            &NEW_SCHEDULE.replace("\"tz\"", "\"paused\":true,\"tz\""),
+            Some(&t),
+            Some(&own),
+        )
+        .await;
+    assert_eq!(r.status, 400);
+    assert!(sent.lock().unwrap().is_empty(), "nothing reached regisseur");
+}

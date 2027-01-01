@@ -372,6 +372,7 @@ impl Lab {
             tickets: BTreeMap::new(),
             known: BTreeMap::new(),
             scheduled: BTreeMap::new(),
+            schedules: BTreeMap::new(),
             agents: BTreeMap::new(),
             runners: HashMap::new(),
             inboxes: HashMap::new(),
