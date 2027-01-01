@@ -2254,7 +2254,14 @@ impl Regisseur {
             Some("show") => {
                 let id = req["ticket"].as_str().unwrap_or_default();
                 match self.listing(Some(id)).pop() {
-                    Some(t) => json!({"ok": true, "ticket": t, "work": self.work_url()}),
+                    Some(mut t) => {
+                        // One ticket carries its text whatever its state: the ls
+                        // list sends it only for those that haven't started.
+                        if let Some(Ok(o)) = self.tickets.get(id) {
+                            t["text"] = json!(o.text);
+                        }
+                        json!({"ok": true, "ticket": t, "work": self.work_url()})
+                    }
                     None => json!({"ok": false, "error": format!("no ticket {id}")}),
                 }
             }
@@ -4714,6 +4721,29 @@ mod tests {
         assert_eq!(get("q")["text"], "body of q");
         // "t" is in review with an agent: its conversation carries the brief.
         assert!(get("t").get("text").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn show_sends_the_text_of_every_ticket() {
+        let (mut r, _sub, dir) = waiting_lab("showtxt");
+        for (id, state) in [("d", "draft"), ("f", "done")] {
+            let raw = format!("---\ntitle: T\nstate: {state}\n---\nbody of {id}\n");
+            r.tickets
+                .insert(id.into(), Ok(crate::ticket::parse(id, &raw).unwrap()));
+        }
+        for id in ["d", "t", "f"] {
+            let v = r.ask(&json!({"op": "show", "ticket": id})).await;
+            assert_eq!(v["ok"], true, "{id}: {v}");
+            assert!(v["ticket"]["text"].is_string(), "{id}: {v}");
+        }
+        let l = r.listing(None);
+        assert!(l.iter().any(|v| v["ticket"] == "t"));
+        assert!(
+            l.iter()
+                .filter(|v| v["ticket"] == "t")
+                .all(|v| v.get("text").is_none())
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

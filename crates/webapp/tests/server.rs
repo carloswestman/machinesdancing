@@ -548,7 +548,7 @@ async fn tickets_and_a_ticket() {
                 json!({"ok": true, "tickets": [{"ticket": "t1"}], "asked": req["finished"], "slots": {"max": 2, "used": 0}, "queue": []}),
             ]),
             "show" if req["ticket"] == "t1" => Reply::Lines(vec![
-                json!({"ok": true, "ticket": {"ticket": "t1", "state": "working"}}),
+                json!({"ok": true, "ticket": {"ticket": "t1", "state": "working", "text": "What to do.\n"}}),
             ]),
             "show" => Reply::Lines(vec![json!({"ok": false, "error": "no ticket nope"})]),
             op => panic!("{op}"),
@@ -572,6 +572,7 @@ async fn tickets_and_a_ticket() {
     }
     let r = s.get("/api/tickets/t1", &[]).await;
     assert_eq!(r.json()["ticket"]["state"], "working");
+    assert_eq!(r.json()["ticket"]["text"], "What to do.\n");
     assert_eq!(s.get("/api/tickets/nope", &[]).await.status, 404);
     // Ids that aren't ticket ids never reach the tool.
     assert_eq!(s.get("/api/tickets/..", &[]).await.status, 404);
