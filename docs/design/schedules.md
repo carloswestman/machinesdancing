@@ -113,7 +113,7 @@ skipped or fails wait for the need too.
 | | Goal | Done when |
 |---|---|---|
 | S1 | Schedules in regisseur (**built**, see below) | `[[schedules]]` loaded and checked; a run followed by the running lead of `followed_by`'s role, and unfollowed when none runs; a run written at its time with its id, `origin` and `state`; a second pass makes nothing; a run skipped while one is open; after downtime only the latest missed run; `schedule.ran` and `schedule.skipped` recorded; `nothing-to-do` ends a scheduled ticket and is refused on another. All driven by the test clock. |
-| S2 | The web app | The Instance tab lists the schedules with next and last runs; a scheduled ticket says which schedule made it; `nothing-to-do` in the conversation. |
+| S2 | The web app (**built**, see below) | The Instance tab lists the schedules with next and last runs; a scheduled ticket says which schedule made it; `nothing-to-do` in the conversation. |
 | S3 | First real schedule | One instance runs a daily schedule for a week: runs made on time, none doubled, one skipped while its pull request was in review, and at least one `nothing-to-do`. |
 
 ### What S1 built, and what differed
@@ -152,6 +152,16 @@ S1 is in `crates/regisseur` (`schedule.rs`, and `schedules_pass` in `serve.rs`).
   ("followed by LEAD, by schedule:NAME"). A lead that starts later doesn't follow runs already going.
 - **The `instance` op** answers with `schedules`: each with `next` and, from what's kept, `last`
   and `last_ticket`. `regisseur check` prints each with its next run.
+
+### What S2 built, and what differed
+
+S2 is in `web/` (`InstanceConfig.tsx`, `instanceView.ts`, `Tickets.tsx`, `TicketPage.tsx`, `Messages.tsx`, `model.ts`). The webapp crate needed no change: it passes the `instance` op through, `schedules` included.
+
+- **Schedules section** on the Instance tab, only when there are any: a card per schedule, in the roles' look (when, state, followed by, next run, last run with its ticket). The cron is in words for a daily time, weekdays, weekends, one weekday or one day of the month; anything else is shown as written with the zone.
+- **"made by schedule <name>"** replaces the raw origin on drafts, in the board's running rows, on the ticket page and in the conversation's facts line (the conversation had no "proposed by" before). It links to `/instance#schedule-<name>`, which scrolls to the card.
+- **`nothing-to-do`** is the worker's message to system, shown as a message with its text as headline (from the type's schema). The thread leaves out the event of the same name, as it does for `not-ready`; the timeline has it ("nothing to do: <text>"). The Finished list shows the ticket's reason when it starts with "nothing to do".
+- **`schedule.ran`** is worded in the ticket's timeline, if its events include it.
+- **`schedule.skipped` is not shown.** The Instance tab doesn't read regisseur's events (only barre's egress counts), so showing skips there would need a new read. Left out; a ticket could add it.
 
 ## Open questions
 

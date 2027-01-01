@@ -6,8 +6,8 @@ import { openQuestions, ulidTime, timelineRows, type Message, type TicketEvent, 
 
 export type ThreadItem = { kind: "message"; m: Message; time: number } | { kind: "event"; row: TimelineRow; time: number };
 
-/** Events the system's own messages already say (the `not-ready` and `conflict` it sent): the thread shows the message, not both. */
-const SAID_BY_MESSAGE = new Set(["not-ready", "conflict"]);
+/** Events the system's own messages already say (the `not-ready` and `conflict` it sent, the `nothing-to-do` from the worker): the thread shows the message, not both. */
+const SAID_BY_MESSAGE = new Set(["not-ready", "conflict", "nothing-to-do"]);
 
 const timeOf = (m: Message): number | undefined => {
   const t = Date.parse(m.at ?? "");
