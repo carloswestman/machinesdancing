@@ -205,3 +205,10 @@ test("a propose-ticket message of a queued or discarded ticket has no buttons an
   assert.ok([...document.querySelectorAll(".chip")].some((c) => c.textContent === "discarded"));
   un2();
 });
+
+test("a proposal shows its title in every state, and its proposed reply isn't repeated beside it", () => {
+  const un = m.mount("chat", { messages: [proposal(), proposedReply()], proposals: { tickets: [{ ticket: "next-one", title: "Next one", state: "draft" }] } });
+  assert.ok([...document.querySelectorAll("p")].some((p) => p.textContent === "Next one"));
+  assert.equal([...document.querySelectorAll("article")].length, 1);
+  un();
+});

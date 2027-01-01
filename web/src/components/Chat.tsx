@@ -22,6 +22,26 @@ export interface Proposals {
   rooms?: Room[];
 }
 
+/** A proposal's title, then its text: which ticket it is, in every state. */
+function ProposalText({ body }: { body: { title: string; text?: unknown } }) {
+  return (
+    <div className="mt-1 space-y-1 text-sm [overflow-wrap:anywhere]">
+      <p className="font-semibold">{body.title}</p>
+      {typeof body.text === "string" && body.text && (
+        <Folded>
+          <p className="whitespace-pre-wrap">{body.text}</p>
+        </Folded>
+      )}
+    </div>
+  );
+}
+
+/** Whether a `proposed` reply only repeats what its proposal's bubble says: it is there, and the reply wrote the draft. */
+function shownByProposal(m: Message, messages: Message[]): boolean {
+  const b = m.body as { ticket?: unknown; outcome?: unknown } | null;
+  return m.type === "proposed" && b?.outcome === "draft" && messages.some((p) => p.type === "propose-ticket" && !isRefused(p) && (p.body as { id?: unknown } | null)?.id === b.ticket);
+}
+
 /** Under a `propose-ticket`: Queue, Edit and Discard while its ticket is a draft; after, its state and a link to it. Edit goes to the draft's page, which opens in edit mode. */
 function ProposalState({ m, all, proposals }: { m: Message; all: Message[]; proposals: Proposals }) {
   const id = (m.body as { id?: unknown } | null)?.id;
@@ -192,7 +212,9 @@ export function Bubble({ m, open, answer, note, ticket, types, reviews, all, pro
           <Moment at={m.at} className="ml-auto font-mono" />
         </header>
         {/* Agent text, as text: no markup, no style. */}
-        {fields && (fields.headline || fields.rows.length > 0) ? <Fields r={fields} full={m.type === "task"} /> : <p className="mt-1 whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{bodyText(m)}</p>}
+        {m.type === "propose-ticket" && proposals && typeof (m.body as { title?: unknown } | null)?.title === "string" ? (
+          <ProposalText body={m.body as { title: string; text?: unknown }} />
+        ) : fields && (fields.headline || fields.rows.length > 0) ? <Fields r={fields} full={m.type === "task"} /> : <p className="mt-1 whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{bodyText(m)}</p>}
         {note && (
           <p className="mt-1 text-xs">
             <a
@@ -237,7 +259,7 @@ export function Chat({ messages, events, answer, answerOn, className, ticket, ty
   const box = useRef<HTMLDivElement>(null);
   // Whether the reader is at the bottom (or hasn't scrolled): only then does a new item pull them down. Opens at the newest.
   const atBottom = useRef(true);
-  const items = useMemo(() => threadItems(messages, events), [messages, events]);
+  const items = useMemo(() => threadItems(proposals ? messages.filter((m) => !shownByProposal(m, messages)) : messages, events), [messages, events, proposals]);
   const n = items.length;
   useLayoutEffect(() => {
     const el = box.current;
