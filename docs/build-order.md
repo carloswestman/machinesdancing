@@ -115,9 +115,11 @@ Small things that don't block a step, recorded so they're not forgotten.
 - **`drill-instances` assumes one host**: it runs `jete exec` and reads barre's credentials on
   `MD_HOST` only, so with agents on another host it counts none of them and skips `separation`,
   `tokens` and `restarts`. P2's cross-host checks were run by hand.
-- **A turn cut during an agent's first turn starts over**: with no session yet to resume, the redo
-  begins a new one, with the task again but not what the cut turn had done. Later turns resume
-  their session. A deploy that restarts regisseur, or a cut link to a host, can do it.
+- **A first turn redone starts a new session**: with no session yet to resume, the redo of a cut
+  first turn (a regisseur restart, a cut link to a host) or a failed one (no result printed)
+  begins a new one, with the preamble and the turn's messages again (the task), but not what the
+  cut turn had done; the agent is told to check git and the pull request. Later turns resume
+  their session.
 - **A wake waiting for a slot isn't shown**: the agent reads "parked", with the message in its
   inbox, until a slot frees. Rare with seven slots; to show if it happens.
 - **What a lead reads first** ([lead.md](design/lead.md#open-questions), question 4): each lead
