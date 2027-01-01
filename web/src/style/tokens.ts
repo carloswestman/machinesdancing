@@ -34,11 +34,14 @@ export const accents = {
 export const roles = {
   slate: "#8fa6c7", // dusty slate blue
   sage: "#9bb59a", // sage
-  sand: "#c4b28c", // sand
+  mist: "#7eaeb0", // muted teal-grey
   rose: "#bf9c9f", // rose-taupe
   lilac: "#a9a3bd", // lilac-grey
   clay: "#c09a84", // clay
 } as const;
+
+/** The names a role gets by default: the cool ones. The warm ones (rose, clay) sit near the amber of "needs you", so they are an instance's pick and never a default. */
+export const DEFAULT_ROLE_COLORS = ["slate", "sage", "mist", "lilac"] as const;
 
 export type RoleColorName = keyof typeof roles;
 export const ROLE_COLOR_NAMES = Object.keys(roles) as RoleColorName[];
@@ -48,11 +51,11 @@ export const ROLE_TINT = 0.06;
 /** The strongest tint the tests allow (the comparison's third option): text must stay readable up to here. */
 export const MAX_ROLE_TINT = 0.1;
 
-/** A role's palette name by default: a stable hash (FNV-1a) of its name into the palette. */
+/** A role's palette name by default: a stable hash (FNV-1a, from its higher bits: the low ones are weak) of its name into the cool names (`DEFAULT_ROLE_COLORS`). */
 export function defaultRoleColor(role: string): RoleColorName {
   let h = 0x811c9dc5;
   for (let i = 0; i < role.length; i++) h = Math.imul(h ^ role.charCodeAt(i), 0x01000193) >>> 0;
-  return ROLE_COLOR_NAMES[h % ROLE_COLOR_NAMES.length];
+  return DEFAULT_ROLE_COLORS[(h >>> 8) % DEFAULT_ROLE_COLORS.length];
 }
 
 /** The hex of a role's colour: its instance's pick if that is in the palette, else the default from its name. */
@@ -93,6 +96,8 @@ export function deltaE(a: string, b: string): number {
 
 /** Each role colour stays at least this far (ΔE_OK) from every status accent, and from the other role colours' accents alike: well past "just noticeable" (0.02), so a role mark is never read as a status. */
 export const MIN_ACCENT_DISTANCE = 0.1;
+/** From amber (`human`, "needs you") a role colour must be clearly farther: next to its glow the warm ones read as the same family. */
+export const MIN_HUMAN_DISTANCE = 0.16;
 
 export const lines = {
   line: "#2b3a50", // borders: not text, 3:1 against the panel is enough

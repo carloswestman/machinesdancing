@@ -341,10 +341,8 @@ fn a_role_color_must_be_in_the_palette() {
 /// The palette's names are the web app's (`web/src/style/tokens.ts`, `roles`).
 #[test]
 fn the_palette_is_the_web_apps() {
-    let tokens = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/src/style/tokens.ts"),
-    )
-    .unwrap();
+    // At compile time: the test binary may run on another machine than the checkout.
+    let tokens = include_str!("../../../web/src/style/tokens.ts");
     let block = tokens.split("export const roles = {").nth(1).unwrap();
     let block = block.split("} as const").next().unwrap();
     let names: Vec<&str> = block

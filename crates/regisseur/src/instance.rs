@@ -38,7 +38,7 @@ pub const BUILTIN: &[(&str, &str)] = &[
 
 /// The names of the web app's role palette (`web/src/style/tokens.ts`, `roles`):
 /// a role's `color` is one of them. A test reads the web file to keep the two equal.
-pub const ROLE_PALETTE: &[&str] = &["slate", "sage", "sand", "rose", "lilac", "clay"];
+pub const ROLE_PALETTE: &[&str] = &["slate", "sage", "mist", "rose", "lilac", "clay"];
 
 /// Role names the platform keeps for itself: they are mime's own parties.
 pub const RESERVED_ROLES: &[&str] = &["human", "system", "barre"];

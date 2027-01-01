@@ -154,7 +154,7 @@ default of 3 open drafts per VM isn't right:
 ```toml
 [roles.worker]
 drafts = 3                           # optional; open drafts per VM
-color = "sage"                       # optional; the role's colour in the GUI: slate, sage, sand, rose, lilac or clay (default: from its name)
+color = "sage"                       # optional; the role's colour in the GUI: slate, sage, mist, rose, lilac or clay (default: from its name)
 
 [[mime.channels]]
 from = "worker"

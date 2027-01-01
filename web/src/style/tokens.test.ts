@@ -41,7 +41,7 @@ test("series that sit side by side in one chart are different colours", () => {
   for (const g of groups) assert.equal(new Set(g.map((k) => chart[k])).size, g.length, g.join(", "));
 });
 
-import { accents, oklab, defaultRoleColor, deltaE, MAX_ROLE_TINT, MIN_ACCENT_DISTANCE, mix, ROLE_COLOR_NAMES, ROLE_TINT, roleColor, roles, text } from "./tokens.ts";
+import { DEFAULT_ROLE_COLORS, MIN_HUMAN_DISTANCE, accents, oklab, defaultRoleColor, deltaE, MAX_ROLE_TINT, MIN_ACCENT_DISTANCE, mix, ROLE_COLOR_NAMES, ROLE_TINT, roleColor, roles, text } from "./tokens.ts";
 
 test("every role colour reaches 4.5:1 as text on every surface", () => {
   for (const [name, hex] of Object.entries(roles)) {
@@ -97,4 +97,15 @@ test("a role's colour is stable from its name, and an instance's pick wins", () 
   assert.equal(roleColor("worker", "nonsense"), roles[defaultRoleColor("worker")]);
   const used = new Set(["worker", "lead", "reviewer", "scribe", "planner", "tester", "ops", "docs"].map(defaultRoleColor));
   assert.ok(used.size >= 3, "the hash spreads over the palette");
+});
+
+test(`every role colour is at least ${MIN_HUMAN_DISTANCE} from the amber of "needs you"`, () => {
+  for (const [name, hex] of Object.entries(roles)) assert.ok(deltaE(hex, accents.human) >= MIN_HUMAN_DISTANCE, `${name}: ${deltaE(hex, accents.human).toFixed(3)}`);
+});
+
+test("the common role names get three clearly different, non-warm colours by default", () => {
+  const got = ["worker", "lead", "worker-local"].map(defaultRoleColor);
+  assert.equal(new Set(got).size, 3, got.join());
+  for (const g of got) assert.ok((DEFAULT_ROLE_COLORS as readonly string[]).includes(g) && g !== "rose" && g !== "clay", g);
+  for (const a of got) for (const b of got) if (a !== b) assert.ok(deltaE(roles[a], roles[b]) >= 0.05, `${a} vs ${b}`);
 });

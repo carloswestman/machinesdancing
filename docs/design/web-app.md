@@ -597,7 +597,7 @@ The style has two families, and they never mix.
 - **Status accents** (`accents` in `web/src/style/tokens.ts`) carry **meaning** and are the only
   saturated colours: amber needs the human, violet is blocked, red is a refusal, cyan is an agent
   working, green is allowed or done.
-- **Role colours** (`roles`) carry **who**: six named, muted colours (slate, sage, sand, rose,
+- **Role colours** (`roles`) carry **who**: six named, muted colours (slate, sage, mist, rose,
   lilac, clay), low in chroma. They mark, and never fill loudly: the author's name, a thin left
   edge and a very faint tint on a message bubble (one constant, `ROLE_TINT`, 6% by default),
   a node's outline in the Graph, and the role's name in the members line, the chips and the
@@ -611,8 +611,10 @@ the text colours keep 4.5:1 on every tinted bubble fill, up to a 10% tint. The h
 (the text colour; its bubbles are the raised surface) and the system is neutral (`muted`): amber
 stays for "needs you".
 
-A role's colour is, by default, a stable hash of its name into the palette (two roles may land on
-the same one). An instance picks one with `color = "<palette name>"` on a role in `instance.toml`;
+A role's colour is, by default, a stable hash of its name into the cool four (slate, sage, mist,
+lilac; two roles may land on the same one). The warm two, rose and clay, sit near the amber of
+"needs you", so they are only an instance's pick, and every role colour is held farther from amber
+(0.16 ΔE) than from the other accents (0.10). An instance picks one with `color = "<palette name>"` on a role in `instance.toml`;
 `regisseur check` refuses a name that isn't in the palette, and regisseur sends the pick with the
 roles (`choices`, and the `instance` answer) to the app.
 
