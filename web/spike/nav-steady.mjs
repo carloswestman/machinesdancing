@@ -53,7 +53,7 @@ for (const [w, h] of [[1280, 800], [390, 800]]) {
   const past = await state();
   if (process.env.DBG) { console.error(await page.getByRole("slider").getAttribute("aria-valuetext"), JSON.stringify(box)); await page.screenshot({ path: `/tmp/nav-${w}.png` }); }
   await page.evaluate(() => scrollTo(0, 0));
-  await page.getByRole("button", { name: "Go live" }).click();
+  await page.getByRole("status", { name: "Connections" }).getByRole("button", { name: "Go live" }).click();
   await page.waitForTimeout(1500);
   const after = await state();
   const ok = before.nav === past.nav && past.nav === after.nav && before.next === past.next && past.next === after.next && past.pill === "not live" && before.pill === "live" && after.pill === "live" && before.pillY === past.pillY && past.pillY === after.pillY && before.next !== null && before.top !== null && before.top === past.top && past.top === after.top && before.tbh === past.tbh;
