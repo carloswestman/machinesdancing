@@ -4,23 +4,20 @@
 // GRAPH_CALM_SHOTS=DIR also writes the screenshots there (not into the repo).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { createServer, type ServerResponse } from "node:http";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
-import { chromium, type Page } from "playwright-core";
+import { type Page } from "playwright-core";
+import { launchChromium, testDist } from "./test-dist.ts";
 import { serveStatic, unprefixed } from "./shoot-routes.ts";
 
-const web = new URL("..", import.meta.url).pathname;
 
 const agent = (vm: string, extra: Record<string, unknown> = {}) => ({ role: "worker", vm, status: "active", turns: 4, tokens: 1200, in_turn: vm === "vm-a", host: vm === "vm-a" ? "host-1" : "host-2", ...extra });
 const event = (i: number, name: string, extra: Record<string, unknown> = {}) => ({ id: `e${i}`, event: name, at: `2026-12-01T10:0${i}:00Z`, ...extra });
 
 test("the Graph tab: glance, check, read", { skip: process.env.CHROMIUM ? false : "CHROMIUM is not set", timeout: 240_000 }, async () => {
-  const dist = mkdtempSync(join(tmpdir(), "graph-calm-"));
-  execFileSync(join(web, "node_modules/.bin/vite"), ["build", "--outDir", dist, "--emptyOutDir"], { cwd: web, stdio: "pipe" });
+  const dist = testDist();
   const now = Date.now();
   const iso = (ms: number) => new Date(ms).toISOString();
   const json = (res: ServerResponse, body: unknown, status = 200) => void res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
@@ -68,7 +65,7 @@ test("the Graph tab: glance, check, read", { skip: process.env.CHROMIUM ? false 
   }).listen(0, "127.0.0.1");
   await new Promise((r) => server.once("listening", r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, args: JSON.parse(process.env.CHROMIUM_ARGS ?? "[]"), headless: true });
+  const browser = await launchChromium();
   let question = 0;
   const ask = (text: string) => {
     const id = `Q${++question}`;
@@ -180,6 +177,5 @@ test("the Graph tab: glance, check, read", { skip: process.env.CHROMIUM ? false 
     await browser.close();
     server.closeAllConnections();
     server.close();
-    rmSync(dist, { recursive: true, force: true });
   }
 });

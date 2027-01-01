@@ -70,6 +70,7 @@ async fn stopping(stop: &mut watch::Receiver<bool>) {
 
 /// What the runner tells regisseur.
 #[derive(Debug)]
+#[allow(clippy::large_enum_variant)] // one report per turn: boxing each field buys nothing
 pub enum Report {
     /// Its own fields of the agent changed: save them.
     Progress(Box<Progress>),
@@ -98,6 +99,9 @@ pub enum Report {
         ready: Option<Value>,
         /// How long the turn took.
         seconds: u64,
+        /// Why it failed, if it did: what the redo prompt and the blocked
+        /// reason say.
+        failure: Option<String>,
         /// For a turn of notes only: whether its workspace's HEAD moved
         /// during it (true too when that couldn't be told).
         moved: bool,
@@ -457,7 +461,12 @@ impl Runner {
                 .find(|m| m["type"] == "ready-for-review")
                 .cloned();
             let failed = match &outcome {
-                None => Some("its output wasn't what the harness prints".to_string()),
+                // Only a failed turn is looked into: a kernel log read is
+                // one more call into the VM.
+                None => Some(match self.oom_kill(seconds).await {
+                    Some(killed) => format!("the VM ran out of memory: the kernel killed {killed}"),
+                    None => "its output wasn't what the harness prints".to_string(),
+                }),
                 Some(o) if o.failed => Some(o.result.clone()),
                 _ => None,
             };
@@ -473,6 +482,7 @@ impl Runner {
                 room_asked: Box::new(room_asked),
                 ready,
                 seconds,
+                failure: failed.clone(),
                 moved,
             });
             match failed {
@@ -509,6 +519,22 @@ impl Runner {
                 }
                 None => {}
             }
+        }
+    }
+
+    /// What the guest's kernel killed for lack of memory during the last
+    /// `seconds` (plus a margin), as "name (RSS)", if it killed anything.
+    /// Times are the guest's own, relative to its now, so the clocks of host
+    /// and guest needn't agree.
+    async fn oom_kill(&self, seconds: u64) -> Option<String> {
+        let since = format!("-{} seconds", seconds + 30);
+        let argv: Vec<String> = ["journalctl", "-k", "--no-pager", "--since", &since]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        match self.vm_host.exec(&self.agent.vm, &argv).await {
+            Ok(out) if out.code == Some(0) => last_oom_kill(&String::from_utf8_lossy(&out.stdout)),
+            Ok(_) | Err(_) => None,
         }
     }
 
@@ -838,6 +864,32 @@ impl Runner {
     }
 }
 
+/// The last kernel oom-kill in a kernel log, as "name (RSS)": from a line
+/// like `Out of memory: Killed process 812 (node) total-vm:9kB, anon-rss:2300000kB, ...`.
+pub fn last_oom_kill(log: &str) -> Option<String> {
+    let line = log.lines().rev().find(|l| l.contains("Killed process"))?;
+    let rest = line.split("Killed process").nth(1)?.trim_start();
+    let name = rest
+        .split_once('(')
+        .and_then(|(_, r)| r.split_once(')'))
+        .map_or("a process", |(n, _)| n);
+    let kb = |key: &str| -> u64 {
+        line.split(key)
+            .nth(1)
+            .and_then(|r| r.split("kB").next())
+            .and_then(|n| n.trim().parse().ok())
+            .unwrap_or(0)
+    };
+    let kb = kb("anon-rss:") + kb("file-rss:") + kb("shmem-rss:");
+    Some(if kb == 0 {
+        name.to_string()
+    } else if kb >= 1 << 20 {
+        format!("{name} ({:.1} GB)", kb as f64 / (1u64 << 20) as f64)
+    } else {
+        format!("{name} ({} MB)", kb >> 10)
+    })
+}
+
 enum Turn {
     Ran(Option<Outcome>),
     /// The host couldn't be reached (ssh's own exit): the turn is tried
@@ -862,6 +914,14 @@ fn terminate(child: &tokio::process::Child) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn oom_kills_are_read_from_the_kernel_log() {
+        let log = "Jan 01 kernel: oom-kill:constraint=CONSTRAINT_NONE,task=node,pid=812\n\
+                   Jan 01 kernel: Out of memory: Killed process 812 (node) total-vm:9000000kB, anon-rss:2300000kB, file-rss:1000kB, shmem-rss:0kB, UID:1000\n";
+        assert_eq!(last_oom_kill(log).as_deref(), Some("node (2.2 GB)"));
+        assert_eq!(last_oom_kill("Jan 01 kernel: eth0 up\n"), None);
+    }
 
     #[test]
     fn prompts() {

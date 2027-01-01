@@ -132,6 +132,8 @@ case "$cmd" in
     case " ${*:1:$#-1} " in
       # The skills: a tar on standard input, to the directory after "skills".
       # Ending the old turn before a redo.
+      # The guest's kernel log, as `journalctl -k` prints it.
+      *" journalctl "*) cat "$d/kernel.log" 2>/dev/null; exit 0 ;;
       *"kill -TERM"*) echo "$2" >> "$d/end-turn.log"; if [ -e "$d/end-fails" ]; then echo "turn is still there" >&2; exit 1; fi; exit 0 ;;
       *" skills "*) echo "$*" >> "$d/skills.log"; mkdir -p "$d/skills/$2"; tar -x -C "$d/skills/$2"; exit $? ;;
       *" prepare "*) echo "$*" >> "$d/prepare.log"; exit 0 ;;
@@ -146,6 +148,7 @@ case "$cmd" in
     printf '%s' "${@: -1}" > "$d/prompts/$((n + 1))"
     printf '%s' "${*:1:$#-1}" > "$d/argv-$((n + 1))"
     while [ -e "$d/hold" ]; do sleep 0.05; done
+    if [ -e "$d/bad-turn" ]; then echo "Killed"; exit 137; fi
     # One turn that prints no result.
     if [ -e "$d/badout-once" ]; then rm "$d/badout-once"; echo "not a result"; exit 1; fi
     echo '{"type":"result","is_error":false,"result":"ok","session_id":"s-1","usage":{"input_tokens":1,"output_tokens":1}}'

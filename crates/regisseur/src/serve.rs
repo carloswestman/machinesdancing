@@ -594,6 +594,7 @@ fn turn_ended_event(
     outcome: Option<&crate::harness::Outcome>,
     asked: &Option<String>,
     ready: bool,
+    failure: Option<&str>,
 ) -> Value {
     let mut e = json!({
         "event": "turn.ended", "vm": vm, "ticket": ticket, "role": role, "turn": turn,
@@ -603,6 +604,9 @@ fn turn_ended_event(
         "usage": outcome.and_then(|o| o.usage.clone()),
         "asked": asked, "ready": ready,
     });
+    if let Some(why) = failure {
+        e["reason"] = json!(why);
+    }
     if let Some(o) = outcome {
         for (key, n) in [
             ("tokens_in", o.tokens_in),
@@ -922,6 +926,7 @@ impl Regisseur {
                 room_asked,
                 ready,
                 seconds,
+                failure,
                 moved,
             } => {
                 let state = self
@@ -1015,6 +1020,7 @@ impl Regisseur {
                     outcome.as_ref(),
                     &asked,
                     ready.is_some(),
+                    failure.as_deref(),
                 );
                 self.event(ended);
                 if back && let Some(Ok(t)) = self.tickets.get(&ticket).cloned() {
@@ -4495,7 +4501,7 @@ mod tests {
             tokens_cache_read: None,
             ..Default::default()
         };
-        let e = turn_ended_event("vm", "t", "dev", 3, 7, Some(&o), &None, false);
+        let e = turn_ended_event("vm", "t", "dev", 3, 7, Some(&o), &None, false, None);
         assert_eq!(e["tokens"], 115);
         assert_eq!(
             (e["tokens_in"].as_u64(), e["tokens_out"].as_u64()),
@@ -4503,7 +4509,7 @@ mod tests {
         );
         assert_eq!(e["tokens_cache_write"], 100);
         assert!(e.get("tokens_cache_read").is_none(), "{e}");
-        let e = turn_ended_event("vm", "t", "dev", 3, 7, None, &None, false);
+        let e = turn_ended_event("vm", "t", "dev", 3, 7, None, &None, false, None);
         assert_eq!(e["tokens"], Value::Null);
         assert!(e.get("tokens_in").is_none(), "{e}");
     }
@@ -4785,6 +4791,7 @@ mod tests {
             room_asked: Box::default(),
             ready: None,
             seconds: 1,
+            failure: None,
             moved: true,
         }
     }

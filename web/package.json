@@ -8,7 +8,7 @@
     "dev": "vite",
     "typecheck": "tsc --noEmit",
     "licenses": "node scripts/check-licenses.ts",
-    "test": "node --test \"src/**/*.test.ts\" \"scripts/**/*.test.ts\"",
+    "test": "node scripts/test.ts",
     "build": "npm run typecheck && npm run licenses && vite build",
     "spike": "vite build --config spike/vite.config.ts",
     "replay:day": "node scripts/write-day.ts"

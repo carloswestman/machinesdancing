@@ -3,22 +3,18 @@
 // Chromium in $CHROMIUM through playwright-core; skipped when there is none.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { createServer, type ServerResponse } from "node:http";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
-import { chromium, type BrowserContext, type Page } from "playwright-core";
+import { type BrowserContext, type Page } from "playwright-core";
+import { launchChromium, testDist } from "./test-dist.ts";
 import { INSTANCE, serveStatic, unprefixed } from "./shoot-routes.ts";
 
-const web = new URL("..", import.meta.url).pathname;
 const fixture = JSON.parse(readFileSync(new URL("./readme-fixture.json", import.meta.url), "utf8")) as Record<string, unknown>;
 const TABS = 6;
 
 test("6 tabs of one browser share one stream", { skip: process.env.CHROMIUM ? false : "CHROMIUM is not set", timeout: 180_000 }, async () => {
-  const dist = mkdtempSync(join(tmpdir(), "one-stream-"));
-  execFileSync(join(web, "node_modules/.bin/vite"), ["build", "--outDir", dist, "--emptyOutDir"], { cwd: web, stdio: "pipe" });
+  const dist = testDist();
 
   // The fake server: the fixture's reads, and /api/stream as a list of open responses.
   const open = new Set<ServerResponse>();
@@ -66,7 +62,7 @@ test("6 tabs of one browser share one stream", { skip: process.env.CHROMIUM ? fa
     for (const r of open) r.write(frame);
   };
 
-  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, args: JSON.parse(process.env.CHROMIUM_ARGS ?? "[]"), headless: true });
+  const browser = await launchChromium();
   try {
     const ctx: BrowserContext = await browser.newContext();
     const pages: Page[] = [];
@@ -122,6 +118,5 @@ test("6 tabs of one browser share one stream", { skip: process.env.CHROMIUM ? fa
     await browser.close();
     server.closeAllConnections();
     server.close();
-    rmSync(dist, { recursive: true, force: true });
   }
 });

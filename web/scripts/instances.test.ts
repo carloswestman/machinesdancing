@@ -4,21 +4,17 @@
 // $CHROMIUM through playwright-core; skipped when there is none.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { createServer, type ServerResponse } from "node:http";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+
 import type { AddressInfo } from "node:net";
-import { chromium, type Page } from "playwright-core";
+import { type Page } from "playwright-core";
+import { launchChromium, testDist } from "./test-dist.ts";
 import { serveStatic } from "./shoot-routes.ts";
 
-const web = new URL("..", import.meta.url).pathname;
 const NAMES = ["alpha", "beta"];
 
 test("two instances: the picker, each one's tickets, and a stream per instance", { skip: process.env.CHROMIUM ? false : "CHROMIUM is not set", timeout: 180_000 }, async () => {
-  const dist = mkdtempSync(join(tmpdir(), "instances-"));
-  execFileSync(join(web, "node_modules/.bin/vite"), ["build", "--outDir", dist, "--emptyOutDir"], { cwd: web, stdio: "pipe" });
+  const dist = testDist();
 
   const json = (res: ServerResponse, body: unknown, status = 200) => void res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
   // The streams held open, by instance, and the lines each has had.
@@ -64,7 +60,7 @@ test("two instances: the picker, each one's tickets, and a stream per instance",
   await new Promise((r) => server.once("listening", r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
-  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, args: JSON.parse(process.env.CHROMIUM_ARGS ?? "[]"), headless: true });
+  const browser = await launchChromium();
   try {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     const until = async (what: string, ok: () => Promise<boolean> | boolean, ms = 10_000) => {
@@ -127,6 +123,5 @@ test("two instances: the picker, each one's tickets, and a stream per instance",
     await browser.close();
     server.closeAllConnections();
     server.close();
-    rmSync(dist, { recursive: true, force: true });
   }
 });

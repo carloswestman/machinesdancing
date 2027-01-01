@@ -5,20 +5,15 @@
 // playwright-core; skipped when there is none.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { createServer, type ServerResponse } from "node:http";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+
 import type { AddressInfo } from "node:net";
-import { chromium } from "playwright-core";
+import { launchChromium, testDist } from "./test-dist.ts";
 import { isStream, serveStatic } from "./shoot-routes.ts";
 
-const web = new URL("..", import.meta.url).pathname;
 
 test("roles named builder, coordinator and planner: New conversation, graph tag, New ticket", { skip: process.env.CHROMIUM ? false : "CHROMIUM is not set", timeout: 240_000 }, async () => {
-  const dist = mkdtempSync(join(tmpdir(), "e2e-roles-"));
-  execFileSync(join(web, "node_modules/.bin/vite"), ["build", "--outDir", dist, "--emptyOutDir"], { cwd: web, stdio: "pipe" });
+  const dist = testDist();
   const choices = {
     roles: [
       { role: "builder", repos: ["o/r"], delivers: "pull-request" },
@@ -54,7 +49,7 @@ test("roles named builder, coordinator and planner: New conversation, graph tag,
   }).listen(0, "127.0.0.1");
   await new Promise((r) => server.once("listening", r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/i/main`;
-  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, args: JSON.parse(process.env.CHROMIUM_ARGS ?? "[]"), headless: true });
+  const browser = await launchChromium();
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     // The Lead tab's address is the console's.
@@ -89,6 +84,5 @@ test("roles named builder, coordinator and planner: New conversation, graph tag,
   } finally {
     await browser.close();
     server.close();
-    rmSync(dist, { recursive: true, force: true });
   }
 });

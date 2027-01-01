@@ -10,6 +10,13 @@ Before=shutdown.target
 
 [Service]
 ExecStart=/usr/local/bin/jete-agent
+# A process the kernel kills for lack of memory dies alone: the default
+# (OOMPolicy=stop) would stop this whole unit, the agent and the turn with it,
+# since everything jete-agent runs is in its cgroup.
+OOMPolicy=continue
+# The daemon itself is never the kernel's pick. What it runs is reset to 0
+# (`reset_oom_score` in the agent), or nothing in the VM could be killed.
+OOMScoreAdjust=-1000
 Restart=always
 RestartSec=100ms
 

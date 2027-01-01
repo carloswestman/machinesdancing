@@ -811,3 +811,58 @@ async fn a_look_asked_before_a_start_doesnt_make_the_new_vm_gone() {
     lab.r.look_all().await;
     assert!(lab.r.vm_alive(&vm));
 }
+
+/// A worker whose turns print nothing (the guest killed them), twice:
+/// what `turn.ended`, the redo prompt and the blocked reason say. Its VM's
+/// kernel log is `kernel_log`.
+async fn two_dead_turns(name: &str, kernel_log: &str) -> (Lab, String, Vec<Value>) {
+    let mut lab = Lab::with(name, 60, false, LONG, 5).await;
+    let mut rx = lab.r.events.subscribe();
+    std::fs::write(lab.dir.join("fake/bad-turn"), "").unwrap();
+    std::fs::write(lab.dir.join("fake/kernel.log"), kernel_log).unwrap();
+    let vm = lab.worker("w-1").await;
+    lab.until_turn().await;
+    lab.until_turn().await;
+    lab.until(|r| matches!(r, Report::Blocked { .. })).await;
+    let es = events(&mut rx);
+    (lab, vm, es)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_the_kernel_killed_for_memory_says_so() {
+    let log = "kernel: Out of memory: Killed process 812 (node) total-vm:9000000kB, anon-rss:2300000kB, file-rss:0kB, shmem-rss:0kB\n";
+    let (lab, vm, es) = two_dead_turns("oom", log).await;
+    let why = "the VM ran out of memory: the kernel killed node (2.2 GB)";
+    let ended: Vec<&Value> = es.iter().filter(|e| e["event"] == "turn.ended").collect();
+    assert_eq!(ended.len(), 2, "{es:?}");
+    assert_eq!(ended[0]["reason"], why);
+    let redo = std::fs::read_to_string(lab.dir.join("fake/prompts/2")).unwrap();
+    assert!(
+        redo.contains(&format!("ended with an error: {why}")),
+        "{redo}"
+    );
+    match &lab.r.agents[&vm].status {
+        Status::Blocked { reason, kind } => {
+            assert_eq!(kind, "turn-failed");
+            assert!(reason.ends_with(why), "{reason}");
+        }
+        s => panic!("{s:?}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_with_no_oom_kill_in_the_log_keeps_the_old_words() {
+    let (lab, vm, es) = two_dead_turns("no-oom", "kernel: eth0: link up\n").await;
+    let why = "its output wasn't what the harness prints";
+    let ended = es.iter().find(|e| e["event"] == "turn.ended").unwrap();
+    assert_eq!(ended["reason"], why);
+    let redo = std::fs::read_to_string(lab.dir.join("fake/prompts/2")).unwrap();
+    assert!(
+        redo.contains(&format!("ended with an error: {why}")),
+        "{redo}"
+    );
+    match &lab.r.agents[&vm].status {
+        Status::Blocked { reason, .. } => assert!(reason.ends_with(why), "{reason}"),
+        s => panic!("{s:?}"),
+    }
+}
