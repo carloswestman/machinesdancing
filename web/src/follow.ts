@@ -38,3 +38,13 @@ export function followedBy(list: Ticket[], lead: Ticket): { ticket: string; titl
     return { ticket: id, title: t?.title || id, state: t?.state };
   });
 }
+
+/** A lead by a short name for the members line: its title cut to 14 characters, or its ticket id with no title. */
+export const shortName = (title: string | undefined, id: string): string => {
+  const t = (title ?? "").trim();
+  return !t ? id : t.length > 14 ? `${t.slice(0, 13)}…` : t;
+};
+
+/** Whether the members line has a follow control or a follower to show. */
+export const followShown = (ticket: Ticket, list: Ticket[], choices?: TicketList["choices"]): boolean =>
+  followChoices(list, ticket, choices).length > 0 || (ticket.followers ?? []).length > 0;

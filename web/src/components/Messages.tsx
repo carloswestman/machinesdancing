@@ -7,6 +7,7 @@ import { isLeadTicket, leadProposed, leadLine, leadRoles, slotLine } from "../le
 import * as write from "../write.ts";
 import { AskUnder } from "./Actions.tsx";
 import { Chat } from "./Chat.tsx";
+import { followShown } from "../follow.ts";
 import { Follow, LeadFollows } from "./Follow.tsx";
 import { LeadDrafts, LeadStart } from "./Lead.tsx";
 import { TicketActions, TicketAgents, TicketText } from "./TicketFacts.tsx";
@@ -148,12 +149,12 @@ function Pane({ conv, ticket, live, choices, slots, queue, tickets, hosts, cap, 
           {ticket && <span className="chip">{ticket.state}</span>}
           {conv.waiting && <Badge kind="question">{conv.waitFor ?? "waiting for you"}</Badge>}
         </p>
-        {conv.room && membersLine(conv.room) && (
-          <p className="text-sm text-muted" aria-label="Who is in the room">
-            {membersLine(conv.room)}
+        {((conv.room && membersLine(conv.room)) || (ticket && tickets && followShown(ticket, tickets, choices))) && (
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted" aria-label="Who is in the room">
+            {conv.room && membersLine(conv.room)}
+            {ticket && tickets && <Follow ticket={ticket} tickets={tickets} choices={choices} />}
           </p>
         )}
-        {ticket && tickets && <Follow ticket={ticket} tickets={tickets} choices={choices} />}
         {lead && ticket && (
           <p className="text-sm text-muted" role="status">
             {leadLine(ticket)}
