@@ -135,4 +135,4 @@ do = "notify-proposer"
 # cron = "0 7 * * 1-5"                 # minute hour day month weekday
 # tz = "UTC"                           # an IANA zone; default UTC
 # state = "queued"                     # or "draft": you queue each run
-# followed_by = "lead"                 # optional: the running lead follows each run
+# followed_by = "ROLE"                 # optional: a lead role; its running lead follows each run
