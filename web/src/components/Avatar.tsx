@@ -1,4 +1,5 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useId, type ReactNode } from "react";
+import { regisseurMark } from "../style/tokens.ts";
 import { agentRole, avatarOf, avatarSpec, deliversOf, humanAvatar, type AvatarOf, type AvatarWorld } from "../avatar.ts";
 
 /** What the page knows to place an agent's avatar: the roles' delivery and the tickets' agents (the ticket list's). */
@@ -37,4 +38,20 @@ export function Avatar({ from, size, fallback, className }: { from?: string; siz
 export function RoleAvatar({ role, ticket, size }: { role: string; ticket: string; size: number }) {
   const w = useAvatarWorld();
   return <AvatarSvg who={{ kind: "agent", seed: ticket, delivers: deliversOf(role, w.choices) }} size={size} role={role} />;
+}
+
+/** The regisseur's (the system's) mark: a fixed 4×4 chessboard in a rounded square, the top-left square light. No legend, no title. */
+export function SystemMark({ size, className }: { size: number; className?: string }) {
+  const clip = useId();
+  return (
+    <svg width={size} height={size} viewBox="0 0 12 12" role="img" aria-label="system" focusable="false" shapeRendering="crispEdges" className={`shrink-0 ${className ?? ""}`} data-avatar="system">
+      <clipPath id={clip}>
+        <rect width="12" height="12" rx={12 * 0.22} />
+      </clipPath>
+      <rect width="12" height="12" rx={12 * 0.22} fill={regisseurMark.dark} />
+      <g clipPath={`url(#${clip})`} fill={regisseurMark.light}>
+        {[0, 1, 2, 3].flatMap((y) => [0, 1, 2, 3].filter((x) => (x + y) % 2 === 0).map((x) => <rect key={`${x}-${y}`} x={x * 3} y={y * 3} width="3" height="3" />))}
+      </g>
+    </svg>
+  );
 }

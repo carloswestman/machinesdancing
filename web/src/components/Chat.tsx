@@ -16,7 +16,7 @@ import { DraftActions } from "./Tickets.tsx";
 import { go, pageHref } from "../route.ts";
 import { ticketPath } from "../board.ts";
 import type { Room } from "../rooms.ts";
-import { Avatar } from "./Avatar.tsx";
+import { Avatar, SystemMark } from "./Avatar.tsx";
 import { avatarOf } from "../avatar.ts";
 import { humanBubble } from "../style/tokens.ts";
 
@@ -222,7 +222,7 @@ export function Bubble({ continues, m, open, answer, note, ticket, types, review
     <li data-msg={m.id} className={cn("arrive flex items-start gap-1.5 md:gap-2", side === "right" ? "justify-end" : "justify-start")}>
       {/* An agent's avatar is its own column to the left of the bubble, top-aligned with it; the human's bubble has none. */}
       {/* 26 px with an 8 px gap; 20 px with a 6 px gap on a phone (below md). One avatar per run: a message that continues a run keeps the column, empty. */}
-      {side === "left" && (continues ? (avatarOf(m.from) ? <span aria-hidden className={AVATAR_COL} /> : null) : <Avatar from={m.from} size={26} fallback={ticket} className={AVATAR_COL} />)}
+      {side === "left" && (continues ? (avatarOf(m.from) || m.from === "system" ? <span aria-hidden className={AVATAR_COL} /> : null) : m.from === "system" ? <SystemMark size={26} className={AVATAR_COL} /> : <Avatar from={m.from} size={26} fallback={ticket} className={AVATAR_COL} />)}
       <article
         className={cn("glow min-w-0 max-w-[min(42rem,92%)] rounded-lg border px-3 py-2", side === "right" ? "" : "border-line bg-panel")}
         // Only the human's bubble is tinted (on the right); the agents' are the neutral panel.
