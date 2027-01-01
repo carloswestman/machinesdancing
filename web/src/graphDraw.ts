@@ -254,10 +254,10 @@ function lead(ctx: Ctx, state: AgentState, r: Box, s: number) {
   ctx.globalAlpha = 1;
 }
 
-/** A role's ring: a thin outline in its quiet colour, just outside the body's own. Not state: the body's outline and glow say that. */
+/** A role's ring: a clear outline in its quiet colour, just outside the body's own. Not state: the body's outline and glow say that. */
 function ring(ctx: Ctx, r: Box, s: number, colour: string, quiet: boolean) {
-  const d = 3 * s;
-  ctx.lineWidth = Math.max(1, Math.min(s, 1.5));
+  const d = 4 * s;
+  ctx.lineWidth = Math.max(2, 2.5 * Math.min(s, 1.5));
   ctx.strokeStyle = colour;
   ctx.globalAlpha = quiet ? PARKED_DIM : 1;
   ctx.beginPath();

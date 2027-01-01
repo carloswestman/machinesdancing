@@ -46,10 +46,19 @@ export const DEFAULT_ROLE_COLORS = ["slate", "sage", "mist", "lilac"] as const;
 export type RoleColorName = keyof typeof roles;
 export const ROLE_COLOR_NAMES = Object.keys(roles) as RoleColorName[];
 
-/** How much of the role colour is laid over the panel as a bubble's fill: one constant. 0 is the edge alone; the PR compares 0, 0.06 and 0.10. */
-export const ROLE_TINT = 0.06;
-/** The strongest tint the tests allow (the comparison's third option): text must stay readable up to here. */
-export const MAX_ROLE_TINT = 0.1;
+/** How strongly an agent's bubble is filled with its role's colour: one constant, the strength of the fill over the panel. */
+export const ROLE_TINT = 0.25;
+/** The strengths the app supports, for the human to choose from; the tests hold text readable at every one. */
+export const ROLE_TINTS = [0.15, 0.25, 0.35] as const;
+/** The strongest of them. */
+export const MAX_ROLE_TINT = 0.35;
+/** How much of the role colour is kept when it is darkened to make a fill (the rest is black): light text needs a dark ground. */
+export const ROLE_FILL_DEPTH = 0.7;
+
+/** A role's bubble fill as #rrggbb: its colour darkened, laid over the panel at `tint`. */
+export function roleFill(hex: string, tint: number = ROLE_TINT): string {
+  return mix(mix(hex, "#000000", ROLE_FILL_DEPTH), surfaces.panel, tint);
+}
 
 /** A role's palette name by default: a stable hash (FNV-1a, from its higher bits: the low ones are weak) of its name into the cool names (`DEFAULT_ROLE_COLORS`). */
 export function defaultRoleColor(role: string): RoleColorName {

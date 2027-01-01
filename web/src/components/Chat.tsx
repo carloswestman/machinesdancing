@@ -214,14 +214,14 @@ export function Bubble({ m, open, answer, note, ticket, types, reviews, all, pro
   const { name, side } = who(m.from);
   const refused = isRefused(m);
   const glow = refused ? MEANING.refused.glow : open ? MEANING.question.glow : "transparent";
-  // A role's marks: its name, a thin edge, a faint tint over the panel. The human's bubble stays the raised surface, and the system's is plain.
+  // A role's marks: its name in its colour, and the bubble filled with it (darkened, at the tint's strength). The human's bubble stays the raised surface, and the system's is plain.
   const mark = markOf(m.from, useRoleColors(), useRoleTint());
   return (
     <li data-msg={m.id} className={cn("arrive flex", side === "right" ? "justify-end" : "justify-start")}>
       <article
-        className={cn("glow min-w-0 max-w-[min(42rem,92%)] rounded-lg border border-line px-3 py-2", side === "right" ? "bg-raised" : "bg-panel", mark && "border-l-[3px]")}
+        className={cn("glow min-w-0 max-w-[min(42rem,92%)] rounded-lg border border-line px-3 py-2", side === "right" ? "bg-raised" : "bg-panel")}
         data-role={roleOf(m.from)}
-        style={{ ["--glow" as string]: glow, ...(mark && { borderLeftColor: mark.color, backgroundImage: `linear-gradient(${mark.fill}, ${mark.fill})` }) }}
+        style={{ ["--glow" as string]: glow, ...(mark && { backgroundColor: mark.fill }) }}
       >
         <header className="flex flex-wrap items-baseline gap-x-2 text-xs text-muted">
           <span className="font-semibold text-fg" title={endpointTitle(m.from)} style={mark && { color: mark.color }}>

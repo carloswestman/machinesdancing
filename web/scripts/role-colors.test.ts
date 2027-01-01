@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { build } from "vite";
 import { JSDOM } from "jsdom";
 import { made } from "./instance-fixture.ts";
-import { roles as palette, ROLE_TINT, withAlpha } from "../src/style/tokens.ts";
+import { roles as palette, ROLE_TINT, roleFill } from "../src/style/tokens.ts";
 import { defaultRoleColor } from "../src/style/tokens.ts";
 
 const dom = new JSDOM("<!doctype html><body><div id=root></div></body>", { pretendToBeVisual: true });
@@ -23,6 +23,7 @@ type Mod = {
   act: (f: () => void | Promise<void>) => Promise<void> | void;
   mountChat: (m: unknown[], p?: P) => () => void;
   mountMembers: (r: unknown, p?: P) => () => void;
+  mountList: (i: unknown[], p?: P) => () => void;
   mountChip: (r: string, p?: P) => () => void;
   mountInstance: (i: unknown, p?: P) => () => void;
 };
@@ -70,35 +71,31 @@ const rgb = (hex: string) => {
 };
 const bubble = (role: string) => document.querySelector<HTMLElement>(`article[data-role="${role}"]`)!;
 
-test("a bubble: the author's name, a thin left edge and a faint tint in the role's colour, from its name", () => {
+test("a bubble: the author's name in the role's colour and the bubble filled with it, from its name", () => {
   const un = m.mountChat([msg("1", "worker:abcd1234"), msg("2", "lead:beef0001")]);
   for (const role of ["worker", "lead"]) {
     const b = bubble(role);
     const hex = palette[defaultRoleColor(role)];
-    assert.equal(b.style.borderLeftColor, rgb(hex));
-    assert.ok(b.className.includes("border-l-[3px]"));
-    assert.ok(b.style.backgroundImage.includes(withAlpha(hex, ROLE_TINT).replace(/, /g, ", ")) || b.style.backgroundImage.includes("linear-gradient"), b.style.backgroundImage);
+    assert.equal(b.style.backgroundColor, rgb(roleFill(hex, ROLE_TINT)));
+    assert.equal(b.style.borderLeftColor, "", "no edge: the fill carries the role");
     assert.equal(b.querySelector<HTMLElement>("header span")!.style.color, rgb(hex));
     assert.ok(b.querySelector("header")!.textContent!.includes(role), "the word stays");
   }
   un();
 });
 
-test("an instance's pick is used, and the tint is the one constant (0 is the edge alone is a tint of 0)", () => {
-  const un = m.mountChat([msg("1", "worker:abcd1234")], { choices: { roles: [{ role: "worker", color: "clay" }] }, tint: 0.1 });
+test("an instance's pick is used, and the strength is a setting of the one constant", () => {
+  const un = m.mountChat([msg("1", "worker:abcd1234")], { choices: { roles: [{ role: "worker", color: "clay" }] }, tint: 0.35 });
   const b = bubble("worker");
-  assert.equal(b.style.borderLeftColor, rgb(palette.clay));
-  assert.ok(b.style.backgroundImage.includes("0.1"), b.style.backgroundImage);
+  assert.equal(b.style.backgroundColor, rgb(roleFill(palette.clay, 0.35)));
   un();
 });
 
 test("the human's bubble is the neutral raised surface, and the system's has no mark", () => {
   const un = m.mountChat([msg("1", "human", { to: "worker:abcd1234" }), msg("2", "system", { to: "human" })]);
   for (const a of document.querySelectorAll<HTMLElement>("article")) {
-    assert.equal(a.style.borderLeftColor, "", "no role edge");
-    assert.equal(a.style.backgroundImage, "");
+    assert.equal(a.style.backgroundColor, "", "no role fill");
     assert.equal(a.querySelector<HTMLElement>("header span")!.style.color, "", "the name in the text colour");
-    assert.ok(!a.className.includes("border-l-[3px]"));
   }
   assert.ok(document.querySelector("article")!.className.includes("bg-raised"));
   un();
@@ -136,5 +133,16 @@ test("the Instance page: a role's name and the channels' role names are coloured
   assert.equal(lead.style.color, rgb(palette[defaultRoleColor("lead")]));
   const cells = [...document.querySelectorAll<HTMLElement>("table td span")].filter((s) => s.style.color);
   assert.ok(cells.length > 0, "channel ends in role colours");
+  un();
+});
+
+test("the Messages list: each conversation's row has a dot in its role's colour; a row without a role has none", () => {
+  const conv = (key: string, role?: string) => ({ key, id: key, title: key, role, closed: false, waiting: false });
+  const un = m.mountList([conv("a", "worker"), conv("b", "lead"), conv("c")], { choices: { roles: [{ role: "lead", color: "clay" }] } });
+  const dot = (r: string) => document.querySelector<HTMLElement>(`[data-role-dot="${r}"]`)!;
+  assert.equal(dot("worker").style.backgroundColor, rgb(palette[defaultRoleColor("worker")]));
+  assert.equal(dot("lead").style.backgroundColor, rgb(palette.clay));
+  assert.equal(document.querySelectorAll("[data-role-dot]").length, 2);
+  assert.ok(document.body.textContent!.includes("worker"), "the word stays");
   un();
 });

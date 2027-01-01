@@ -41,7 +41,7 @@ test("series that sit side by side in one chart are different colours", () => {
   for (const g of groups) assert.equal(new Set(g.map((k) => chart[k])).size, g.length, g.join(", "));
 });
 
-import { DEFAULT_ROLE_COLORS, MIN_HUMAN_DISTANCE, accents, oklab, defaultRoleColor, deltaE, MAX_ROLE_TINT, MIN_ACCENT_DISTANCE, mix, ROLE_COLOR_NAMES, ROLE_TINT, roleColor, roles, text } from "./tokens.ts";
+import { DEFAULT_ROLE_COLORS, MIN_HUMAN_DISTANCE, accents, oklab, defaultRoleColor, deltaE, MAX_ROLE_TINT, MIN_ACCENT_DISTANCE, ROLE_COLOR_NAMES, ROLE_TINT, ROLE_TINTS, roleFill, roleColor, roles, text } from "./tokens.ts";
 
 test("every role colour reaches 4.5:1 as text on every surface", () => {
   for (const [name, hex] of Object.entries(roles)) {
@@ -74,19 +74,26 @@ test("the role colours are quiet: low chroma", () => {
   }
 });
 
-test("text keeps 4.5:1 on every tinted bubble fill, up to the strongest tint", () => {
-  for (const tint of [ROLE_TINT, MAX_ROLE_TINT]) {
+test("text keeps 4.5:1 on every role's bubble fill, at every strength the app supports", () => {
+  for (const tint of ROLE_TINTS) {
     for (const [name, hex] of Object.entries(roles)) {
-      for (const under of [surfaces.panel, surfaces.raised]) {
-        const fill = mix(hex, under, tint);
-        for (const t of ["fg", "body", "muted"] as const) {
-          const c = contrast(text[t], fill);
-          assert.ok(c >= MIN_TEXT_CONTRAST, `${t} on ${name} at ${tint} over ${under} is ${c.toFixed(2)}:1`);
-        }
-        // and the role's own name on its own fill
-        assert.ok(contrast(hex, fill) >= MIN_TEXT_CONTRAST, `${name} on its own tint ${tint}`);
+      const fill = roleFill(hex, tint);
+      for (const t of ["fg", "body", "muted"] as const) {
+        const c = contrast(text[t], fill);
+        assert.ok(c >= MIN_TEXT_CONTRAST, `${t} on ${name} at ${tint} is ${c.toFixed(2)}:1`);
       }
+      // and the author's name, in the role's own colour, on its own fill
+      assert.ok(contrast(hex, fill) >= MIN_TEXT_CONTRAST, `${name} on its own fill at ${tint}: ${contrast(hex, fill).toFixed(2)}`);
     }
+  }
+  assert.equal(MAX_ROLE_TINT, Math.max(...ROLE_TINTS));
+  assert.ok(ROLE_TINTS.includes(ROLE_TINT as never) && ROLE_TINT === 0.25);
+});
+
+test("a fill is clearly apart from the panel, more so with the strength", () => {
+  for (const hex of Object.values(roles)) {
+    const d = ROLE_TINTS.map((t) => deltaE(roleFill(hex, t), surfaces.panel));
+    assert.ok(d[0] < d[1] && d[1] < d[2] && d[0] > 0.03, d.join());
   }
 });
 
