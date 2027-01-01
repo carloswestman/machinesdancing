@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# ruby-release: picks a Ruby release's .tar.xz from ruby-lang's index
+# (cache.ruby-lang.org/pub/ruby/index.txt, on standard input) and prints its
+# URL and sha256, space-separated. The index is tab-separated
+# `name url sha1 sha256 sha512`, with the name without extension
+# (ruby-3.2.2) on one row per archive format. Prints nothing if not found.
+# Usage: ruby-release VERSION < index.txt
+set -euo pipefail
+awk -F'\t' -v n="ruby-$1" '$1 == n && $2 ~ /\.tar\.xz$/ { print $2, $4; exit }'

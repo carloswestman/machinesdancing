@@ -11,6 +11,7 @@
 # guest_image_packages in the inventory (MD_INVENTORY, or the path in
 # ~/.config/machinesdancing/inventory), unless it is set in the environment.
 # ROOTFS_RUBY (a pinned Ruby) likewise, from guest_image_ruby.
+# scripts/test-ruby-release checks the parsing of ruby-lang's index.
 #
 # Environment:
 #   MD_HOST   SSH host to build on (required)

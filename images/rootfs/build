@@ -326,11 +326,10 @@ tar -C "$work/zig" --strip-components=1 -xJf "$work/zig.tar.xz"
 # image (install-ruby, below), against the image's libraries.
 ruby_sum=
 if [[ -n $ruby_version ]]; then
-  ruby_info=$(curl -fsS "$ruby_index" |
-    awk -F'\t' -v n="ruby-$ruby_version.tar.xz" '$1 == n { print $2, $4 }')
-  read -r ruby_url ruby_sum <<<"$ruby_info"
+  ruby_info=$(curl -fsS "$ruby_index" | "$here/ruby-release" "$ruby_version")
+  read -r ruby_url ruby_sum <<<"$ruby_info" || true
   [[ $ruby_url == https://cache.ruby-lang.org/pub/ruby/* && $ruby_sum =~ ^[0-9a-f]{64}$ ]] ||
-    { echo "build: no ruby-$ruby_version.tar.xz with a sha256 in $ruby_index" >&2; exit 1; }
+    { echo "build: no .tar.xz of ruby-$ruby_version with a sha256 in $ruby_index" >&2; exit 1; }
   curl -fsS -o "$work/ruby.tar.xz" "$ruby_url"
   echo "$ruby_sum  $work/ruby.tar.xz" | sha256sum --check --quiet
   mkdir "$work/ruby-src"
